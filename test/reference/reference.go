@@ -52,7 +52,19 @@ func Start(t *testing.T, s *s3.Server) *Database {
 // does not write to S3.
 func Restore(t *testing.T, s *s3.Server) *Database {
 	t.Helper()
-	return start(t, s, docker.Volume(t), false, `
+	return restore(t, s, false)
+}
+
+// Takeover restores the database after a volume loss. The new instance
+// continues the backups.
+func Takeover(t *testing.T, s *s3.Server) *Database {
+	t.Helper()
+	return restore(t, s, true)
+}
+
+func restore(t *testing.T, s *s3.Server, archive bool) *Database {
+	t.Helper()
+	return start(t, s, docker.Volume(t), archive, `
 		install -d -o postgres -g postgres -m 700 /var/lib/postgresql/19 `+data+`
 		gosu postgres pgbackrest restore || exit 1
 		exec docker-entrypoint.sh "$@"`)
