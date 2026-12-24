@@ -13,23 +13,23 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `POSTGRES_USER` | `postgres` | The user that your app connects with. |
 | `POSTGRES_PASSWORD` | Generated | The password of the user. A generated password appears in the logs one time. |
 | `POSTGRES_DB` | Same as the user | The name of the database. |
-| `MAGIC_S3_ENDPOINT` | None | The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`. |
-| `MAGIC_S3_ZONE` | None | The name of the storage zone. |
-| `MAGIC_S3_KEY` | None | The password of the storage zone. |
-| `MAGIC_BACKUPS` | `auto` | `auto` turns backups on when the three S3 settings exist. `on` and `off` force it. |
-| `MAGIC_BACKUP_DAYS` | `14` | How many days back you can restore. |
-| `MAGIC_BACKUP_INTERVAL` | `30s` | The longest time before a change goes to S3, from `5s` to `1h`. |
-| `MAGIC_BACKUP_NAME` | From the app | The name of this database in the storage zone. Set it for two databases in one app. |
-| `MAGIC_BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
-| `MAGIC_AUTO_RESTORE` | `on` | Restores the newest backup when the volume is empty. |
-| `MAGIC_RESTORE_FROM` | Own backup | The backup name of a different database to copy. |
-| `MAGIC_RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
-| `MAGIC_ALLOWED_IPS` | All | IP addresses or ranges that can connect from outside, separated by commas. |
-| `MAGIC_DOMAIN` | None | The domain name for the TLS certificate. |
-| `MAGIC_TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. |
-| `MAGIC_TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `MAGIC_WEBHOOK_URL` | None | Receives the alerts. |
-| `MAGIC_SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |
-| `MAGIC_POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
+| `S3_ENDPOINT` | None | The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`. |
+| `S3_BUCKET` | None | The name of the storage zone. This is also the access key. |
+| `S3_SECRET_KEY` | None | The password of the storage zone. |
+| `BACKUPS` | `auto` | `auto` turns backups on when the three S3 settings exist. `on` and `off` force it. |
+| `BACKUP_DAYS` | `14` | How many days back you can restore. |
+| `BACKUP_INTERVAL` | `30s` | The longest time before a change goes to S3, from `5s` to `1h`. |
+| `BACKUP_NAME` | From the app | The name of this database in the storage zone. Set it for two databases in one app. |
+| `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
+| `AUTO_RESTORE` | `on` | Restores the newest backup when the volume is empty. |
+| `RESTORE_FROM` | Own backup | The backup name of a different database to copy. |
+| `RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
+| `ALLOWED_IPS` | All | IP addresses or ranges that can connect from outside, separated by commas. |
+| `TLS_DOMAIN` | None | The domain name for the TLS certificate. |
+| `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. |
+| `TLS_KEY` | None | The private key of your certificate, in PEM format. |
+| `WEBHOOK_URL` | None | Receives the alerts. |
+| `SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |
+| `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
 
 <!-- settings: end -->

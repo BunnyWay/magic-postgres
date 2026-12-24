@@ -2,6 +2,7 @@ package settings
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -25,7 +26,7 @@ func (v Values) BackupsOn() bool {
 	case "off":
 		return false
 	}
-	return v.IsSet(S3Endpoint) && v.IsSet(S3Zone) && v.IsSet(S3Key)
+	return v.IsSet(S3Endpoint) && v.IsSet(S3Bucket) && v.IsSet(S3SecretKey)
 }
 
 // Load reads and checks all settings from an environment such as os.Environ().
@@ -84,7 +85,7 @@ func Load(environ []string) (v Values, problems, warnings []string) {
 // combinations finds settings that are correct alone, but not together.
 func (v Values) combinations() (problems []string) {
 	var missing []string
-	for _, name := range []string{S3Endpoint, S3Zone, S3Key} {
+	for _, name := range []string{S3Endpoint, S3Bucket, S3SecretKey} {
 		if !v.IsSet(name) {
 			missing = append(missing, name)
 		}
@@ -106,24 +107,28 @@ func (v Values) combinations() (problems []string) {
 	if v.IsSet(TLSCertificate) != v.IsSet(TLSKey) {
 		problems = append(problems, TLSCertificate+" and "+TLSKey+" must be set together.")
 	}
-	if v.IsSet(TLSCertificate) && v.IsSet(Domain) {
-		problems = append(problems, Domain+" and "+TLSCertificate+" must not be set together. Select one.")
+	if v.IsSet(TLSCertificate) && v.IsSet(TLSDomain) {
+		problems = append(problems, TLSDomain+" and "+TLSCertificate+" must not be set together. Select one.")
 	}
 	return problems
 }
 
-// unknown warns about names with our prefix that do not exist.
+// unknown warns about names that are probably typing errors: an unknown name in
+// one of our groups, or a name that is almost the same as a setting.
 func unknown(environ []string) (warnings []string) {
 	for _, line := range environ {
 		name, _, _ := strings.Cut(line, "=")
-		if !strings.HasPrefix(name, Prefix) {
+		base := strings.TrimSuffix(name, "_FILE")
+		if _, ok := find(base); ok {
 			continue
 		}
-		if _, ok := find(strings.TrimSuffix(name, "_FILE")); ok {
+		ours := slices.ContainsFunc(groups, func(g string) bool { return strings.HasPrefix(name, g) })
+		near := nearest(base)
+		if !ours && near == "" {
 			continue
 		}
 		warning := name + " is not a known setting."
-		if near := nearest(name); near != "" {
+		if near != "" {
 			warning += " Did you mean " + near + "?"
 		}
 		warnings = append(warnings, warning)
@@ -131,9 +136,10 @@ func unknown(environ []string) (warnings []string) {
 	return warnings
 }
 
-// nearest returns the setting with the most similar name, or an empty string.
+// nearest returns the setting that differs by two letters at most, or an empty
+// string.
 func nearest(name string) string {
-	best, bestDistance := "", 4
+	best, bestDistance := "", 3
 	for _, s := range All {
 		if d := distance(name, s.Name); d < bestDistance {
 			best, bestDistance = s.Name, d

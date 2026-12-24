@@ -4,9 +4,9 @@
 // from All. To add a setting, add one entry there and run "make generate".
 package settings
 
-// Prefix marks the settings that belong to this image. An unknown name with
-// this prefix is probably a typing error.
-const Prefix = "MAGIC_"
+// groups are the starts of names that only this image uses. An unknown name in
+// a group is probably a typing error, or a setting of a different tool.
+var groups = []string{"S3_", "BACKUP_", "RESTORE_", "TLS_"}
 
 // Setting describes one environment variable.
 type Setting struct {
@@ -29,24 +29,24 @@ const (
 	User             = "POSTGRES_USER"
 	Password         = "POSTGRES_PASSWORD"
 	Database         = "POSTGRES_DB"
-	S3Endpoint       = "MAGIC_S3_ENDPOINT"
-	S3Zone           = "MAGIC_S3_ZONE"
-	S3Key            = "MAGIC_S3_KEY"
-	Backups          = "MAGIC_BACKUPS"
-	BackupDays       = "MAGIC_BACKUP_DAYS"
-	BackupInterval   = "MAGIC_BACKUP_INTERVAL"
-	BackupName       = "MAGIC_BACKUP_NAME"
-	BackupPassphrase = "MAGIC_BACKUP_PASSPHRASE"
-	AutoRestore      = "MAGIC_AUTO_RESTORE"
-	RestoreFrom      = "MAGIC_RESTORE_FROM"
-	RestoreTo        = "MAGIC_RESTORE_TO"
-	AllowedIPs       = "MAGIC_ALLOWED_IPS"
-	Domain           = "MAGIC_DOMAIN"
-	TLSCertificate   = "MAGIC_TLS_CERTIFICATE"
-	TLSKey           = "MAGIC_TLS_KEY"
-	WebhookURL       = "MAGIC_WEBHOOK_URL"
-	SortOrder        = "MAGIC_SORT_ORDER"
-	PostgresConfig   = "MAGIC_POSTGRES_CONFIG"
+	S3Endpoint       = "S3_ENDPOINT"
+	S3Bucket         = "S3_BUCKET"
+	S3SecretKey      = "S3_SECRET_KEY"
+	Backups          = "BACKUPS"
+	BackupDays       = "BACKUP_DAYS"
+	BackupInterval   = "BACKUP_INTERVAL"
+	BackupName       = "BACKUP_NAME"
+	BackupPassphrase = "BACKUP_PASSPHRASE"
+	AutoRestore      = "AUTO_RESTORE"
+	RestoreFrom      = "RESTORE_FROM"
+	RestoreTo        = "RESTORE_TO"
+	AllowedIPs       = "ALLOWED_IPS"
+	TLSDomain        = "TLS_DOMAIN"
+	TLSCertificate   = "TLS_CERTIFICATE"
+	TLSKey           = "TLS_KEY"
+	WebhookURL       = "WEBHOOK_URL"
+	SortOrder        = "SORT_ORDER"
+	PostgresConfig   = "POSTGRES_CONFIG"
 )
 
 // All lists every setting, in the order of the README.
@@ -60,9 +60,9 @@ var All = []Setting{
 
 	{Name: S3Endpoint, check: endpoint,
 		Help: "The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`."},
-	{Name: S3Zone, check: zone,
-		Help: "The name of the storage zone."},
-	{Name: S3Key, Secret: true,
+	{Name: S3Bucket, check: zone,
+		Help: "The name of the storage zone. This is also the access key."},
+	{Name: S3SecretKey, Secret: true,
 		Help: "The password of the storage zone."},
 
 	{Name: Backups, Default: "auto", check: oneOf("auto", "on", "off"),
@@ -85,7 +85,7 @@ var All = []Setting{
 
 	{Name: AllowedIPs, DefaultText: "All", check: addresses,
 		Help: "IP addresses or ranges that can connect from outside, separated by commas."},
-	{Name: Domain, check: domain,
+	{Name: TLSDomain, check: domain,
 		Help: "The domain name for the TLS certificate."},
 	{Name: TLSCertificate, check: pemBlock,
 		Help: "Your own TLS certificate, in PEM format."},

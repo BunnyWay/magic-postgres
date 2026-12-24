@@ -10,8 +10,8 @@ import (
 
 var s3 = []string{
 	S3Endpoint + "=https://de-s3.storage.bunnycdn.com/",
-	S3Zone + "=my-zone",
-	S3Key + "=secret-key",
+	S3Bucket + "=my-zone",
+	S3SecretKey + "=secret-key",
 }
 
 func TestNoSettings(t *testing.T) {
@@ -89,7 +89,7 @@ func TestValues(t *testing.T) {
 		RestoreTo:      {"2020-01-01T10:00:00Z", "2020-01-01T10:00:00+02:00"},
 		S3Endpoint:     {"de-s3.storage.bunnycdn.com", "https://localhost:9000"},
 		SortOrder:      {"builtin", "sv", "de-AT"},
-		Domain:         {"db.example.com"},
+		TLSDomain:      {"db.example.com"},
 		WebhookURL:     {"https://example.com/hook?x=1"},
 	}
 	bad := map[string][]string{
@@ -99,10 +99,10 @@ func TestValues(t *testing.T) {
 		AllowedIPs:     {"10.0.0.0/33", "1.2.3.4,", "example.com"},
 		RestoreTo:      {"2020-01-01 10:00:00", "2999-01-01T00:00:00Z"},
 		S3Endpoint:     {"http://x", "host/path", "a b"},
-		S3Zone:         {"abc", "my_zone"},
+		S3Bucket:       {"abc", "my_zone"},
 		BackupName:     {"../other", "a/b", "-x"},
 		SortOrder:      {"Swedish", "sv_SE.utf8"},
-		Domain:         {"localhost", "203.0.113.7"},
+		TLSDomain:      {"localhost", "203.0.113.7"},
 		WebhookURL:     {"example.com", "ftp://example.com"},
 		Backups:        {"yes", "ON"},
 	}
@@ -159,12 +159,34 @@ func TestFile(t *testing.T) {
 }
 
 func TestUnknownNameWarns(t *testing.T) {
-	_, problems, warnings := Load([]string{"MAGIC_BACKUP_DAY=7", "MAGIC_SOMETHING_ELSE=1", "OTHER=1"})
-	if len(problems) != 0 || len(warnings) != 2 {
-		t.Fatalf("problems %v, warnings %v", problems, warnings)
+	for name, want := range map[string]string{
+		"BACKUP_DAY":        "Did you mean BACKUP_DAYS?",
+		"POSTGRES_PASWORD":  "Did you mean POSTGRES_PASSWORD?",
+		"ALOWED_IPS":        "Did you mean ALLOWED_IPS?",
+		"S3_REGION":         "S3_REGION is not a known setting.",
+		"BACKUP_SOMETHING":  "BACKUP_SOMETHING is not a known setting.",
+		"S3_SECRET_KEYFILE": "is not a known setting.",
+	} {
+		_, problems, warnings := Load([]string{name + "=1"})
+		if len(problems) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], want) {
+			t.Errorf("%s: problems %v, warnings %v", name, problems, warnings)
+		}
 	}
-	if !strings.Contains(warnings[0], "Did you mean "+BackupDays+"?") || strings.Contains(warnings[1], "Did you mean") {
-		t.Fatalf("warnings %v", warnings)
+}
+
+// TestNormalNamesDoNotWarn uses names from the official image, the platform,
+// and common tools.
+func TestNormalNamesDoNotWarn(t *testing.T) {
+	var env []string
+	for _, name := range []string{
+		"PATH", "HOME", "HOSTNAME", "TZ", "LANG", "PWD", "GOSU_VERSION", "PG_MAJOR", "PG_VERSION", "PGDATA",
+		"POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_WALDIR", "POSTGRES_HOST_AUTH_METHOD",
+		"BUNNYNET_MC_REGION", "BUNNYNET_MC_PODID", "DATABASE_URL", "POSTGRES_HOST", "POSTGRES_PORT",
+	} {
+		env = append(env, name+"=1")
+	}
+	if _, _, warnings := Load(env); len(warnings) != 0 {
+		t.Errorf("warnings: %v", warnings)
 	}
 }
 
