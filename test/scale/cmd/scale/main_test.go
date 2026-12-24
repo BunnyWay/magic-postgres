@@ -314,6 +314,51 @@ func TestLocalOnly(t *testing.T) {
 	}
 }
 
+// TestCostLabels shows that the output never presents an estimate as a measured
+// cost, and that the report file keeps the origin.
+func TestCostLabels(t *testing.T) {
+	const prices = `"volume_gb_hour": 0.0002, "storage_gb_hour": 0.0001, "compute_hour": 0.1, "transfer_gb": 0.01`
+	for name, c := range map[string]struct {
+		budget, basis string
+		want          []string
+	}{
+		"prices": {`"spent": 0, ` + prices, "prices",
+			[]string{"USD, calculated from the prices", "earlier runs: 0.00 USD, origin not stated"}},
+		"measured": {`"spent": 12.5, "spent_basis": "measured", "spent_source": "billing page", ` + prices, "prices",
+			[]string{"calculated from the prices", "earlier runs: 12.50 USD, measured (billing page)"}},
+		"allowance": {`"spent": 12.5, "spent_basis": "allocated", "spent_source": "runs 1 and 2", "allowance": {"usd": 4, "source": "similar app"}`, "allowance",
+			[]string{"at most 4.00 USD, an allowance and not a calculation (similar app)", "earlier runs: 12.50 USD, allocated and not measured (runs 1 and 2)"}},
+	} {
+		before, _, _ := strings.Cut(platform, `"spent"`)
+		dir := t.TempDir()
+		var out bytes.Buffer
+		if err := run(t.Context(), []string{"preflight", "-dir", dir, "-spec", specFile(t, before+c.budget+"}}")}, "", nil, &out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		text, err := os.ReadFile(filepath.Join(dir, "report.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields struct{ Estimate map[string]any }
+		if err := json.Unmarshal(text, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields.Estimate["basis"] != c.basis || fields.Estimate["checked"] != true {
+			t.Errorf("%s: the report has the estimate %v", name, fields.Estimate)
+		}
+		preflight := out.String()
+		out.Reset()
+		if err := run(t.Context(), []string{"report", "-dir", dir}, "", nil, &out); err == nil {
+			t.Errorf("%s: an empty run passes", name)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(preflight, want) || !strings.Contains(out.String(), want) {
+				t.Errorf("%s: no %q in\n%s\nor in\n%s", name, want, preflight, &out)
+			}
+		}
+	}
+}
+
 // TestReadmeExample shows that the command refuses the example of the README.
 func TestReadmeExample(t *testing.T) {
 	text, err := os.ReadFile("../../README.md")

@@ -202,6 +202,8 @@ func TestJournalStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The file is already closed then, but not the lock of the writer.
+	defer f.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	time.AfterFunc(time.Second, func() { f.f.Close() })

@@ -56,7 +56,7 @@ The start of a step removes its old result. So a failed repetition never hides b
 
 ### 1. Specification
 
-Each run on the platform needs all fields, at any size. Only `allow_large` is for sizes above 1 GiB. A large local run, and a run with a budget, need all fields too. `preflight` reports all problems at once, and creates nothing on the platform. It refuses this example until you replace the image, the prices, and `spent`.
+Each run on the platform needs all fields, at any size. Only `allow_large` is for sizes above 1 GiB. A large local run, and a run with a budget, need all fields too. `preflight` reports all problems at once, and creates nothing on the platform. It refuses this example until you replace the image, the prices, and `spent`. If you do not know all prices, use an allowance.
 
 ```json
 {
@@ -78,12 +78,37 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
 }
 ```
 
-- `disposable` confirms two things: a separate test account, and no production data in reach.
-- `spent` is the cost of all earlier runs. All runs together can cost 100 USD at most.
+- `disposable` confirms two things: the run uses only its own resources, and no customer data. The internal account is good for this.
+- `limit` is for this run. It is always necessary.
+- `spent` is for all earlier runs, also the open ones. All runs together can cost 500 USD at most.
+- `spent_basis` is `measured` or `allocated`. `allocated` is the sum of `estimate.cost` from the reports of all earlier runs. Only a cost from the platform is `measured`.
+- `spent_source` tells where the amount comes from. For the first run, use `0`, `allocated`, and "No earlier run."
 - A price of zero needs a reason: `"free": {"transfer_gb": "The storage is in the same region."}`.
 - `max_hours` is the time limit. After it, no command uses the database, and `plan` refuses. `own`, `found`, `cleanup`, and `report` still work.
 
-The cost is the worst case, and not the likely one:
+#### Allowance
+
+An allowance replaces the prices that you do not know. It is a careful guess for the **whole** run, with the cleanup:
+
+```json
+  "budget": {
+    "currency": "USD", "limit": 50,
+    "spent": null, "spent_basis": "allocated", "spent_source": "",
+    "allowance": {"usd": 0, "source": ""}
+  }
+```
+
+- `source` tells how you found the amount, for example "Twice the cost of a similar app."
+- The allowance is the estimated cost of the run. It must fit into `limit`, and with `spent` into 500 USD.
+- Leave out an unknown price. A price of zero still needs a reason in `free`.
+- The allowance cannot be below the cost from the prices that you give.
+- `spent_basis` and `spent_source` are necessary.
+
+`estimate` in `report.json` has the `cost`, and its `basis`: `prices` or `allowance`. `checked` means that the estimate is below the limits, and not that somebody measured it. `preflight` and `report` show the origin of both amounts.
+
+#### Calculated cost
+
+With all prices and no allowance, the cost is the worst case, and not the likely one:
 
 - all resources exist until `max_hours`, and 2 more hours for the cleanup;
 - S3 stores 4 times the size, because the change files need more space than the data;
@@ -121,8 +146,8 @@ The cost is the worst case, and not the likely one:
 
 The runner for the Bunny CLI does not exist yet. It must do this:
 
-- **Before each creation:** run `preflight`. Read the prices, the free volume size, and the region on the same day.
-- **Cost:** all runs together cost 100 USD at most. This limit is stronger than the estimate and the limit of a run. Read the real cost from the platform before each creation, and during the run. Stop when the real cost plus the open estimate is above it.
+- **Before each creation:** run `preflight`. Read the free volume size and the region on the same day. Exact prices are not necessary, see "Allowance".
+- **Cost:** all runs together cost 500 USD at most. This limit is stronger than the estimate and the limit of a run. Before each creation, add the open estimates to the measured cost. If the platform does not show the cost, use the estimates of all runs. Stop when the sum is above the limit. Never report an estimate as a measured cost.
 - **Names:** each resource name starts with the name of the run. Run `plan` before the creation, and `own` directly after it. Use a new name for each repetition.
 - **Lost answers:** a resource can exist although its creation failed. `cleanup` lists such names with `?`. Search the platform for this kind and exactly this name. If it exists, record it with `own`. If you find two, record both. This also works after the time limit. Never search with only a part of the name.
 - **Resources without a plan:** see "Manual comparison" below.
@@ -136,11 +161,11 @@ The runner for the Bunny CLI does not exist yet. It must do this:
 
 Do this at the end of each run, also after the time limit:
 
-1. List all resources of the test account on the platform.
+1. List all resources of the account on the platform.
 2. Compare them with `cleanup`.
 3. If a resource is not in `cleanup`, open it on the platform. Compare its name, its creation time, and the app that uses it.
 4. If its name starts with the complete name of the run, record it: `own` if `cleanup` shows the name with `?`, and `found` if not. Give the evidence in `-reason`.
-5. If it has a different name, no command accepts it. It can belong to somebody else. Ask the owner of the account, and do not delete it before the answer.
+5. If it has a different name, no command accepts it. It can belong to somebody else, because the account is not only for this test. Do not change or delete it. If it appeared during the run, ask the owner of the account.
 6. Run `cleanup` again. It marks the resources from `found`. Compare each one again before you delete it.
 
 `own` and `found` refuse an ID or a kind with control characters, and one ID with two names. If `cleanup` refuses the whole list, then somebody changed `report.json`. Delete nothing until you know why.

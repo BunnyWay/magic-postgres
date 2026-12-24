@@ -219,12 +219,15 @@ func (c *command) preflight(file string) (err error) {
 	}
 	fmt.Fprintf(c.out, "run %s, until %v\n", c.report.Run, c.report.Expires.Format(time.RFC3339))
 	fmt.Fprintf(c.out, "expected size %v in %d chunks\n", spec.Layout().Size(), spec.Layout().Chunks)
-	fmt.Fprintf(c.out, "estimate %.1f hours at %v per second", c.report.Estimate.Hours, spec.VolumeSpeed)
-	if c.report.Estimate.Checked {
-		fmt.Fprintf(c.out, ", at most %.2f %s", *c.report.Estimate.Cost, spec.Budget.Currency)
-	}
-	fmt.Fprintf(c.out, "%s\n", c.label())
+	fmt.Fprintf(c.out, "estimate %.1f hours at %v per second%s\n", c.report.Estimate.Hours, spec.VolumeSpeed, c.label())
+	c.costs()
 	return nil
+}
+
+func (c *command) costs() {
+	for _, line := range c.report.Costs() {
+		fmt.Fprintln(c.out, line)
+	}
 }
 
 // label marks a run that says nothing about the platform or its cost.
@@ -474,6 +477,7 @@ func (c *command) cleanup() error {
 func (c *command) show() error {
 	r := c.report
 	fmt.Fprintf(c.out, "\n%s: %v, %s, %s%s\n", r.Run, r.Spec.Size, r.Spec.Region, r.Spec.Runtime, c.label())
+	c.costs()
 	for _, p := range r.Phases {
 		c.print(p)
 	}

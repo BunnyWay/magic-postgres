@@ -84,7 +84,7 @@ const (
 	maxRunHours = 7 * 24
 	// TotalLimit is the most that all runs together can cost, in USD. It is
 	// stronger than the limit of a single run.
-	TotalLimit = 100
+	TotalLimit = 500
 )
 
 // imageName is a name with a complete digest. It refuses a placeholder.
@@ -103,7 +103,8 @@ type Spec struct {
 	Seed string `json:"seed"`
 	// AllowLarge confirms a size above 1 GiB.
 	AllowLarge bool `json:"allow_large"`
-	// Disposable confirms that the account and all resources are for tests only.
+	// Disposable confirms that the run uses only its own resources, and no
+	// customer data.
 	Disposable bool `json:"disposable"`
 
 	Region  string `json:"region"`
@@ -121,14 +122,22 @@ type Spec struct {
 	Budget   *Budget `json:"budget"`
 }
 
-// Budget has the current prices. The operator reads them before the run, so no
-// price in the code becomes old.
+// Budget has the current prices, or an allowance for the whole run. The operator
+// gives them before the run, so no price in the code becomes old.
 type Budget struct {
 	// Currency is always USD, because TotalLimit has this currency.
 	Currency string `json:"currency"`
-	// Limit is for this run. Spent is what all earlier runs did cost.
+	// Limit is for this run. Spent is for all earlier runs, also the open ones.
 	Limit float64  `json:"limit"`
 	Spent *float64 `json:"spent"`
+	// SpentBasis and SpentSource tell where Spent comes from. They are necessary
+	// with an allowance. Without them, the output says that the origin is not
+	// stated.
+	SpentBasis  SpentBasis `json:"spent_basis,omitempty"`
+	SpentSource string     `json:"spent_source,omitempty"`
+
+	// Allowance replaces the prices that are unknown.
+	Allowance *Allowance `json:"allowance,omitempty"`
 
 	VolumeGBHour  *float64 `json:"volume_gb_hour"`
 	StorageGBHour *float64 `json:"storage_gb_hour"`
@@ -138,6 +147,24 @@ type Budget struct {
 	// Free has the reason for each price that is really zero, by the name of the
 	// price. A zero without a reason is a price that nobody filled in.
 	Free map[string]string `json:"free,omitempty"`
+}
+
+// SpentBasis is the kind of the amount in Spent.
+type SpentBasis string
+
+const (
+	// SpentMeasured is a cost that somebody read on the platform.
+	SpentMeasured SpentBasis = "measured"
+	// SpentAllocated is the sum of the estimates of all earlier runs.
+	SpentAllocated SpentBasis = "allocated"
+)
+
+// Allowance is a careful guess of the cost of the whole run, with its cleanup.
+// It is for a run without exact prices, and it is never a measured cost.
+type Allowance struct {
+	USD float64 `json:"usd"`
+	// Source tells how the operator found the amount.
+	Source string `json:"source"`
 }
 
 type namedPrice struct {
@@ -178,34 +205,63 @@ func (s Spec) CheckSize(measured Bytes) error {
 // Estimate is the expected time and the highest expected cost of a run.
 type Estimate struct {
 	Hours float64 `json:"hours"`
-	// Cost is nil if it is unknown. An unknown cost is never zero.
+	// Cost is nil if it is unknown. An unknown cost is never zero. It is always
+	// an estimate, and never a measured cost.
 	Cost *float64 `json:"cost"`
+	// Basis tells where Cost comes from. It is empty if Cost is unknown.
+	Basis Basis `json:"basis,omitempty"`
 	// Checked tells that the cost is below all limits. Only then can the run
 	// plan resources.
 	Checked bool `json:"checked"`
 }
 
+// Basis is the origin of an estimated cost.
+type Basis string
+
+const (
+	// BasisPrices is a calculation from all prices.
+	BasisPrices Basis = "prices"
+	// BasisAllowance is the allowance of the operator.
+	BasisAllowance Basis = "allowance"
+)
+
 // Estimate returns a rough time and the cost in the worst case: the resources
 // exist until the time limit, and after it until the end of the cleanup. The
 // time does not contain the replay, because that depends on the writes after the
-// backup. It checks nothing. See Preflight.
+// backup. An allowance replaces the calculated cost. It checks nothing. See
+// Preflight.
 func (s Spec) Estimate() (e Estimate) {
 	if s.VolumeSpeed <= 0 {
 		return e
 	}
 	e.Hours = passes * float64(s.Size) / float64(s.VolumeSpeed) / 3600
-	b := s.Budget
-	if b == nil || slices.ContainsFunc(b.prices(), func(p namedPrice) bool { return p.value == nil }) {
-		return e
+	switch b := s.Budget; {
+	case b == nil:
+	case b.Allowance != nil:
+		cost := b.Allowance.USD
+		e.Cost, e.Basis = &cost, BasisAllowance
+	case !slices.ContainsFunc(b.prices(), func(p namedPrice) bool { return p.value == nil }):
+		cost := s.priced(e.Hours)
+		e.Cost, e.Basis = &cost, BasisPrices
 	}
+	return e
+}
+
+// priced returns the cost of all parts that have a price.
+func (s Spec) priced(hours float64) float64 {
+	price := func(p *float64) float64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	b := s.Budget
 	gb := float64(s.Size) / 1e9
 	volumes := (float64(s.SourceVolume) + float64(s.RestoreVolume)) / 1e9
-	cost := (max(e.Hours, s.MaxHours)+cleanupHours)*(volumes*(*b.VolumeGBHour)+
-		stored*gb*(*b.StorageGBHour)+
-		2*(*b.ComputeHour)) +
-		sent*gb*(*b.TransferGB)
-	e.Cost = &cost
-	return e
+	return (max(hours, s.MaxHours)+cleanupHours)*(volumes*price(b.VolumeGBHour)+
+		stored*gb*price(b.StorageGBHour)+
+		2*price(b.ComputeHour)) +
+		sent*gb*price(b.TransferGB)
 }
 
 // Preflight returns all reasons to refuse the run. Each comparison is written so
@@ -248,7 +304,7 @@ func (s Spec) Preflight() (problems []string) {
 		add("allow_large: necessary for more than %v", largeSize)
 	}
 	if !s.Disposable {
-		add("disposable: confirm that no production data or resource is in reach")
+		add("disposable: confirm that the run uses only its own resources, and no customer data")
 	}
 	if digest := imageName.FindStringSubmatch(s.Image); digest == nil || strings.Count(digest[1], digest[1][:1]) == 64 {
 		add("image: use a name with a real digest: <name>@sha256:<64 digits>")
@@ -271,11 +327,12 @@ func (s Spec) Preflight() (problems []string) {
 		add("budget: not set")
 		return problems
 	}
-	return append(problems, s.Budget.problems(estimate, complete)...)
+	return append(problems, s.Budget.problems(estimate, s.priced(estimate.Hours), complete)...)
 }
 
-// problems checks the budget. The estimate counts only if it is complete.
-func (b *Budget) problems(estimate Estimate, complete bool) (problems []string) {
+// problems checks the budget. priced is the cost of the parts with a price. Both
+// amounts count only if they are complete.
+func (b *Budget) problems(estimate Estimate, priced float64, complete bool) (problems []string) {
 	add := func(format string, args ...any) {
 		problems = append(problems, "budget: "+fmt.Sprintf(format, args...))
 	}
@@ -285,6 +342,7 @@ func (b *Budget) problems(estimate Estimate, complete bool) (problems []string) 
 	for _, p := range b.prices() {
 		reason, free := b.Free[p.name]
 		switch {
+		case p.value == nil && b.Allowance != nil && !free:
 		// No real price per hour or GB is above the limit for all runs.
 		case p.value == nil || !(*p.value >= 0 && *p.value <= TotalLimit):
 			add("%s is not a price", p.name)
@@ -301,15 +359,33 @@ func (b *Budget) problems(estimate Estimate, complete bool) (problems []string) 
 			add("free has the unknown price %q", name)
 		}
 	}
+	if a := b.Allowance; a != nil {
+		if !(a.USD > 0 && a.USD <= TotalLimit) {
+			add("allowance: usd is not between 0 and %d USD", TotalLimit)
+			complete = false
+		} else if complete && !(priced <= a.USD) {
+			add("allowance: the known prices alone give %.2f USD, and the allowance is %.2f USD", priced, a.USD)
+		}
+		if !printable(a.Source) {
+			add("allowance: source: tell in one line where the amount comes from")
+		}
+	}
 	if !(b.Limit > 0 && b.Limit <= TotalLimit) {
 		add("limit is not between 0 and %d USD", TotalLimit)
 	} else if complete && !(*estimate.Cost <= b.Limit) {
 		add("the estimate is %.2f USD, and the limit is %.2f USD", *estimate.Cost, b.Limit)
 	}
 	if b.Spent == nil || !(*b.Spent >= 0 && *b.Spent <= math.MaxFloat64) {
-		add("spent is not set. Give the cost of all earlier runs")
+		add("spent is not set. Give the measured cost of all earlier runs, or the sum of their estimates")
 	} else if complete && !(*b.Spent+*estimate.Cost <= TotalLimit) {
 		add("all runs together would cost %.2f USD, and the limit is %d USD", *b.Spent+*estimate.Cost, TotalLimit)
+	}
+	stated := b.SpentBasis != "" || b.SpentSource != "" || b.Allowance != nil
+	if stated && b.SpentBasis != SpentMeasured && b.SpentBasis != SpentAllocated {
+		add("spent_basis: use %s or %s", SpentMeasured, SpentAllocated)
+	}
+	if stated && !printable(b.SpentSource) {
+		add("spent_source: tell in one line where the amount comes from")
 	}
 	return problems
 }

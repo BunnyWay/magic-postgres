@@ -2,6 +2,7 @@ package scale
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -272,8 +273,145 @@ func TestFailedSync(t *testing.T) {
 	if err := f.write(line{Intent, 3, time.Now()}); !errors.Is(err, syscall.EIO) {
 		t.Errorf("a line after the failure: %v", err)
 	}
+	if err := f.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := f.write(line{Intent, 4, time.Now()}); !errors.Is(err, syscall.EIO) {
+		t.Errorf("Close hides the failure: %v", err)
+	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("%d syncs, also after the failure", n)
+	}
+}
+
+// TestCloseDuringSync closes the journal while one line is in its sync, and a
+// second line waits. Close waits, so no other writer starts before the answer.
+func TestCloseDuringSync(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	f, err := openJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, closed := make(chan error, 1), make(chan error, 1)
+	var calls atomic.Int32
+	f.sync = func() error {
+		if calls.Add(1) > 1 {
+			return f.f.Sync()
+		}
+		go func() { second <- f.write(line{Intent, 2, time.Now()}) }()
+		eventually(t, "second line", func() bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.written == 2
+		})
+		go func() { closed <- f.Close() }()
+		select {
+		case err := <-closed:
+			t.Errorf("Close does not wait for the sync: %v", err)
+			closed <- err
+		case <-time.After(100 * time.Millisecond):
+		}
+		if release, err := HoldWrites(path); err == nil {
+			t.Error("a different writer can start during the sync")
+			release()
+		}
+		return f.f.Sync()
+	}
+	if err := f.write(line{Intent, 1, time.Now()}); err != nil {
+		t.Errorf("the line in the sync: %v", err)
+	}
+	if err := <-closed; err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	// The second line gets its own sync, or the error of the closed journal.
+	syncs := int32(1)
+	if err := <-second; err == nil {
+		syncs++
+	} else if !errors.Is(err, os.ErrClosed) {
+		t.Errorf("the line that waits: %v", err)
+	}
+	if err := f.write(line{Intent, 3, time.Now()}); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("a line after Close: %v", err)
+	}
+	if n := calls.Load(); n != syncs {
+		t.Errorf("%d syncs, want %d", n, syncs)
+	}
+	again, err := openJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if again.last != 2 {
+		t.Errorf("the next writer continues after order %d, want 2", again.last)
+	}
+}
+
+// TestCloseDuringLock closes a file while a worker waits for its lock. The
+// descriptor stays open until the wait ends. If not, its number can go to a
+// different file, and the lock with it.
+func TestCloseDuringLock(t *testing.T) {
+	if _, err := os.Stat("/proc/locks"); err != nil {
+		t.Skip("only Linux shows who waits for a lock")
+	}
+	path := filepath.Join(t.TempDir(), "file")
+	holder, err := openLock(path, syscall.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	number := int(f.Fd())
+	var want, got syscall.Stat_t
+	if err := syscall.Fstat(number, &want); err != nil {
+		t.Fatal(err)
+	}
+	locked := make(chan error, 1)
+	go func() { locked <- lockFile(f, syscall.LOCK_EX) }()
+	eventually(t, "wait for the lock", func() bool {
+		text, err := os.ReadFile("/proc/locks")
+		if err != nil {
+			t.Error(err)
+		}
+		for l := range strings.Lines(string(text)) {
+			if strings.Contains(l, "-> FLOCK") && strings.Contains(l, fmt.Sprintf(":%d ", want.Ino)) {
+				return true
+			}
+		}
+		return false
+	})
+	if err := f.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := syscall.Fstat(number, &got); err != nil || got.Dev != want.Dev || got.Ino != want.Ino {
+		t.Errorf("the descriptor is free during the wait: %v", err)
+	}
+	holder.Close()
+	if err := <-locked; err != nil {
+		t.Error(err)
+	}
+	// The end of the wait closes the file, and that releases the lock.
+	next, err := openLock(path, syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Close()
+	if err := lockFile(f, syscall.LOCK_EX); err == nil {
+		t.Error("a closed file gets a lock")
+	}
+}
+
+// eventually waits for a state that another goroutine makes.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Errorf("no %s", what)
+			return
+		}
 	}
 }
 

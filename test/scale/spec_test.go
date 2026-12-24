@@ -161,11 +161,13 @@ func testPreflight(t *testing.T, complete func() Spec) {
 		"no limit":          {"budget: limit", func(s *Spec) { s.Budget.Limit = 0 }},
 		"NaN limit":         {"budget: limit", func(s *Spec) { s.Budget.Limit = math.NaN() }},
 		"endless limit":     {"budget: limit", func(s *Spec) { s.Budget.Limit = math.Inf(1) }},
-		"above the cap":     {"budget: limit", func(s *Spec) { s.Budget.Limit = 100.01 }},
+		"above the cap":     {"budget: limit", func(s *Spec) { s.Budget.Limit = 500.01 }},
 		"other currency":    {"budget: currency", func(s *Spec) { s.Budget.Currency = "EUR" }},
 		"spent not set":     {"budget: spent", func(s *Spec) { s.Budget.Spent = nil }},
 		"spent is negative": {"budget: spent", func(s *Spec) { *s.Budget.Spent = -1 }},
-		"cap used up":       {"budget: all runs", func(s *Spec) { *s.Budget.Spent = 99 }},
+		"cap used up":       {"budget: all runs", func(s *Spec) { *s.Budget.Spent = 499 }},
+		"basis alone":       {"budget: spent_source", func(s *Spec) { s.Budget.SpentBasis = SpentMeasured }},
+		"source alone":      {"budget: spent_basis", func(s *Spec) { s.Budget.SpentSource = "invoice" }},
 		"no price":          {"budget: storage_gb_hour", func(s *Spec) { s.Budget.StorageGBHour = nil }},
 		"negative price":    {"budget: transfer_gb", func(s *Spec) { *s.Budget.TransferGB = -1 }},
 		"NaN price":         {"budget: compute_hour", func(s *Spec) { *s.Budget.ComputeHour = math.NaN() }},
@@ -191,6 +193,78 @@ func testPreflight(t *testing.T, complete func() Spec) {
 	s.Budget.Free = map[string]string{"transfer_gb": "Storage and app are in the same region."}
 	if problems := s.Preflight(); len(problems) > 0 {
 		t.Errorf("a zero price with a reason is refused: %q", problems)
+	}
+}
+
+// allowed returns the same run without prices.
+func allowed(s Spec) Spec {
+	s.Budget = &Budget{Currency: "USD", Limit: 50, Spent: price(460), SpentBasis: SpentAllocated, SpentSource: "the estimates of runs 1 to 3",
+		Allowance: &Allowance{USD: 40, Source: "twice the cost of a similar app"}}
+	return s
+}
+
+// TestAllowance shows that an allowance replaces missing prices, and no other
+// check. The sum of all runs is exactly at the limit.
+func TestAllowance(t *testing.T) {
+	if TotalLimit != 500 {
+		t.Errorf("all runs together can cost %d USD", TotalLimit)
+	}
+	for size, complete := range map[string]func() Spec{"large": large, "small": small} {
+		s := allowed(complete())
+		if problems := s.Preflight(); len(problems) > 0 {
+			t.Fatalf("%s: refused: %q", size, problems)
+		}
+		if e := s.Estimate(); e.Cost == nil || *e.Cost != 40 || e.Basis != BasisAllowance || e.Checked {
+			t.Errorf("%s: %+v", size, e)
+		}
+		for name, c := range map[string]struct {
+			want   string
+			change func(*Spec)
+		}{
+			"no allowance":          {"budget: volume_gb_hour", func(s *Spec) { s.Budget.Allowance = nil }},
+			"zero":                  {"budget: allowance", func(s *Spec) { s.Budget.Allowance.USD = 0 }},
+			"negative":              {"budget: allowance", func(s *Spec) { s.Budget.Allowance.USD = -1 }},
+			"NaN":                   {"budget: allowance", func(s *Spec) { s.Budget.Allowance.USD = math.NaN() }},
+			"endless":               {"budget: allowance", func(s *Spec) { s.Budget.Allowance.USD = math.Inf(1) }},
+			"above the cap":         {"budget: allowance", func(s *Spec) { s.Budget.Allowance.USD = 500.01 }},
+			"above the limit":       {"budget: the estimate", func(s *Spec) { s.Budget.Limit = 39.99 }},
+			"no source":             {"budget: allowance: source", func(s *Spec) { s.Budget.Allowance.Source = "" }},
+			"source with a control": {"budget: allowance: source", func(s *Spec) { s.Budget.Allowance.Source = "a\nb" }},
+			"below the prices":      {"budget: allowance", func(s *Spec) { s.Budget.ComputeHour = price(1) }}, // 2 for 26 hours
+			"placeholder price":     {"budget: compute_hour is zero", func(s *Spec) { s.Budget.ComputeHour = price(0) }},
+			"negative price":        {"budget: compute_hour", func(s *Spec) { s.Budget.ComputeHour = price(-1) }},
+			"no limit":              {"budget: limit", func(s *Spec) { s.Budget.Limit = 0 }},
+			"cap used up":           {"budget: all runs", func(s *Spec) { *s.Budget.Spent = 460.01 }},
+			"spent not set":         {"budget: spent is not", func(s *Spec) { s.Budget.Spent = nil }},
+			"no basis":              {"budget: spent_basis", func(s *Spec) { s.Budget.SpentBasis = "" }},
+			"unknown basis":         {"budget: spent_basis", func(s *Spec) { s.Budget.SpentBasis = "guess" }},
+			"spent without source":  {"budget: spent_source", func(s *Spec) { s.Budget.SpentSource = " " }},
+			"zero without source":   {"budget: spent_source", func(s *Spec) { *s.Budget.Spent, s.Budget.SpentSource = 0, "" }},
+			"no time limit":         {"max_hours", func(s *Spec) { s.MaxHours = 0 }},
+			"not disposable":        {"disposable", func(s *Spec) { s.Disposable = false }},
+			"moving tag":            {"image", func(s *Spec) { s.Image = "example:latest" }},
+			"small volume":          {"source_volume", func(s *Spec) { s.SourceVolume = s.Size }},
+		} {
+			s := allowed(complete())
+			c.change(&s)
+			problems := s.Preflight()
+			if name == "no allowance" { // Then all prices are necessary.
+				if len(problems) == 4 && strings.Contains(problems[0], c.want) {
+					continue
+				}
+			} else if len(problems) == 1 && strings.Contains(problems[0], c.want) {
+				continue
+			}
+			t.Errorf("%s, %s: got %q, want %q", size, name, problems, c.want)
+		}
+		// The whole run has the allowance, also if some prices are known.
+		s.Budget.ComputeHour = price(0.1)
+		if problems := s.Preflight(); len(problems) > 0 || *s.Estimate().Cost != 40 {
+			t.Errorf("%s: with one price: %q", size, problems)
+		}
+	}
+	if e := large().Estimate(); e.Basis != BasisPrices {
+		t.Errorf("with all prices: %+v", e)
 	}
 }
 
@@ -259,7 +333,7 @@ func TestEstimate(t *testing.T) {
 	if e := s.Estimate(); e.Cost != nil || e.Checked || e.Hours == 0 {
 		t.Errorf("without a price: %+v", e)
 	}
-	if e := DefaultSpec().Estimate(); e.Cost != nil || e.Checked || e.Hours == 0 {
+	if e := DefaultSpec().Estimate(); e.Cost != nil || e.Basis != "" || e.Checked || e.Hours == 0 {
 		t.Errorf("without a budget: %+v", e)
 	}
 }
@@ -282,7 +356,7 @@ func TestReadme(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, example, _ := strings.Cut(string(text), "```json\n")
-	example, _, _ = strings.Cut(example, "```")
+	example, rest, _ := strings.Cut(example, "```")
 	var s Spec
 	if err := json.Unmarshal([]byte(example), &s); err != nil {
 		t.Fatal(err)
@@ -299,5 +373,25 @@ func TestReadme(t *testing.T) {
 	s.Budget.ComputeHour, s.Budget.TransferGB = real.Budget.ComputeHour, real.Budget.TransferGB
 	if problems := s.Preflight(); len(problems) > 0 {
 		t.Errorf("the example with real values: %q", problems)
+	}
+
+	_, example, _ = strings.Cut(rest, "```json\n")
+	example, _, _ = strings.Cut(example, "```")
+	s.Budget = nil
+	d := json.NewDecoder(strings.NewReader("{" + example + "}"))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&s); err != nil {
+		t.Fatal(err)
+	}
+	problems = strings.Join(s.Preflight(), "\n")
+	for _, want := range []string{"allowance", "allowance: source", "spent is not set", "spent_source"} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("the placeholder for %s passes: %q", want, problems)
+		}
+	}
+	s.Budget.Spent, s.Budget.SpentSource = price(0), "no earlier run"
+	s.Budget.Allowance = &Allowance{USD: 40, Source: "twice the cost of a similar app"}
+	if problems := s.Preflight(); len(problems) > 0 {
+		t.Errorf("the example with an allowance: %q", problems)
 	}
 }

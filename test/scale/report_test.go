@@ -340,6 +340,13 @@ func TestPlanNeedsBudget(t *testing.T) {
 	if err := r.Plan("app", r.Run+"-db"); err != nil {
 		t.Fatal(err)
 	}
+	estimated := reportOf(t, allowed(small()))
+	if e := estimated.Estimate; !e.Checked || e.Basis != BasisAllowance || *e.Cost != 40 {
+		t.Errorf("the estimate with an allowance: %+v", e)
+	}
+	if err := estimated.Plan("app", estimated.Run+"-db"); err != nil {
+		t.Fatal(err)
+	}
 	local := newReport(t)
 	if e := local.Estimate; e.Checked || e.Cost != nil {
 		t.Errorf("the estimate of a local run: %+v", e)
@@ -355,6 +362,9 @@ func TestPlanNeedsBudget(t *testing.T) {
 		"local, renamed":         {local, func(r *Report) { r.Estimate.Checked, r.Spec.Region, r.Spec.Runtime = true, "DE", "magic-containers" }},
 		"local with a budget":    {reportOf(t, largeLocal), func(*Report) {}},
 		"platform, not checked":  {reportOf(t, small()), func(r *Report) { r.Estimate.Checked = false }},
+		"local with allowance":   {reportOf(t, allowed(largeLocal)), func(*Report) {}},
+		"allowance taken":        {reportOf(t, allowed(small())), func(r *Report) { r.Spec.Budget.Allowance = nil }},
+		"allowance removed":      {reportOf(t, allowed(small())), func(r *Report) { r.Spec.Budget.Allowance.Source = "" }},
 		"platform, budget taken": {reportOf(t, small()), func(r *Report) { r.Spec.Budget = nil }},
 	} {
 		if err := c.r.update(func(r *Report) error { c.change(r); return nil }); err != nil {

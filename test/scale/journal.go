@@ -290,7 +290,19 @@ func (f *journalFile) flush(number int64) error {
 	return nil
 }
 
-func (f *journalFile) Close() error { return errors.Join(f.f.Close(), f.owner.Close()) }
+// Close waits for the write and the sync that run, and keeps an earlier failure.
+// A line that is not on the disk yet gets an error. The lock of the only writer
+// ends last, so the next writer sees all lines.
+func (f *journalFile) Close() error {
+	f.syncing.Lock()
+	defer f.syncing.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err == nil {
+		f.err = os.ErrClosed
+	}
+	return errors.Join(f.f.Close(), f.owner.Close())
+}
 
 const (
 	// maxPause is the longest time between two confirmed orders. A longer pause
