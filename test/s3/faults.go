@@ -22,7 +22,7 @@ type Fault struct {
 	// loses it in the middle.
 	Cut bool
 
-	count int
+	count, affected int
 }
 
 // SetFaults replaces all faults. Without arguments, S3 works normally again.
@@ -33,6 +33,18 @@ func (s *Server) SetFaults(faults ...Fault) {
 	for _, f := range faults {
 		s.faults = append(s.faults, &f)
 	}
+}
+
+// Affected returns how many requests the current faults affected. A test uses
+// it to prove that its failures really occurred.
+func (s *Server) Affected() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, f := range s.faults {
+		n += f.affected
+	}
+	return n
 }
 
 // Outage closes each connection without an answer.
@@ -59,6 +71,7 @@ func (s *Server) applyFaults(w http.ResponseWriter, r *http.Request) bool {
 		}
 		f.count++
 		if f.Every < 2 || f.count%f.Every == 0 {
+			f.affected++
 			active = append(active, *f)
 		}
 	}

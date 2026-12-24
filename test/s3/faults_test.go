@@ -34,6 +34,9 @@ func TestFailing(t *testing.T) {
 	for _, want := range []int{200, 200, 503, 200, 200, 503} {
 		c.do(want, "PUT", "x", "", []byte("data"))
 	}
+	if n := s.Affected(); n != 2 {
+		t.Fatalf("%d requests affected, want 2", n)
+	}
 }
 
 func TestCutUploads(t *testing.T) {
