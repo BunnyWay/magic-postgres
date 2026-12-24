@@ -4,49 +4,123 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-// TestWrite writes from several connections, breaks them, and compares the
-// journal with the database.
-func TestWrite(t *testing.T) {
-	d := database(t)
-	m := load(t, d.DSN(), Layout{Version: LayoutVersion, Seed: "magic", Chunks: 1}, 1)
-	path := filepath.Join(t.TempDir(), "journal.jsonl")
-	c := connect(t, d.DSN())
-
-	write := func(during func()) Journal {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-		done := make(chan error)
-		go func() { done <- Write(ctx, d.DSN(), path, WriteOptions{Workers: 4, Rate: 100}) }()
-		time.Sleep(time.Second)
-		during()
-		if err := <-done; err != nil {
-			t.Fatal(err)
+// confirmedAfter counts the confirmed orders that were sent after a moment.
+func confirmedAfter(j Journal, moment time.Time) (n int) {
+	for _, o := range j.Orders {
+		if !o.Confirmed.IsZero() && o.Sent.After(moment) {
+			n++
 		}
+	}
+	return n
+}
+
+// TestWriteRate shows that the rate is for all workers together, and that a
+// fast database gets all of it. The clock of the test stands still while
+// Postgres or the disk works, so the speed of the computer has no effect.
+func TestWriteRate(t *testing.T) {
+	d := database(t)
+	load(t, d.DSN(), Layout{Version: LayoutVersion, Seed: "magic", Chunks: 1}, 1)
+	path, dsn := filepath.Join(t.TempDir(), "journal.jsonl"), d.DSN()
+	before := 0
+	for _, workers := range []int{1, 4} {
+		synctest.Test(t, func(t *testing.T) {
+			// The end is between two orders.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second+5*time.Millisecond)
+			defer cancel()
+			if err := Write(ctx, dsn, path, WriteOptions{Workers: workers, Rate: 100}); err != nil {
+				t.Fatal(err)
+			}
+		})
 		j, err := ReadJournal(path)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if sent, confirmed := len(j.Orders)-before, confirmedAfter(j, time.Time{})-before; sent != 200 || confirmed != 200 {
+			t.Errorf("%d workers: %d orders and %d confirmed in 2 seconds, at 100 per second", workers, sent, confirmed)
+		}
+		before = len(j.Orders)
+	}
+}
+
+// TestWrite writes from several connections, breaks them, and compares the
+// journal with the database. A slow computer needs more time for the same
+// number of orders. See TestWriteRate for the rate.
+func TestWrite(t *testing.T) {
+	d := database(t)
+	m := load(t, d.DSN(), Layout{Version: LayoutVersion, Seed: "magic", Chunks: 1}, 1)
+	path, dsn := filepath.Join(t.TempDir(), "journal.jsonl"), d.DSN()
+	c := connect(t, dsn)
+
+	// wait returns when the database confirmed a number of orders that were sent
+	// after a moment.
+	wait := func(orders int, moment time.Time) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+			j, err := ReadJournal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := confirmedAfter(j, moment)
+			if n >= orders {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d confirmed orders in 1 minute, and %d are necessary", n, orders)
+			}
+		}
+	}
+	// write writes while during runs. It returns the complete journal.
+	before := 0
+	write := func(during func(begin time.Time)) Journal {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		begin, done := time.Now(), make(chan error, 1)
+		go func() { done <- Write(ctx, dsn, path, WriteOptions{Workers: 4, Rate: 100}) }()
+		// The writer also ends if during fails.
+		func() {
+			defer cancel()
+			during(begin)
+		}()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(begin)
+		j, err := ReadJournal(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A slow computer gets fewer orders, but none gets more.
+		if n := len(j.Orders) - before; n > int(took/(10*time.Millisecond)) {
+			t.Errorf("%d orders in %v, at 100 per second", n, took)
+		}
+		before = len(j.Orders)
 		return j
 	}
-	first := write(func() {})
-	if n := len(first.Orders); n < 120 || n > 220 {
-		t.Errorf("%d orders in 2 seconds, at 100 per second", n)
-	}
+	first := write(func(begin time.Time) { wait(120, begin) })
 	// The second run continues the numbers, also when its connections break.
-	second := write(func() {
-		if _, err := c.Exec(t.Context(), `select pg_terminate_backend(pid) from pg_stat_activity
-			where backend_type = 'client backend' and pid <> pg_backend_pid()`); err != nil {
-			t.Error(err)
+	second := write(func(begin time.Time) {
+		wait(50, begin)
+		var ended int
+		// Postgres waits until each connection is gone, so all later orders need a
+		// new one.
+		if err := c.QueryRow(t.Context(), `select count(*) filter (where pg_terminate_backend(pid, 30000)) from pg_stat_activity
+			where backend_type = 'client backend' and pid <> pg_backend_pid()`).Scan(&ended); err != nil {
+			t.Fatal(err)
 		}
+		if ended == 0 {
+			t.Fatal("no connection broke")
+		}
+		wait(100, time.Now())
 	})
-	if len(second.Orders) < len(first.Orders)+100 {
-		t.Errorf("%d orders, then %d", len(first.Orders), len(second.Orders))
+	if !slices.Equal(second.Orders[:len(first.Orders)], first.Orders) {
+		t.Error("the second run changed the orders of the first run")
 	}
 	numbers := map[int64]bool{}
 	for _, o := range second.Orders {
