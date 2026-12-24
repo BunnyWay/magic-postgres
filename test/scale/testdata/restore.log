@@ -1,0 +1,14 @@
+2026-12-24 15:01:29.991 P00   WARN: unknown group 'root' in backup manifest mapped to current group
+2026-12-24 15:01:29.248 UTC [1] LOG:  starting PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+2026-12-24 15:01:29.254 UTC [39] LOG:  database system was interrupted; last known up at 2026-12-24 14:39:53 UTC
+2026-12-24 15:01:29.304 UTC [41] FATAL:  the database system is starting up
+2026-12-24 15:01:30.000 UTC [39] LOG:  starting backup recovery with redo LSN 0/00900028, checkpoint LSN 0/00900080, on timeline ID 1
+2026-12-24 15:01:30.367 UTC [39] LOG:  restored log file "000000010000000000000009" from archive
+2026-12-24 15:01:30.369 UTC [39] LOG:  starting archive recovery
+2026-12-24 15:01:30.371 UTC [39] LOG:  redo starts at 0/00900028
+2026-12-24 15:01:30.391 UTC [39] LOG:  consistent recovery state reached at 0/00900128
+2026-12-24 15:01:30.391 UTC [1] LOG:  database system is ready to accept read-only connections
+2026-12-24 15:02:00.450 UTC [39] LOG:  redo done at 0/0103E4B0 system usage: CPU: user: 0.05 s, system: 0.01 s, elapsed: 0.22 s
+2026-12-24 15:02:00.480 UTC [39] LOG:  selected new timeline ID: 2
+2026-12-24 15:02:00.500 UTC [39] LOG:  archive recovery complete
+2026-12-24 15:02:00.668 UTC [1] LOG:  database system is ready to accept connections
