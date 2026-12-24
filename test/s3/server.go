@@ -1,4 +1,4 @@
-// Package s3 is a stand-in for Bunny S3.
+// Package s3 is a stand-in for Bunny S3, with failures on request.
 //
 // It behaves like Bunny S3, and not like Amazon S3:
 //
@@ -61,6 +61,7 @@ type Server struct {
 	objects     map[string]object
 	uploads     map[string]*upload
 	nextUpload  int
+	faults      []*Fault
 }
 
 type object struct {
@@ -184,6 +185,9 @@ func parent(key string) string {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.applyFaults(w, r) {
+		return
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return
