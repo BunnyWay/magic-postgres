@@ -1,0 +1,196 @@
+package settings
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var s3 = []string{
+	S3Endpoint + "=https://de-s3.storage.bunnycdn.com/",
+	S3Zone + "=my-zone",
+	S3Key + "=secret-key",
+}
+
+func TestNoSettings(t *testing.T) {
+	v, problems, warnings := Load([]string{"PATH=/bin", "POSTGRES_PASSWORD="})
+	if len(problems) != 0 || len(warnings) != 0 {
+		t.Fatalf("problems %v, warnings %v", problems, warnings)
+	}
+	if v.Get(User) != "postgres" || v.Get(Database) != "postgres" || v.BackupsOn() || v.IsSet(Password) {
+		t.Fatalf("wrong defaults: %+v", v)
+	}
+}
+
+func TestDefaultsAreValid(t *testing.T) {
+	for _, s := range All {
+		if s.Default != "" && s.check != nil {
+			if wrong := s.check(s.Default); wrong != "" {
+				t.Errorf("default of %s %s", s.Name, wrong)
+			}
+		}
+	}
+}
+
+func TestDatabaseFollowsUser(t *testing.T) {
+	v, _, _ := Load([]string{"POSTGRES_USER=shop"})
+	if v.Get(Database) != "shop" {
+		t.Fatalf("database is %q", v.Get(Database))
+	}
+}
+
+func TestBackupsSwitch(t *testing.T) {
+	for _, c := range []struct {
+		env      []string
+		on       bool
+		problems int
+	}{
+		{nil, false, 0},
+		{s3, true, 0},
+		{append([]string{Backups + "=off"}, s3...), false, 0},
+		{append([]string{Backups + "=on"}, s3...), true, 0},
+		{[]string{Backups + "=on"}, true, 1},
+		{s3[:2], false, 1},
+		{append([]string{Backups + "=off"}, s3[:2]...), false, 0},
+	} {
+		v, problems, _ := Load(c.env)
+		if v.BackupsOn() != c.on || len(problems) != c.problems {
+			t.Errorf("%v: on=%v, problems %v", c.env, v.BackupsOn(), problems)
+		}
+	}
+	v, _, _ := Load(s3)
+	if got := v.Get(S3Endpoint); got != "de-s3.storage.bunnycdn.com" {
+		t.Errorf("endpoint is %q", got)
+	}
+}
+
+func TestEveryProblemAtOneTime(t *testing.T) {
+	_, problems, _ := Load([]string{
+		BackupDays + "=zero",
+		BackupInterval + "=2s",
+		AllowedIPs + "=10.0.0.0/8, nonsense",
+		RestoreTo + "=yesterday",
+		TLSKey + "=hunter2",
+	})
+	text := strings.Join(problems, "\n")
+	for _, name := range []string{BackupDays, BackupInterval, AllowedIPs, RestoreTo, TLSKey} {
+		if !strings.Contains(text, name) {
+			t.Errorf("no problem for %s in:\n%s", name, text)
+		}
+	}
+}
+
+func TestValues(t *testing.T) {
+	good := map[string][]string{
+		BackupInterval: {"5s", "1m30s", "1h"},
+		AllowedIPs:     {"203.0.113.7", "203.0.113.0/24, 2001:db8::1,2001:db8::/32"},
+		RestoreTo:      {"2020-01-01T10:00:00Z", "2020-01-01T10:00:00+02:00"},
+		S3Endpoint:     {"de-s3.storage.bunnycdn.com", "https://localhost:9000"},
+		SortOrder:      {"builtin", "sv", "de-AT"},
+		Domain:         {"db.example.com"},
+		WebhookURL:     {"https://example.com/hook?x=1"},
+	}
+	bad := map[string][]string{
+		User:           {"pg_shop", strings.Repeat("a", 64)},
+		BackupDays:     {"0", "-1", "1.5", "366"},
+		BackupInterval: {"30", "4s", "2h", "5.5s"},
+		AllowedIPs:     {"10.0.0.0/33", "1.2.3.4,", "example.com"},
+		RestoreTo:      {"2020-01-01 10:00:00", "2999-01-01T00:00:00Z"},
+		S3Endpoint:     {"http://x", "host/path", "a b"},
+		S3Zone:         {"abc", "my_zone"},
+		BackupName:     {"../other", "a/b", "-x"},
+		SortOrder:      {"Swedish", "sv_SE.utf8"},
+		Domain:         {"localhost", "203.0.113.7"},
+		WebhookURL:     {"example.com", "ftp://example.com"},
+		Backups:        {"yes", "ON"},
+	}
+	for name, values := range good {
+		s, _ := find(name)
+		for _, value := range values {
+			if wrong := s.check(value); wrong != "" {
+				t.Errorf("%s=%q is good, but %s", name, value, wrong)
+			}
+		}
+	}
+	for name, values := range bad {
+		s, _ := find(name)
+		for _, value := range values {
+			if s.check(value) == "" {
+				t.Errorf("%s=%q is bad, but passes", name, value)
+			}
+		}
+	}
+}
+
+func TestSecretsStaySecret(t *testing.T) {
+	const secret = "do-not-print"
+	var env []string
+	for _, s := range All {
+		if s.Secret {
+			env = append(env, s.Name+"="+secret)
+		}
+	}
+	_, problems, warnings := Load(env)
+	if len(problems) == 0 {
+		t.Fatal("the test needs problems")
+	}
+	if text := strings.Join(append(problems, warnings...), "\n"); strings.Contains(text, secret) {
+		t.Fatalf("a secret appears in:\n%s", text)
+	}
+}
+
+func TestFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(path, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v, problems, _ := Load([]string{"POSTGRES_PASSWORD_FILE=" + path})
+	if len(problems) != 0 || v.Get(Password) != "from-file" {
+		t.Fatalf("password %q, problems %v", v.Get(Password), problems)
+	}
+	if _, problems, _ = Load([]string{"POSTGRES_PASSWORD_FILE=" + path, "POSTGRES_PASSWORD=x"}); len(problems) != 1 {
+		t.Fatalf("both set: problems %v", problems)
+	}
+	if _, problems, _ = Load([]string{"POSTGRES_PASSWORD_FILE=/does/not/exist"}); len(problems) != 1 {
+		t.Fatalf("missing file: problems %v", problems)
+	}
+}
+
+func TestUnknownNameWarns(t *testing.T) {
+	_, problems, warnings := Load([]string{"MAGIC_BACKUP_DAY=7", "MAGIC_SOMETHING_ELSE=1", "OTHER=1"})
+	if len(problems) != 0 || len(warnings) != 2 {
+		t.Fatalf("problems %v, warnings %v", problems, warnings)
+	}
+	if !strings.Contains(warnings[0], "Did you mean "+BackupDays+"?") || strings.Contains(warnings[1], "Did you mean") {
+		t.Fatalf("warnings %v", warnings)
+	}
+}
+
+func TestNamesAreUnique(t *testing.T) {
+	var names []string
+	for _, s := range All {
+		if slices.Contains(names, s.Name) {
+			t.Errorf("%s appears two times", s.Name)
+		}
+		names = append(names, s.Name)
+		if s.Help == "" {
+			t.Errorf("%s has no help text", s.Name)
+		}
+	}
+}
+
+func TestReadmeIsCurrent(t *testing.T) {
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := UpdateReadme(string(readme))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated != string(readme) {
+		t.Fatal("the settings table in the README is old: run `make generate`")
+	}
+}
