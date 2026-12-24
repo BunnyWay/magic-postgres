@@ -113,18 +113,30 @@ func (v Values) combinations() (problems []string) {
 	return problems
 }
 
-// unknown warns about names that are probably typing errors: an unknown name in
-// one of our groups, or a name that is almost the same as a setting.
+// known tells if a name is a setting, or the "_FILE" name of one.
+func known(name string) bool {
+	_, ok := find(strings.TrimSuffix(name, "_FILE"))
+	return ok
+}
+
+// misspelled finds names that are probably typing errors: an unknown name in
+// one of our groups, or a name that is almost the same as a setting. "near" is
+// this setting, or empty.
+func misspelled(name string) (near string, ok bool) {
+	if known(name) {
+		return "", false
+	}
+	name = strings.ToUpper(name)
+	near = nearest(strings.TrimSuffix(name, "_FILE"))
+	return near, near != "" || slices.ContainsFunc(groups, func(g string) bool { return strings.HasPrefix(name, g) })
+}
+
+// unknown warns about each misspelled name.
 func unknown(environ []string) (warnings []string) {
 	for _, line := range environ {
 		name, _, _ := strings.Cut(line, "=")
-		base := strings.TrimSuffix(name, "_FILE")
-		if _, ok := find(base); ok {
-			continue
-		}
-		ours := slices.ContainsFunc(groups, func(g string) bool { return strings.HasPrefix(name, g) })
-		near := nearest(base)
-		if !ours && near == "" {
+		near, wrong := misspelled(name)
+		if !wrong {
 			continue
 		}
 		warning := name + " is not a known setting."

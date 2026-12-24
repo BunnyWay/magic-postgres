@@ -93,7 +93,7 @@ func TestValues(t *testing.T) {
 		WebhookURL:     {"https://example.com/hook?x=1"},
 	}
 	bad := map[string][]string{
-		User:           {"pg_shop", strings.Repeat("a", 64)},
+		User:           {"pg_shop", strings.Repeat("a", 64), `a"b`, "a'b", "a$b", `a\b`},
 		BackupDays:     {"0", "-1", "1.5", "366"},
 		BackupInterval: {"30", "4s", "2h", "5.5s"},
 		AllowedIPs:     {"10.0.0.0/33", "1.2.3.4,", "example.com"},

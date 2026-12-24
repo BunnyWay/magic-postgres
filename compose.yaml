@@ -1,0 +1,33 @@
+# Local work on the image: docker compose up --build
+services:
+  db:
+    build: .
+    environment:
+      POSTGRES_PASSWORD: local-password
+    volumes:
+      - db:/var/lib/postgresql
+
+  # A second container of the same app: docker compose run --rm app
+  app:
+    image: postgres:19-trixie
+    network_mode: service:db
+    entrypoint: ["psql", "postgres://postgres:local-password@localhost:5432/postgres"]
+    profiles: [app]
+
+  # The S3 stand-in and the webhook viewer. The image does not use them yet.
+  local:
+    image: golang:1.27.5-trixie
+    working_dir: /src
+    command: go run ./tools/local
+    volumes:
+      - .:/src:ro
+      - go:/go
+      - build:/root/.cache/go-build
+    ports:
+      - 127.0.0.1:9000:9000
+      - 127.0.0.1:8080:8080
+
+volumes:
+  db:
+  go:
+  build:

@@ -33,6 +33,15 @@ func identifier(v string) string {
 	return ""
 }
 
+// userName also refuses the characters that Postgres does not permit for the
+// owner of an extension.
+func userName(v string) string {
+	if strings.ContainsAny(v, `"$'\`) {
+		return "must not contain a quote, `$`, or `\\`"
+	}
+	return identifier(v)
+}
+
 func oneOf(allowed ...string) func(string) string {
 	return func(v string) string {
 		for _, a := range allowed {

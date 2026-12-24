@@ -1,0 +1,293 @@
+// Package image runs the real image for the tests of level 2.
+package image
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BunnyWay/magic-postgres/test/check"
+	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/writer"
+)
+
+const (
+	// Root is where the customer attaches the volume.
+	Root = "/var/lib/postgresql"
+	// Password is the password in the settings of most tests.
+	Password = "customer-password"
+
+	podPort = "15432"
+)
+
+var built struct {
+	sync.Once
+	image, pod string
+}
+
+func build(t *testing.T) (image, pod string) {
+	t.Helper()
+	docker.Need(t)
+	built.Do(func() {
+		_, file, _, _ := runtime.Caller(0)
+		here := filepath.Dir(file)
+		var both sync.WaitGroup
+		both.Go(func() { built.image = docker.Build(t, filepath.Join(here, "..", "..")) })
+		both.Go(func() { built.pod = docker.Build(t, filepath.Join(here, "pod")) })
+		both.Wait()
+	})
+	if built.image == "" || built.pod == "" {
+		t.Fatal("the image does not build")
+	}
+	return built.image, built.pod
+}
+
+// Options describe one start of the image.
+type Options struct {
+	// Env has the settings. Nil sets only the password.
+	Env map[string]string
+	// Volume is the volume of the customer. Empty means no volume.
+	Volume string
+	// Folder replaces Root as the place of the volume.
+	Folder string
+	Files  map[string][]byte
+	Args   []string
+	// User replaces the Linux user of the container.
+	User string
+}
+
+// Database is one container of the image, and a second container in its pod.
+type Database struct {
+	*docker.Container
+	User, Password, Name string
+
+	t        *testing.T
+	podImage string
+	pod      *docker.Container
+}
+
+// Run starts the image, and does not wait for the database.
+func Run(t *testing.T, o Options) *Database {
+	t.Helper()
+	image, pod := build(t)
+	if o.Env == nil {
+		o.Env = map[string]string{"POSTGRES_PASSWORD": Password}
+	}
+	d := &Database{t: t, podImage: pod, User: "postgres", Password: o.Env["POSTGRES_PASSWORD"]}
+	if user := o.Env["POSTGRES_USER"]; user != "" {
+		d.User = user
+	}
+	d.Name = d.User
+	if name := o.Env["POSTGRES_DB"]; name != "" {
+		d.Name = name
+	}
+	options := docker.Options{
+		Image: image, Env: maps.Clone(o.Env), Files: o.Files, Args: o.Args, User: o.User,
+		Ports: []string{"5432", podPort},
+	}
+	if o.Volume != "" {
+		if o.Folder == "" {
+			o.Folder = Root
+		}
+		options.Volumes = map[string]string{o.Volume: o.Folder}
+	}
+	d.Container = docker.Start(t, options)
+	// A container that refuses to start is gone now, and has no network.
+	if _, err := d.Address(); err == nil {
+		d.pod = docker.StartInPod(t, pod, d.Container)
+	}
+	return d
+}
+
+// Start starts the image, and waits until the database accepts connections.
+func Start(t *testing.T, o Options) *Database {
+	t.Helper()
+	d := Run(t, o)
+	if d.Password == "" {
+		d.Password = d.GeneratedPassword()
+	}
+	d.Wait()
+	return d
+}
+
+// Refused starts the image, and expects that it refuses. It returns the log.
+func Refused(t *testing.T, o Options) string {
+	t.Helper()
+	d := Run(t, o)
+	if code := d.Container.Wait(20 * time.Second); code != 1 {
+		t.Fatalf("exit code %d", code)
+	}
+	return d.Logs()
+}
+
+var connectionText = regexp.MustCompile(`postgres://[^:\s]+:([A-Z2-7]{26})@localhost:5432/`)
+
+// GeneratedPassword reads the newest generated password from the log.
+func (d *Database) GeneratedPassword() string {
+	d.t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if found := connectionText.FindAllStringSubmatch(d.Logs(), -1); found != nil {
+			return found[len(found)-1][1]
+		}
+		if time.Now().After(deadline) {
+			d.t.Fatal("no generated password in the log")
+		}
+	}
+}
+
+// Inside returns the connection text for a container in the same app.
+func (d *Database) Inside() string { d.t.Helper(); return d.dsn(podPort) }
+
+// Outside returns the connection text for the public port.
+func (d *Database) Outside() string { d.t.Helper(); return d.dsn("5432") }
+
+func (d *Database) dsn(port string) string {
+	d.t.Helper()
+	address, err := d.AddressOf(port)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return d.dsnAt(address)
+}
+
+func (d *Database) dsnAt(address string) string {
+	u := url.URL{Scheme: "postgres", User: url.UserPassword(d.User, d.Password), Host: address, Path: "/" + d.Name}
+	return u.String()
+}
+
+// Wait returns when the database accepts connections from inside the pod.
+func (d *Database) Wait() {
+	d.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		address, err := d.AddressOf(podPort)
+		if err == nil {
+			err = try(d.dsnAt(address))
+		}
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) || d.Stopped() {
+			d.t.Fatalf("the database does not start: %v", err)
+		}
+	}
+}
+
+func try(dsn string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	return c.Ping(ctx)
+}
+
+// Restart starts a stopped container again, and waits for the database.
+func (d *Database) Restart() {
+	d.t.Helper()
+	d.RestartNoWait()
+	d.Wait()
+}
+
+// RestartNoWait starts a stopped container again.
+func (d *Database) RestartNoWait() {
+	d.t.Helper()
+	d.Container.Restart()
+	// The pod gets a new network, so it needs a new second container.
+	d.pod = docker.StartInPod(d.t, d.podImage, d.Container)
+}
+
+// Query runs a statement from inside the pod, and returns one text.
+func (d *Database) Query(sql string) string {
+	d.t.Helper()
+	out, err := ask(d.t.Context(), d.Inside(), sql)
+	if err != nil {
+		d.t.Fatalf("%s: %v", sql, err)
+	}
+	return out
+}
+
+func ask(ctx context.Context, dsn, sql string) (string, error) {
+	c, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close(ctx)
+	var out any
+	rows, err := c.Query(ctx, sql)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		values, err := rows.Values()
+		if err != nil {
+			return "", err
+		}
+		if len(values) > 0 {
+			out = values[0]
+		}
+	}
+	return fmt.Sprint(out), rows.Err()
+}
+
+// Snapshot describes each file of a volume: name, owner, rights, time, and
+// content.
+func Snapshot(t *testing.T, volume string) string {
+	t.Helper()
+	image, _ := build(t)
+	return docker.Shell(t, image, volume, Root, `
+		find . -printf '%p %y %m %U:%G %s %T@ %l\n' | sort
+		find . -type f -print0 | sort -z | xargs -0r sha256sum`)
+}
+
+// Official starts the official Postgres image on a volume.
+func Official(t *testing.T, tag, volume string, env map[string]string) *docker.Container {
+	t.Helper()
+	docker.Need(t)
+	all := map[string]string{"POSTGRES_PASSWORD": Password}
+	maps.Copy(all, env)
+	c := docker.Start(t, docker.Options{Image: "postgres:" + tag, Env: all, Volumes: map[string]string{volume: Root}})
+	user := "postgres"
+	if all["POSTGRES_USER"] != "" {
+		user = all["POSTGRES_USER"]
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		// During the creation, the official image has no network port.
+		out, err := c.Exec("psql", "-h", "127.0.0.1", "-U", user, "-d", "postgres", "-Atc", "select 1")
+		if err == nil {
+			return c
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the official image does not start: %v %s", err, out)
+		}
+	}
+}
+
+// StandardCheck runs the standard check with the parts that this version of
+// the image has. The writer can be nil.
+func StandardCheck(t *testing.T, d *Database, w *writer.Writer) {
+	t.Helper()
+	const later = "the image does not have it yet"
+	target := check.Target{
+		Admin:  d.Inside(),
+		Writer: w,
+		Logins: map[string]string{"inside": d.Inside()},
+		Without: map[check.Part]string{
+			check.Upload: later, check.Restored: later, check.Owner: later, check.Alerts: later,
+		},
+	}
+	if w == nil {
+		target.Without[check.Rows] = "the case has no writer"
+	}
+	check.Check(t, target)
+}

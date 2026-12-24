@@ -51,7 +51,7 @@ const (
 
 // All lists every setting, in the order of the README.
 var All = []Setting{
-	{Name: User, Default: "postgres", check: identifier,
+	{Name: User, Default: "postgres", check: userName,
 		Help: "The user that your app connects with."},
 	{Name: Password, DefaultText: "Generated", Secret: true,
 		Help: "The password of the user. A generated password appears in the logs one time."},

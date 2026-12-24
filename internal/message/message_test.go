@@ -40,7 +40,7 @@ func TestText(t *testing.T) {
 [magic] - A is wrong.
 [magic] - B is wrong.
 [magic] Data: The existing data did not change.
-[magic] Next: Correct the settings below, then deploy again.
+[magic] Next: Correct the settings above, then deploy again.
 `
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)

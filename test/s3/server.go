@@ -77,11 +77,16 @@ type upload struct {
 
 // Start opens the stand-in on a free port, with TLS.
 func Start(zone, key, readOnlyKey string) (*Server, error) {
+	return StartAt(":0", zone, key, readOnlyKey)
+}
+
+// StartAt starts the stand-in at a fixed address, for example ":9000".
+func StartAt(address, zone, key, readOnlyKey string) (*Server, error) {
 	cert, ca, err := certificate()
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.Listen("tcp", ":0")
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
 	}
