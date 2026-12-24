@@ -7,13 +7,13 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/start"
 )
 
-func TestLook(t *testing.T) {
+func TestUnseen(t *testing.T) {
 	for env, want := range map[string]start.Backup{
 		"PATH=/bin":        start.BackupNone,
 		"S3_BUCKET=a-zone": start.BackupNotKnown,
 	} {
 		v, _, _ := settings.Load([]string{"BACKUPS=off", env})
-		if got := Look(v); got != want {
+		if got := Unseen(v); got != want {
 			t.Errorf("%s: %v, want %v", env, got, want)
 		}
 	}

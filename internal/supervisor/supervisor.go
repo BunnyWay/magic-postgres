@@ -8,10 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/access"
 	"github.com/BunnyWay/magic-postgres/internal/backup"
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/internal/restore"
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
 	"github.com/BunnyWay/magic-postgres/internal/start"
@@ -25,13 +28,24 @@ const (
 )
 
 type supervisor struct {
-	log    io.Writer
+	log io.Writer
+	// saying keeps the lines of one message together.
+	saying sync.Mutex
 	values settings.Values
 	server *server.Server
+	// backup is empty if backups are off.
+	backup *backup.Service
+	// owner is empty until stage 5. Without it, there is no restore.
+	owner restore.Owner
 	// data is the database folder.
 	data string
+	// volume is where the customer attached the volume, or empty.
+	volume string
 	// version is the version of Postgres, for example "19.0".
 	version string
+	outside outside
+	// operations are the commands in the console, and the webhook.
+	operations desk
 }
 
 // problem is an error that has a message for the customer.
@@ -50,16 +64,39 @@ func because(m message.Message, err error) error {
 }
 
 func (s *supervisor) say(m message.Message, details ...string) {
-	io.WriteString(s.log, m.Text(details...))
+	s.write(m.Text(details...))
+	s.notice(m)
+}
+
+// alert gives an event to the log and to the webhook.
+func (s *supervisor) alert(e message.Event) {
+	s.write(e.Line())
+	s.operations.send(e)
+}
+
+func (s *supervisor) write(lines string) {
+	s.saying.Lock()
+	defer s.saying.Unlock()
+	io.WriteString(s.log, lines)
 }
 
 // Run is the life of the container. It returns the exit code.
 func Run(ctx context.Context, environ, args []string, log io.Writer) int {
-	s := &supervisor{log: log}
+	return RunAs(ctx, nil, environ, args, log)
+}
+
+// RunAs is Run with a part that proves the ownership of the place in S3. Only
+// tests have such a part before stage 5. Without it, the image never restores.
+func RunAs(ctx context.Context, owner restore.Owner, environ, args []string, log io.Writer) int {
+	s := &supervisor{log: log, owner: owner}
+	defer s.operate(ctx, environ)()
 	err := s.run(ctx, environ, args)
 	var p *problem
 	switch {
 	case err == nil:
+		return 0
+	case ctx.Err() != nil && errors.Is(err, errRestoreStopped):
+		s.say(message.RestoreStopped)
 		return 0
 	case ctx.Err() != nil && !errors.Is(err, errStoppedAlone):
 		// Somebody stopped the container during the start.
@@ -86,9 +123,12 @@ func (s *supervisor) run(ctx context.Context, environ, args []string) error {
 	}
 	s.server.Extra = s.values.Get(settings.PostgresConfig)
 	s.server.Database = s.values.Get(settings.Database)
+	s.server.Backups = s.backup != nil
+	s.listen(controlFolder)
 	if err := s.prepare(ctx); err != nil {
 		return err
 	}
+	s.secure(environ)
 	return s.serve(ctx)
 }
 
@@ -105,6 +145,11 @@ func (s *supervisor) settings(environ, args []string) error {
 		problems = append(problems, "PGDATA must be a folder inside "+root+".")
 	} else if start.Reserved(s.data) {
 		problems = append(problems, "PGDATA must not have a folder that ends with `.creating`, because the image deletes such folders.")
+	} else if restore.Reserved(s.data) {
+		problems = append(problems, "PGDATA must not have a folder that ends with `.restoring`, because only a restore uses such folders.")
+	}
+	if len(problems) == 0 {
+		s.backup, problems = backup.New(values, environ, s.data)
 	}
 	if len(problems) > 0 {
 		return &problem{message.SettingsWrong, problems}
@@ -112,7 +157,7 @@ func (s *supervisor) settings(environ, args []string) error {
 	if len(warnings) > 0 {
 		s.say(message.SettingUnknown, warnings...)
 	}
-	if names := values.NotReady(); len(names) > 0 {
+	if names := s.notReady(); len(names) > 0 {
 		s.say(message.SettingsNotReady, names...)
 	}
 	ignored := append(settings.Ignored(environ), server.Ignored(args)...)
@@ -137,6 +182,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		return because(message.VolumeUnreadable, err)
 	}
 	folder, wrong := start.Mounts(string(mounts), root, s.data)
+	s.volume = folder
 	if folder != "" {
 		if err := start.Lock(folder); errors.Is(err, start.ErrInUse) {
 			return &problem{message: message.VolumeInUse}
@@ -154,17 +200,27 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		details = []string{"The database is from Postgres " + detail + ". This image has Postgres " + major + "."}
 	case detail != "":
 		details = []string{detail}
-	case volume == start.Empty && wrong != "":
+	case (volume == start.Empty || volume == start.Restoring) && wrong != "":
 		volume, details = start.WrongMount, []string{"The volume is at " + wrong + "."}
 	}
 
-	action, reason := start.Decide(start.Facts{
-		Volume:      volume,
-		Backup:      backup.Look(s.values),
-		BackupsOn:   s.values.BackupsOn(),
-		AutoRestore: s.values.Get(settings.AutoRestore) == "on",
-		SortOrder:   s.values.Get(settings.SortOrder),
-	})
+	facts := start.Facts{
+		Volume:       volume,
+		Backup:       backup.Unseen(s.values),
+		BackupsOn:    s.backup != nil,
+		AutoRestore:  s.values.Get(settings.AutoRestore) == "on",
+		RestoreAsked: s.values.IsSet(settings.RestoreFrom) || s.values.IsSet(settings.RestoreTo),
+		CanRestore:   s.owner != nil,
+		SortOrder:    s.values.Get(settings.SortOrder),
+	}
+	if s.backup != nil && (volume == start.Empty || volume == start.HasData || volume == start.Restoring) {
+		var reason string
+		if facts.Backup, reason, err = s.look(ctx, volume, major); err != nil {
+			return err
+		}
+		details = append(details, reason)
+	}
+	action, reason := start.Decide(facts)
 	switch action {
 	case start.Refuse:
 		return &problem{reason, details}
@@ -172,10 +228,16 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		if err := s.server.Check(ctx, s.data); err != nil {
 			return because(message.ConfigurationWrong, err)
 		}
+		if err := s.settle(ctx, major); err != nil {
+			return err
+		}
 		if err := s.server.Adopt(s.data); err != nil {
 			return because(message.StartFailed, err)
 		}
 	case start.Create:
+		if err := s.fresh(ctx, major); err != nil {
+			return err
+		}
 		if err := s.server.Check(ctx, ""); err != nil {
 			return because(message.ConfigurationWrong, err)
 		}
@@ -183,12 +245,66 @@ func (s *supervisor) prepare(ctx context.Context) error {
 			return because(message.CreateFailed, err)
 		}
 	default:
-		return &problem{message: message.RestoreNotReady}
+		if s.owner == nil {
+			return &problem{message.RestoreNotReady, details}
+		}
+		if err := s.restore(ctx, major); err != nil {
+			return err
+		}
+	}
+	// A new database is from this system, so it needs no proof.
+	if action != start.Create {
+		if err := s.order(ctx); err != nil {
+			return err
+		}
+	}
+	if s.backup != nil {
+		if err := s.archive(ctx); err != nil {
+			return because(message.BackupsImpossible, err)
+		}
 	}
 	if folder == "" {
 		s.say(message.NoVolume)
 	}
 	return nil
+}
+
+// look reads the backups in S3, before anything changes. The reason is a detail
+// for a refusal.
+func (s *supervisor) look(ctx context.Context, volume start.Volume, major string) (b start.Backup, reason string, err error) {
+	s.backup.Use(s.server, major, s.say)
+	var id server.Identity
+	if volume == start.HasData {
+		if id, err = s.server.Identity(ctx, s.data); err != nil {
+			return b, "", because(message.VolumeUnreadable, err)
+		}
+	}
+	found, err := s.backup.Look(ctx, id)
+	if err != nil {
+		return b, "", err
+	}
+	reason = "The place is " + s.backup.Place() + "."
+	if found.State == backup.Unknown {
+		reason = "The reason: " + found.Failure.String() + "."
+	}
+	return found.Answer(id.SystemID), reason, nil
+}
+
+// archive turns the archive on for a database that is complete. A creation has
+// no archive, because the first full backup contains everything.
+func (s *supervisor) archive(ctx context.Context) error {
+	id, err := s.server.Identity(ctx, s.data)
+	if err != nil {
+		return err
+	}
+	interval, err := time.ParseDuration(s.values.Get(settings.BackupInterval))
+	if err != nil {
+		return err
+	}
+	if err := s.backup.Prepare(id, interval); err != nil {
+		return err
+	}
+	return s.backup.Create(ctx)
 }
 
 func (s *supervisor) create(ctx context.Context) error {
@@ -201,10 +317,11 @@ func (s *supervisor) create(ctx context.Context) error {
 	generated := n.Password == ""
 	if generated {
 		n.Password = access.GeneratePassword()
+		s.operations.hide(n.Password)
 	}
 	return start.CreateDatabase(ctx, s.server, s.data, n, func() {
 		if generated {
-			s.say(message.PasswordGenerated, access.ConnectionText(n.User, n.Password, s.server.Port, n.Database))
+			s.say(message.PasswordGenerated, access.ConnectionText(n.User, n.Password, s.server.Port, n.Database, s.values.IsSet(settings.AllowedIPs)))
 		}
 	})
 }
@@ -215,16 +332,43 @@ func (s *supervisor) serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	stopBackups := s.startBackups(r)
+	stopWatch := s.watch(r)
 	select {
 	case <-ctx.Done():
 	case <-r.Done():
+		stopBackups()
+		stopWatch()
 		return errStoppedAlone
 	}
+	stopBackups()
+	stopWatch()
 	if !r.Stop() {
 		return errStoppedAlone
 	}
 	s.say(message.Stopped)
 	return nil
+}
+
+// startBackups makes backups next to the database. The answer stops them, and
+// returns when no backup runs.
+func (s *supervisor) startBackups(r *server.Running) (stop func()) {
+	if s.backup == nil {
+		return func() {}
+	}
+	s.backup.Checkpoint = func(ctx context.Context) error { return r.Checkpoint(ctx, s.values.Get(settings.User)) }
+	s.backup.Alert = s.alert
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.backup.RunWith(ctx, &s.operations.backups)
+	}()
+	return func() {
+		s.backup.Stopping()
+		cancel()
+		<-done
+	}
 }
 
 // errAgain means that Postgres must start again, without pg_cron.
@@ -277,7 +421,14 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	if !found.Jobs && s.server.DropJobs() {
 		return errAgain
 	}
-	summary := []string{"Postgres " + s.version, "Backups: off", "TLS: none. Connections from outside are not possible."}
+	backups := "Backups: off"
+	if s.backup != nil {
+		backups = "Backups: on. The place in S3 is " + s.backup.Place() + "."
+	}
+	if err := s.prove(ctx, r); err != nil {
+		return because(message.StartFailed, err)
+	}
+	summary := []string{"Postgres " + s.version, backups, s.tls()}
 	if c != nil {
 		size, err := server.ChangeFileSize(ctx, c)
 		if err != nil {
@@ -290,6 +441,7 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 		if err != nil {
 			return because(message.StartFailed, err)
 		}
+		s.operations.extensions(extensions)
 		summary = append(summary, "Extensions: "+extensions+", and the standard Postgres set.")
 	}
 	if password != "" {
@@ -297,12 +449,20 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 			return because(message.StartFailed, err)
 		}
 	}
-	if err := s.server.Open(ctx, r, c); err != nil {
+	if s.backup != nil && c == nil {
+		return &problem{message.BackupsImpossible, []string{"The user " + user + " cannot log in. The backups need this user."}}
+	}
+	if err := s.server.Open(ctx, r, c, s.outside.rules); err != nil {
 		return because(message.StartFailed, err)
 	}
-	s.say(message.BackupsOff)
+	if s.backup == nil {
+		s.say(message.BackupsOff)
+	}
 	connection := s.connection(c != nil, found)
 	s.say(message.Ready, append(summary, connection)...)
+	if s.outside.open {
+		s.say(message.OutsideOpen, s.outside.manager.State().Instructions()...)
+	}
 	return nil
 }
 
@@ -326,5 +486,5 @@ func (s *supervisor) connection(user bool, found server.Databases) string {
 	if !user || !found.Selected {
 		return "Connection text: none, because the user or the database in the settings does not work."
 	}
-	return access.ConnectionText(name, "PASSWORD", s.server.Port, database)
+	return access.ConnectionText(name, "PASSWORD", s.server.Port, database, s.server.TLS.File != "")
 }

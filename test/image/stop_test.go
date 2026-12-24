@@ -153,12 +153,22 @@ func TestKillDuringCreation(t *testing.T) {
 		}
 	})
 	moments(t, func(t *testing.T, after time.Duration) {
-		d := Run(t, Options{Volume: docker.Volume(t), Env: map[string]string{}})
+		volume := docker.Volume(t)
+		d := Run(t, Options{Volume: volume, Env: map[string]string{}})
 		time.Sleep(after)
 		d.Kill()
 		before := len(d.Logs())
 		d.RestartNoWait()
 		for deadline := time.Now().Add(30 * time.Second); !strings.Contains(d.Logs()[before:], "INFO MP201"); time.Sleep(100 * time.Millisecond) {
+			if d.Stopped() && strings.Contains(d.Logs()[before:], "REFUSED MP222") {
+				// The kill came between two steps of Postgres. TestEmptyLock always
+				// has this case.
+				t.Log("the kill left an empty lock file")
+				unlock(t, volume)
+				before = len(d.Logs())
+				d.RestartNoWait()
+				continue
+			}
 			if time.Now().After(deadline) || d.Stopped() {
 				t.Fatal("the database does not start")
 			}

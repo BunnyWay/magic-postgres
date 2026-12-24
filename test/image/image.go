@@ -17,6 +17,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/s3"
 	"github.com/BunnyWay/magic-postgres/test/writer"
 )
 
@@ -63,6 +64,56 @@ type Options struct {
 	Args   []string
 	// User replaces the Linux user of the container.
 	User string
+	// Image replaces the image of the project.
+	Image string
+	// S3 gets the backups. The settings then have its address and its key.
+	S3 *s3.Server
+	// Ports are more ports that this computer can reach.
+	Ports []string
+}
+
+const (
+	// s3Host is a real address of Bunny S3. In the container, it leads to the
+	// stand-in, so the settings are the same as on the platform.
+	s3Host = "de-s3.storage.bunnycdn.com"
+	s3Zone = "test-zone"
+	s3Key  = "test #secret=key"
+	// caFile is the certificate of the stand-in. OpenSSL trusts it because of
+	// its own variable, and the image still checks each certificate.
+	caFile = "/etc/s3-ca.pem"
+)
+
+// S3 starts an empty stand-in for one test.
+func S3(t *testing.T) *s3.Server {
+	t.Helper()
+	docker.Need(t)
+	s, err := s3.Start(s3Zone, s3Key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+// connect gives a container the way to the stand-in.
+func connect(o *docker.Options, s *s3.Server, settings bool) {
+	add := map[string]string{"SSL_CERT_FILE": caFile}
+	if settings {
+		add["S3_ENDPOINT"], add["S3_BUCKET"], add["S3_SECRET_KEY"] = fmt.Sprintf("%s:%d", s3Host, s.Port), s3Zone, s3Key
+		add["BACKUP_NAME"] = "shop"
+	}
+	for name, value := range add {
+		// The test can select other values.
+		if _, ok := o.Env[name]; !ok {
+			o.Env[name] = value
+		}
+	}
+	o.Files = maps.Clone(o.Files)
+	if o.Files == nil {
+		o.Files = map[string][]byte{}
+	}
+	o.Files[caFile] = s.CA
+	o.Hosts = append(o.Hosts, s3Host)
 }
 
 // Database is one container of the image, and a second container in its pod.
@@ -70,19 +121,25 @@ type Database struct {
 	*docker.Container
 	User, Password, Name string
 
-	t        *testing.T
-	podImage string
-	pod      *docker.Container
+	t  *testing.T
+	s3 *s3.Server
+	// passphrase is the one in the settings.
+	passphrase string
+	podImage   string
+	pod        *docker.Container
 }
 
 // Run starts the image, and does not wait for the database.
 func Run(t *testing.T, o Options) *Database {
 	t.Helper()
 	image, pod := build(t)
+	if o.Image != "" {
+		image = o.Image
+	}
 	if o.Env == nil {
 		o.Env = map[string]string{"POSTGRES_PASSWORD": Password}
 	}
-	d := &Database{t: t, podImage: pod, User: "postgres", Password: o.Env["POSTGRES_PASSWORD"]}
+	d := &Database{t: t, s3: o.S3, passphrase: o.Env["BACKUP_PASSPHRASE"], podImage: pod, User: "postgres", Password: o.Env["POSTGRES_PASSWORD"]}
 	if user := o.Env["POSTGRES_USER"]; user != "" {
 		d.User = user
 	}
@@ -92,13 +149,16 @@ func Run(t *testing.T, o Options) *Database {
 	}
 	options := docker.Options{
 		Image: image, Env: maps.Clone(o.Env), Files: o.Files, Args: o.Args, User: o.User,
-		Ports: []string{"5432", podPort},
+		Ports: append([]string{"5432", podPort}, o.Ports...),
 	}
 	if o.Volume != "" {
 		if o.Folder == "" {
 			o.Folder = Root
 		}
 		options.Volumes = map[string]string{o.Volume: o.Folder}
+	}
+	if o.S3 != nil {
+		connect(&options, o.S3, true)
 	}
 	d.Container = docker.Start(t, options)
 	// A container that refuses to start is gone now, and has no network.
@@ -277,14 +337,18 @@ func Official(t *testing.T, tag, volume string, env map[string]string) *docker.C
 // the image has. The writer can be nil.
 func StandardCheck(t *testing.T, d *Database, w *writer.Writer) {
 	t.Helper()
-	const later = "the image does not have it yet"
 	target := check.Target{
-		Admin:  d.Inside(),
-		Writer: w,
-		Logins: map[string]string{"inside": d.Inside()},
-		Without: map[check.Part]string{
-			check.Upload: later, check.Restored: later, check.Owner: later, check.Alerts: later,
-		},
+		Admin:   d.Inside(),
+		Writer:  w,
+		Logins:  map[string]string{"inside": d.Inside()},
+		Without: map[check.Part]string{check.Owner: "the image does not have it yet", check.Alerts: "only the tests of the webhook have one"},
+	}
+	if d.s3 == nil {
+		target.Without[check.Upload], target.Without[check.Restored] = "no backups", "no backups"
+	} else {
+		target.Uploaded = func(file string) bool { return uploaded(d.s3, file) }
+		// The image cannot restore yet, so the backup tool does it.
+		target.Restore = func() (string, error) { return copyOf(t, d), nil }
 	}
 	if w == nil {
 		target.Without[check.Rows] = "the case has no writer"

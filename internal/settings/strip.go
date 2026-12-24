@@ -17,15 +17,19 @@ func Strip(environ []string) []string {
 	})
 }
 
-// notReady are settings that this version checks, but does not use.
+// notReady are settings that this version checks, but does not use. TLSDomain
+// works only with ACMEDirectory.
 var notReady = []string{
-	BackupDays, BackupInterval, BackupName, BackupPassphrase, AutoRestore, RestoreFrom, RestoreTo,
-	AllowedIPs, TLSDomain, TLSCertificate, TLSKey, WebhookURL,
+	BackupDays, AutoRestore, RestoreFrom, RestoreTo,
+	TLSDomain,
 }
 
 // NotReady lists the settings of the customer that have no effect yet.
 func (v Values) NotReady() (names []string) {
 	for _, name := range notReady {
+		if name == TLSDomain && v.IsSet(ACMEDirectory) {
+			continue
+		}
 		if v.IsSet(name) {
 			names = append(names, name)
 		}

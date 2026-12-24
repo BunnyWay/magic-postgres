@@ -16,10 +16,8 @@ import (
 const (
 	// Closed allows only the supervisor and the console of the container.
 	Closed = "local all all peer map=container\n"
-	// Pod also allows the containers of the same app, with a password.
-	//
-	// There is no line for connections from outside. They need TLS, and this
-	// version does not have it.
+	// Pod also allows the containers of the same app, with a password. Use it
+	// only if Postgres listens on localhost. If not, use Outside.
 	Pod = Closed + `host all all 127.0.0.1/32 scram-sha-256
 host all all ::1/128 scram-sha-256
 `
@@ -90,7 +88,10 @@ func verifier(password string) (string, error) {
 }
 
 // ConnectionText returns the address for a container in the same app.
-func ConnectionText(user, password, port, database string) string {
+func ConnectionText(user, password, port, database string, tls bool) string {
 	u := url.URL{Scheme: "postgres", User: url.UserPassword(user, password), Host: "localhost:" + port, Path: "/" + database}
+	if tls {
+		u.RawQuery = "sslmode=require"
+	}
 	return u.String()
 }

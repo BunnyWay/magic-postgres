@@ -25,11 +25,20 @@ import (
 )
 
 const (
-	// folder holds the generated configuration. It is not on the volume, so
+	// Folder holds the generated configuration. It is not on the volume, so
 	// that it never goes into a backup, and so that Postgres cannot change it.
-	folder  = "/run/magic-postgres"
-	sockets = "/run/postgresql"
+	Folder = "/run/magic-postgres"
+	// Sockets is where a local program connects.
+	Sockets = "/run/postgresql"
 )
+
+// Archive turns the archive of the change files on.
+type Archive struct {
+	// Command is the archive_command of Postgres.
+	Command string
+	// Interval is the longest time before a change goes to the archive.
+	Interval time.Duration
+}
 
 // Server describes how to run Postgres.
 type Server struct {
@@ -42,12 +51,22 @@ type Server struct {
 	Extra string
 	// Database is where pg_cron keeps its jobs.
 	Database string
+	// Backups tells if the configuration must permit an archive.
+	Backups bool
+	// Archive is empty during a creation, and without backups.
+	Archive *Archive
+	// TLS is how Postgres accepts connections over the network.
+	TLS TLS
+	// Held are more options that the customer cannot replace, for a copy.
+	Held [][2]string
 
 	// Port is the port of Postgres. Check reads it from the configuration.
 	Port string
 	// preload are the libraries that Postgres loads at its start. Check adds
 	// ours to those of the customer.
 	preload string
+	// sockets is the folder of the socket.
+	sockets string
 
 	uid, gid int
 }
@@ -64,28 +83,33 @@ func New(environ, args []string) (*Server, error) {
 			os.Unsetenv(name)
 		}
 	}
-	s := &Server{Environ: environ, Args: args}
+	s := &Server{Environ: environ, Args: args, sockets: Sockets}
 	if s.uid, err = strconv.Atoi(u.Uid); err != nil {
 		return nil, err
 	}
 	if s.gid, err = strconv.Atoi(u.Gid); err != nil {
 		return nil, err
 	}
-	for path, mode := range map[string]os.FileMode{folder: 0o750, sockets: 0o755} {
+	for path, mode := range map[string]os.FileMode{Folder: 0o750, Sockets: 0o755} {
 		if err := os.MkdirAll(path, mode); err != nil {
 			return nil, err
 		}
 	}
-	if err := os.Chown(folder, 0, s.gid); err != nil {
+	if err := os.Chown(Folder, 0, s.gid); err != nil {
 		return nil, err
 	}
-	return s, s.Own(sockets)
+	return s, s.Own(Sockets)
 }
 
 // Own gives a file to the user postgres.
 func (s *Server) Own(path string) error { return os.Lchown(path, s.uid, s.gid) }
 
-func (s *Server) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+// Group is the number of the group postgres.
+func (s *Server) Group() int { return s.gid }
+
+// Command prepares a program that runs as the user postgres, without our
+// settings in its environment.
+func (s *Server) Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = s.Environ
 	cmd.Dir = "/"
@@ -95,7 +119,7 @@ func (s *Server) command(ctx context.Context, name string, args ...string) *exec
 
 // Version returns the version of the Postgres programs, for example "19.0".
 func (s *Server) Version(ctx context.Context) (string, error) {
-	out, err := s.command(ctx, "postgres", "--version").Output()
+	out, err := s.Command(ctx, "postgres", "--version").Output()
 	fields := strings.Fields(string(out))
 	if err != nil || len(fields) < 3 {
 		return "", fmt.Errorf("postgres --version: %q, %w", out, err)
@@ -109,7 +133,7 @@ func (s *Server) Version(ctx context.Context) (string, error) {
 // on the Linux distribution. Change files have 1 MB, because larger files
 // block writes during an upload. Nobody can change both later.
 func (s *Server) Init(ctx context.Context, data, admin string) error {
-	out, err := s.command(ctx, "initdb", "--pgdata="+data, "--username="+admin, "--no-instructions",
+	out, err := s.Command(ctx, "initdb", "--pgdata="+data, "--username="+admin, "--no-instructions",
 		"--encoding=UTF8", "--locale=C.UTF-8", "--locale-provider=builtin", "--builtin-locale=C.UTF-8",
 		"--wal-segsize=1", "--auth-local=peer", "--auth-host=reject").CombinedOutput()
 	if err != nil {
@@ -118,40 +142,89 @@ func (s *Server) Init(ctx context.Context, data, admin string) error {
 	return nil
 }
 
+// Identity separates one database server from all others.
+type Identity struct {
+	SystemID uint64
+	// SegmentSize is the size of a change file.
+	SegmentSize int64
+}
+
+// Identity reads the identity of a database folder, and changes nothing.
+func (s *Server) Identity(ctx context.Context, data string) (id Identity, err error) {
+	// As root, because the volume can still belong to a different user.
+	cmd := exec.CommandContext(ctx, "pg_controldata", "-D", data)
+	cmd.Env, cmd.Dir = append(slices.Clone(s.Environ), "LC_ALL=C"), "/"
+	out, err := cmd.Output()
+	if err != nil {
+		return id, fmt.Errorf("pg_controldata: %w", err)
+	}
+	return identity(string(out))
+}
+
+// identity reads the answer of pg_controldata. A warning there means that the
+// file is damaged.
+func identity(out string) (id Identity, err error) {
+	for _, line := range strings.Split(out, "\n") {
+		name, value, _ := strings.Cut(line, ":")
+		value = strings.TrimSpace(value)
+		switch {
+		case strings.HasPrefix(line, "WARNING"):
+			return Identity{}, errors.New("pg_controldata: the control file of the database is damaged")
+		case name == "Database system identifier":
+			id.SystemID, err = strconv.ParseUint(value, 10, 64)
+		case name == "Bytes per WAL segment":
+			id.SegmentSize, err = strconv.ParseInt(value, 10, 64)
+		}
+		if err != nil {
+			return Identity{}, fmt.Errorf("pg_controldata: %w", err)
+		}
+	}
+	if id.SystemID == 0 || id.SegmentSize == 0 {
+		return Identity{}, errors.New("pg_controldata: the answer has no identity")
+	}
+	return id, nil
+}
+
 // Running is a Postgres server that runs.
 type Running struct {
-	cmd  *exec.Cmd
-	port uint16
-	done chan struct{}
+	cmd     *exec.Cmd
+	sockets string
+	port    uint16
+	done    chan struct{}
 }
 
 // Start starts Postgres on a folder. Only the supervisor can connect, until
 // Open.
 func (s *Server) Start(data string, log io.Writer) (*Running, error) {
-	if err := s.write("pg_hba.conf", access.Closed); err != nil {
-		return nil, err
-	}
-	if err := s.write("pg_ident.conf", access.Users); err != nil {
-		return nil, err
-	}
-	if err := s.write("postgresql.conf", s.configuration(data)); err != nil {
+	if err := s.files(data); err != nil {
 		return nil, err
 	}
 	port, err := strconv.ParseUint(s.Port, 10, 16)
 	if err != nil {
 		return nil, err
 	}
-	cmd := s.command(context.Background(), "postgres", s.options(data)...)
+	cmd := s.Command(context.Background(), "postgres", s.options(data)...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	r := &Running{cmd: cmd, port: uint16(port), done: make(chan struct{})}
+	r := &Running{cmd: cmd, sockets: s.sockets, port: uint16(port), done: make(chan struct{})}
 	go func() {
 		cmd.Wait()
 		close(r.done)
 	}()
 	return r, nil
+}
+
+// files writes the configuration for the next start.
+func (s *Server) files(data string) error {
+	if err := s.write("pg_hba.conf", access.Closed); err != nil {
+		return err
+	}
+	if err := s.write("pg_ident.conf", access.Users); err != nil {
+		return err
+	}
+	return s.write("postgresql.conf", s.configuration(data))
 }
 
 // jobs is the library that runs scheduled jobs.
@@ -201,23 +274,29 @@ func Ignored(args []string) []string {
 // fixed returns the options that the customer cannot replace.
 func (s *Server) fixed() [][2]string {
 	options := [][2]string{
-		{"hba_file", filepath.Join(folder, "pg_hba.conf")},
-		{"ident_file", filepath.Join(folder, "pg_ident.conf")},
-		{"unix_socket_directories", sockets},
-		// Only the pod can connect. Access from outside needs TLS first.
-		{"listen_addresses", "localhost"},
+		{"hba_file", filepath.Join(Folder, "pg_hba.conf")},
+		{"ident_file", filepath.Join(Folder, "pg_ident.conf")},
+		{"unix_socket_directories", s.sockets},
 	}
+	options = append(options, s.TLS.options()...)
 	if s.preload != "" {
 		options = append(options, [2]string{"shared_preload_libraries", s.preload})
 	}
-	return options
+	if s.Archive != nil {
+		options = append(options,
+			[2]string{"archive_mode", "on"},
+			[2]string{"archive_library", ""},
+			[2]string{"archive_command", s.Archive.Command},
+			[2]string{"archive_timeout", strconv.Itoa(int(s.Archive.Interval.Seconds()))})
+	}
+	return append(options, s.Held...)
 }
 
 // options select the configuration. The last value wins.
 func (s *Server) options(data string) []string {
 	args := append(slices.Clone(s.Args),
 		"-D", data, "-c", "data_directory="+data,
-		"-c", "config_file="+filepath.Join(folder, "postgresql.conf"))
+		"-c", "config_file="+filepath.Join(Folder, "postgresql.conf"))
 	for _, option := range s.fixed() {
 		args = append(args, "-c", option[0]+"="+option[1])
 	}
@@ -251,7 +330,7 @@ var escapes = strings.NewReplacer("'", "''", `\`, `\\`, "\n", `\n`)
 // Call it before Start.
 func (s *Server) Check(ctx context.Context, data string) error {
 	if data == "" {
-		empty, err := os.MkdirTemp(folder, "empty-")
+		empty, err := os.MkdirTemp(Folder, "empty-")
 		if err != nil {
 			return err
 		}
@@ -265,6 +344,15 @@ func (s *Server) Check(ctx context.Context, data string) error {
 	var err error
 	if s.Port, err = s.value(ctx, data, "port"); err != nil {
 		return err
+	}
+	if s.Backups {
+		level, err := s.value(ctx, data, "wal_level")
+		if err != nil {
+			return err
+		}
+		if level == "minimal" {
+			return errors.New("wal_level is minimal, but backups need replica or logical")
+		}
 	}
 	theirs, err := s.value(ctx, data, "shared_preload_libraries")
 	if err != nil {
@@ -325,16 +413,16 @@ func (s *Server) Adopt(data string) error {
 }
 
 func (s *Server) write(name, content string) error {
-	path := filepath.Join(folder, name)
+	path := filepath.Join(Folder, name)
 	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
 		return err
 	}
 	return os.Chown(path, 0, s.gid)
 }
 
-// Open lets the pod connect. It returns when Postgres uses the new rules.
-// Without a connection, it cannot see this, and returns at once.
-func (s *Server) Open(ctx context.Context, r *Running, c *pgx.Conn) error {
+// Open lets others connect, as the rules permit. It returns when Postgres uses
+// the new rules. Without a connection, it cannot see this, and returns at once.
+func (s *Server) Open(ctx context.Context, r *Running, c *pgx.Conn, rules string) error {
 	var before, now time.Time
 	const loaded = "select pg_conf_load_time()"
 	if c != nil {
@@ -342,10 +430,7 @@ func (s *Server) Open(ctx context.Context, r *Running, c *pgx.Conn) error {
 			return err
 		}
 	}
-	if err := s.write("pg_hba.conf", access.Pod); err != nil {
-		return err
-	}
-	if err := r.cmd.Process.Signal(syscall.SIGHUP); err != nil {
+	if err := s.Rules(r, rules); err != nil {
 		return err
 	}
 	if c == nil {
@@ -384,18 +469,39 @@ func CannotLogIn(err error) bool {
 	return errors.As(err, &refused) && refused.Code == "28000" // invalid_authorization_specification
 }
 
-// Connect waits until Postgres is ready, and connects without a password. A
-// crash repair can take long, so there is no time limit.
-func (r *Running) Connect(ctx context.Context, admin string) (*pgx.Conn, error) {
+// Config describes a connection through the socket, without a password.
+func (r *Running) Config(admin string) (*pgx.ConnConfig, error) {
 	config, err := pgx.ParseConfig("sslmode=disable")
 	if err != nil {
 		return nil, err
 	}
-	config.Host, config.Port, config.User = sockets, r.port, admin
-	// The customer can make all connections read-only by default.
-	config.RuntimeParams["default_transaction_read_only"] = "off"
+	config.Host, config.Port, config.User = r.sockets, r.port, admin
 	// Each server has this database, and customers do not use it.
 	config.Database = "template1"
+	return config, nil
+}
+
+// Administrator tells if a user can log in, and is an administrator.
+func (r *Running) Administrator(ctx context.Context, name string) (is bool, err error) {
+	c, err := r.Connect(ctx, name)
+	if CannotLogIn(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	defer c.Close(context.WithoutCancel(ctx))
+	return is, c.QueryRow(ctx, "select rolsuper from pg_catalog.pg_roles where rolname = session_user").Scan(&is)
+}
+
+// Connect waits until Postgres is ready, and connects without a password. A
+// crash repair can take long, so there is no time limit.
+func (r *Running) Connect(ctx context.Context, admin string) (*pgx.Conn, error) {
+	config, err := r.Config(admin)
+	if err != nil {
+		return nil, err
+	}
+	// The customer can make all connections read-only by default.
+	config.RuntimeParams["default_transaction_read_only"] = "off"
 	for {
 		c, err := pgx.ConnectConfig(ctx, config)
 		if err == nil {
@@ -413,6 +519,19 @@ func (r *Running) Connect(ctx context.Context, admin string) (*pgx.Conn, error) 
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// Checkpoint writes all data to the volume. Postgres then deletes the change
+// files that it does not need.
+func (r *Running) Checkpoint(ctx context.Context, admin string) error {
+	c, err := r.Connect(ctx, admin)
+	if err != nil {
+		return err
+	}
+	// The context can be over.
+	defer c.Close(context.Background())
+	_, err = c.Exec(ctx, "checkpoint")
+	return err
 }
 
 // ChangeFileSize returns the size of the change files, for example "16MB".

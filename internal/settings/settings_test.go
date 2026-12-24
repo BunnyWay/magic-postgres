@@ -96,14 +96,14 @@ func TestValues(t *testing.T) {
 		User:           {"pg_shop", strings.Repeat("a", 64), `a"b`, "a'b", "a$b", `a\b`},
 		BackupDays:     {"0", "-1", "1.5", "366"},
 		BackupInterval: {"30", "4s", "2h", "5.5s"},
-		AllowedIPs:     {"10.0.0.0/33", "1.2.3.4,", "example.com"},
+		AllowedIPs:     {"10.0.0.0/33", "1.2.3.4,", "example.com", "0.0.0.0", "::ffff:0:0/64", "fe80::1%eth0"},
 		RestoreTo:      {"2020-01-01 10:00:00", "2999-01-01T00:00:00Z"},
 		S3Endpoint:     {"http://x", "host/path", "a b"},
 		S3Bucket:       {"abc", "my_zone"},
 		BackupName:     {"../other", "a/b", "-x"},
 		SortOrder:      {"Swedish", "sv_SE.utf8"},
 		TLSDomain:      {"localhost", "203.0.113.7"},
-		WebhookURL:     {"example.com", "ftp://example.com"},
+		WebhookURL:     {"example.com", "ftp://example.com", "http://example.com/", "https://127.0.0.1/", "https://10.0.0.1/x", "https://localhost/", "https://user:secret@example.com/"},
 		Backups:        {"yes", "ON"},
 	}
 	for name, values := range good {

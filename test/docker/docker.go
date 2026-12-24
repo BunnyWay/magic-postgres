@@ -54,12 +54,35 @@ func Build(t *testing.T, folder string) string {
 	return must(t, nil, "build", "-q", "--label", label, folder)
 }
 
+// BuildOn builds an image from another one, with more commands.
+func BuildOn(t *testing.T, image, commands string) string {
+	t.Helper()
+	base := label + ":" + strings.ToLower(rand.Text()[:12])
+	must(t, nil, "tag", image, base)
+	t.Cleanup(func() { run(nil, "rmi", base) })
+	return must(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "build", "-q", "--label", label, "-")
+}
+
 // Volume creates an empty volume. It lives as long as the test.
 func Volume(t *testing.T) string {
 	t.Helper()
 	name := "magic-test-" + strings.ToLower(rand.Text()[:12])
 	must(t, nil, "volume", "create", "--label", label, name)
 	t.Cleanup(func() { run(nil, "volume", "rm", "-f", name) })
+	return name
+}
+
+// SmallVolume creates a volume in memory that has a fixed size. It keeps its
+// files while the test runs, also when no other container uses it.
+func SmallVolume(t *testing.T, image string, megabytes int) string {
+	t.Helper()
+	name := "magic-test-" + strings.ToLower(rand.Text()[:12])
+	must(t, nil, "volume", "create", "--label", label, "--opt", "type=tmpfs", "--opt", "device=tmpfs",
+		"--opt", fmt.Sprintf("o=size=%dm", megabytes), name)
+	t.Cleanup(func() { run(nil, "volume", "rm", "-f", name) })
+	// Docker deletes the memory when the last container stops.
+	holder := must(t, nil, "run", "-d", "--label", label, "-v", name+":/volume", "--entrypoint", "sleep", image, "infinity")
+	t.Cleanup(func() { run(nil, "rm", "-f", holder) })
 	return name
 }
 
@@ -76,6 +99,8 @@ type Options struct {
 	Args       []string
 	// User replaces the Linux user of the image.
 	User string
+	// Hosts are names that lead to this computer.
+	Hosts []string
 	// Ports are the ports that this computer can reach. The default is the
 	// Postgres port.
 	Ports []string
@@ -94,6 +119,9 @@ func Start(t *testing.T, o Options) *Container {
 	args := []string{"create", "--label", label, "--add-host", "host.docker.internal:host-gateway"}
 	if o.Ports == nil {
 		o.Ports = []string{postgresPort}
+	}
+	for _, name := range o.Hosts {
+		args = append(args, "--add-host", name+":host-gateway")
 	}
 	for _, port := range o.Ports {
 		args = append(args, "-p", "127.0.0.1::"+port)
@@ -160,6 +188,11 @@ func (c *Container) AddressOf(port string) (string, error) {
 // Exec runs a command in the container as the user postgres.
 func (c *Container) Exec(args ...string) (string, error) {
 	return run(nil, append([]string{"exec", "-u", "postgres", c.ID}, args...)...)
+}
+
+// ExecRoot runs a command in the container as root.
+func (c *Container) ExecRoot(args ...string) (string, error) {
+	return run(nil, append([]string{"exec", c.ID}, args...)...)
 }
 
 // Stop stops the container cleanly, with the 30-second limit of the platform.

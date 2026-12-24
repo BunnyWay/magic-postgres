@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // unquote reads a text as Postgres reads it in postgresql.conf.
@@ -111,6 +112,58 @@ func TestIgnored(t *testing.T) {
 		}
 		if strings.Contains(strings.Join(got, ""), "/x") {
 			t.Errorf("%s: the value is in %v", name, got)
+		}
+	}
+}
+
+// TestIdentity reads the real format of pg_controldata from Postgres 19.
+func TestIdentity(t *testing.T) {
+	const good = `pg_control version number:            1905
+Database system identifier:           7722911546697123062
+Database cluster state:               in production
+Bytes per WAL segment:                1048576
+`
+	if id, err := identity(good); err != nil || id != (Identity{7722911546697123062, 1 << 20}) {
+		t.Errorf("%+v %v", id, err)
+	}
+	for name, text := range map[string]string{
+		"empty":      "",
+		"no size":    strings.Split(good, "Bytes")[0],
+		"not number": strings.Replace(good, "7722911546697123062", "x", 1),
+		"damaged":    "WARNING: Calculated CRC checksum does not match value stored in control file.\n" + good,
+	} {
+		if id, err := identity(text); err == nil || id != (Identity{}) {
+			t.Errorf("%s: %+v", name, id)
+		}
+	}
+}
+
+// TestArchiveOptions shows that the customer cannot turn the archive off, and
+// that a server without backups keeps the options of the customer.
+func TestArchiveOptions(t *testing.T) {
+	s := &Server{Args: []string{"-c", "archive_mode=off"}, Extra: "archive_command = 'mine'"}
+	if all := strings.Join(s.options("/v"), " "); strings.Contains(all, "archive_command") {
+		t.Errorf("without backups: %s", all)
+	}
+	s.Archive = &Archive{Command: "/bin/x archive %p", Interval: 90 * time.Second}
+	for name, want := range map[string]string{
+		"archive_mode": "on", "archive_library": "", "archive_command": "/bin/x archive %p", "archive_timeout": "90",
+	} {
+		args := s.options("/v")
+		last := ""
+		for i, arg := range args {
+			if value, ok := strings.CutPrefix(arg, name+"="); ok && args[i-1] == "-c" {
+				last = value
+			}
+		}
+		if last != want {
+			t.Errorf("%s is %q in the command, want %q", name, last, want)
+		}
+		config := s.configuration("/v")
+		at := strings.LastIndex(config, "\n"+name+" = ")
+		line, _, _ := strings.Cut(config[at+1:], "\n")
+		if got := unquote(t, strings.TrimPrefix(line, name+" = ")); got != want {
+			t.Errorf("%s is %q in the file, want %q", name, got, want)
 		}
 	}
 }

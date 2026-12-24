@@ -1,0 +1,59 @@
+package message
+
+// The messages about connections from outside, and their certificate.
+var (
+	OutsideOpen = add(Message{
+		Code: "MP605", Level: Info,
+		What: "Computers outside the app can connect, if ALLOWED_IPS has their address.",
+		Data: "Each connection needs TLS and the password, also inside the app.",
+		Next: "Use the public address of your app, and sslmode=require or a stricter mode.",
+	})
+	OutsideClosed = add(Message{
+		Code: "MP606", Level: Warning,
+		What: "There is no usable certificate, so new connections from outside are not possible.",
+		Data: "All data is available for the containers in the same app.",
+		Next: "Correct the problem above, then start the container again.",
+	})
+	CertificateKept = add(Message{
+		Code: "MP607", Level: Warning,
+		What: "The image cannot use the new certificate. The old one stays in use.",
+		Data: "This has no effect on the data or on the connections.",
+		Next: "Correct the certificate before the old one ends.",
+	})
+	CertificateNew = add(Message{
+		Code: "MP608", Level: Info,
+		What: "Postgres uses a new certificate. Connections from outside are possible.",
+		Data: "The database did not stop, and open connections continue.",
+		Next: "If your clients have a copy of the old certificate, replace it.",
+	})
+	CertificateUnused = add(Message{
+		Code: "MP609", Level: Warning,
+		What: "The certificate has no effect, because ALLOWED_IPS is not set.",
+		Data: "Only containers in the same app can connect.",
+		Next: "To connect from outside, set ALLOWED_IPS. If not, remove the certificate.",
+	})
+	CertificateNotStored = add(Message{
+		Code: "MP610", Level: Warning,
+		What: "There is a problem with the file of the self-signed certificate on the volume.",
+		Data: "Connections work. The certificate can be different after the next start.",
+		Next: "Correct the problem above. Then make sure that your clients have the current certificate.",
+	})
+	CertificateAwaited = add(Message{
+		Code: "MP611", Level: Info,
+		What: "The image gets a certificate from the authority. Until then, connections from outside are not possible.",
+		Data: "All data is available for the containers in the same app.",
+		Next: "Wait for MP605. If there is a problem, the log shows it.",
+	})
+	CertificateFailed = add(Message{
+		Code: "MP612", Level: Warning,
+		What: "The authority gave no new certificate that works. The image tries again.",
+		Data: "This has no effect on the data. A certificate that is in use stays until its end.",
+		Next: "Correct the problem above. The image tries again without a restart.",
+	})
+	CertificateNotKept = add(Message{
+		Code: "MP613", Level: Warning,
+		What: "The image cannot keep the certificate of the authority on the volume.",
+		Data: "Connections work now. After a restart, connections from outside can be impossible for some time.",
+		Next: "Correct the volume before you start the container again.",
+	})
+)

@@ -61,7 +61,7 @@ var (
 		Code: "MP103", Level: Warning,
 		What: "This version of the image does not use some settings.",
 		Data: "The settings above have no effect.",
-		Next: "Do not rely on them. Only containers in the same app can connect.",
+		Next: "Do not rely on them.",
 	})
 	OfficialIgnored = add(Message{
 		Code: "MP104", Level: Warning,
@@ -177,21 +177,128 @@ var (
 		Next: "Correct the user and the database in the settings, then start the container again.",
 	})
 
-	BackupsNotReady = add(Message{
-		Code: "MP301", Level: Refusal,
-		What: "Backups are on, but this version of the image cannot make backups.",
-		Next: "Remove the S3 settings to start without backups.",
+	SortOrderUnproven = add(Message{
+		Code: "MP220", Level: Refusal,
+		What: "The image cannot prove that text indexes have the correct order on this system. Queries could miss rows.",
+		Next: "Keep the volume. Start it with its old image, copy the data with pg_dump, and import it into a new volume.",
 	})
+	SortOrderUnused = add(Message{
+		Code: "MP221", Level: Warning,
+		What: "Some sort orders in the database are from a different system. No index uses them.",
+		Data: "The indexes are correct. If a new index uses such an order, the next start refuses the database.",
+		Next: "Before you use such an order, run ALTER COLLATION with REFRESH VERSION for it.",
+	})
+
+	// MP301 said that the image cannot make backups. Do not use it again.
 	BackupsOff = add(Message{
 		Code: "MP302", Level: Warning,
 		What: "Backups are off.",
 		Data: "If you lose the volume, you lose all data.",
-		Next: "Make your own copies with pg_dump. This version of the image cannot make backups.",
+		Next: "Set the three S3 settings to turn backups on, or make your own copies with pg_dump.",
 	})
 	BackupUnknown = add(Message{
 		Code: "MP303", Level: Refusal,
-		What: "The volume is empty, and this version of the image cannot look for a backup in S3.",
+		What: "The volume is empty, and S3 can have a backup. With backups off, the image does not look.",
 		Next: "Attach the volume with the data. For a new and empty database, remove the S3 settings.",
+	})
+	BackupUnreadable = add(Message{
+		Code: "MP304", Level: Refusal,
+		What: "Backups are on, but the image cannot read the backups in S3.",
+		Next: "Correct the problem above, then deploy again.",
+	})
+	BackupWaiting = add(Message{
+		Code: "MP305", Level: Warning,
+		What: "S3 does not answer. The database starts when S3 answers.",
+		Data: "The existing data did not change.",
+		Next: "Wait. If this continues, make sure that S3_ENDPOINT is correct and that S3 works.",
+	})
+	BackupForeign = add(Message{
+		Code: "MP306", Level: Refusal,
+		What: "The place for the backups in S3 belongs to a different database.",
+		Next: "Set BACKUP_NAME to a new name, or attach the volume of that database.",
+	})
+	BackupUnclear = add(Message{
+		Code: "MP307", Level: Refusal,
+		What: "The place for the backups in S3 is in use, but it has no complete backup.",
+		Next: "Attach the volume with the data, or set BACKUP_NAME to a new name. Do not delete unknown files.",
+	})
+	BackupDone = add(Message{
+		Code: "MP308", Level: Info,
+		What: "A backup is complete, and the image found its files in S3.",
+		Data: "S3 has the data of this moment. Only a restore proves that a backup is correct.",
+		Next: "No action is necessary.",
+	})
+	BackupFailed = add(Message{
+		Code: "MP309", Level: Warning,
+		What: "The image could not make or confirm a backup. It tries again later.",
+		Data: "The database continues to work. The newest changes can be without protection. The image did not delete a backup because of this.",
+		Next: "Correct the problem above, then wait for the message MP308. If the log also has MP314, wait for MP315.",
+	})
+	BackupsImpossible = add(Message{
+		Code: "MP310", Level: Error,
+		What: "The image could not prepare the backups, so the database does not accept connections.",
+		Data: "The data stays on the volume.",
+		Next: "Correct the problem above, then deploy again.",
+	})
+	ChangesWait = add(Message{
+		Code: "MP311", Level: Warning,
+		What: "Some changes wait too long for S3.",
+		Data: "These changes are only on the volume. If you lose the volume, you lose them.",
+		Next: "Make sure that S3 works, and that the volume has free space. The image continues to try.",
+	})
+	ChangesArrive = add(Message{
+		Code: "MP312", Level: Info,
+		What: "The changes reach S3 again.",
+		Data: "No change waits too long.",
+		Next: "No action is necessary.",
+	})
+	ChangesMissing = add(Message{
+		Code: "MP313", Level: Warning,
+		What: "The image cannot prove that S3 has all changes, so it makes a new full backup.",
+		Data: "The database has all data. A restore to a moment before the new backup can be impossible.",
+		Next: "Wait for the message MP308.",
+	})
+	ChangesDropped = add(Message{
+		Code: "MP314", Level: Warning,
+		What: "S3 did not take the changes, and the volume was almost full. The image gave up the changes above.",
+		Data: "The database has all data. If you lose the volume now, you lose all changes since the start of the gap.",
+		Next: "Make sure that S3 works. The image then makes a new full backup. Wait for the message MP315.",
+	})
+	GapClosed = add(Message{
+		Code: "MP315", Level: Info,
+		What: "The backup tool read the new full backup, and found no error. It protects the database again.",
+		Data: "A restore to a moment in the gap is not possible.",
+		Next: "No action is necessary.",
+	})
+	VolumeLow = add(Message{
+		Code: "MP316", Level: Warning,
+		What: "The volume is almost full.",
+		Data: "Postgres stops when the volume is full. The data then stays on the volume.",
+		Next: "Make the volume larger, or delete data that you do not need.",
+	})
+	BackupsDeleted = add(Message{
+		Code: "MP317", Level: Info,
+		What: "The image deleted backups that are older than BACKUP_DAYS.",
+		Data: "The image checked all other backups before the deletion, and found them again after it.",
+		Next: "No action is necessary.",
+	})
+	BackupsKept = add(Message{
+		Code: "MP318", Level: Warning,
+		What: "Some backups are older than BACKUP_DAYS, but the image does not delete them.",
+		Data: "The image deletes nothing more now. The storage grows until the reason above is gone.",
+		Next: "Correct the problem above. The image tries again after the next backup.",
+	})
+	DeletionWrong = add(Message{
+		Code: "MP319", Level: Warning,
+		What: "After a deletion of old backups, S3 is not as expected. The image deletes nothing more until its next start.",
+		Data: "The database has all data. A restore can be impossible.",
+		Next: "Do not delete the volume. Copy your data with pg_dump, then look at the backups.",
+	})
+	DeletionOff = add(Message{
+		Code: "MP320", Level: Warning,
+		What: "This version does not delete old backups, so the storage grows without a limit.",
+		Data: "All backups stay. BACKUP_DAYS has no effect.",
+		Next: "Watch the size and the cost of the storage zone. Do not delete single files of the backups.",
 	})
 	RestoreNotReady = add(Message{
 		Code: "MP401", Level: Refusal,
@@ -201,7 +308,12 @@ var (
 	AutoRestoreOff = add(Message{
 		Code: "MP402", Level: Refusal,
 		What: "The volume is empty, a backup exists, and the automatic restore is off.",
-		Next: "Set AUTO_RESTORE to on to restore the backup, or attach the volume with the data.",
+		Next: "Attach the volume with the data. This version of the image cannot restore the backup.",
+	})
+	RestoreAsked = add(Message{
+		Code: "MP403", Level: Refusal,
+		What: "The settings ask for a restore, but this version of the image cannot restore.",
+		Next: "Attach the volume with the data. For a new and empty database, remove RESTORE_FROM and RESTORE_TO.",
 	})
 
 	PasswordGenerated = add(Message{

@@ -179,20 +179,18 @@ func TestNotRoot(t *testing.T) {
 	refusedUnchanged(t, Options{Volume: docker.Volume(t), User: "postgres"}, "REFUSED MP210")
 }
 
-// TestBackupsAreNotReady shows that the image does not start without the
-// protection that the customer expects.
-func TestBackupsAreNotReady(t *testing.T) {
+// TestBackupsOff has S3 settings, but no backups. The image does not look in S3.
+func TestBackupsOff(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
 	volume := docker.Volume(t)
 	off := with(s3Env, "BACKUPS", "off")
-	refusedUnchanged(t, Options{Volume: volume, Env: s3Env}, "REFUSED MP301")
 	// The volume is empty, so a backup in S3 can be the only copy.
 	refusedUnchanged(t, Options{Volume: volume, Env: off}, "REFUSED MP303")
-	refusedUnchanged(t, Options{Volume: volume, Env: with(s3Env, "RESTORE_FROM", "other")}, "REFUSED MP301")
+	refusedUnchanged(t, Options{Volume: volume, Env: with(off, "RESTORE_FROM", "other")}, "REFUSED MP403")
 
 	Start(t, Options{Volume: volume}).Stop()
-	refusedUnchanged(t, Options{Volume: volume, Env: s3Env}, "REFUSED MP301")
+	refusedUnchanged(t, Options{Volume: volume, Env: with(normal, "BACKUPS", "on")}, "REFUSED MP101", "S3 settings are necessary")
 	d := Start(t, Options{Volume: volume, Env: off})
 	contains(t, d.Logs(), "WARNING MP302")
 	if strings.Contains(d.Logs(), s3Env["S3_SECRET_KEY"]) {
@@ -228,17 +226,14 @@ func TestWarnings(t *testing.T) {
 	t.Run("all", func(t *testing.T) {
 		t.Parallel()
 		d := Start(t, Options{
-			Env: with(normal, "BACKUP_DAY", "3", "ALLOWED_IPS", "203.0.113.7", "WEBHOOK_URL", "https://example.com/secret",
+			Env: with(normal, "BACKUP_DAY", "3", "TLS_DOMAIN", "db.example.com",
 				"POSTGRES_HOST_AUTH_METHOD", "trust"),
 			Files: map[string][]byte{"/docker-entrypoint-initdb.d/a.sql": []byte("create table a ()")},
 			Args:  []string{"postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"},
 		})
 		log := waitForLog(t, d, "INFO MP201")
-		contains(t, log, "WARNING MP102", "BACKUP_DAY ", "WARNING MP103", "ALLOWED_IPS", "WEBHOOK_URL",
+		contains(t, log, "WARNING MP102", "BACKUP_DAY ", "WARNING MP103", "TLS_DOMAIN",
 			"WARNING MP104", "POSTGRES_HOST_AUTH_METHOD", "/docker-entrypoint-initdb.d", "- config_file", "WARNING MP206")
-		if strings.Contains(log, "example.com") {
-			t.Error("the webhook address is in the log")
-		}
 	})
 }
 

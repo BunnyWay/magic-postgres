@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/BunnyWay/magic-postgres/internal/restore"
 )
 
 // creating is the end of the folder name during a creation. The settings refuse
@@ -14,7 +16,8 @@ import (
 const creating = ".creating"
 
 // Inspect looks for a database on the volume, and changes nothing. The detail
-// is the version for OtherVersion, and the folder for OtherFolder.
+// is the version for OtherVersion, the folder for OtherFolder, and the file for
+// LockEmpty.
 func Inspect(root, data, major string) (state Volume, detail string, err error) {
 	entries, err := os.ReadDir(data)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -35,6 +38,11 @@ func Inspect(root, data, major string) (state Volume, detail string, err error) 
 		case err != nil:
 			return Unreadable, "", err
 		}
+		if path, empty, err := emptyLock(data); err != nil {
+			return Unreadable, "", err
+		} else if empty {
+			return LockEmpty, path, nil
+		}
 		return HasData, "", nil
 	}
 
@@ -50,6 +58,10 @@ func Inspect(root, data, major string) (state Volume, detail string, err error) 
 		}
 		// A creation can stop, and then the customer can change PGDATA.
 		if strings.HasSuffix(path, creating) {
+			return fs.SkipDir
+		}
+		if restore.Reserved(path) {
+			state = Restoring
 			return fs.SkipDir
 		}
 		if _, err := os.Stat(filepath.Join(path, "PG_VERSION")); errors.Is(err, fs.ErrNotExist) {

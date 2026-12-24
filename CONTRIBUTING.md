@@ -21,10 +21,10 @@ You need Docker. For the tests and the generator, you also need Go. `go.mod` has
 | Service | Address | State |
 |---|---|---|
 | Database | Only for containers of the same app: `make psql` | Works. The password is `local-password`. |
-| S3 stand-in | `https://localhost:9000`, with its own certificate | The image does not use it yet. |
-| Webhook viewer | `http://localhost:8080` | The image does not use it yet. |
+| S3 stand-in | `https://localhost:9000`, with its own certificate | Works. It keeps the backups in memory. |
+| Webhook viewer | `http://localhost:8080` | The image cannot use it: it calls only public addresses with HTTPS. Send your own calls. |
 
-Do not give the database the address of the S3 stand-in. The image then refuses to start, because it cannot make backups yet.
+The database uses a real address of Bunny S3, which leads to the stand-in. After a restart of only the database with an empty volume, it refuses with `MP401`. Use `docker compose down -v` to start again.
 
 `docker compose down` stops everything, and keeps the data. `docker compose down -v` also deletes the data.
 
@@ -40,7 +40,13 @@ Each part has one responsibility:
 | `internal/start` | Selects start, create, or refuse. Locks the volume. The only part that writes to an empty volume. |
 | `internal/server` | Runs the Postgres programs. The only part that knows their options. |
 | `internal/access` | Passwords, and who can connect |
-| `internal/backup` | Only says if S3 can have a backup. It has no backup tool yet. |
+| `internal/tlsconfig` | Certificates, keys, and allowed networks. The only part that makes, checks, and stores certificates. |
+| `internal/acmecert` | Requests to an ACME authority: when, for which names, and the account key. See its [README](internal/acmecert/README.md). |
+| `internal/backup` | Archive, schedule, checks, and deletion of the backups. Protects the volume in an S3 outage. The only part that knows pgBackRest. |
+| `internal/alerts` | Sends events to the webhook. The only part that connects to it. |
+| `internal/control` | The socket for the commands in the console |
+| `internal/operations` | Connects the commands with the backups and the webhook |
+| `cmd/magic-postgres` | The program, and the output of the commands |
 | `test/image` | Tests of the real image |
 | `test/check` | The standard check, for the end of each test |
 | `test/s3`, `test/writer` | S3 stand-in, and a writer that finds lost rows |
@@ -63,7 +69,19 @@ A problem or a log line never contains the value of a setting.
 3. Use `Refusal` only if the volume did not change.
 4. Add the code to [docs/messages.md](docs/messages.md).
 
+5. If a program must know it, add an event to `signals` in `internal/supervisor/operations.go`, and to [docs/webhook.md](docs/webhook.md). A refusal is always an event.
+
 A test checks the format of the code, and the length of the sentences. No test compares the guide with the code yet.
+
+## Change the version of pgBackRest
+
+Its answers decide if a database starts, so the `Dockerfile` has a fixed version.
+
+1. Change `PGBACKREST` in the `Dockerfile`.
+2. Run `go test ./test/image -run 'TestTool|Deletion'`. It compares the answers and the failures with the ones that the image understands. `Deletion` needs the network, because it installs `faketime`.
+3. If the format is new, read the difference first. Then run the test again with `RECORD=1`, and run `make test`.
+
+The archive command must contain the word `pgbackrest`. If not, the tool refuses to make a backup.
 
 ## Add an extension
 
