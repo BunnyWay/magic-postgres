@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -35,6 +36,8 @@ type Config struct {
 	GB int `json:"gb"`
 	// Scale turns the drill into the large run. See scale.go.
 	Scale *scale.Spec `json:"scale,omitzero"`
+	// Loss turns the drill into the crash test. See loss.go.
+	Loss *rpo.Spec `json:"loss,omitzero"`
 }
 
 const (
@@ -50,6 +53,9 @@ const (
 
 // Check refuses a configuration that is not complete.
 func (c Config) Check() error {
+	if c.Loss != nil {
+		return c.checkLoss()
+	}
 	if c.Scale != nil {
 		if err := c.checkScale(); err != nil {
 			return err
@@ -92,6 +98,9 @@ type Timing struct {
 	Late time.Duration
 	// Looks is how many looks one after the other prove a stop or an absence.
 	Looks int
+	// Write and Settle are only for the crash test: how long the orders run before the
+	// crash, and the time between the two looks after it.
+	Write, Settle time.Duration
 }
 
 // Normal has the limits for a real run. All of them are assumptions.
@@ -99,6 +108,8 @@ var Normal = Timing{
 	Poll: 10 * time.Second, Work: 90 * time.Minute, Cleanup: 60 * time.Minute,
 	Call: time.Minute, Change: 5 * time.Minute, Ready: 10 * time.Minute, Gone: 10 * time.Minute,
 	Late: 15 * time.Minute, Looks: 3,
+	// More than a minute counts, and the source uploads each 30 seconds.
+	Write: 150 * time.Second, Settle: 90 * time.Second,
 }
 
 type (
@@ -180,6 +191,9 @@ func Plan(c Config) (string, error) {
 	}
 	if c.full() {
 		b.WriteString("\n" + c.fullPlan())
+	}
+	if c.Loss != nil {
+		b.WriteString("\n" + c.lossPlan())
 	}
 	b.WriteString("\n" + GapText())
 	return b.String(), nil

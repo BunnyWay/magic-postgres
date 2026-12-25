@@ -31,6 +31,9 @@ func TestMeasuredLoss(t *testing.T) {
 	if v.Failover != "not-tested" || v.Fencing != "not-claimed" {
 		t.Errorf("%+v", v)
 	}
+	if text, err := v.Text(); err != nil || !strings.Contains(string(text), `"window_ns": 11700000000`) {
+		t.Errorf("%v %s", err, text)
+	}
 	if v := judged(t, newWorld(LocalImage)); v.Result != string(LocalImage) || len(v.Problems) > 0 {
 		t.Errorf("%s %q", v.Result, v.Problems)
 	}
@@ -39,6 +42,9 @@ func TestMeasuredLoss(t *testing.T) {
 // TestPlatformIsBlocked: good evidence from the platform cannot pass while a blocker
 // is left, and bad evidence still fails.
 func TestPlatformIsBlocked(t *testing.T) {
+	before := Blockers
+	t.Cleanup(func() { Blockers = before })
+	Blockers = []string{"a test"}
 	if v := judged(t, newWorld(Platform)); v.Result != Blocked || len(v.Problems) > 0 || len(v.Blockers) == 0 {
 		t.Errorf("%s %q", v.Result, v.Problems)
 	}
@@ -47,8 +53,6 @@ func TestPlatformIsBlocked(t *testing.T) {
 	if v := judged(t, bad); v.Result != Fail {
 		t.Error(v.Result)
 	}
-	before := Blockers
-	t.Cleanup(func() { Blockers = before })
 	Blockers = nil
 	if v := judged(t, newWorld(Platform)); v.Result != Pass {
 		t.Errorf("%s %q", v.Result, v.Problems)
@@ -87,6 +91,8 @@ func TestRefusals(t *testing.T) {
 		"answer after the crash": {func(w *world) { w.orders[133].Confirmed = w.orders[133].Sent.Add(time.Second) }, "still accepted writes"},
 		"writer on the copy":     {func(w *world) { w.orders[134].Sent = w.at(250) }, "during or after the recovery"},
 		"writer too early":       {func(w *world) { w.evidence.Source.Live.At = w.at(5) }, "older than the source"},
+		"slow answers":           {func(w *world) { w.evidence.Delay = 50 }, "the loss with the delay of the answers is 1m1.7s"},
+		"unknown delay":          {func(w *world) { w.evidence.Delay = 0 }, "the delay of the answers is unknown"},
 		"loss too large":         {func(w *world) { w.shipped = w.at(60) }, "the limit is 1m0s"},
 		"hole":                   {func(w *world) { w.missing[90] = true }, "missing in the middle"},
 		"row that nobody sent":   {func(w *world) { w.extra = []int64{999} }, "did not send"},
@@ -171,7 +177,7 @@ func TestScripts(t *testing.T) {
 	const good = "cluster=in_production\r\nsystem_id=7\r\ncheckpoint=0/2A000028\r\ns3_last=" + fakeFile + "\r\nboot=1.2\r\nsupervisor=T\r\nalive=0\r\ncomplete=yes\r\n"
 	at := time.Now()
 	l, err := ParseLook(good, at)
-	if err != nil || l != (Look{at, "in_production", "7", "0/2A000028", fakeFile, "1.2", "T", 0}) || l.crashed() != nil {
+	if err != nil || l != (Look{at, "in_production", "7", "0/2A000028", fakeFile, "1.2", "T", 0}) || l.Crashed() != nil {
 		t.Errorf("%+v %v", l, err)
 	}
 	for name, text := range map[string]string{

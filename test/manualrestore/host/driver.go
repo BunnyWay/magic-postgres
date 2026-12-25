@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	nano "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
 // Driver does one run. All fields are necessary. Cleanup needs only CLI, Dir, Time,
@@ -44,6 +46,8 @@ type Driver struct {
 	secrets []string
 	// large is nil in the small drill.
 	large *large
+	// loss is nil without the crash test.
+	loss *loss
 }
 
 // RealClass is the class of a drill with a real storage zone.
@@ -64,6 +68,8 @@ type Summary struct {
 	EndedAt   string   `json:"ended_at"`
 	// Scale is only for the large run.
 	Scale *ScaleSummary `json:"scale,omitzero"`
+	// Loss is only for the crash test.
+	Loss *rpo.Verdict `json:"loss,omitzero"`
 }
 
 // fatal is an error that a new look cannot change.
@@ -81,6 +87,16 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 	}
 	if !d.Simulated && (len(Blockers) > 0 || d.Shape != Recorded || d.Class != RealClass) {
 		return s, platform.Plain("a real run is not possible with these values, or a blocker stops it")
+	}
+	run := randomHex(4)
+	if d.Config.Loss != nil {
+		if !d.Simulated && len(rpo.Blockers) > 0 {
+			return s, platform.Plain("a blocker of the crash test stops a real run")
+		}
+		if (d.Config.Loss.Class == rpo.Platform) == d.Simulated {
+			return s, platform.Plain("a rehearsal and a real run must stay apart")
+		}
+		run = d.Config.Loss.Run
 	}
 	drill, err := d.files()
 	if err != nil {
@@ -100,7 +116,7 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		return s, err
 	}
 	defer unlock()
-	d.book, d.gate = newLedger(d.Config, randomHex(4), d.Simulated), newGate(d.Dir, false)
+	d.book, d.gate = newLedger(d.Config, run, d.Simulated), newGate(d.Dir, false)
 	if err := d.book.save(d.Dir); err != nil {
 		return s, err
 	}
@@ -121,12 +137,21 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 			d.Time.Work = probeLimit
 		}
 	}
+	if d.Config.Loss != nil {
+		if d.loss, err = newLoss(d); err != nil {
+			return s, err // No command started yet.
+		}
+		d.Time.Work, d.Time.Cleanup = time.Duration(d.Config.Loss.Minutes)*time.Minute, time.Duration(d.Config.Loss.Cleanup)*time.Minute
+	}
 	defer func() {
 		// Also after a panic.
 		left := d.cleanup(ctx)
 		s.Cleanup, s.Result, s.EndedAt = "complete", "pass", now()
 		if left != nil {
 			s.Cleanup = "incomplete"
+		}
+		if d.loss != nil {
+			err = errors.Join(err, d.loss.finish(err == nil && left == nil, &s))
 		}
 		if err = errors.Join(err, left); err != nil || len(s.Passed) != len(d.modes()) {
 			s.Result = "fail"
@@ -136,8 +161,10 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		if err != nil {
 			s.Problems = err.Error()
 		}
-		if text, bad := json.Marshal(s, jsontext.WithIndent("  ")); bad == nil {
+		if text, bad := json.Marshal(s, jsontext.WithIndent("  "), nano.FormatDurationAsNano(true)); bad == nil {
 			err = errors.Join(err, d.keep("summary.json", string(text)))
+		} else {
+			err = errors.Join(err, bad)
 		}
 	}()
 	work, cancel := context.WithTimeout(ctx, d.Time.Work)
@@ -151,7 +178,7 @@ func (d *Driver) modes() []string {
 	if d.Probe {
 		return nil
 	}
-	if d.Config.Scale != nil {
+	if d.Config.Scale != nil || d.Config.Loss != nil {
 		return []string{"latest"}
 	}
 	return modes
@@ -232,15 +259,12 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 			return err
 		}
 	}
-	d.say("Stop the source, and prove it")
-	if there, err := d.mine(ctx, source); err != nil || !there {
-		return cmp.Or[error](err, platform.Plain("the source does not exist now"))
-	}
 	asked := time.Now()
-	if err := d.change(ctx, emptyDir, d.command(platform.UndeployApp, *source)); err != nil {
-		return err
-	}
-	if err := d.stopped(ctx, source); err != nil {
+	if d.loss != nil {
+		if err := d.loss.crash(ctx, source); err != nil {
+			return err
+		}
+	} else if err := d.stop(ctx, source); err != nil {
 		return err
 	}
 	s.Stopped = now()
@@ -262,7 +286,9 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 	}
 	for _, mode := range d.modes() {
 		d.say("Restore: " + mode)
-		if err := d.stopped(ctx, source); err != nil {
+		if d.loss != nil { // The source does not exist now.
+			d.loss.out.Recovery.Began = time.Now().UTC()
+		} else if err := d.stopped(ctx, source); err != nil {
 			return err
 		}
 		out, err := d.restore(ctx, destination, mode, read.endpoint, zone.Name, manifest)
@@ -275,9 +301,26 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 				return fmt.Errorf("check of the copy: %w", err)
 			}
 		}
+		if d.loss != nil {
+			if err := d.loss.check(ctx, destination, out); err != nil {
+				return fmt.Errorf("check of the copy: %w", err)
+			}
+		}
 		s.Passed = append(s.Passed, mode)
 	}
 	return nil
+}
+
+// stop stops the source cleanly, and proves it.
+func (d *Driver) stop(ctx context.Context, source *Resource) error {
+	d.say("Stop the source, and prove it")
+	if there, err := d.mine(ctx, source); err != nil || !there {
+		return cmp.Or[error](err, platform.Plain("the source does not exist now"))
+	}
+	if err := d.change(ctx, emptyDir, d.command(platform.UndeployApp, *source)); err != nil {
+		return err
+	}
+	return d.stopped(ctx, source)
 }
 
 // The commands ----------------------------------------------------------------
@@ -294,20 +337,28 @@ func (d *Driver) command(op platform.Op, r Resource) []string {
 	return c.Args()
 }
 
-func (d *Driver) call(ctx context.Context, dir string, limit time.Duration, args []string, shown string) (Reply, error) {
+// admit has all checks before a command starts.
+func (d *Driver) admit(ctx context.Context, dir string, args []string, shown string) error {
 	if len(args) == 0 {
-		return Reply{}, stop("a command has a wrong value")
+		return stop("a command has a wrong value")
 	}
 	if d.leaks(strings.Join(args, "\x00")) {
-		return Reply{}, stop("a secret must not be in a command")
+		return stop("a secret must not be in a command")
 	}
 	if err := ctx.Err(); err != nil {
-		return Reply{}, err
+		return err
 	}
 	if err := d.gate.permit(dir, args); err != nil {
-		return Reply{}, err
+		return err
 	}
 	d.Log("bunny " + shown)
+	return nil
+}
+
+func (d *Driver) call(ctx context.Context, dir string, limit time.Duration, args []string, shown string) (Reply, error) {
+	if err := d.admit(ctx, dir, args, shown); err != nil {
+		return Reply{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	reply, err := d.CLI.Run(ctx, filepath.Join(d.Dir, dir), args)
@@ -614,6 +665,9 @@ func (d *Driver) live(ctx context.Context, r *Resource) (bool, error) {
 		return false, err
 	}
 	r.Volume, r.Pod = found.Volume.ID, found.Pod
+	if d.loss != nil {
+		d.loss.live(r, found)
+	}
 	return true, d.book.save(d.Dir)
 }
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -55,6 +56,12 @@ func (g *gate) permit(dir string, args []string) error {
 	for _, r := range []*Resource{l.Source, l.Destination} {
 		// The driver cannot stop or delete the destination before the cleanup.
 		mayStop := g.closed || r == l.Source && l.Destination.State == Planned
+		// The crash test also deletes the source early, but only after the crash.
+		mayDelete := g.closed
+		if l.Config.Loss != nil && !g.closed {
+			mayStop = mayStop && g.done[crashed]
+			mayDelete = mayStop
+		}
 		switch {
 		case r.State != Owned:
 		case is(emptyDir, "apps show --id", r.ID), is(emptyDir, "apps volumes list --id", r.ID),
@@ -64,10 +71,10 @@ func (g *gate) permit(dir string, args []string) error {
 			err := g.change(r, "")
 			g.stopping = g.stopping || err == nil
 			return err
-		case is(emptyDir, "apps delete --id", r.ID, "--force") && g.closed:
+		case is(emptyDir, "apps delete --id", r.ID, "--force") && mayDelete:
 			return g.change(r, "")
 		case dir == emptyDir && !g.closed && r.Pod != "" && (r == l.Destination || !g.stopping) && inContainer(l, r, args):
-			return g.launch(r, args[len(args)-1])
+			return g.launch(l, r, args[len(args)-1])
 		}
 	}
 	zone := l.Zone
@@ -85,6 +92,11 @@ func (g *gate) permit(dir string, args []string) error {
 
 	folder := func(name string) string { return filepath.Join(privateDir, name) }
 	deploy := "apps deploy --container " + container
+	// In the crash test, the source must be gone, and not only stopped.
+	over := l.Source.State == Owned && g.stopping
+	if l.Config.Loss != nil {
+		over = l.Source.State == Gone
+	}
 	planned, owned := l.Source.State == Planned && l.Destination.State == Planned, zone.State == Owned
 	switch {
 	case is(emptyDir, "storage zones create", zone.Name, "--region", region, "--tier", tier, "--s3", "--no-link", "--force") &&
@@ -96,7 +108,7 @@ func (g *gate) permit(dir string, args []string) error {
 		return g.password(readDir)
 	case is(folder(l.Source.Dir), deploy) && owned && l.Source.State == Creating && l.Destination.State == Planned:
 		return g.deploy(l, l.Source)
-	case is(folder(l.Destination.Dir), deploy) && owned && l.Source.State == Owned && g.stopping && l.Destination.State == Creating:
+	case is(folder(l.Destination.Dir), deploy) && owned && over && l.Destination.State == Creating:
 		return g.deploy(l, l.Destination)
 	}
 	return stop(refused)
@@ -131,7 +143,19 @@ func (g *gate) change(r *Resource, once string) error {
 
 // launch permits each order and each start of a job only one time, and only if the ledger has it. All
 // other scripts pass.
-func (g *gate) launch(r *Resource, framedScript string) error {
+func (g *gate) launch(l *Ledger, r *Resource, framedScript string) error {
+	if l.Config.Loss != nil {
+		once := ""
+		if end, err := rpo.CrashScript(l.SystemID); err == nil && framedScript == framed(end) {
+			once = crashed
+		} else if framedScript == framed(writerScript) {
+			once = "writer"
+		}
+		if once != "" && g.done[once] {
+			return stop("the " + once + " must not start again")
+		}
+		g.done[once] = once != ""
+	}
 	if m := usedOrder.FindStringSubmatch(framedScript); m != nil {
 		if g.done["order "+m[1]] {
 			return stop("the order " + m[1] + " was sent before")
@@ -292,6 +316,21 @@ func inContainer(l *Ledger, r *Resource, args []string) bool {
 		}
 		if m := usedOrder.FindStringSubmatch(script); m != nil && r == l.Source {
 			fixed = append(fixed, orderScript(m[1]))
+		}
+	}
+	if l.Config.Loss != nil {
+		files, err := lossFiles(r == l.Source)
+		if err != nil {
+			return false
+		}
+		for name, text := range files {
+			names, exact[name] = append(names, name), text
+		}
+		if r == l.Source {
+			fixed = append(fixed, writerScript, rpo.LookScript)
+			if end, err := rpo.CrashScript(l.SystemID); err == nil {
+				fixed = append(fixed, end)
+			}
 		}
 	}
 	for _, job := range jobs {

@@ -53,6 +53,9 @@ func (c Config) limit(job string) time.Duration {
 	if limit := fullLimits[job]; c.full() && limit != 0 {
 		return limit
 	}
+	if limit := lossLimits[job]; c.Loss != nil && limit != 0 {
+		return limit
+	}
 	if limit := scaleLimits[job]; c.Scale != nil && limit != 0 {
 		return limit
 	}

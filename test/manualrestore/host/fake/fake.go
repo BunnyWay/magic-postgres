@@ -7,6 +7,7 @@
 package fake
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -35,6 +37,10 @@ const (
 	ReadKey  = "SIMULATED-read-password"
 	// Hunter is in outputs that nobody may show.
 	Hunter = "hunter2-SIMULATED"
+
+	// System and LastFile are the database, and its newest change file in S3.
+	System   = "7400000000000000001"
+	LastFile = "000000010000000000000009"
 
 	socket   = "socket"
 	podName  = "FAKE_POD"
@@ -88,8 +94,11 @@ type App struct {
 	Env      map[string]string
 	Folder   string
 	Stopped  bool
-	config   settings
-	hidden   int
+	// Crashed is true after the crash script.
+	Crashed bool
+	config  settings
+	looks   int
+	hidden  int
 }
 
 type zone struct {
@@ -146,6 +155,8 @@ type Faults struct {
 	Recover map[string]string
 	// Scale breaks one part of the large run. See large.
 	Scale string
+	// Loss breaks one part of the crash test. See crash and write.
+	Loss string
 }
 
 // Platform is the account. It already has resources of other people. Change its
@@ -158,6 +169,8 @@ type Platform struct {
 	Hook func(call string)
 	// Exec replaces the container, for a test with the real image.
 	Exec func(a *App, args []string) (out string, code int)
+	// Stream replaces the container for the writer of the crash test.
+	Stream func(a *App, args []string, out io.Writer) (code int)
 	// Deployed and Undeployed are for the same test.
 	Deployed, Undeployed func(a *App)
 	// Endpoint is the S3 address in .env, and Shape has the names there.
@@ -185,6 +198,8 @@ type request struct {
 type response struct {
 	Out, Err string
 	Code     int
+	// More is true for a part of the output, before the end of the command.
+	More bool
 }
 
 // Start makes the program "bunny" in a new folder. It is a link to this program,
@@ -275,8 +290,19 @@ func (p *Platform) serve(c net.Conn) {
 	if hook != nil {
 		hook(call)
 	}
-	r := p.run(q, call)
+	r := p.run(q, call, terminal{c})
 	json.MarshalWrite(c, r)
+}
+
+// terminal sends a part of the output at once, and ends each line like a terminal.
+type terminal struct{ io.Writer }
+
+func (t terminal) Write(b []byte) (int, error) {
+	return len(b), json.MarshalWrite(t.Writer, response{Out: lines(string(b)), More: true})
+}
+
+func lines(out string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(out, "\r", ""), "\n", "\r\n")
 }
 
 // taken uses one fault.
@@ -290,7 +316,7 @@ func taken(m map[string]int, call string) bool {
 	return false
 }
 
-func (p *Platform) run(q request, call string) response {
+func (p *Platform) run(q request, call string, out io.Writer) response {
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
 	broken := response{Out: "password=" + Hunter, Err: Hunter, Code: 1}
@@ -299,24 +325,24 @@ func (p *Platform) run(q request, call string) response {
 		return broken
 	}
 	lose, cut, thin := taken(p.Faults.Lose, call), taken(p.Faults.Cut, call), taken(p.Faults.Thin, call)
-	r, later := p.answer(q)
+	r, later := p.answer(q, out)
 	p.mu.Unlock()
 	if later != nil {
 		r = later() // A command in a container does not stop the others.
 	}
-	lines := strings.SplitAfter(r.Out, "\n")
+	text := strings.SplitAfter(r.Out, "\n")
 	switch {
 	case lose:
 		return broken
 	case cut:
-		return response{Out: lines[0]}
+		return response{Out: text[0]}
 	case thin:
-		r.Out = strings.Join(slices.Delete(lines, 1, 2), "")
+		r.Out = strings.Join(slices.Delete(text, 1, 2), "")
 	}
 	return r
 }
 
-func (p *Platform) answer(q request) (r response, later func() response) {
+func (p *Platform) answer(q request, stream io.Writer) (r response, later func() response) {
 	args := q.Args
 	broken := response{Out: "password=" + Hunter, Err: Hunter, Code: 1}
 	if len(args) == 1 && args[0] == "--version" {
@@ -490,10 +516,16 @@ func (p *Platform) answer(q request) (r response, later func() response) {
 		if run == nil {
 			run = p.exec
 		}
+		if strings.Contains(args[len(args)-1], " -f "+host.Inside+"/stream.sql)") {
+			write := p.Stream
+			if write == nil {
+				write = p.write
+			}
+			return r, func() response { return response{Code: write(a, args[i+1:], stream)} }
+		}
 		return r, func() response {
 			out, code := run(a, args[i+1:])
-			// A terminal ends each line like this.
-			return response{Out: strings.ReplaceAll(strings.ReplaceAll(out, "\r", ""), "\n", "\r\n"), Code: code}
+			return response{Out: lines(out), Code: code}
 		}
 	}
 	return broken, nil
@@ -559,6 +591,9 @@ func (p *Platform) exec(a *App, args []string) (string, int) {
 	if len(args) != 3 || args[0] != "bash" || args[1] != "-c" {
 		return Hunter, 1
 	}
+	if out, ok := p.crash(a, args[2]); ok {
+		return out, 0
+	}
 	p.mu.Lock()
 	fault := p.Faults.Scale
 	p.mu.Unlock()
@@ -585,6 +620,69 @@ func (p *Platform) exec(a *App, args []string) (string, int) {
 	p.mu.Unlock()
 	out, _ := cmd.CombinedOutput()
 	return string(out), cmd.ProcessState.ExitCode()
+}
+
+// crash stands in for the two scripts of the package rpo. They must never run on this
+// computer.
+func (p *Platform) crash(a *App, script string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	end, _ := rpo.CrashScript(System)
+	out := ""
+	switch {
+	case strings.Contains(script, end):
+		a.Crashed = p.Faults.Loss != "no crash"
+		out = "killed=yes\n"
+	case strings.Contains(script, rpo.LookScript):
+		keeper, alive, last := "T", 0, LastFile
+		if !a.Crashed {
+			keeper, alive = "S", 9
+		}
+		if a.looks++; a.looks > 1 && p.Faults.Loss == "late upload" {
+			last = LastFile[:23] + "A"
+		}
+		out = fmt.Sprintf("cluster=in_production\nsystem_id=%s\ncheckpoint=0/5000028\ns3_last=%s\nboot=1.2\nsupervisor=%s\nalive=%d\ncomplete=yes\n",
+			System, last, keeper, alive)
+	default:
+		return "", false
+	}
+	return "@drill begin\n" + out + "@drill exit=0\n", true
+}
+
+// write stands in for the writer of the crash test. Each 10 orders go to S3 together,
+// so the crash costs some of the newest ones.
+func (p *Platform) write(a *App, _ []string, out io.Writer) int {
+	fmt.Fprint(out, "login "+Hunter+"\n@drill begin\n")
+	p.mu.Lock()
+	fault := p.Faults.Loss
+	p.mu.Unlock()
+	var open []string
+	for n := 1; ; n++ {
+		p.mu.Lock()
+		over := a.Crashed || a.Stopped
+		p.mu.Unlock()
+		if over || fault == "writer ends" && n == 5 {
+			if fault == "writer hangs" {
+				time.Sleep(time.Minute)
+			}
+			fmt.Fprint(out, "psql: "+Hunter+"\n@drill exit=2\n")
+			return 2
+		}
+		fmt.Fprintf(out, "sent=%d\n", n)
+		if fault != "no answers" {
+			fmt.Fprintf(out, "confirmed=%d %s\n", n, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+		}
+		if open = append(open, fmt.Sprintln(n)); len(open) == 10 {
+			f, err := os.OpenFile(filepath.Join(p.Dir, "orders"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				return 3
+			}
+			f.WriteString(strings.Join(open, ""))
+			f.Close()
+			open = nil
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
 }
 
 // Main is the stand-in for the programs. It returns false for all other names.
@@ -619,13 +717,17 @@ func client(args []string) int {
 	if json.MarshalWrite(c, request{args, dir, os.Environ()}) != nil || c.(*net.UnixConn).CloseWrite() != nil {
 		return 98
 	}
-	var r response
-	if json.UnmarshalRead(c, &r) != nil {
-		return 97
+	for d := jsontext.NewDecoder(c); ; {
+		var r response
+		if json.UnmarshalDecode(d, &r) != nil {
+			return 97
+		}
+		io.WriteString(os.Stdout, r.Out)
+		io.WriteString(os.Stderr, r.Err)
+		if !r.More {
+			return r.Code
+		}
 	}
-	io.WriteString(os.Stdout, r.Out)
-	io.WriteString(os.Stderr, r.Err)
-	return r.Code
 }
 
 func mark(name string) string { return filepath.Join(os.Getenv(podName), "done-"+name) }
@@ -658,8 +760,9 @@ func image(args []string) int {
 	switch strings.Join(args, " ") {
 	case "status":
 		fmt.Println("Database      running\nLast backup   20261224-100000F, from 2026-12-24T10:00:00Z")
-		if done("backup") {
-			fmt.Println("Your request  done at 2026-12-24T10:01:00Z: 20261224-100100F")
+		if info, err := os.Stat(mark("backup")); err == nil {
+			at := info.ModTime().UTC()
+			fmt.Printf("Your request  done at %s: %sF\n", at.Format(time.RFC3339), at.Add(-time.Minute).Format("20060102-150405"))
 		}
 		return 0
 	case "backup now":
@@ -725,7 +828,7 @@ func recovery(args []string) int {
 		v[m[1]] = m[2]
 	}
 	fmt.Printf("result=pass\nclass=%s\nautomatic_failover=not-tested\nmode=%s\ntools=invented 1, (none)\nrun=%s\nsystem_id=%s\nrows=%s\nrows_sha256=%s\n"+
-		"backup=20261224-100000F_20261224-100100I\nbackup_bytes=75000000\ncopy_seconds=1\ntimeline=00000002\nkey_upload=denied\nbackups_unchanged=yes\nclean_stop=yes\nchecksums=good\n", os.Getenv("FAKE_CLASS"), mode, v["run"], v["system_id"], v[mode+"_rows"], v[mode+"_sum"])
+		"last_file="+LastFile+"\nbackup=20261224-100000F_20261224-100100I\nbackup_bytes=75000000\ncopy_seconds=1\ntimeline=00000002\nkey_upload=denied\nbackups_unchanged=yes\nclean_stop=yes\nchecksums=good\n", os.Getenv("FAKE_CLASS"), mode, v["run"], v["system_id"], v[mode+"_rows"], v[mode+"_sum"])
 	if os.Getenv("DRILL_BOUNDED") != "" {
 		fmt.Println("copy_rule=bounded")
 	}
@@ -742,7 +845,7 @@ func large(path string, args []string) int {
 	list := filepath.Join(filepath.Dir(os.Getenv(podName)), "orders")
 	now := func() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
 	server := func(timeline int) {
-		fmt.Printf("server=%d|7400000000000000001|PostgreSQL 19 (invented)\nsetting=block_size=8192\n", timeline)
+		fmt.Printf("server=%d|"+System+"|PostgreSQL 19 (invented)\nsetting=block_size=8192\n", timeline)
 	}
 	chunks := func(file, wrong string) (n int) {
 		text, _ := os.ReadFile(filepath.Join(folder, file))
@@ -776,7 +879,13 @@ func large(path string, args []string) int {
 			fmt.Println("psql:" + path + ":9: ERROR:  53100\n" + Hunter)
 			return 3
 		}
-		fmt.Printf("began=%s\nended=%s\ncomplete=yes\n", now(), now())
+		fmt.Printf("began=%s\nended=%s\n", now(), now())
+		// Only the script of the last chunk prints the manifest.
+		if text, _ := os.ReadFile(path); strings.Contains(string(text), "from magic_scale.chunks group by chunk") {
+			server(1)
+			usage(chunks(file, ""))
+		}
+		fmt.Println("complete=yes")
 	case "tail.sql":
 		fmt.Printf("began=%s\nended=%s\nwal_written=5\n", now(), now())
 		server(1)

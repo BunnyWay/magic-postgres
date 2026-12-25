@@ -72,7 +72,7 @@ func newWorld(class Class) *world {
 	look := Look{At: w.at(133), Cluster: "in_production", SystemID: fakeSystem, Checkpoint: "0/2A000028", S3Last: fakeFile, Boot: "100.101", Supervisor: "T"}
 	last := look
 	last.At = w.at(140)
-	w.evidence = Evidence{Began: w.at(-300), Ended: w.at(900), Backup: w.at(20),
+	w.evidence = Evidence{Began: w.at(-300), Ended: w.at(900), Backup: w.at(20), Delay: 0.2,
 		Zone:      Zone{ID: "77", Name: w.spec.ZoneName(), Created: w.at(-290), Absent: []time.Time{w.at(700), w.at(710), w.at(720)}},
 		Source:    app(w.spec.SourceName(), "src", -280, -200, 150, 160, 170),
 		Copy:      app(w.spec.CopyName(), "cpy", 171, 180, 500, 510, 520),

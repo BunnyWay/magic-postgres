@@ -25,10 +25,7 @@ var refused = map[string]string{
 
 // Blockers is the missing work before a run on the platform. While one is left, no
 // evidence from the platform can pass. Remove a line only with its proof.
-var Blockers = []string{
-	"The driver: no program creates and removes the two apps and the zone of this run.",
-	"The writer: a single apps exec for each order can need more than 5 seconds, and a command in apps exec gets no input. Only one long command that makes the orders in the container is fast enough, and scale.WriteEach cannot use it yet.",
-}
+var Blockers []string
 
 // scriptHead finds the main program. PID 1 is tini, and has exactly one child of
 // root with this name. An extra start from a console has a different parent.
@@ -139,8 +136,8 @@ func fields(text string, known func(name, value string) bool) (map[string]string
 	return values, nil
 }
 
-// crashed returns all reasons why this look shows no crash that still lasts.
-func (l Look) crashed() (problems []string) {
+// Crashed returns all reasons why this look shows no crash that still lasts.
+func (l Look) Crashed() (problems []string) {
 	if l.Cluster != "in_production" {
 		problems = append(problems, "the files of the database do not show an abrupt end, but the state "+l.Cluster)
 	}
@@ -153,8 +150,8 @@ func (l Look) crashed() (problems []string) {
 	return problems
 }
 
-// same tells if nothing started and nothing arrived in S3 between two looks.
-func (l Look) same(later Look) bool {
+// Same tells if nothing started and nothing arrived in S3 between two looks.
+func (l Look) Same(later Look) bool {
 	later.At = l.At
 	return l == later
 }

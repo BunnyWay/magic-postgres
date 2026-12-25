@@ -2,18 +2,35 @@
 
 How many confirmed writes does a sudden end of Postgres cost? The limit is 1 minute.
 
-**State: blocked for the platform.** The checker runs with a stand-in in memory. The crash script ran one time on Magic Containers, and it works there. No complete run exists.
+**State: ready for a run on the platform, and never run there.** A complete run with the real image passed on one computer: a real crash, and then a real restore. The crash script and one long writer command also ran on Magic Containers.
 
 ```sh
 go test -short -race ./test/platform/rpo/...    # 5 seconds, no Docker, no network
+go test -short -run TestLoss ./test/manualrestore/host    # 1 minute, a stand-in for the CLI
 
-# With Docker, 25 seconds. Without the variable, it builds the project.
-RPO_TEST_IMAGE=IMAGE go test -run TestRealCrash -v ./test/platform/rpo
+# The complete run with Docker, 5 minutes. Without the variable, it builds the project.
+RPO_TEST_IMAGE=IMAGE go test -run TestLossRealImage -v ./test/manualrestore/host
 
 go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the exit code
-/tmp/rpo blockers         # what prevents a run
-/tmp/rpo check -dir D     # the verdict for one run
+/tmp/rpo blockers                  # what prevents a run
+/tmp/rpo check -dir RUN/evidence   # the verdict for one run
 ```
+
+## The live run
+
+`IMAGE` is the private candidate, `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST`. `-outside-usd` is the allocation for all other runs: 350 on 25 December 2026.
+
+```sh
+up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1"    # a new folder for each run
+/tmp/rpo plan -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 350    # starts nothing
+
+/tmp/rpo run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
+  -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 350
+
+/tmp/rpo cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"    # only after a dead run
+```
+
+`run` creates everything, removes everything, and prints the verdict. It needs 2 hours at most. Ctrl-C and SIGTERM start the cleanup. One run is one measurement: the loss depends on the moment between two uploads.
 
 | Result of `check` | Code | Meaning |
 |---|---|---|
@@ -42,12 +59,23 @@ go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the e
 
 These ends are refused: `undeploy`, `delete`, SIGTERM, SIGKILL without the freeze, and a guess from the status of the app.
 
+## The writer
+
+A single `apps exec` for each order is too slow. So [one long command](../../scale/stream.go) writes up to 3,000 orders inside the container, one after the other. Its output is the only connection.
+
+| Line | When | In the journal on this computer |
+|---|---|---|
+| `sent=N` | Directly before the order | `intent` |
+| `confirmed=N TIME` | After the commit | `confirmed`, on the disk before the next line |
+
+- An order without the second line is uncertain, and never lost.
+- After the first unknown line, for example the error of `psql`, the record accepts nothing.
+- `answer_delay_seconds` is the difference between the slowest and the fastest answer. A late answer makes the loss look smaller, so the checker adds this time before it compares with the limit.
+- The crash comes only after 150 seconds without a pause above 4 seconds.
+
 ## Blockers
 
-The list is `Blockers` in `interrupt.go`. **Do not use `undeploy` for the crash.**
-
-1. A driver that creates and removes the resources.
-2. A writer that uses one long `apps exec`. See the facts below.
+The list is `Blockers` in `interrupt.go`, and it is empty. Add a line if a check fails later. **Do not use `undeploy` for the crash.**
 
 ## Facts of the platform
 
@@ -71,22 +99,26 @@ The help of `apps exec` is in [testdata/help](../testdata/help/apps-exec.txt).
 
 ## Steps of a run
 
-Only a recovery that a person or a runner starts. The image has no automatic takeover.
+The driver is [loss.go](../../manualrestore/host/loss.go), a variant of the [drill](../../manualrestore/host/README.md). Only the runner starts the recovery. The image has no automatic takeover.
 
 | Step | Rule |
 |---|---|
-| 1. Create the zone `mpg-rpo-RUN-s3`, and the app `mpg-rpo-RUN-source` with a volume of 2 GB | Save each name before the creation. Read back the exact IDs with `platform.Target.Compare`. |
+| 1. Create the zone `mpg-rpo-RUN-s3`, and the app `mpg-rpo-RUN-source` with a volume of 2 GB | Each name is in the ledger before the creation. `platform.Target.Compare` reads back the exact IDs. |
 | 2. `seed.sql`, `scale.LoadScript` with one chunk, a backup, `after-backup.sql`, `scale.CheckScript` | 100 MB at most |
-| 3. `scale.WriteEach` from the computer of the runner, through one long command | More than 1 minute after the backup, 10,000 orders at most. The journal is never on a volume of the run. |
-| 4. `CrashScript`, then stop the writer, then `scale.MarkLost`, then `LookScript` | The mark comes 5 seconds later at most |
-| 5. `LookScript` again, then remove the source | 3 looks must prove that the source is gone |
-| 6. Create `mpg-rpo-RUN-copy` with an empty volume and the read-only password | The recovery starts only after step 5 |
+| 3. The writer | The journal is never on a volume of the run. |
+| 4. `CrashScript`, then the end of the writer, then `scale.MarkLost`, then `LookScript` | The mark comes 5 seconds later at most |
+| 5. 90 seconds later `LookScript` again, then remove the source | 3 looks must prove that the source is gone |
+| 6. Create `mpg-rpo-RUN-copy` with an empty volume and the read-only password | Only after step 5 |
 | 7. `recover.sh latest`, then `scale.CheckScript` in the copy | See [the drill](../../manualrestore/README.md) |
 | 8. Remove the copy, then the zone | 3 looks for each one |
+
+All commands go through the gate of the drill. It permits only exact commands and scripts, with the IDs from the ledger. The writer and the crash can start one time, and the crash only for the database of the run. The source can be deleted only after the crash.
 
 The limits are 60 minutes for the test, 60 for the cleanup, 5 USD for the run, and 500 USD for all runs.
 
 ## Files of a run
+
+They are in the folder `evidence` of the run. No file has a secret: the driver compares each one with all passwords of the run.
 
 | File | From |
 |---|---|
@@ -94,6 +126,7 @@ The limits are 60 minutes for the test, 60 for the cleanup, 5 USD for the run, a
 | `journal.jsonl`, `manifest.json` | Package `scale` |
 | `source.txt`, `copy.txt` | Outputs of `scale.CheckScript` |
 | `recovery.txt` | Evidence of `recover.sh` |
+| `summary.json` | Result, verdict, and ledger |
 
 ## The number
 
@@ -103,5 +136,5 @@ The limits are 60 minutes for the test, 60 for the cleanup, 5 USD for the run, a
 
 ## Not proven
 
-- **The complete run.** No test connects the real crash with a real recovery. The loss in the tests is from the stand-in.
+- **The loss on the platform.** A complete run exists only on one computer, with an S3 stand-in.
 - **The facts in `evidence.json`.** The checker compares them, but it trusts the runner that wrote them.
