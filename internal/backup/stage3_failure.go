@@ -42,6 +42,9 @@ const (
 	FailureCertificate
 	// FailureAddress means that the name of the server does not exist.
 	FailureAddress
+	// FailureZone means that the storage zone does not exist, or not yet. It never
+	// means that there is no backup.
+	FailureZone
 )
 
 func (f Failure) String() string {
@@ -56,6 +59,8 @@ func (f Failure) String() string {
 		return "the certificate of S3 is not valid"
 	case FailureAddress:
 		return "the address of S3 does not exist"
+	case FailureZone:
+		return "the storage zone does not exist"
 	}
 	return "the reason is not known"
 }
@@ -79,6 +84,8 @@ var evidence = []struct {
 	// complains about the format, and not about the encryption.
 	{FailurePassphrase, regexp.MustCompile(`cipher header invalid|is or was the repo encrypted|key/value found outside of section at line 1\b`)},
 	{FailureAddress, regexp.MustCompile(`Name or service not known`)},
+	// A 404 without this code can have a different reason.
+	{FailureZone, regexp.MustCompile(`(?s)HTTP request failed with 404\b.*<Code>NoSuchBucket</Code>`)},
 	// The tool shows a status that it tried again in a different form.
 	{FailureTemporary, regexp.MustCompile(`\[(408|429|500|502|503|504)\] [A-Z]|unable to connect to |timeout connecting to |Temporary failure in name resolution|unexpected eof while reading line|timeout after \d+ms waiting for (read|write)|unable to push WAL file .* asynchronously after `)},
 }

@@ -354,6 +354,80 @@ func TestVerifyNeedsProof(t *testing.T) {
 	}
 }
 
+// TestReasonOfKeptBackups has each reason of a check without a proof. The texts of
+// the tool have the word "hidden", and it must not appear.
+func TestReasonOfKeptBackups(t *testing.T) {
+	good := verifyText("ok", "", week1, week2)
+	change := func(from, to string) string {
+		if !strings.Contains(good, from) {
+			t.Fatalf("no %q", from)
+		}
+		return strings.Replace(good, from, to, 1)
+	}
+	first := "  backup: " + week1 + ", status: valid, total files checked: 9, total valid files: 9\n    missing: 0, checksum invalid: 0, size invalid: 0, other: 0\n"
+	const changes = "total valid WAL: 2\n    missing: 0, checksum invalid: 0, size invalid: 0, other: 0\n"
+	const none = "missing 0, wrong checksum 0, wrong size 0, other 0"
+	for want, prepare := range map[string]func(f fake, r *Runner){
+		"the check stopped at its time limit": func(f fake, r *Runner) { verifyLongest = 0 },
+		"the check stopped, because there is a new gap in the changes": func(f fake, r *Runner) {
+			f.put("slow", "")
+			r.known = goodRepo().inspect(ours)
+			if err := r.Store.update(func(j *Journal) error { return j.giveUp(at(1, 41), at(1, 41), day0) }); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"S3 refuses the key":                   func(f fake, r *Runner) { f.put("verify-error", "ERROR: hidden: HTTP request failed with 403 (hidden)") },
+		"the backup tool reports the error 41": func(f fake, r *Runner) { f.put("verify-error", "ERROR: hidden") },
+		"the tool could not read the list of backups or of change files": func(f fake, r *Runner) {
+			f.put("verify", "stanza: main\nstatus: error\n  No usable backup.info file\n  No usable archive.info file\n")
+		},
+		"the image does not understand the answer": func(f fake, r *Runner) { f.put("verify", good+"  hidden\n") },
+		"the change files have an error: 1 of 2 are correct, missing 1, wrong checksum 2, wrong size 3, other 4": func(f fake, r *Runner) {
+			f.put("verify", change(changes, "total valid WAL: 1\n    missing: 1, checksum invalid: 2, size invalid: 3, other: 4\n"))
+		},
+		"the change files have an error: the check found 0 folders for them, and not 1": func(f fake, r *Runner) {
+			f.put("verify", "stanza: main\nstatus: ok\n"+first)
+		},
+		"the backup " + week1 + " has an error: status invalid, 5 of 9 files are correct, missing 1, wrong checksum 2, wrong size 3, other 4": func(f fake, r *Runner) {
+			f.put("verify", change(first, "  backup: "+week1+", status: invalid, total files checked: 9, total valid files: 5\n    missing: 1, checksum invalid: 2, size invalid: 3, other: 4\n"))
+		},
+		"the backup " + week1 + " has an error: status not known, 9 of 9 files are correct, " + none: func(f fake, r *Runner) {
+			f.put("verify", change("status: valid", "status: hidden"))
+		},
+		"the check did not include the backup " + week1: func(f fake, r *Runner) { f.put("verify", change(first, "")) },
+	} {
+		f := newFake(t)
+		f.put("verify", good)
+		r, _ := newRunner(t, f, 1, 40, day0)
+		limit := verifyLongest
+		prepare(f, r)
+		got := r.deleteAll(t.Context(), Old{Full: week0, Needed: []string{week1, week2}})
+		verifyLongest = limit
+		if got != "the backup tool did not confirm the backups that stay: "+want {
+			t.Errorf("%q, want %q", got, want)
+		}
+		if strings.Contains(got, "hidden") || f.calls() != "" {
+			t.Errorf("%s: a text of the tool, or a deletion: %q", got, f.calls())
+		}
+	}
+	// The tool names only the list that it could not read.
+	for _, list := range []string{"backup", "archive"} {
+		v := ParseVerify(Output{Stdout: []byte("stanza: main\nstatus: error\n  No usable " + list + ".info file\n")})
+		if got := v.problem(week1); got != "the tool could not read the list of backups or of change files" {
+			t.Errorf("only %s.info: %q", list, got)
+		}
+	}
+	for _, text := range []string{"stanza: main\nstatus: ok\n", "stanza: main\nstatus: ok\n  hidden\n"} {
+		if got := ParseVerify(Output{Stdout: []byte(text)}).problem(week1); got != notUnderstood {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	unlisted := ParseVerify(Output{Stdout: []byte(good), Stderr: []byte("WARN: backup '" + week1 + "' found in the repository but not in backup.info\n")})
+	if got := unlisted.problem(week1); got != "the backup "+week1+" is not in the list of the tool" {
+		t.Error(got)
+	}
+}
+
 func (r *repo) without(labels ...string) *repo {
 	r.backups = slices.DeleteFunc(r.backups, func(b string) bool {
 		return slices.ContainsFunc(labels, func(l string) bool { return strings.Contains(b, `"label":"`+l+`"`) })

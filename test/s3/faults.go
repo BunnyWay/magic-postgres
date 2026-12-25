@@ -18,6 +18,8 @@ type Fault struct {
 	Delay time.Duration
 	// Status answers with this HTTP status, for example 500 or 503.
 	Status int
+	// Code replaces the usual S3 error code of the status.
+	Code string
 	// Cut closes the connection without an answer. A request with a body
 	// loses it in the middle.
 	Cut bool
@@ -55,6 +57,9 @@ func Slow(every int, delay time.Duration) Fault { return Fault{Every: every, Del
 
 // Failing answers each n-th request with an HTTP error.
 func Failing(every, status int) Fault { return Fault{Every: every, Status: status} }
+
+// NoZone answers as Bunny S3 does for a zone that does not exist, or not yet.
+func NoZone() Fault { return Fault{Status: http.StatusNotFound, Code: "NoSuchBucket"} }
 
 // CutUploads closes the connection in the middle of each n-th upload.
 func CutUploads(every int) Fault {
@@ -94,6 +99,9 @@ func (s *Server) applyFaults(w http.ResponseWriter, r *http.Request) bool {
 			if f.Status == http.StatusServiceUnavailable {
 				code = "SlowDown"
 				w.Header().Set("Retry-After", "1")
+			}
+			if f.Code != "" {
+				code = f.Code
 			}
 			fail(w, f.Status, code)
 			return false

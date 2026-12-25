@@ -153,6 +153,7 @@ func TestToolFailures(t *testing.T) {
 		"401":        {fault: s3.Failing(1, 401), want: backup.FailureDenied},
 		"403":        {fault: s3.Failing(1, 403), want: backup.FailureDenied},
 		"404":        {fault: s3.Failing(1, 404), want: backup.FailureUnknown},
+		"no zone":    {fault: s3.NoZone(), want: backup.FailureZone},
 		"501":        {fault: s3.Failing(1, 501), want: backup.FailureUnknown},
 		"no server":  {more: "--repo1-storage-port=1", want: backup.FailureTemporary},
 		"no address": {more: "--repo1-s3-endpoint=no-such-host.invalid", want: backup.FailureAddress},

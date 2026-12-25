@@ -203,6 +203,13 @@ var (
 		Next: "If this app replaces a lost app, look into the storage zone. The names below /magic-postgres are the backup IDs.",
 	})
 
+	ZoneWaiting = add(Message{
+		Code: "MP323", Level: Warning,
+		What: "The storage zone does not exist. A new zone can need some seconds, so the image looks again for up to one minute.",
+		Data: "The existing data did not change.",
+		Next: "If you made the zone now, wait. If not, make sure that S3_BUCKET has the name of the zone.",
+	})
+
 	// MP301 said that the image cannot make backups. Do not use it again.
 	BackupsOff = add(Message{
 		Code: "MP302", Level: Warning,

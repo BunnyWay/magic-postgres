@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -18,15 +19,28 @@ const (
 	// verifyMost is the largest repository that the image downloads for a
 	// check. Nobody measured a larger one. Above it, old backups stay.
 	verifyMost = 100 << 30
-	// verifyLongest is the time for this check. No backup can start before its
-	// end, and the next one is due after a day.
-	verifyLongest = 6 * time.Hour
 	// keepAll is the largest count that the tool accepts.
 	keepAll = "9999999"
 	// longestPause is the longest time between two backups that the image
 	// explains with a normal schedule. After a longer one, the clock can be wrong.
 	longestPause = 3 * smallEvery
 )
+
+// verifyLongest is the time for the check of all backups. No backup can start
+// before its end, and the next one is due after a day. Only a test changes it.
+var verifyLongest = 6 * time.Hour
+
+// These are the reasons why the image ends this check.
+var (
+	errCheckLimit = errors.New("the check stopped at its time limit")
+	errCheckGap   = errors.New("the check stopped, because there is a new gap in the changes")
+)
+
+// notConfirmed is the reason why old backups stay after a check. The detail never
+// has a text of the tool.
+func notConfirmed(detail string) string {
+	return "the backup tool did not confirm the backups that stay: " + detail
+}
 
 // Old is one full backup that is too old, with everything that needs it.
 //
@@ -341,9 +355,16 @@ func (r *Runner) deleteAll(ctx context.Context, old Old) (reason string) {
 	if r.known.Files.Bytes() > verifyMost {
 		return fmt.Sprintf("the backups have more than %d GB. The image does not check so much, and without a check it never deletes", verifyMost>>30)
 	}
-	checked := ParseVerify(r.verifyAll(ctx))
-	if !checked.proves(old.Needed...) {
-		return "the backup tool did not confirm the backups that stay"
+	o, ended := r.verifyAll(ctx)
+	switch {
+	case o.failed() && ended != nil:
+		return notConfirmed(ended.Error())
+	case o.failed():
+		return notConfirmed(o.reason())
+	}
+	checked := ParseVerify(o)
+	if problem := checked.problem(old.Needed...); problem != "" {
+		return notConfirmed(problem)
 	}
 	again, reason, _ := r.look(ctx)
 	if reason != "" {
@@ -353,8 +374,8 @@ func (r *Runner) deleteAll(ctx context.Context, old Old) (reason string) {
 		return "the backups changed during the check"
 	}
 	for old.Full != "" {
-		if !checked.proves(old.Needed...) {
-			return "the backup tool did not confirm the backups that stay"
+		if problem := checked.problem(old.Needed...); problem != "" {
+			return notConfirmed(problem)
 		}
 		if ctx.Err() != nil || !old.matches(r.Tool.Run(ctx, old.command(true)...), true) {
 			return "the backup tool wants to delete something different"
@@ -410,18 +431,21 @@ func (r *Runner) missing(old Old, gone bool) string {
 }
 
 // verifyAll reads the complete repository. A new gap ends it, because then a
-// new full backup is more important.
-func (r *Runner) verifyAll(ctx context.Context) Output {
-	ctx, cancel := context.WithTimeout(ctx, verifyLongest)
+// new full backup is more important. "ended" is why the image ended the tool.
+func (r *Runner) verifyAll(ctx context.Context) (o Output, ended error) {
+	ctx, stop := context.WithTimeoutCause(ctx, verifyLongest, errCheckLimit)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(ctx)
 	var gaps sync.WaitGroup
 	gaps.Go(func() {
 		r.each(ctx, func() {
 			if r.newGap() {
-				cancel()
+				cancel(errCheckGap)
 			}
 		})
 	})
 	defer gaps.Wait()
-	defer cancel()
-	return r.Tool.verify(ctx, "")
+	defer cancel(nil)
+	o = r.Tool.verify(ctx, "")
+	return o, context.Cause(ctx)
 }

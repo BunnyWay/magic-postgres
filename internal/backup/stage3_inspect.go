@@ -217,7 +217,7 @@ func failure(info, files Output, listingFailed bool) Failure {
 	if listingFailed {
 		all = append(all, classify(string(files.Stderr)))
 	}
-	for _, f := range []Failure{FailureDenied, FailureCertificate, FailurePassphrase, FailureAddress, FailureUnknown} {
+	for _, f := range []Failure{FailureDenied, FailureCertificate, FailurePassphrase, FailureAddress, FailureZone, FailureUnknown} {
 		for _, got := range all {
 			if got == f {
 				return f

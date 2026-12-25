@@ -45,7 +45,7 @@ func (f fake) calls() string {
 const fakeScript = `
 cd "$1"
 shift 3
-[ ! -f slow ] || sleep 30
+[ ! -f slow ] || exec sleep 30
 name=$1
 [ "$name $*" != "expire $*" ] || case "$*" in *--dry-run*) name=dry-run ;; esac
 [ ! -f "$1-error" ] || { cat "$1-error" >&2; exit 41; }

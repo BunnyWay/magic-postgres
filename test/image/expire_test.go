@@ -177,7 +177,7 @@ func TestDeletionOfOldBackups(t *testing.T) {
 	}
 
 	before := c.files()
-	if codes, text := c.to(16); codes != "MP308 MP318" || !strings.Contains(text, "did not confirm the backups that stay") {
+	if codes, text := c.to(16); codes != "MP308 MP318" || !strings.Contains(text, "did not confirm the backups that stay: the backup "+base+" has an error: status invalid") {
 		t.Fatalf("a damaged base gives: %s", text)
 	}
 	for _, key := range before {

@@ -102,9 +102,26 @@ If one proof is missing, the image deletes nothing more, and the log shows `MP31
 | Reason | What happens next |
 |---|---|
 | More than 100 GB | **The image never deletes.** It does not check so much. `MP318` comes after each backup and each start. Watch the size of the storage zone. |
+| `did not confirm the backups that stay`, and then the cause | See the next table. The image tries again after the next backup. |
 | `wants to delete something different` | This can come after a deletion that did not end. The next backup corrects the list, and the image then tries again. Some old files can stay until it deletes the next full backup. |
 | A gap, or a damaged backup | Old backups stay until a good full backup without a gap after it is older than `BACKUP_DAYS`. |
 | A long time without a backup | The same. The image cannot be sure that its clock is correct. |
+
+After `did not confirm the backups that stay`, the log has one of these causes:
+
+| Cause | What it means |
+|---|---|
+| `the check stopped at its time limit` | The check needed more than 6 hours. |
+| `there is a new gap in the changes` | The image stopped the check, because a new full backup is more important. |
+| `S3 does not answer`, or a different problem with S3 | The backup tool failed. Correct the problem, if it is not only temporary. |
+| `the backup tool reports the error`, with a number | The tool failed for a different reason. |
+| `could not read the list` | The tool did not get its own lists from S3. |
+| `does not understand the answer` | The answer has a part that the image does not know. |
+| `the change files have an error` | The counts show how many are missing or damaged. |
+| `the backup ... has an error` | The same for one backup, with its name. |
+| `did not include the backup`, or `is not in the list` | The check did not cover a backup that must stay. |
+
+The log never has the text of the tool, because it can have details of your storage.
 
 After a restore from these backups, the database has a new timeline. **All backups from before the restore stay** until a full backup from after it is older than `BACKUP_DAYS`. This needs no action, so there is no message.
 
