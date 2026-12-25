@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -639,16 +640,31 @@ func (r *Restore) normalStart(ctx context.Context, u *unit, rows int, jobs strin
 	return facts, nil
 }
 
-// untouched compares the files of the source with those directly after its stop.
+// untouched compares the files of the source with those directly after its stop. Both
+// lists have the same prefix, because Bunny leaves out the marker of the prefix itself.
 func (r *Restore) untouched(ctx context.Context, prefix string) (map[string]string, error) {
-	now, err := r.stored(ctx, prefix)
+	all, err := r.stored(ctx, objects)
 	if err != nil {
 		return nil, err
 	}
-	if !maps.Equal(now, under(r.zoneFiles, prefix)) {
-		return nil, stop("THE FILES OF THE ORIGINAL CHANGED")
+	before, now := under(r.zoneFiles, prefix), under(all, prefix)
+	if names := different(before, now); len(names) > 0 {
+		return nil, stop(fmt.Sprintf("THE FILES OF THE ORIGINAL CHANGED: %d, for example %s", len(names), strings.Join(names[:min(len(names), 5)], ", ")))
 	}
 	return map[string]string{"files_unchanged": strconv.Itoa(len(now))}, nil
+}
+
+// different returns the names of the files that are new, gone, or changed.
+func different(before, now map[string]string) []string {
+	names := map[string]bool{}
+	for name := range before {
+		names[name] = before[name] != now[name]
+	}
+	for name := range now {
+		names[name] = before[name] != now[name]
+	}
+	maps.DeleteFunc(names, func(_ string, changed bool) bool { return !changed })
+	return slices.Sorted(maps.Keys(names))
 }
 
 // interrupt sets the approval, and stops the container after the begin of the restore.

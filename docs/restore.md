@@ -2,13 +2,13 @@
 
 The image restores a lost volume from the backups in S3, after a one-time approval.
 
-**Nobody tested the restore of the image on Magic Containers.** Its tests use a local S3 stand-in. The private test image (`e8159a0`) cannot restore. A separate test helper restored up to 10 GB there from Bunny Storage. This proves those backups, and not the restore of the image. See the [test evidence](release-gates.md#evidence-ledger).
+**Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The test had some MB of encrypted data, and the old app stopped cleanly. The first query came about 1 minute after the approval. **Not tested there:** the image with large data, and a sudden loss of the old volume. A separate test helper restored up to 10 GB. This proves those backups, and not the restore of the image.
 
 ## A lost volume (RESTORE_APPROVAL)
 
 1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
 2. Look for the old volume. If you have it, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
-3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
+3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.** `bunny apps undeploy --id OLD_ID` stops an app, and keeps its volume. Wait until `bunny apps show --id OLD_ID` shows `inactive`.
 4. Start the image with an empty volume. In a new app, set `BACKUP_NAME` to the [backup ID](backup-identity.md#a-new-app-for-the-same-database) of the old app. **Without it, you get a new and empty database.** The image refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
 5. [Set it](#change-a-setting-on-magic-containers) for the container **with the same volume**. The restore begins with `MP406`.
 6. Wait for `MP407`, and then for `MP201`. Compare the newest rows with your app. The warning `MP313` some seconds later is normal, because the image makes a new full backup after a restore.

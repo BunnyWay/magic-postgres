@@ -161,6 +161,9 @@ func TestList(t *testing.T) {
 		if !slices.Contains(keys, c.folder+"b/") {
 			t.Errorf("page size %d: no marker of a folder with files: %v", page, keys)
 		}
+		if slices.Contains(keys, c.folder) {
+			t.Errorf("page size %d: a marker of the prefix itself: %v", page, keys)
+		}
 		keys = slices.DeleteFunc(keys, func(k string) bool { return strings.HasSuffix(k, "/") })
 		if len(keys) != 5 {
 			t.Errorf("page size %d: keys %v", page, keys)

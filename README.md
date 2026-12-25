@@ -4,7 +4,7 @@ One PostgreSQL 19 database for your app on bunny.net Magic Containers. It has a 
 
 You run it yourself. It is not a managed service, and it has no high availability.
 
-> **Private test only. Do not use customer data.** The image makes backups, and restores a lost volume after your approval. Nobody tested this restore on Magic Containers yet.
+> **Private test only. Do not use customer data.** The image makes backups, and restores a lost volume after your approval. On Magic Containers, this restore is tested only with some MB of data.
 
 This page is for the next private test image. The old one, `e8159a0`, cannot restore. It also does not delete old backups, and does not show the backup ID.
 
@@ -19,9 +19,12 @@ Tested on Magic Containers, with test data and the old image:
 - Backups go to Bunny Storage. Writes continue while the container cannot reach the storage.
 - Restores of up to 10 GB passed. **Our test helper did them, and not the image.**
 
-Passed only local tests:
+Tested on Magic Containers, with some MB of test data and the new image:
 
 - **Restore of a lost volume.** The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval).
+
+Passed only local tests:
+
 - **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. Above 100 GB of backups, it does not work, and the storage grows.
 - **Access from outside.**
 - **Update to a different image.**

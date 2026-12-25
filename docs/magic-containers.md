@@ -238,7 +238,7 @@ The templates have `BACKUPS=on`, so the database does not start without S3. To s
 
 - **You do not choose a name for the backups.** The image uses the ID of the app. Only [special cases](backup-identity.md#when-you-need-backup_name) need `BACKUP_NAME`, for example a new app for the same database.
 - **A volume is on one computer.** If its disk fails, the platform gives you an empty volume. The image then finds the backup, and refuses to start with `MP420`. It does not create an empty database.
-- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). Nobody tested this restore on Magic Containers yet.
+- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, this restore is tested only with some MB of data.
 - **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. See [Old backups](backups.md#old-backups).
 
 More: [Backups](backups.md).
@@ -258,7 +258,7 @@ These parts passed on Magic Containers with the private test image: the private 
 Each point below still needs a test there with your approval:
 
 - These templates and commands work exactly as written.
-- The image restores a lost volume after an approval. It passed only local tests.
+- The image restores a large database after an approval. On Magic Containers, the test had some MB.
 - The image deletes old backups. It passed only local tests. Above 100 GB of backups, it deletes nothing.
 - `env push` changes the settings, and the new container has the same volume.
 - The lock of the volume stops a second container. The test had two starts in one container. During an update, the platform itself did not start the second container.
