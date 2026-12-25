@@ -15,7 +15,7 @@ func TestCodes(t *testing.T) {
 		"unknown":        {[]string{"run"}, 2, "rpo check"},
 		"no folder":      {[]string{"check"}, 2, "rpo check"},
 		"extra folder":   {[]string{"blockers", "-dir", "x"}, 2, "rpo check"},
-		"blockers":       {[]string{"blockers"}, 3, "The abrupt end"},
+		"blockers":       {[]string{"blockers"}, 3, "The driver"},
 		"missing folder": {[]string{"check", "-dir", t.TempDir()}, 1, "spec.json"},
 	} {
 		var out strings.Builder

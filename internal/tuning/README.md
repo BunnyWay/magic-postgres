@@ -1,6 +1,6 @@
 # tuning
 
-Recommends Postgres settings for a CPU and memory budget. **No other part uses it yet, and it changes nothing.** The values are careful assumptions. Nobody measured them on Magic Containers, so do not call them optimal.
+Recommends Postgres settings for a CPU and memory budget. **No other part uses it yet, and it changes nothing.** The values are careful assumptions. Nobody measured the profiles on Magic Containers, so do not call them optimal.
 
 | Part | Responsibility |
 |---|---|
@@ -104,16 +104,21 @@ TUNING_DSN=... go run ./internal/tuning/cmd/tuning capture -volume 20GB > eviden
 
 ## Acceptance on Magic Containers
 
-**State: nothing here ran on the platform.** The budget, the names, and the cleanup follow [test/platform](../../test/platform/README.md).
+**State: the facts of the platform are known. No profile ran there.** The budget, the names, and the cleanup follow [test/platform](../../test/platform/README.md).
 
-First, find out what the platform shows. Stop if an answer is missing:
+### What the platform shows
 
-| Question | Pass |
-|---|---|
-| What is in `limits`? | The limits are those of the platform. The [documentation](https://bunny.net/docs/magic-containers/limits.md) says 8 CPUs and 32 GiB for each pod, or 1 CPU and 4 GiB for a trial. If the limits are zero or wrong, only an explicit budget is possible. |
-| Is the quota for the container or for the pod? | Compare one container with two. For the container alone, half is too careful. |
-| How large is `/dev/shm`? | Parallel queries use it. If it is too small, the parallel workers stay at 0. |
-| Where are temporary files? | On the platform, `/tmp` uses memory. The files of Postgres must be on the volume. |
+Measured on 25 December 2026 in region DE, with the image `e8159a0` and `bunny apps exec … -- bash -c`. One app had one container, and one had two.
+
+| Question | Command | Result |
+|---|---|---|
+| What are the limits? | `cat /sys/fs/cgroup/cpu/cpu.cfs_{quota,period}_us /sys/fs/cgroup/memory/memory.limit_in_bytes` | cgroup v1. `800000` / `100000` = 8 CPUs, and `34359738368` = 32 GiB. `nproc` is 8, `MemTotal` is 32 GiB. `Detect` reads a copy of these files correctly. |
+| For the container or the pod? | A loop on 8 threads for 8 s, in one container and then in both | **For the pod.** Each container shows the complete limit, but both share it: 4.49 million loops/s alone, and 2.50 + 2.12 million together. `MemTotal` and `MemFree` are the same in both, and 1 GiB in one container lowers `MemFree` of both. So half of the quota is correct for an app in the same pod. Nobody tested the kill at the memory limit. |
+| How large is `/dev/shm`? | `df -B1 /dev/shm` | `67108864` = 64 MB. **All containers of the pod share it.** So the parallel workers need a test before a profile uses them. |
+| Where is `/tmp`? | `df -B1 /tmp`, `cat …/memory.usage_in_bytes` | In memory (`tmpfs`), separate for each container. 1 GiB there raises the memory of the container by 1 GiB. `df` shows 67 or 101 GB, above the limit of the pod. |
+| How large is the volume? | `stat -f /var/lib/postgresql` | A volume of 1 GB has 235,607 blocks of 4,096 bytes = `965046272` bytes. So `statfs` gives the size of the volume, and `Fresh` can use it. |
+| And without a volume? | The same, and `/proc/self/mountinfo` | **The image cannot see that the volume is missing.** `VOLUME` of the base image makes a temporary volume, and gVisor hides its name: the line is the same as for a real volume. `statfs` shows the disk of the host, 3.9 TB. So `Fresh` must refuse a size above 100 GB, the largest volume. |
+| How long is a clean stop? | See [test/platform/rpo](../../test/platform/rpo/README.md#facts-of-the-platform) | 30.0 s from SIGTERM to SIGKILL |
 
 Then compare each profile with the present defaults. Use the same image digest, region, volume, and data. Change one group at a time, and do at least 5 runs for each side in a changing order. Save `evidence.json` before and after each run.
 
