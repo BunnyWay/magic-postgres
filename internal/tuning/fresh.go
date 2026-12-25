@@ -1,9 +1,10 @@
 package tuning
 
 const (
-	// FreshMost is the largest max_wal_size for a new database until a comparison
-	// on Magic Containers permits more. It is a careful start, and not an optimum.
-	FreshMost = 256 << 20
+	// FreshMost is the largest max_wal_size for a new database. On Magic
+	// Containers, 256 MB made the slowest updates 2 to 3 times slower. See the
+	// README of test/tuning.
+	FreshMost = 128 << 20
 	// freshShare is the part of the volume for the change files of a new
 	// database. The image protects a tenth of the volume or 4 GB, and gives up
 	// changes below half of that. A share of 1/32 stays below this half.

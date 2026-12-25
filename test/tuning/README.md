@@ -1,12 +1,13 @@
 # Comparison of `max_wal_size`
 
-Gives the same load to disposable databases that differ only in the limit for the change files: 64 MB (the value of `initdb` now), 256 MB, and 1 GB. It measures. It does not select an optimum, and it changes no product part.
+Gives the same load to disposable databases that differ only in the limit for the change files: 64 MB (the value of `initdb`), 256 MB, and 1 GB. It measures, and it changes no product part. The [result on Magic Containers](#result-on-magic-containers-25-december-2026) selected 128 MB.
 
 | Command | What it does |
 |---|---|
 | `compare local` | Makes, measures, and removes containers on this computer |
 | `compare summary` | Writes the table again from a saved report |
-| `compare workload` | Gives the load once to the new, empty server in `TUNING_DSN` |
+| `compare workload` | Gives the load once to the new, empty server in `TUNING_DSN`. With `-part 1` or more, only updates of other rows. |
+| `compare drain` | Waits until the archive of this server has all change files |
 | `compare logs` | Counts the hints in an answer of the platform, and prints only numbers |
 
 ```sh
@@ -115,25 +116,93 @@ select num_timed, num_requested, stats_reset from pg_stat_checkpointer;
 
 The database `y6wZtnUnXhlOpT3` had 326 requested and 0 timed checkpoints in one sample, and 20 hints in the newest 20 matches over about 3 minutes. That is about 6 or 7 each minute. This comes from the person who read it, and not from this tool.
 
-## Next comparison on Magic Containers
+## Result on Magic Containers, 25 December 2026
 
-**State: not run.** The budget, the names, and the cleanup follow [test/platform](../platform/README.md). Do not use an app that does other work.
+**Decision: `max_wal_size` is 128 MB for a new database on a volume of 4 GB or more.** 256 MB failed for the p95 and p99 of the updates.
 
-1. Make one app for each limit, one after the other: the same image digest, region, CPU, memory, and volume size, and a new empty volume. Set both limits in `POSTGRES_CONFIG`: `max_wal_size = 64MB` and `min_wal_size = 5MB`, then `256MB` and `64MB`, then `1GB` and `256MB`. Add `checkpoint_warning = 30s`, because the image writes no hints without it.
-2. Turn the backups on, with a separate place for each app.
-3. Run `compare workload` from a second container in the same app, and save its output. It refuses a server that is not new.
-4. Save the counts from the log, and the counters of `pg_stat_checkpointer`.
-5. Kill the database during the updates. Record the time until the first query.
-6. Block the storage for a fixed time during the updates. Record the smallest free space, the queue, and each message of the guard.
-7. Stop the app cleanly during the updates. Record the time.
-8. Do 3 rounds or more, each with a different first limit. Remove each app and volume before the next one.
+Image `e8159a0` (`sha256:21dd4f0cb9e0…`, Postgres 19.0), gVisor, region SE, a storage zone in SE with the HDD tier, and a new 10 GB volume for each of the 12 databases. The SSD tier exists only in DE. The container saw 8 CPUs and 32 GB of memory, and used 128 MB of `shared_buffers`. No run lost a confirmed row or update. The raw numbers are in [testdata](testdata/platform-2026-12-25.json).
 
-| Question | 256 MB can become the default if |
-|---|---|
-| Change files and hints | Fewer than with 64 MB in each round |
-| p95 and p99 of the updates | Not worse than with 64 MB |
-| Start after a kill | A person accepts the longest time |
-| Clean stop | Below 30 seconds in each run |
-| Storage away | The guard starts at the same free space, and gives up no changes earlier than with 64 MB |
+Rounds 1 to 3 compared 64 MB and 256 MB. After 256 MB failed, rounds 4 to 6 compared 64 MB and 128 MB. The two apps of a round ran at about the same time.
 
-Use 1 GB only if it passes too, and if its gain over 256 MB is worth the longer start after a kill.
+| Median (smallest to largest) | 64MB | 128MB | 256MB |
+|---|---|---|---|
+| Load: seconds | 335 (307 to 365) | 252 (239 to 267) | 222 (209 to 223) |
+| Load: change files, MB | 1097 (991 to 1166) | 976 (955 to 988) | 874 (835 to 878) |
+| Load: complete pages in them | 68938 (59726 to 86938) | 62340 (49448 to 66719) | 47990 (41845 to 48526) |
+| Load: requested checkpoints | 18 (16 to 23) | 11 (11 to 13) | 6 (5 to 6) |
+| Load: most in `pg_wal`, MB | 137 (119 to 145) | 173 (147 to 184) | 267 (264 to 290) |
+| Updates: change files, MB | 461 (308 to 488) | 481 (311 to 510) | 444 (424 to 451) |
+| Updates: requested checkpoints | 12 (9 to 13) | 7 (5 to 7) | 3 |
+| Updates: p50, ms | 1.7 (1.3 to 1.8) | 1.7 (1.4 to 1.8) | 1.4 (1.4 to 1.8) |
+| Updates: p95, ms | 4869 (2055 to 6910) | 5557 (3295 to 6412) | 12890 (12820 to 16178) |
+| Updates: p99, ms | 7994 (3766 to 10160) | 8276 (7193 to 9109) | 18258 (17595 to 23423) |
+| Updates: longest, ms | 10003 (4967 to 12348) | 9357 (9147 to 10830) | 20554 (19033 to 25344) |
+| Timed checkpoints, load and updates | 0 | 0 | 0 |
+| Hints in the log | 27.5 (26 to 34) | 16 (13 to 18) | 0 |
+| Kill: replayed, MB | 64.5 (52.4 to 77.7) | 127 (104 to 135) | 206 (206 to 206) |
+| Kill: replay, seconds | 0.2 (0.2 to 0.3) | 0.5 (0.4 to 0.5) | 0.8 (0.8 to 0.9) |
+| Kill: until the first query, seconds | 7.3 (1.6 to 8.9) | 2.0 (1.8 to 2.2) | 2.5 (2.5 to 2.7) |
+| Outage: change files, MB | 210 (208 to 219) | 195 (187 to 197) | 167 (166 to 168) |
+| Outage: most files that wait | 210 (208 to 219) | 195 (187 to 197) | 167 (165 to 180) |
+| Outage: most in `pg_wal`, MB | 211 (209 to 220) | 196 (188 to 198) | 258 |
+| Outage: `pg_wal` after it, MB | 64.0 (64.0 to 64.0) | 128 | 256 |
+| Clean stop, seconds | 5.0 (4.9 to 5.5) | 5.5 (5.3 to 6.1) | 5.5 (5.5 to 6.0) |
+| Load: longest wait for the archive, seconds | 12.2 (10.9 to 18.6) | 14.7 (14.0 to 16.3) | 21.7 (21.0 to 32.5) |
+| Updates: longest wait for the archive, seconds | 9.4 (8.7 to 10.7) | 11.3 (11.2 to 13.5) | 21.3 (20.0 to 23.4) |
+| Outage: until the archive has all files, seconds | 61.5 (53.9 to 62.3) | 60.4 (59.1 to 62.4) | 57.1 (54.5 to 61.2) |
+| Outage: smallest free space, MB | 8100 (8091 to 8102) | 8114 (8113 to 8122) | 8051 (8050 to 8051) |
+| Kill: with the wait for the platform, seconds | 33.6 (21.1 to 60.5) | 43.4 (39.8 to 63.5) | 50.5 (42.0 to 55.6) |
+| Almost full volume: waiting files at the gap, MB | 806 (806 to 807) | 807 | 829 (826 to 830) |
+| Almost full volume: free space at the gap, MB | 930 (930 to 931) | 930 (929 to 930) | 906 (905 to 908) |
+
+The rows "Almost full volume" are a separate step: the test filled the volume and closed S3, until the image gave up changes. In the outage before it, no app gave up changes.
+
+### Each round
+
+| Limit | Round | Load: change files, MB | Load: requested checkpoints | Updates: requested checkpoints | p95, s | p99, s | Kill: start of Postgres to first query, s | Kill to first query, s | Clean stop, s | Longest wait for the archive, s | Outage: smallest free space, MB | Gap: waiting files, MB | Gap: after, s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 64MB | 1 | 1119 | 23 | 12 | 4.1 | 6.1 | 6.6 | 32.6 | 5.4 | 8.7 | 8098 | 807 | 208 |
+| 64MB | 2 | 997 | 17 | 13 | 6.9 | 10.1 | 8.0 | 25.9 | 4.9 | 10.7 | 8101 | 806 | 211 |
+| 64MB | 3 | 1166 | 19 | 9 | 2.1 | 3.8 | 1.6 | 60.5 | 4.9 | 8.8 | 8100 | 807 | 208 |
+| 64MB | 4 | 991 | 16 | 12 | 5.7 | 9.2 | 1.7 | 34.7 | 4.9 | 9.2 | 8102 | 806 | 206 |
+| 64MB | 5 | 1087 | 18 | 10 | 2.9 | 6.8 | 8.1 | 39.6 | 5.0 | 10.6 | 8100 | 807 | 211 |
+| 64MB | 6 | 1108 | 18 | 12 | 5.7 | 10.2 | 8.9 | 21.1 | 5.5 | 9.5 | 8091 | 806 | 206 |
+| 128MB | 4 | 955 | 11 | 7 | 5.6 | 8.3 | 2.2 | 39.8 | 5.3 | 11.3 | 8113 | 807 | 199 |
+| 128MB | 5 | 976 | 13 | 7 | 6.4 | 9.1 | 1.8 | 63.5 | 6.1 | 13.5 | 8114 | 807 | 198 |
+| 128MB | 6 | 988 | 11 | 5 | 3.3 | 7.2 | 2.0 | 43.4 | 5.5 | 11.2 | 8122 | 807 | 204 |
+| 256MB | 1 | 878 | 6 | 3 | 12.9 | 17.6 | 2.5 | 50.5 | 6.0 | 21.3 | 8050 | 830 | 192 |
+| 256MB | 2 | 874 | 6 | 3 | 12.8 | 18.3 | 2.5 | 55.6 | 5.5 | 20.0 | 8051 | 826 | 192 |
+| 256MB | 3 | 835 | 5 | 3 | 16.2 | 23.4 | 2.7 | 42.0 | 5.5 | 23.4 | 8051 | 829 | 192 |
+
+### The rule
+
+| Question | 128 MB | 256 MB |
+|---|---|---|
+| Fewer change files than 64 MB | Yes, 4 to 11% in each round | Yes, 12 to 28% in each round |
+| Clean stop below 30 seconds | Yes, 6.1 at most | Yes, 6.0 at most |
+| Start of Postgres after a kill below 60 seconds | Yes, 2.2 at most | Yes, 2.7 at most |
+| Gives up changes not earlier | Yes, with the same amount that waits | Yes, with a larger amount that waits |
+| p95 and p99 not clearly worse | Yes: better in rounds 4 and 6, worse in round 5 | **No: 2 to 8 times worse in each round** |
+
+- **The platform needs most of the time after a kill.** It started the container again after 12 to 62 seconds. With this wait, one start with 64 MB and one with 128 MB took more than 60 seconds. The limit does not change this wait.
+- **Seconds until the gap are not the rule.** With a larger limit, the same test writes faster, so it fills the volume 2 to 19 seconds earlier than with 64 MB.
+- **During the blocked storage, 256 MB had the best p95 and p99.** The updates of the rule start directly after the load. The long stalls can come from the end of the load. Nobody proved this.
+
+### What this does not show
+
+- It is the image `e8159a0` with `POSTGRES_CONFIG`, and not an image that selects the limit itself.
+- One region, one day, one load, and at most two apps at the same time. Some apps shared a computer.
+- The kill ends only Postgres. A lost computer or volume is a different test.
+- The start after a kill was probably not with a cold cache: the replay needed less than 1 second for up to 206 MB. On a different computer, it can be slower.
+
+### Repeat it
+
+The driver is not in the repository. A copy is in the evidence of the runs `886f2000` and `c14bb5b0`, in `~/.local/state/magic-postgres-tuning/runs`. For each database:
+
+1. Set the limit in `POSTGRES_CONFIG`, and add `checkpoint_warning = 30s` for an image after `e8159a0`. Turn the backups on, with a separate name.
+2. Copy the static program `compare` through the zone into the container, and compare its checksum.
+3. `compare workload -updates 15000` gives the load, and then 5 minutes of updates.
+4. Kill Postgres during `compare workload -part 1`, when the changes after the last checkpoint reach 80% of the limit.
+5. Close the name of S3 in `/etc/hosts` during `compare workload -part 2`. Open it, and wait with `compare drain`.
+6. Send SIGTERM during `compare workload -part 3`.
+7. Fill the volume to 1 GB above the limit of the guard, close S3 again, and write until the journal has a gap.

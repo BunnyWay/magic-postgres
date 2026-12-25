@@ -18,12 +18,12 @@ func TestFresh(t *testing.T) {
 		"unknown segment": {100 * gb, 0, nil, nil},
 		"below 4 GB":      {4*gb - 1, mb, nil, nil},
 		"4 GB":            {4 * gb, mb, nil, []string{"--set=max_wal_size=128MB", "--set=min_wal_size=32MB"}},
-		"8 GB":            {8 * gb, mb, nil, []string{"--set=max_wal_size=256MB", "--set=min_wal_size=64MB"}},
-		"100 GB":          {100 * gb, mb, nil, []string{"--set=max_wal_size=256MB", "--set=min_wal_size=64MB"}},
+		"8 GB":            {8 * gb, mb, nil, []string{"--set=max_wal_size=128MB", "--set=min_wal_size=32MB"}},
+		"100 GB":          {100 * gb, mb, nil, []string{"--set=max_wal_size=128MB", "--set=min_wal_size=32MB"}},
 		"large segment":   {100 * gb, 64 * mb, nil, nil},
 		"their maximum":   {100 * gb, mb, []string{"Max-WAL-Size"}, nil},
 		"their minimum":   {100 * gb, mb, []string{"min_wal_size"}, nil},
-		"their other":     {100 * gb, mb, []string{"checkpoint_timeout"}, []string{"--set=max_wal_size=256MB", "--set=min_wal_size=64MB"}},
+		"their other":     {100 * gb, mb, []string{"checkpoint_timeout"}, []string{"--set=max_wal_size=128MB", "--set=min_wal_size=32MB"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := InitArgs(Fresh(c.volume, c.segment, c.assigned)); !slices.Equal(got, c.want) {

@@ -59,11 +59,11 @@ func TestFreshInPostgres(t *testing.T) {
 		extra, command string
 		high, low      string
 	}{
-		"new database":           {args: args, high: "256MB", low: "64MB"},
+		"new database":           {args: args, high: "128MB", low: "32MB"},
 		"without recommendation": {high: "64MB", low: "5MB"},
-		"POSTGRES_CONFIG wins":   {args: args, extra: "max_wal_size = 512MB", high: "512MB", low: "64MB"},
+		"POSTGRES_CONFIG wins":   {args: args, extra: "max_wal_size = 512MB", high: "512MB", low: "32MB"},
 		"smaller value wins":     {args: args, extra: "max_wal_size = 64MB\nmin_wal_size = 5MB", high: "64MB", low: "5MB"},
-		"command wins over both": {args: args, extra: "max_wal_size = 512MB", command: "-c max_wal_size=2GB", high: "2GB", low: "64MB"},
+		"command wins over both": {args: args, extra: "max_wal_size = 512MB", command: "-c max_wal_size=2GB", high: "2GB", low: "32MB"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -83,7 +83,7 @@ func TestFreshInPostgres(t *testing.T) {
 		d.Signal("SIGINT")
 		d.Wait(30 * time.Second)
 		d.Restart()
-		if high, low := limits(t, connect(t, d)); high != "96MB" || low != "64MB" {
+		if high, low := limits(t, connect(t, d)); high != "96MB" || low != "32MB" {
 			t.Errorf("got %s and %s", high, low)
 		}
 	})
