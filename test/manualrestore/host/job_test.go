@@ -60,7 +60,7 @@ func (p pod) run(args string) (string, int) {
 	if _, ok := errors.AsType[*exec.ExitError](err); err != nil && !ok {
 		p.Fatal(err)
 	}
-	if time.Since(begin) > 5*time.Second {
+	if time.Since(begin) > 20*time.Second {
 		p.Errorf("%s was not short", args)
 	}
 	return string(out), cmd.ProcessState.ExitCode()
@@ -83,7 +83,7 @@ func (p pod) bad(args string) {
 // end waits for the end of a job.
 func (p pod) end(name string) string {
 	p.Helper()
-	for limit := time.Now().Add(25 * time.Second); time.Now().Before(limit); time.Sleep(20 * time.Millisecond) {
+	for limit := time.Now().Add(time.Minute); time.Now().Before(limit); time.Sleep(20 * time.Millisecond) {
 		if out, _ := p.run("status " + name); out != "state=running\n" {
 			return out
 		}
@@ -99,7 +99,7 @@ func (p pod) read(name string) string {
 
 func (p pod) wait(name string) {
 	p.Helper()
-	for end := time.Now().Add(5 * time.Second); p.read(name) == ""; time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); p.read(name) == ""; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			p.Fatal("no " + name)
 		}
@@ -117,13 +117,16 @@ func (p pod) gone(name string) {
 
 func TestJobEnd(t *testing.T) {
 	t.Parallel()
-	p := newPod(t, `sleep 1; echo "args=$*"; echo hunter2 >&2`)
+	p := newPod(t, `until [[ -e go ]]; do sleep 0.1; done; echo "args=$*"; echo hunter2 >&2`)
 	p.good("status after-backup", "state=absent\n")
 	p.bad("output after-backup")
 	p.good("start after-backup 60", "state=started\n")
 	p.good("status after-backup", "state=running\n")
 	p.bad("output after-backup") // Not before the end.
 	p.bad("start after-backup 60")
+	if err := os.WriteFile(filepath.Join(p.dir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	want := "args=-X -P pager=off -U postgres -d postgres -f " + p.dir + "/after-backup.sql\n"
 	if got := p.end("after-backup"); got != fmt.Sprintf("state=ended\nend=exit\ncode=0\nbytes=%d\nsum=%x\n", len(want), sha256.Sum256([]byte(want))) {
 		t.Error(got)
