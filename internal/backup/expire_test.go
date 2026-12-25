@@ -2,15 +2,9 @@ package backup
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,13 +109,18 @@ func TestOldBackup(t *testing.T) {
 		"only one full is left":      {days: 13, now: at20, repo: func(r *repo) { r.backups = r.backups[8:] }},
 		"repository belongs to some": {days: 13, now: at20, reason: "repository", repo: func(r *repo) { r.db += `,{"id":2,"repo-key":1,"system-id":77,"version":"19"}` }},
 
-		"gap after base":            {days: 13, now: at20, reason: "gap", chain: func(j *Journal) { j.gap(20, 21, GapDropped, day0) }},
-		"closed gap after base":     {days: 13, now: at20, reason: "gap", chain: func(j *Journal) { j.gap(20, 21, GapDropped, day0); j.Gaps[0].Closed = week2 }},
-		"gap before base":           {days: 13, now: at20, want: week0, chain: func(j *Journal) { j.gap(5, 6, GapDropped, day0); j.Gaps[0].Closed = week1 }},
-		"journal began after base":  {days: 13, now: at20, reason: "record", chain: func(j *Journal) { j.First = at(1, 13) }},
-		"journal is empty":          {days: 13, now: at20, reason: "record", chain: func(j *Journal) { *j = Journal{SystemID: testSystemID, SegmentSize: mb} }},
-		"journal is behind":         {days: 13, now: at20, reason: "record", last: at(1, 21)},
-		"journal has a second line": {days: 13, now: at20, reason: "timeline", last: at(2, 40)},
+		"gap after base":                {days: 13, now: at20, reason: "gap", chain: func(j *Journal) { j.gap(20, 21, GapDropped, day0) }},
+		"closed gap after base":         {days: 13, now: at20, reason: "gap", chain: func(j *Journal) { j.gap(20, 21, GapDropped, day0); j.Gaps[0].Closed = week2 }},
+		"gap before base":               {days: 13, now: at20, want: week0, chain: func(j *Journal) { j.gap(5, 6, GapDropped, day0); j.Gaps[0].Closed = week1 }},
+		"journal began after base":      {days: 13, now: at20, reason: "record", chain: func(j *Journal) { j.First = at(1, 13) }},
+		"journal is empty":              {days: 13, now: at20, reason: "record", chain: func(j *Journal) { *j = Journal{SystemID: testSystemID, SegmentSize: mb} }},
+		"journal is behind":             {days: 13, now: at20, reason: "record", last: at(1, 21)},
+		"base is from before a restore": {days: 13, now: at20, last: at(2, 40)},
+		"damaged base before a restore": {days: 13, now: at20, reason: "not good", last: at(2, 40), repo: func(r *repo) { r.files["backup/main/"+week1+"/bundle/1"] = 8 }},
+		"base is from a newer timeline": {days: 13, now: at20, reason: "timeline", repo: func(r *repo) { r.restored() }},
+		"all backups that stay are new": {days: 13, now: at20, want: week0, last: at(2, 40), repo: func(r *repo) { r.restored() }, chain: func(j *Journal) {
+			*j = Journal{SystemID: testSystemID, SegmentSize: mb, First: at(2, 11), Last: at(2, 40)}
+		}},
 	} {
 		r, j := history(), fullChain(t)
 		if c.repo != nil {
@@ -140,6 +139,18 @@ func TestOldBackup(t *testing.T) {
 		if got.Full != c.want || (reason != "") != (c.reason != "") || !strings.Contains(reason, c.reason) {
 			t.Errorf("%s: %q, %q, want %q, %q", name, got.Full, reason, c.want, c.reason)
 		}
+	}
+}
+
+// restored moves the second week and all after it to timeline 2.
+func (r *repo) restored() {
+	r.archive = strings.Replace(r.archive, `"max":"00000001`, `"max":"00000002`, 1)
+	for i := range r.backups[4:] {
+		r.backups[4+i] = strings.NewReplacer(`"start":"00000001`, `"start":"00000002`, `"stop":"00000001`, `"stop":"00000002`).Replace(r.backups[4+i])
+	}
+	for n := 11; n <= 40; n++ {
+		delete(r.files, wal(n))
+		r.files[strings.ReplaceAll(wal(n), "00000001000000", "00000002000000")] = 1
 	}
 }
 
@@ -174,14 +185,18 @@ func TestOldBackupNamesEverything(t *testing.T) {
 
 // dryRun is an answer of the real tool, version 2.60.2.
 func dryRun(old Old) string {
+	set := "set "
+	if len(old.Labels) == 1 {
+		set = ""
+	}
 	return fmt.Sprintf(`2027-01-19 17:12:38.651 P00   INFO: [DRY-RUN] expire command begin 2.60.2: --config=/run/x --dry-run
-2027-01-19 17:12:38.659 P00   INFO: [DRY-RUN] repo1: expire adhoc backup set %s
+2027-01-19 17:12:38.659 P00   INFO: [DRY-RUN] repo1: expire adhoc backup %s%s
 2027-01-19 17:12:38.660 P00   INFO: [DRY-RUN] repo1: remove expired backup %s
 2027-01-19 17:12:38.661 P00 DETAIL: [DRY-RUN] repo1: 19-1 archive retention on backup %s, start = %s
 2027-01-19 17:12:38.662 P00   INFO: [DRY-RUN] repo1: 19-1 remove archive, start = 000000010000000000000002, stop = 00000001000000000000000B
 2027-01-19 17:12:38.662 P00 DETAIL: [DRY-RUN] statistics: {"http.client":{"total":1}}
 2027-01-19 17:12:38.662 P00   INFO: [DRY-RUN] expire command end: completed successfully (13ms)
-`, strings.Join(old.Labels, ", "), strings.Join(old.Labels, "\n2027-01-19 17:12:38.660 P00   INFO: [DRY-RUN] repo1: remove expired backup "), old.Next, old.NextFirst)
+`, set, strings.Join(old.Labels, ", "), strings.Join(old.Labels, "\n2027-01-19 17:12:38.660 P00   INFO: [DRY-RUN] repo1: remove expired backup "), old.Next, old.NextFirst)
 }
 
 func TestDryRunMustMatch(t *testing.T) {
@@ -215,6 +230,63 @@ func TestDryRunMustMatch(t *testing.T) {
 		"archive stays":       {Stdout: []byte(strings.Replace(text, "19-1 archive retention on backup", "19-1 x", 1))},
 	} {
 		if old.matches(o, true) {
+			t.Errorf("%s: matches", name)
+		}
+	}
+}
+
+// TestDryRunOfFolders has the lines of the real tool for complete folders of change
+// files, and for older timelines.
+func TestDryRunOfFolders(t *testing.T) {
+	next, err := ParseSegment("000000030000000200000005")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := Old{Full: week0, Labels: []string{week0}, Next: week1, NextFirst: next, Fulls: 2}
+	answer := func(lines ...string) Output {
+		const known = "repo1: 19-1 remove archive, start = 000000010000000000000002, stop = 00000001000000000000000B"
+		return Output{Stdout: []byte(strings.Replace(dryRun(old), known, strings.Join(lines, "\n2027-01-19 17:12:38.662 P00 DETAIL: [DRY-RUN] "), 1))}
+	}
+	const all = "repo1: 19-1 remove archive, start = 0000000100000000, stop = "
+	for _, good := range [][]string{
+		{"repo1: 19-1 remove archive path 0000000100000000", "repo1: 19-1 remove archive path 0000000300000001", all + "0000000300000001"},
+		{"repo1: 19-1 remove archive path 0000000200000007", all + "000000030000000200000004"},
+		{all + "000000030000000200000004", "repo1: 19-1 remove history file 00000002.history"},
+	} {
+		if !old.matches(answer(good...), true) {
+			t.Errorf("%q does not match", good)
+		}
+	}
+	for _, bad := range []string{
+		"repo1: 19-1 remove archive path 0000000300000002", "repo1: 19-1 remove archive path 0000000400000000", "repo1: remove archive path 0000000100000000",
+		all + "0000000300000002", all + "000000030000000200000005", all + "00000003000000", all + "0000000000000000",
+		"repo1: 19-1 remove history file 00000003.history", "repo1: 19-1 remove history file 00000004.history",
+	} {
+		if old.matches(answer(bad), true) {
+			t.Errorf("%q matches", bad)
+		}
+	}
+}
+
+// A full backup without incremental ones has its own form of the first line.
+func TestDryRunOfOneBackup(t *testing.T) {
+	rest := labelAt(2, week0)
+	old := Old{Full: week0, Labels: []string{week0}, Rest: []string{rest}, Next: week1, NextFirst: at(1, 12), Fulls: 2, Stay: []string{week1, week2}}
+	text := dryRun(old)
+	line := "repo1: remove expired backup " + week0
+	if !strings.Contains(text, "expire adhoc backup "+week0+"\n") || !old.matches(Output{Stdout: []byte(text)}, true) {
+		t.Error("the correct answer does not match")
+	}
+	if !old.matches(Output{Stdout: []byte(strings.Replace(text, line, "repo1: remove expired backup "+rest+"\n2027-01-19 17:12:38.660 P00   INFO: [DRY-RUN] "+line, 1))}, true) {
+		t.Error("the rest of an old deletion does not match")
+	}
+	for name, bad := range map[string]string{
+		"set of one":      strings.Replace(text, "adhoc backup ", "adhoc backup set ", 1),
+		"two without set": strings.Replace(text, "adhoc backup "+week0, "adhoc backup "+week0+", "+week1, 1),
+		"different one":   strings.Replace(text, "adhoc backup "+week0, "adhoc backup "+week1, 1),
+		"rest in the set": strings.Replace(text, "adhoc backup "+week0, "adhoc backup set "+week0+", "+rest, 1),
+	} {
+		if old.matches(Output{Stdout: []byte(bad)}, true) {
 			t.Errorf("%s: matches", name)
 		}
 	}
@@ -384,110 +456,28 @@ func deletable(t *testing.T) fake {
 	return f
 }
 
-// TestProductDeletesNothing uses the runner of the product. With each proof for
-// a deletion, it deletes nothing, downloads nothing, and tells about the growth.
-func TestProductDeletesNothing(t *testing.T) {
-	when := day0.AddDate(0, 0, 20).Add(12 * time.Hour)
-	run := func(deleteOld bool) (f fake, events []message.Event) {
-		f = deletable(t)
-		// No name of a setting turns the deletion on.
-		t.Setenv("DELETE_OLD", "on")
-		s, problems := service(t, "BACKUP_NAME=shop", "BACKUP_DAYS=13", "DELETE_OLD=on", "BACKUP_DELETE_OLD=on", "DELETE_OLD_BACKUPS=on")
-		if len(problems) > 0 {
-			t.Fatal(problems)
-		}
-		prepared, _ := newRunner(t, f, 1, 40, day0)
-		s.tool, s.store, s.major = f.tool(), prepared.Store, ours.Major
-		s.report = func(message.Message, ...string) {}
-		s.Alert = func(e message.Event) { events = append(events, e) }
-		r := s.runner()
-		if r.DeleteOld {
-			t.Fatal("the product deletes backups")
-		}
-		r.Now, r.DeleteOld = func() time.Time { return when }, deleteOld
-		for range 3 {
-			r.Step(t.Context())
-		}
-		return f, events
+// TestProductDeletes uses the runner of the product in its normal schedule.
+func TestProductDeletes(t *testing.T) {
+	if s, problems := service(t, "BACKUP_NAME=shop"); len(problems) > 0 || s.runner().Days != 14 || !s.runner().DeleteOld {
+		t.Fatal("the default is not to delete after 14 days")
 	}
-	checks := func(f fake) string {
-		content, _ := os.ReadFile(filepath.Join(f.folder, "checks"))
-		return string(content)
+	f := deletable(t)
+	s, problems := service(t, "BACKUP_NAME=shop", "BACKUP_DAYS=13")
+	if len(problems) > 0 {
+		t.Fatal(problems)
 	}
-
-	f, events := run(false)
-	if f.calls() != "" || checks(f) != "" {
-		t.Errorf("the product runs %q and %q", f.calls(), checks(f))
-	}
-	// One message is enough until the next full backup.
-	if len(events) != 1 || events[0].Name != "deletion_off" || events[0].Code != "MP320" {
-		t.Fatalf("events: %+v", events)
-	}
-	want := facts{"backups": "12", "bytes": strconv.FormatInt(history().size(), 10), "oldest": stamp(history().inspect(ours).Backups[0].Stop)}
-	if !maps.Equal(events[0].Facts, want) {
-		t.Errorf("facts %v, want %v", events[0].Facts, want)
-	}
-
-	// The same case deletes with the switch of the tests, so it proves something.
-	if f, events := run(true); !strings.HasPrefix(f.calls(), "expire --set="+week0) || checks(f) == "" || len(events) != 1 || events[0].Code != "MP317" {
-		t.Errorf("with the switch: %q, %+v", f.calls(), events)
-	}
-}
-
-func (r *repo) size() (sum int64) {
-	for _, n := range r.files {
-		sum += n
-	}
-	return sum
-}
-
-// TestGrowthAfterFullBackup tells the size again after each full backup, and
-// not after a small one.
-func TestGrowthAfterFullBackup(t *testing.T) {
-	f := newFake(t)
-	f.has("", goodRepo())
-	r, log := newRunner(t, f, 2, 40, afterLast)
-	for range 2 {
+	prepared, _ := newRunner(t, f, 1, 40, day0)
+	s.tool, s.store, s.major = f.tool(), prepared.Store, ours.Major
+	s.report = func(message.Message, ...string) {}
+	var events []message.Event
+	s.Alert = func(e message.Event) { events = append(events, e) }
+	r := s.runner()
+	r.Now = func() time.Time { return day0.AddDate(0, 0, 20).Add(12 * time.Hour) }
+	for range 3 {
 		r.Step(t.Context())
 	}
-	if codes(log.String()) != "MP320" {
-		t.Fatalf("messages %s", codes(log.String()))
-	}
-	f.has("", withFull3())
-	r.Step(t.Context())
-	r.Step(t.Context())
-	if codes(log.String()) != "MP320 MP320" {
-		t.Errorf("after a full backup: %s", codes(log.String()))
-	}
-}
-
-// TestOnlyTestsTurnDeletionOn reads the source of the product. No part of it can
-// set the switch.
-func TestOnlyTestsTurnDeletionOn(t *testing.T) {
-	var uses []string
-	for _, folder := range []string{"../../cmd", "../../internal"} {
-		if err := filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-			if err != nil {
-				return err
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "DeleteOld" {
-					uses = append(uses, filepath.Base(path))
-				}
-				return true
-			})
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// One is the question before a deletion, and one is the field.
-	if !slices.Equal(uses, []string{"expire.go", "runner.go"}) {
-		t.Errorf("the product uses the switch in %v", uses)
+	if !strings.HasPrefix(f.calls(), "expire --set="+week0) || len(events) != 1 || events[0].Name != "backups_deleted" || events[0].Code != "MP317" {
+		t.Errorf("calls %q, events %+v", f.calls(), events)
 	}
 }
 

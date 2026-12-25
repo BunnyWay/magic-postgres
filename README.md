@@ -21,7 +21,7 @@ Not ready:
 
 - **Restore by the image.** With an empty volume and an existing backup, it refuses to start.
 - **Access from outside.** It passed only local tests.
-- **Deletion of old backups.** It is off, so the storage and its cost grow.
+- **Deletion of old backups.** It passed only local tests. Above 100 GB of backups, it does not work, and the storage grows.
 - **Update to a different image.** Nobody tested it on Magic Containers.
 
 The [test evidence](docs/release-gates.md#evidence-ledger) has the exact scope of each result.
@@ -186,7 +186,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 
 - **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
 - **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
-- **No effect yet:** `BACKUP_DAYS`, `AUTO_RESTORE`, and `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start.
+- **No effect yet:** `AUTO_RESTORE`, and `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start.
 - **No restore yet:** with an empty volume, or without the S3 settings, `RESTORE_FROM` and `RESTORE_TO` stop the start.
 - **Not in the private test image:** `RESTORE_APPROVAL`. The current source only checks it, and nobody tested it on Magic Containers.
 

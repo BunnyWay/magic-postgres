@@ -98,7 +98,9 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP314` | WARNING | S3 did not take the changes, and the volume was almost full. The image gave up changes. | Make sure that S3 works. Do not delete the volume. Wait for `MP315`. |
 | `MP315` | INFO | A checked full backup protects the database again after a gap. | Nothing. |
 | `MP316` | WARNING | The volume is almost full. | Make it larger, or delete data. |
-| `MP320` | WARNING | This version does not delete old backups. The storage grows without a limit. | Watch its size and cost. See [Old backups](backups.md#old-backups). |
+| `MP317` | INFO | The image deleted backups that are older than `BACKUP_DAYS`. | Nothing. |
+| `MP318` | WARNING | Old backups stay, and the storage grows. The log has the reason. | See [When old backups stay](backups.md#when-old-backups-stay-mp318). |
+| `MP319` | WARNING | After a deletion, S3 is not as expected. The image deletes nothing more until its next start. | Do not delete the volume. Copy your data with `pg_dump`. |
 | `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. If it is lost, follow `MP416`. |
 | `MP404` | REFUSED | The settings ask for a restore, but backups are off. | Set `BACKUPS` to `auto` or `on`. |
 | `MP405` | REFUSED | An earlier restore on this volume did not end, and its backup is not in S3. | Correct the S3 settings, `BACKUP_NAME`, and `RESTORE_FROM`. |
@@ -119,7 +121,7 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 
 The private test image (`e8159a0`) cannot restore, and does not have `MP416` to `MP420`. It shows `MP401` for an empty volume with a backup.
 
-`MP301`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now. `MP317`, `MP318`, and `MP319` are for the deletion of old backups, which is off.
+`MP301`, `MP320`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now.
 
 ## Access
 

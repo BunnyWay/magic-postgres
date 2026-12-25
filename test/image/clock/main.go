@@ -1,6 +1,5 @@
 // Command clock makes one step of the backup schedule at a different time. The
-// tests copy it into the image, because the schedule needs days. It deletes old
-// backups, and the program of the image does not.
+// tests copy it into the image, because the schedule needs days.
 //
 //	clock DAYS_LATER DAYS_TO_KEEP
 //

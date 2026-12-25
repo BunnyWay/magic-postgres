@@ -233,12 +233,12 @@ func (s *Service) wal() string { return filepath.Join(s.config.Data, "pg_wal") }
 // Run makes backups until the context ends. Postgres must run.
 func (s *Service) Run(ctx context.Context) { s.runner().Run(ctx) }
 
-// runner never deletes backups: see DeleteOld.
 func (s *Service) runner() *Runner {
 	return &Runner{
 		Tool: s.tool, Store: s.store,
 		Want:       s.want(server.Identity{SystemID: s.store.SystemID, SegmentSize: s.store.SegmentSize}),
 		Days:       s.config.Days,
+		DeleteOld:  true,
 		WAL:        s.wal(),
 		Space:      func() (Space, error) { return ReadSpace(s.wal(), s.store.SegmentSize) },
 		Checkpoint: s.Checkpoint, Report: s.report, Alert: s.Alert,

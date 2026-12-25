@@ -10,7 +10,7 @@ import (
 
 const (
 	// afterBackup is the pause between a backup that an operator asked for and
-	// the next request. Each backup has a cost, and nothing deletes it.
+	// the next request. Each backup has a cost, and stays for weeks.
 	afterBackup = 10 * time.Minute
 	// afterFailure is the pause after a request without a backup. It is the same
 	// as the first pause of the schedule.

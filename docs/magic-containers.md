@@ -180,7 +180,6 @@ More: [Backups](backups.md).
 |---|---|---|
 | Restore | Refuses. `RESTORE_FROM` and `RESTORE_TO` stop the start with an empty volume. `AUTO_RESTORE` has no effect. The current source only checks `RESTORE_APPROVAL`, and the private test image does not have it. | The proof of a single instance. Each restore then still needs an approval. See [Restore](restore.md#limits). |
 | Proof of a single instance | A lock finds a second container only on the same computer. Run only one app for each `BACKUP_NAME`. | The code exists, but the image does not use it. |
-| Deletion of old backups | `BACKUP_DAYS` has no effect. **The storage and its cost grow without a limit.** | A test with real Bunny Storage. See [When the deletion comes](backups.md#when-the-deletion-comes). |
 | Certificate from Let's Encrypt (ACME) | Off without the `ACME_` settings. | No test has a real authority, or port 80 of a public address. See [Connect from outside](outside.md#certificate-from-an-authority). |
 
 The templates do not contain these settings.
@@ -192,6 +191,7 @@ These parts passed on Magic Containers with the private test image: the private 
 Each point below still needs a test there with your approval:
 
 - These templates and commands work exactly as written.
+- The image deletes old backups. It passed only local tests, and the private test image `e8159a0` never deletes. Above 100 GB, it deletes nothing. See [Old backups](backups.md#old-backups).
 - The lock of the volume stops a second container. The test had two starts in one container.
 - Data stays after an update to a different image, and after a rollback.
 - Postgres stops cleanly in the 30 seconds that the platform gives. The file has no field for this time.

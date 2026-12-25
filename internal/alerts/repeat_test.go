@@ -38,7 +38,7 @@ func TestRepeat(t *testing.T) {
 		"two failures":         {{0, wait, true}, {0, failed, true}, {0, done, true}, {0, wait, false}, {0, arrive, true}, {0, wait, true}},
 		"a gap":                {{0, dropped, true}, {0, failed, true}, {0, closed, true}, {0, done, false}, {0, dropped, true}},
 		"after a restart":      {{0, closed, true}, {0, arrive, true}},
-		"only in the log":      {{0, event("backups_deleted", message.BackupsDeleted, nil), false}, {0, event("deletion_off", message.DeletionOff, nil), false}},
+		"only in the log":      {{0, event("backups_deleted", message.BackupsDeleted, nil), false}},
 		"a start that waits":   {{0, event("start_waits", message.BackupWaiting, nil), true}, {0, event("database_ready", message.Ready, nil), true}, {0, event("database_ready", message.Ready, nil), false}},
 		"a normal start":       {{0, event("database_ready", message.Ready, nil), false}},
 		"a certificate":        {{0, event("certificate_new", message.CertificateNew, nil), false}, {0, event("certificate_failed", message.CertificateKept, nil), true}, {0, event("outside_closed", message.OutsideClosed, nil), true}, {0, event("certificate_new", message.CertificateNew, nil), true}, {0, event("certificate_new", message.CertificateNew, nil), false}},

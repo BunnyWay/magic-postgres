@@ -26,9 +26,7 @@ type Runner struct {
 	Want  Want
 	// Days is how far back a restore must be possible.
 	Days int
-	// DeleteOld turns on the deletion of old backups. Only tests set it. The
-	// product must not, until a test with real Bunny Storage passes. The deletion
-	// also downloads the complete repository, and nobody approved this cost.
+	// DeleteOld turns on the deletion of old backups. The product always sets it.
 	DeleteOld bool
 	// WAL is the folder pg_wal.
 	WAL string
@@ -73,8 +71,6 @@ type Runner struct {
 	tidied, wrong bool
 	// unproven is a deletion without a look at S3 after it.
 	unproven *deletion
-	// grown is the newest full backup when the customer last read about the size.
-	grown string
 
 	// The other fields belong to guard and watch.
 	late, low bool

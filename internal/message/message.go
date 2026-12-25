@@ -285,20 +285,14 @@ var (
 	BackupsKept = add(Message{
 		Code: "MP318", Level: Warning,
 		What: "Some backups are older than BACKUP_DAYS, but the image does not delete them.",
-		Data: "The image deletes nothing more now. The storage grows until the reason above is gone.",
-		Next: "Correct the problem above. The image tries again after the next backup.",
+		Data: "The database and the new backups continue to work. The storage and its cost grow until the reason above is gone.",
+		Next: "Read the reason above, and watch the size of the storage zone. The image tries again after the next backup. Do not delete single files of the backups.",
 	})
 	DeletionWrong = add(Message{
 		Code: "MP319", Level: Warning,
 		What: "After a deletion of old backups, S3 is not as expected. The image deletes nothing more until its next start.",
 		Data: "The database has all data. A restore can be impossible.",
 		Next: "Do not delete the volume. Copy your data with pg_dump, then look at the backups.",
-	})
-	DeletionOff = add(Message{
-		Code: "MP320", Level: Warning,
-		What: "This version does not delete old backups, so the storage grows without a limit.",
-		Data: "All backups stay. BACKUP_DAYS has no effect.",
-		Next: "Watch the size and the cost of the storage zone. Do not delete single files of the backups.",
 	})
 	AutoRestoreOff = add(Message{
 		Code: "MP402", Level: Refusal,

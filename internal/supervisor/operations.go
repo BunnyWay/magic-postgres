@@ -241,10 +241,13 @@ func (o *desk) status(context.Context) control.Status {
 // because a restore can take hours. A backup is only possible later.
 func (s *supervisor) listen(folder string) {
 	o := &s.operations
-	// Nothing in the product turns the deletion on: a test of the backups
-	// protects this.
+	// The schedule of the backups always deletes old ones.
+	gates := control.Gates{Restore: control.GateOn, Deletion: control.GateOff}
+	if s.backup != nil {
+		gates.Deletion = control.GateOn
+	}
 	o.lock.Lock()
-	o.known.Gates = control.Gates{Restore: control.GateOn, Deletion: control.GateOff}
+	o.known.Gates = gates
 	o.lock.Unlock()
 	o.approval(control.ApprovalNone)
 	if s.values.IsSet(settings.RestoreApproval) {

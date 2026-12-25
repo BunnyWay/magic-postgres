@@ -168,8 +168,14 @@ func arrived(t *testing.T, c *docker.Container) {
 // stays on the volume.
 func makeFixture(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int) (Fixture, map[string][]byte) {
 	t.Helper()
+	return makeHistory(t, a, image, inside, volume, offsets, keepDays, -10)
+}
+
+// makeHistory is for other kept days. "base" is the day of the oldest full backup that stays.
+func makeHistory(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int, days, base int) (Fixture, map[string][]byte) {
+	t.Helper()
 	id := strings.ToLower(rand.Text()[:12])
-	f := Fixture{ID: id, Name: "retention-" + id, Image: image, SegmentSize: 1 << 20, Days: keepDays}
+	f := Fixture{ID: id, Name: "retention-" + id, Image: image, SegmentSize: 1 << 20, Days: days}
 	const zone, key = "fixture-zone", "fixture-key"
 	store, err := s3.Start(zone, key, "")
 	if err != nil {
@@ -187,6 +193,9 @@ func makeFixture(t *testing.T, a authority, image string, inside []byte, volume 
 	}
 	setClock(offsets[0])
 	shell(t, c, "initdb -D "+data+" -A trust -U postgres --wal-segsize=1 >/dev/null")
+	// The change files go into a second folder in the middle of the history. The tool then
+	// deletes the first one as a whole.
+	shell(t, c, "pg_resetwal -l 000000010000000000000FF8 -D "+data+" >/dev/null")
 	f.SystemID = shell(t, c, "pg_controldata "+data+" | sed -n 's/^Database system identifier: *//p'")
 	c.Put("/job.json", job{Endpoint: endpoint, Zone: zone, Key: key, Name: f.Name, SystemID: f.SystemID, SegmentSize: f.SegmentSize, Days: f.Days}.text(t), "postgres")
 	shell(t, c, `/inside prepare `+data+`
@@ -211,8 +220,8 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 	insert(1)
 	arrived(t, c)
 	f.Moments = []Moment{
-		{"oldest", query(t, c, `select to_char((at + interval '1 minute') at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from days where day = -10`),
-			query(t, c, "select string_agg(day::text, ' ' order by day) from days where day <= -10")},
+		{"oldest", query(t, c, `select to_char((at + interval '1 minute') at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from days where day = `+strconv.Itoa(base)),
+			query(t, c, "select string_agg(day::text, ' ' order by day) from days where day <= "+strconv.Itoa(base))},
 		{"newest", "", query(t, c, rows)},
 	}
 	shell(t, c, "pg_ctl -D "+data+" -w -m fast stop >/dev/null")
@@ -333,7 +342,7 @@ func TestRehearsal(t *testing.T) {
 		ends bool
 	}{
 		// The list of backups still has a backup without its list of files. The product
-		// then does not trust the tool, and deletes nothing: see R10.
+		// then does not trust the tool, and deletes nothing until the next backup: see TestNextBackup.
 		{"before the new list of backups", 3, false},
 		{"after the new list of backups", 5, true},
 	} {

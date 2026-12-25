@@ -260,6 +260,6 @@ func (c console) backups(s control.Status, line func(name, format string, args .
 		control.GateOn: "on", control.GateOff: "off. This version cannot restore.",
 	}))
 	line("Deletion", "%s", or(s.Gates.Deletion, map[control.Gate]string{
-		control.GateOn: "on", control.GateOff: "off. This version does not delete old backups.",
+		control.GateOn: "on, for backups older than BACKUP_DAYS. MP318 in the log tells if old ones stay.", control.GateOff: "off",
 	}))
 }

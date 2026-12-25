@@ -18,6 +18,9 @@ const (
 	// verifyMost is the largest repository that the image downloads for a
 	// check. Nobody measured a larger one. Above it, old backups stay.
 	verifyMost = 100 << 30
+	// verifyLongest is the time for this check. No backup can start before its
+	// end, and the next one is due after a day.
+	verifyLongest = 6 * time.Hour
 	// keepAll is the largest count that the tool accepts.
 	keepAll = "9999999"
 	// longestPause is the longest time between two backups that the image
@@ -87,6 +90,12 @@ func OldBackup(r Repository, j *Journal, last Segment, days int, now time.Time) 
 	if fulls[0] != 0 || next.First == (Segment{}) {
 		return Old{}, "the list of backups is not correct"
 	}
+	if needed[0].Good() && needed[0].First.Timeline < last.Timeline {
+		// A restore began the newest timeline. The way from this base to its first
+		// full backup needs files of both timelines, so all of them stay until a
+		// full backup of the newest timeline is the base.
+		return Old{}, ""
+	}
 	if reason := needs(needed, r, j, last); reason != "" {
 		return Old{}, reason
 	}
@@ -100,11 +109,9 @@ func OldBackup(r Repository, j *Journal, last Segment, days int, now time.Time) 
 	if now.Sub(before.Stop) > longestPause {
 		return Old{}, "the newest backup is old, so the clock can be wrong"
 	}
-	for _, b := range r.Backups {
-		// The tool deletes the change files of an older timeline in a different
-		// way. No test shows this yet.
-		if b.First.Timeline != last.Timeline && b.First != (Segment{}) {
-			return Old{}, "the backups have more than one timeline"
+	for _, b := range needed {
+		if b.First.Timeline != last.Timeline {
+			return Old{}, "the backups that stay have more than one timeline"
 		}
 	}
 	for _, label := range r.Abandoned {
@@ -180,9 +187,17 @@ func (o Old) command(dry bool) []string {
 var (
 	expireLine    = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ P\d+ +(?:INFO|DETAIL): (\[DRY-RUN\] )?(.*)$`)
 	retentionLine = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ archive retention on backup (\S+), start = ([0-9A-F]{24})$`)
-	removeLine    = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ remove archive, start = ([0-9A-F]{24}), stop = ([0-9A-F]{24})$`)
-	nothingLine   = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ no archive to remove$`)
+	// The tool names a folder, and not its files, if it deletes the complete folder.
+	// One folder has 4 GB of changes.
+	removeLine  = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ remove archive, start = ([0-9A-F]{16}(?:[0-9A-F]{8})?), stop = ([0-9A-F]{16}(?:[0-9A-F]{8})?)$`)
+	folderLine  = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ remove archive path ([0-9A-F]{16})$`)
+	historyLine = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ remove history file ([0-9A-F]{8})\.history(?:-\S+)?$`)
+	nothingLine = regexp.MustCompile(`^repo1: [0-9]+-[0-9]+ no archive to remove$`)
 )
+
+// before tells if all change files with this beginning of their name are older
+// than the oldest one that stays. An older timeline is always older.
+func (o Old) before(name string) bool { return name < o.NextFirst.String()[:len(name)] }
 
 // matches tells if the tool names exactly this deletion. One line that is
 // different, or not known, is enough for a no.
@@ -198,8 +213,13 @@ func (o Old) matches(out Output, dry bool) bool {
 			return false
 		}
 		text := m[2]
-		if list, ok := strings.CutPrefix(text, "repo1: expire adhoc backup set "); ok && set == nil {
+		if list, ok := strings.CutPrefix(text, "repo1: expire adhoc backup "); ok && set == nil {
+			// The tool writes the word "set" only for two backups or more.
+			list, many := strings.CutPrefix(list, "set ")
 			set = strings.Split(list, ", ")
+			if many != (len(set) > 1) {
+				return false
+			}
 			continue
 		}
 		if label, ok := strings.CutPrefix(text, "repo1: remove expired backup "); ok {
@@ -214,10 +234,15 @@ func (o Old) matches(out Output, dry bool) bool {
 			continue
 		}
 		if m := removeLine.FindStringSubmatch(text); m != nil {
-			// Names of one timeline are in order.
-			if m[1] > m[2] || m[2] >= o.NextFirst.String() || m[2][:8] != o.NextFirst.String()[:8] {
+			if m[1] > m[2] || !o.before(m[2]) {
 				return false
 			}
+			continue
+		}
+		if m := folderLine.FindStringSubmatch(text); m != nil && o.before(m[1]) {
+			continue
+		}
+		if m := historyLine.FindStringSubmatch(text); m != nil && o.before(m[1]) {
 			continue
 		}
 		switch {
@@ -287,13 +312,9 @@ func (r *Runner) check(d deletion) (ok bool) {
 // After the deletion, the first proof must be true again. If the image cannot
 // read S3 then, this check comes before the next deletion.
 //
-// Without DeleteOld, it only tells the customer about the size.
+// A problem here is only a message. It never stops the next backup.
 func (r *Runner) deleteOld(ctx context.Context) {
-	if !r.DeleteOld {
-		r.growth()
-		return
-	}
-	if r.tidied && r.unproven == nil || r.wrong {
+	if !r.DeleteOld || r.tidied && r.unproven == nil || r.wrong {
 		return
 	}
 	r.tidied = true
@@ -315,28 +336,10 @@ func (r *Runner) deleteOld(ctx context.Context) {
 	}
 }
 
-// growth tells how large the repository is, because nothing makes it smaller.
-// The message comes after each start, and after each new full backup.
-func (r *Runner) growth() {
-	newest := ""
-	for _, b := range r.known.Backups {
-		if b.Full() {
-			newest = b.Label
-		}
-	}
-	if newest == "" || newest == r.grown {
-		return
-	}
-	r.grown = newest
-	count, bytes, oldest := len(r.known.Backups), r.known.Files.Bytes(), stamp(r.known.Backups[0].Stop)
-	r.say("deletion_off", message.DeletionOff, facts{"backups": strconv.Itoa(count), "bytes": strconv.FormatInt(bytes, 10), "oldest": oldest},
-		fmt.Sprintf("S3 has %d backups, and %d MB. The oldest backup is from %s.", count, bytes>>20, oldest))
-}
-
 // deleteAll returns the reason why it stopped.
 func (r *Runner) deleteAll(ctx context.Context, old Old) (reason string) {
 	if r.known.Files.Bytes() > verifyMost {
-		return fmt.Sprintf("the backups have more than %d GB, and the image does not check so much", verifyMost>>30)
+		return fmt.Sprintf("the backups have more than %d GB. The image does not check so much, and without a check it never deletes", verifyMost>>30)
 	}
 	checked := ParseVerify(r.verifyAll(ctx))
 	if !checked.proves(old.Needed...) {
@@ -409,7 +412,7 @@ func (r *Runner) missing(old Old, gone bool) string {
 // verifyAll reads the complete repository. A new gap ends it, because then a
 // new full backup is more important.
 func (r *Runner) verifyAll(ctx context.Context) Output {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithTimeout(ctx, verifyLongest)
 	var gaps sync.WaitGroup
 	gaps.Go(func() {
 		r.each(ctx, func() {

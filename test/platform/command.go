@@ -86,7 +86,7 @@ var Gaps = []Gap{
 // OtherGaps is work that belongs to no command.
 var OtherGaps = []string{
 	"Only for a measured cost: no command of the CLI shows it, and the delay of the billing is unknown. In a shared account, the bill also has the resources of other people. A run with an allocation does not need it.",
-	"The size of the backups: BACKUP_DAYS has no effect yet, so only the end of the run and the deletion of the zone limit the storage.",
+	"The size of the backups: the image deletes a backup only after BACKUP_DAYS, so only the end of the run and the deletion of the zone limit the storage.",
 	"The answer of storage zones credentials: the S3 address and the key for .env. It is a secret, so no list and no error may have it.",
 	"The answer of apps registries list: the ID and the name of the registry for the file.",
 	"The registry: a login that can only read the package, for the manifest.",
