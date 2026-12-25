@@ -1,6 +1,6 @@
 # Private release
 
-A person can push a tested image to a private package on GitHub. Nothing publishes automatically, and no workflow makes something public. A canary publish does not approve a release; see [Private release gates and test evidence](release-gates.md) for the required platform tests and promotion checklist, and [Image versioning](versioning.md) for the release tags.
+A person can push an image of a tested commit to a private package on GitHub. Nothing publishes automatically, and no workflow makes something public. A canary publish does not approve a release; see [Private release gates and test evidence](release-gates.md) for the required platform tests and promotion checklist, and [Image versioning](versioning.md) for the release tags.
 
 **The regular candidate workflow is not enabled.** The one-off private bootstrap and canary workflows have run; see [Setup](#setup) and the [canary evidence](release-gates.md#evidence-ledger).
 
@@ -12,32 +12,50 @@ A person can push a tested image to a private package on GitHub. Nothing publish
 | Private candidate | A person, from `main` | Only with `publish`, and only when publication is on |
 | Weekly check | Each Tuesday, but [off by default](#weekly-check) | No |
 
-All of them run the same gates: the workflow tests, `go vet`, and all tests of the repository. No workflow uses a stored secret, a bunny.net key, or a real storage zone.
+CI and the weekly check run the gates: the workflow tests, `go vet`, all tests of the repository, and the build of a candidate. "Private candidate" runs no gates: the full suite runs before it, on the test host. Only the fast Go tests in the Dockerfile run again.
+
+No workflow uses a stored secret, a bunny.net key, or a real storage zone.
 
 ## Make a candidate
 
-```sh
-gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true
-```
+1. Run the full suite on one commit of `main`.
+2. Write the result as a commit status. Use `state=failure` if the suite is red.
 
-Without `publish=true`, only the tests run.
+   ```sh
+   gh api --method POST repos/BunnyWay/magic-postgres/statuses/FULL_SHA \
+     -f state=success -f context=factory/full-suite -f description="Full suite passed"
+   ```
 
-The workflow asks GitHub for `main` two times:
+3. Read the statuses. The first line is the newest one, and it must be `success`.
 
-| Time | Run | Accepted commit |
-|---|---|---|
-| Authorize | Each attempt | Only the newest commit of `main` |
-| Directly before the push | First attempt | The newest commit, or a commit in the history of `main` |
-| Directly before the push | New attempt | Only the newest commit |
+   ```sh
+   gh api "repos/BunnyWay/magic-postgres/commits/FULL_SHA/statuses?per_page=100" \
+     --jq '.[] | select(.context == "factory/full-suite") | [.created_at, .state] | @tsv'
+   ```
 
-So a merge to `main` during the gates does not stop the first attempt. An error or an unclear answer is a refusal. **If `main` moved, start a new run, and not a new attempt.** GitHub can repeat only the job "Publish", a long time after the authorization.
+4. Start the run with the same commit.
+
+   ```sh
+   gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true
+   ```
+
+Without `publish=true`, the run only builds the image. It needs the status too.
+
+`main` can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
+
+- The commit is the newest commit of `main`, or it is in the history of `main`.
+- The newest status `factory/full-suite` of the commit is `success`.
+
+The rules are the same for each attempt. An error or an unclear answer is a refusal. A later failed status stops a push that did not start.
+
+The run starts on `main`, so the workflow and its scripts come from `main`. Only the source of the image comes from the commit. The label, the tag, and the checks use the commit.
 
 | Job | Rights | Work |
 |---|---|---|
-| Authorize | Read | Checks the person's input, the newest commit of `main`, the repository, and the package |
-| Gates | Read the code | Runs all tests, compares the candidate with the tested image, and reads the release evidence |
-| Publish | Push packages | Checks the privacy and `main` again, and pushes the tested file. Builds nothing. |
-| Verify | Read | Downloads the digest on a new computer, compares it with the tested image, and shows the release evidence |
+| Authorize | Read | Checks the input, the history of `main`, the full suite, the repository, and the package |
+| Build | Read the code | Builds the commit, reads the release evidence, and exports the image |
+| Publish | Push packages, read statuses | Checks the privacy, `main` and the full suite again, and pushes the exported file. Builds nothing. |
+| Verify | Read | Downloads the digest on a new computer, compares it with the built image, and shows the release evidence |
 
 **Use only the digest from the summary of "Verify".** If this job fails, do not use the image.
 
@@ -46,10 +64,12 @@ The summary also shows the release evidence from the downloaded image:
 | Value | Source |
 |---|---|
 | UTC build time | The creation time in the image. It is the time of the newest layer, so a build from a cache shows the time of the first build. |
-| Base image digest, Git revision | Labels. The gates write them during the build. |
+| Base image digest, Git revision | Labels. The job "Build" writes them. |
 | PostgreSQL, Debian, pgBackRest, extension packages | The programs and the package list in the image. They run without a network and without a token. |
 
-A missing value is a failure. The gates read the same values before the push.
+A missing value is a failure. The job "Build" reads the same values before the push.
+
+**The full suite tests the commit, and not this image file.** The build on GitHub uses the newest base image and Debian packages, so they can be different from the versions in the full suite. Compare the evidence with the image of the full suite.
 
 Each attempt has its own tag: `candidate-COMMIT-RUN-ATTEMPT`. The workflow never moves a tag, and never writes `latest` or a version tag. GitHub does not lock tags, so a person can still move one. A digest cannot change.
 
@@ -70,8 +90,9 @@ What the workflow cannot prevent:
 
 - A person with write access to the repository can change a workflow in a branch, and push to the package.
 - An administrator can make the package public after the check.
-- `main` can move, or lose the commit, during the push. The last check is directly before it.
-- An old run uses the scripts of its own commit. A run from before this check does not have it.
+- `main` can lose the commit, or the status can change, during the push. The last check is directly before it.
+- A person with write access to the repository can write the status `factory/full-suite`. The workflow does not check who wrote it.
+- A new attempt uses the scripts from the start of the run. A run from before these checks does not have them.
 - If the repository becomes public, its old workflow logs also become public.
 
 ## Setup
@@ -97,7 +118,7 @@ An organization owner does steps 1 and 2. A repository administrator does the re
 4. **Package settings:** confirm that the visibility is "Private". Connect the package to `BunnyWay/magic-postgres`, and give this repository the role "Write" under "Manage Actions access". If the package is not private, delete it, and stop.
 5. **Environment `private-candidate`:** create it, and permit only `main`. Add reviewers if the plan has them: for private repositories, this needs GitHub Enterprise. If the environment does not exist, GitHub creates one without protection.
 6. **Actions settings:** permit only actions from GitHub, and set the default token to read.
-7. Run a candidate without `publish`. It must pass.
+7. Run a [candidate](#make-a-candidate) without `publish`. It must pass.
 8. **Turn publication on:**
 
    ```sh
@@ -129,7 +150,7 @@ Before you turn it on, look at the time of some CI runs, and set the budget in s
 ## Costs
 
 - CI uses up to 60 minutes for each change. A newer change stops the older run.
-- A candidate uses up to 95 minutes. With `publish`, its image stays for one day as a private artifact.
+- A candidate uses up to 40 minutes: 5 for "Authorize", 15 for "Build", 10 for "Publish", and 10 for "Verify". The build, push and download of the first canary took 3 minutes. With `publish`, the image stays for one day as a private artifact.
 - Old candidates stay in the package. Delete them by hand.
 
 ## Change the workflows
