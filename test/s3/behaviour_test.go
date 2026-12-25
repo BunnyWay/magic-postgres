@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -157,7 +158,9 @@ func TestList(t *testing.T) {
 	}
 	for _, page := range []int{1, 2, 1000} {
 		keys, _ := c.list(c.folder, "", page)
-		// A folder that has content can also appear, so ignore folders here.
+		if !slices.Contains(keys, c.folder+"b/") {
+			t.Errorf("page size %d: no marker of a folder with files: %v", page, keys)
+		}
 		keys = slices.DeleteFunc(keys, func(k string) bool { return strings.HasSuffix(k, "/") })
 		if len(keys) != 5 {
 			t.Errorf("page size %d: keys %v", page, keys)
@@ -167,6 +170,27 @@ func TestList(t *testing.T) {
 			!slices.Equal(folders, []string{c.folder + "b/", c.folder + "c/"}) {
 			t.Errorf("page size %d: keys %v, folders %v", page, keys, folders)
 		}
+	}
+}
+
+// TestListAnswer reads the form of Bunny S3, and the one of Amazon S3. The first
+// text is not a raw record. It has what the live runs of test/platform/retention
+// found: no namespace, and the marker of a folder with files.
+func TestListAnswer(t *testing.T) {
+	const bunny = `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult><Name>zone</Name><IsTruncated>false</IsTruncated><Contents><Key>a/</Key><Size>0</Size></Contents><Contents><Key>a/1</Key><Size>3</Size></Contents></ListBucketResult>`
+	amazon := strings.Replace(bunny, "<ListBucketResult>", `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">`, 1)
+	for name, text := range map[string]string{"bunny": bunny, "amazon": amazon} {
+		var out listResult
+		if err := xml.Unmarshal([]byte(text), &out); err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if out.Name != "zone" || !slices.Equal(out.Contents, []listEntry{{Key: "a/"}, {Key: "a/1", Size: 3}}) {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+	_, c := standIn(t)
+	if got := c.do(200, "GET", "", "list-type=2", nil); !bytes.Contains(got, []byte("<ListBucketResult><Name>")) {
+		t.Errorf("the stand-in sends %s", got)
 	}
 }
 
@@ -218,23 +242,26 @@ func TestConditionalWriteIsNoLock(t *testing.T) {
 	c.do(200, "PUT", c.folder+"late", "", []byte("first"), "If-None-Match", "*")
 	c.do(412, "PUT", c.folder+"late", "", []byte("second"), "If-None-Match", "*")
 
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	winners := 0
-	for i := range 12 {
-		wg.Go(func() {
-			status, _, err := c.try("PUT", c.folder+"together", "", []byte(fmt.Sprint(i)), "If-None-Match", "*")
-			mu.Lock()
-			defer mu.Unlock()
-			if err == nil && status == 200 {
-				winners++
-			}
-		})
+	// On Bunny S3, 5 of 31 races had only one winner. So one such race proves
+	// nothing, but 10 in sequence are no accident.
+	const races = 10
+	for race := range races {
+		var wg sync.WaitGroup
+		var winners atomic.Int32
+		for i := range 12 {
+			wg.Go(func() {
+				status, _, err := c.try("PUT", fmt.Sprintf("%stogether-%d", c.folder, race), "", []byte(fmt.Sprint(i)), "If-None-Match", "*")
+				if err == nil && status == 200 {
+					winners.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if winners.Load() >= 2 {
+			return
+		}
 	}
-	wg.Wait()
-	if winners < 2 {
-		t.Fatalf("%d of 12 writers won. Is a conditional write a lock now?", winners)
-	}
+	t.Fatalf("no race of %d had two winners. Is a conditional write a lock now?", races)
 }
 
 func TestWrongKey(t *testing.T) {

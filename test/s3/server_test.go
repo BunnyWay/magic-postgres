@@ -1,8 +1,11 @@
 package s3
 
 import (
+	"bytes"
+	"fmt"
 	"maps"
 	"testing"
+	"time"
 )
 
 func TestReadOnlyKey(t *testing.T) {
@@ -46,5 +49,22 @@ func TestDirectChanges(t *testing.T) {
 	c.do(404, "GET", "a/b", "", nil)
 	if _, ok := s.Read("a/b"); ok {
 		t.Fatal("the object still exists")
+	}
+}
+
+// TestListIsStable has files with different times. Tests compare two lists to prove
+// that nobody changed the zone.
+func TestListIsStable(t *testing.T) {
+	s, c := standIn(t)
+	for i := range 20 {
+		o := newObject([]byte("x"))
+		o.modified = o.modified.Add(time.Duration(i) * time.Hour)
+		s.put(fmt.Sprintf("a/b/%d", i), o)
+	}
+	first := c.do(200, "GET", "", "list-type=2", nil)
+	for range 20 {
+		if next := c.do(200, "GET", "", "list-type=2", nil); !bytes.Equal(first, next) {
+			t.Fatalf("the zone did not change, but the list did:\n%s\n%s", first, next)
+		}
 	}
 }

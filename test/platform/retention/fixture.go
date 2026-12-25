@@ -2,8 +2,8 @@
 // Bunny Storage. The program in the folder inside turns the deletion on for exactly
 // one fixture. TestProduct uses the normal program of the image.
 //
-// This version works only with the local S3 stand-in. README.md has the missing
-// inputs for bunny.net.
+// The local tests use the S3 stand-in. README.md has the state of the tests on Bunny
+// Storage.
 package retention
 
 import (

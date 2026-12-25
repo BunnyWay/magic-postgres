@@ -5,6 +5,8 @@
 //   - Several conditional writes that arrive together all succeed. A
 //     conditional write that arrives later fails correctly.
 //   - A folder stays in the list after its last object is deleted.
+//   - A list without a delimiter also has the markers of folders with objects.
+//   - The answer of a list has no XML namespace.
 //   - The access key is the name of the zone. A second, read-only key exists.
 //   - An operation that Bunny S3 does not have gives "501 NotImplemented".
 //
@@ -29,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -316,8 +319,9 @@ func digestOK(r *http.Request, body []byte) bool {
 	return true
 }
 
+// listResult has no namespace, as on Bunny S3. It reads answers with and without one.
 type listResult struct {
-	XMLName               xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListBucketResult"`
+	XMLName               xml.Name `xml:"ListBucketResult"`
 	Name                  string
 	Prefix                string
 	Delimiter             string `xml:",omitempty"`
@@ -364,8 +368,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	listed := s.objects
+	if delimiter == "" {
+		// Nobody measured these markers in a list with a delimiter.
+		listed = s.withFolders()
+	}
 	var keys []string
-	for key := range s.objects {
+	for key := range listed {
 		if strings.HasPrefix(key, prefix) {
 			keys = append(keys, key)
 		}
@@ -398,13 +407,36 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			out.CommonPrefixes = append(out.CommonPrefixes, listPrefix{folder})
 			continue
 		}
-		o := s.objects[key]
+		o := listed[key]
 		out.Contents = append(out.Contents, listEntry{
 			Key: key, ETag: o.etag, Size: len(o.data), StorageClass: "STANDARD",
 			LastModified: o.modified.Format("2006-01-02T15:04:05.000Z"),
 		})
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// withFolders returns all objects, and a marker for each folder above them. Its
+// time is the one of the oldest object, so that two lists of an unchanged zone are
+// equal. The caller holds the lock.
+func (s *Server) withFolders() map[string]object {
+	all := maps.Clone(s.objects)
+	for key, o := range s.objects {
+		for folder := parent(key); folder != ""; folder = parent(folder) {
+			if _, ok := s.objects[folder]; ok {
+				continue
+			}
+			marker, ok := all[folder]
+			if !ok {
+				marker = newObject(nil)
+			}
+			if !ok || o.modified.Before(marker.modified) {
+				marker.modified = o.modified
+			}
+			all[folder] = marker
+		}
+	}
+	return all
 }
 
 func (s *Server) deleteMany(w http.ResponseWriter, r *http.Request, body []byte) {
