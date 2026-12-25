@@ -32,10 +32,20 @@ func TestLive(t *testing.T) {
 	}
 	image := os.Getenv("RETENTION_TEST_IMAGE")
 	a, inside := newAuthority(t), program(t)
-	f, content := makeFixture(t, a, image, inside, docker.Volume(t), offsets)
+	passphrase := ""
+	if os.Getenv("RETENTION_ENCRYPTED") != "" {
+		passphrase = testPassphrase
+	}
+	// The default of BACKUP_DAYS. The full backup of day -26 has no incremental one.
+	history := []int{-34, -30, -26, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0}
+	f, content := makeHistory(t, a, image, inside, docker.Volume(t), history, 14, -18, passphrase)
 	if err := f.Check(time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if b := f.Backups; strings.Contains(b[2].Label, "_") || strings.Contains(b[3].Label, "_") {
+		t.Fatalf("the full backup %s is not alone", b[2].Label)
+	}
+	f.Moments = append(f.Moments, firstKept(t, f, 5, "-34 -30 -26 -18 -16 -14"))
 	s := selectedNow(t, f)
 	t.Logf("fixture: %d files, %d to delete, %d to keep, base %s, old %v", len(f.Objects), len(s.Delete), len(s.Keep), s.Base.Label, s.Old)
 
@@ -203,11 +213,12 @@ func (r *rehearsal) live(p *Point, dies int, ends bool) {
 		t.Fatalf("the next deletion gives: %v, gate %q", err, g.Refused())
 	}
 	deleted, kept := strings.Contains(out, message.BackupsDeleted.Code+" "), strings.Contains(out, message.BackupsKept.Code+" ")
-	if deleted != ends || kept == ends {
-		t.Fatal("this is not the known result of the product")
-	}
-	if p.Old[2], err = r.zone.Audit(t.Context(), f, s, ends); err != nil {
+	// The comparison is first, so an unexpected refusal has it too.
+	if p.Old[2], err = r.zone.Audit(t.Context(), f, s, deleted && !kept); err != nil {
 		t.Fatal("after the next deletion: ", err)
+	}
+	if deleted != ends || kept == ends || kept && !strings.Contains(out, "wants to delete something different") {
+		t.Fatalf("UNEXPECTED result of the product, but all kept files are the same, with %d old files before and %d now: %s", p.Old[1], p.Old[2], out)
 	}
 	if !ends && (p.Old[2] != p.Old[1] || g.Deletions() != 0) {
 		t.Fatalf("the product refuses, but deletes: %d old files before, %d now", p.Old[1], p.Old[2])

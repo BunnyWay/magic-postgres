@@ -21,6 +21,8 @@ import (
 const (
 	testZone = "mpg-ret-abcdefghijkl"
 	testKey  = "zone-key"
+	// testPassphrase is for the fixtures with encryption.
+	testPassphrase = "fixture-passphrase"
 )
 
 var now = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)

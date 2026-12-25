@@ -48,6 +48,17 @@ func (r *rehearsal) left() (old int) {
 	return old
 }
 
+// firstKept is a moment in the first hour of the kept days. "at" is the backup of the first
+// kept day.
+func firstKept(t *testing.T, f Fixture, at int, rows string) Moment {
+	t.Helper()
+	first, kept := f.Backups[at].Stop.Add(time.Hour), time.Duration(f.Days)*day
+	if age := time.Since(first); age > kept || age < kept-time.Hour {
+		t.Fatalf("%s is not in the first kept hour", first)
+	}
+	return Moment{"first kept", first.Format(time.RFC3339), rows}
+}
+
 // TestProduct has backups from the last 34 days, made with a wrong clock. The normal
 // program of the image has the correct clock and the default settings.
 func TestProduct(t *testing.T) {
@@ -55,11 +66,7 @@ func TestProduct(t *testing.T) {
 	history := []int{-34, -30, -26, -22, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0}
 	base, content := fixture(t, history, days, -18)
 	// The first hour of the kept days, and not only the first moment that can be restored.
-	first := base.fixture.Backups[6].Stop.Add(time.Hour)
-	if age := time.Since(first); age > days*day || age < days*day-time.Hour {
-		t.Fatalf("%s is not in the first kept hour", first)
-	}
-	base.fixture.Moments = append(base.fixture.Moments, Moment{"first kept", first.Format(time.RFC3339), "-34 -30 -26 -22 -18 -16 -14"})
+	base.fixture.Moments = append(base.fixture.Moments, firstKept(t, base.fixture, 6, "-34 -30 -26 -22 -18 -16 -14"))
 
 	t.Run("complete", func(t *testing.T) {
 		r := base.copy(t, content)

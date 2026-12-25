@@ -50,6 +50,7 @@ type report struct {
 	Changed   bool              `json:"uncommitted_changes"`
 	Image     string            `json:"image"`
 	ImageID   string            `json:"image_id"`
+	Encrypted bool              `json:"encrypted"`
 	Began     time.Time         `json:"began"`
 	Ended     time.Time         `json:"ended"`
 	Needs     map[string]result `json:"needs"`
@@ -67,11 +68,13 @@ type live struct {
 	sandbox retention.Sandbox
 	repo    string
 	image   string
-	outside float64
-	out     io.Writer
-	r       report
-	key     string
-	zone    *retention.Zone
+	// encrypted gives the fixture an invented passphrase.
+	encrypted bool
+	outside   float64
+	out       io.Writer
+	r         report
+	key       string
+	zone      *retention.Zone
 }
 
 // check refuses everything that is wrong before the first change.
@@ -106,7 +109,7 @@ func (l *live) run(ctx context.Context) (err error) {
 	if err := errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, "empty"), 0o700), os.Mkdir(filepath.Join(dir, "evidence"), 0o700)); err != nil {
 		return err
 	}
-	l.r = report{Image: l.image, Began: time.Now().UTC(), Outside: l.outside, Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
+	l.r = report{Image: l.image, Encrypted: l.encrypted, Began: time.Now().UTC(), Outside: l.outside, Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
 	for _, id := range []string{"R2", "R3", "R4", "R5"} {
 		l.r.Needs[id] = result{"not run", ""}
 	}
@@ -223,7 +226,11 @@ func (l *live) behaviour(ctx context.Context) error {
 func (l *live) fixture(ctx context.Context) error {
 	fmt.Fprintln(l.out, "# R3 and R5: fixture, interruption, next deletion, and restores")
 	file := filepath.Join(l.sandbox.Dir, "evidence", "live.json")
-	_, err := l.test(ctx, "live.log", 1, time.Hour, "./test/platform/retention", "^TestLive$", "RETENTION_LIVE="+file, "RETENTION_TEST_IMAGE="+l.r.ImageID)
+	env := []string{"RETENTION_LIVE=" + file, "RETENTION_TEST_IMAGE=" + l.r.ImageID}
+	if l.encrypted {
+		env = append(env, "RETENTION_ENCRYPTED=1")
+	}
+	_, err := l.test(ctx, "live.log", 1, time.Hour, "./test/platform/retention", "^TestLive$", env...)
 	text, readErr := os.ReadFile(file)
 	if readErr == nil {
 		readErr = json.Unmarshal(text, &l.r.Live)
@@ -231,12 +238,12 @@ func (l *live) fixture(ctx context.Context) error {
 	requests, passed := 0, 0
 	for _, p := range l.r.Live.Points {
 		requests += p.Requests[0] + p.Requests[1]
-		if p.Passed && len(p.Restored) == 4 {
+		if p.Passed && len(p.Restored) == 6 {
 			passed++
 		}
 	}
 	l.need("R3", l.r.Live.GateRefuses && requests > 0, fmt.Sprintf("the gate refused to delete a kept file, and got %d requests to delete old files", requests))
-	l.need("R5", err == nil && readErr == nil && passed == 2, fmt.Sprintf("%d of 2 points pass, each with 4 restores and an empty zone", passed))
+	l.need("R5", err == nil && readErr == nil && passed == 2, fmt.Sprintf("%d of 2 points pass, each with 6 restores and an empty zone", passed))
 	return errors.Join(err, readErr)
 }
 
