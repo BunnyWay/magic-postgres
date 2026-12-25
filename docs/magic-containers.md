@@ -2,7 +2,7 @@
 
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
 
-**Nobody deployed them yet.** The CLI accepts their format in a dry run. That does not prove that the image works on the platform: see [What is not proven](#what-is-not-proven). Use no customer data.
+**Nobody deployed these exact files yet.** The CLI accepts their format in a dry run. The image itself passed tests on the platform, with generated files: see [What is not proven](#what-is-not-proven). Use no customer data.
 
 | Template | Use it for | Public endpoint |
 |---|---|---|
@@ -16,7 +16,7 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
-- **A verified image.** Use the digest from the summary of "Verify". See [Private release](private-release.md). No digest exists until a person runs that workflow.
+- **A verified image.** The [test evidence](release-gates.md#evidence-ledger) has the digest and the run of the private test image. For a newer one, use the digest from the summary of "Verify". See [Private release](private-release.md).
 - **Pull access,** see the next section.
 - **An empty storage zone** with S3, only for this database. The key can read and delete all files in the zone.
 - **Bunny CLI 0.22.0.** The `apps` commands are a preview, and a different version can behave differently.
@@ -74,7 +74,7 @@ Never make the package public to correct a failed pull.
 
    Always use `--container db`. If a file has two containers, the CLI otherwise ignores your registry IDs. It then selects a registry by its host name.
 
-6. Wait for `MP201` in the log, and for `MP308` after the first backup. Then look at the status:
+6. Wait for `MP201` in the [log](https://bunny.net/docs/magic-containers/logs), and for `MP308` after the first backup. Then look at the status:
 
    ```sh
    bunny apps exec --container db -- magic-postgres status
@@ -178,7 +178,7 @@ More: [Backups](backups.md).
 
 | Part | Today | Gate |
 |---|---|---|
-| Restore | Refuses. `RESTORE_FROM` and `RESTORE_TO` stop the start with an empty volume. `AUTO_RESTORE` has no effect. | The proof of a single instance. See [Restore](restore.md#limits). |
+| Restore | Refuses. `RESTORE_FROM` and `RESTORE_TO` stop the start with an empty volume. `AUTO_RESTORE` has no effect. The current source only checks `RESTORE_APPROVAL`, and the private test image does not have it. | The proof of a single instance. Each restore then still needs an approval. See [Restore](restore.md#limits). |
 | Proof of a single instance | A lock finds a second container only on the same computer. Run only one app for each `BACKUP_NAME`. | The code exists, but the image does not use it. |
 | Deletion of old backups | `BACKUP_DAYS` has no effect. **The storage and its cost grow without a limit.** | A test with real Bunny Storage. See [When the deletion comes](backups.md#when-the-deletion-comes). |
 | Certificate from Let's Encrypt (ACME) | Off without the `ACME_` settings. | No test has a real authority, or port 80 of a public address. See [Connect from outside](outside.md#certificate-from-an-authority). |
@@ -187,14 +187,17 @@ The templates do not contain these settings.
 
 ## What is not proven
 
-Each point needs a test on Magic Containers with your approval:
+These parts passed on Magic Containers with the private test image: the private pull, a restart on the same volume, the login from a second container, and backups. See the [test evidence](release-gates.md#evidence-ledger).
 
-- The platform pulls the private image by its digest.
-- The image sees the volume, and its lock works there. `MP206` in the log means that it sees no volume: stop, and write no data.
-- Data stays after a restart, an update, and a rollback.
+Each point below still needs a test there with your approval:
+
+- These templates and commands work exactly as written.
+- The lock of the volume stops a second container. The test had two starts in one container.
+- Data stays after an update to a different image, and after a rollback.
 - Postgres stops cleanly in the 30 seconds that the platform gives. The file has no field for this time.
-- Backups work with Bunny S3.
 - A certificate with many lines arrives unchanged.
 - The image sees the real address of a client, so `ALLOWED_IPS` works.
+
+`MP206` in the log means that the image sees no volume: stop, and write no data.
 
 **The templates have no health check.** Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database that repairs itself or waits for S3.

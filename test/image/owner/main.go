@@ -7,12 +7,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/BunnyWay/magic-postgres/internal/backup"
+	"github.com/BunnyWay/magic-postgres/internal/control"
+	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/supervisor"
 )
 
@@ -23,6 +27,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "TEST archive:", err)
 			os.Exit(1)
 		}
+		return
+	}
+	if len(args) == 1 && args[0] == "status" {
+		a, err := control.Ask(context.Background(), filepath.Join(server.Folder, "control"), control.CommandStatus)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "TEST status:", err)
+			os.Exit(1)
+		}
+		json.NewEncoder(os.Stdout).Encode(a.Status)
 		return
 	}
 	if len(args) > 0 && args[0] == "postgres" {

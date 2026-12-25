@@ -98,7 +98,7 @@ func (v Values) combinations() (problems []string) {
 		problems = append(problems, Backups+" is `on`, so the S3 settings are necessary: "+strings.Join(missing, ", ")+".")
 	}
 	if len(missing) == 3 {
-		for _, name := range []string{RestoreFrom, RestoreTo} {
+		for _, name := range []string{RestoreFrom, RestoreTo, RestoreApproval} {
 			if v.IsSet(name) {
 				problems = append(problems, name+" needs the S3 settings: "+strings.Join(missing, ", ")+".")
 			}

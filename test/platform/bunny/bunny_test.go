@@ -37,6 +37,13 @@ type answers struct {
 	Hang bool
 	// Orphan starts the child, and ends.
 	Orphan bool
+	// Each has different answers for commands with these first two words.
+	Each map[string]reply
+}
+
+type reply struct {
+	Out  string
+	Code int
 }
 
 type call struct {
@@ -78,6 +85,11 @@ func standIn(dir string) int {
 	if slices.Equal(os.Args[1:], []string{"--version"}) {
 		fmt.Print(a.Version)
 		return 0
+	}
+	if len(os.Args) > 2 {
+		if one, ok := a.Each[os.Args[1]+" "+os.Args[2]]; ok {
+			a.Out, a.Code = one.Out, one.Code
+		}
 	}
 	if a.Hang || a.Orphan {
 		child := exec.Command(os.Args[0], "sleep")

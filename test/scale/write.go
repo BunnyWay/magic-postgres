@@ -26,6 +26,19 @@ const (
 	orderContent = "repeat(md5(n::text), 6)"
 )
 
+// These queries write one order, and compare all orders with their accounts.
+const (
+	addOrder = `
+					with o as (insert into magic_scale.orders
+						select n, ` + orderAccount + `, ` + orderAmount + `, ` + orderContent + ` from (values ($1::bigint)) v (n)
+						returning account, amount)
+					update magic_scale.accounts set total = total + amount, orders = orders + 1 from o where id = account`
+	orderIsCorrect = `(account, amount, content) = (` + orderAccount + `, ` + orderAmount + `, ` + orderContent + `)`
+	wrongAccounts  = `select count(*) from magic_scale.accounts a
+			full join (select account, sum(amount) as total, count(*) as orders from magic_scale.orders group by account) o on account = id
+			where a.id is null or (a.total, a.orders) is distinct from (coalesce(o.total, 0), coalesce(o.orders, 0))`
+)
+
 // maxRate is the highest rate that the clock of Write can give.
 const maxRate = 10_000
 
@@ -88,11 +101,7 @@ func write(ctx context.Context, dsn string, f *journalFile, after int64, o Write
 				// Not the context of the caller: a cancelled write has an unknown
 				// result.
 				writing, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				_, err := s.conn.Exec(writing, `
-					with o as (insert into magic_scale.orders
-						select n, `+orderAccount+`, `+orderAmount+`, `+orderContent+` from (values ($1::bigint)) v (n)
-						returning account, amount)
-					update magic_scale.accounts set total = total + amount, orders = orders + 1 from o where id = account`, n)
+				_, err := s.conn.Exec(writing, addOrder, n)
 				cancel()
 				// Each error is an unknown result, because Postgres can commit and
 				// then lose the connection. The time cannot go back.
@@ -132,8 +141,7 @@ func VerifyWrites(ctx context.Context, dsn string, j Journal, backup time.Time) 
 	if err := s.do(ctx, func(c *pgx.Conn) error {
 		clear(found)
 		wrong = 0
-		rows, err := c.Query(ctx, `select n, (account, amount, content) = (`+orderAccount+`, `+orderAmount+`, `+orderContent+`)
-			from magic_scale.orders`)
+		rows, err := c.Query(ctx, `select n, `+orderIsCorrect+` from magic_scale.orders`)
 		if err != nil {
 			return err
 		}
@@ -148,18 +156,51 @@ func VerifyWrites(ctx context.Context, dsn string, j Journal, backup time.Time) 
 		}); err != nil {
 			return err
 		}
-		return c.QueryRow(ctx, `select count(*) from magic_scale.accounts a
-			full join (select account, sum(amount) as total, count(*) as orders from magic_scale.orders group by account) o on account = id
-			where a.id is null or (a.total, a.orders) is distinct from (coalesce(o.total, 0), coalesce(o.orders, 0))`).Scan(&accounts)
+		return c.QueryRow(ctx, wrongAccounts).Scan(&accounts)
 	}); err != nil {
 		return l, err
 	}
-	l = j.Compare(found, backup)
+	return j.compareAll(found, wrong, accounts, backup), nil
+}
+
+func (j Journal) compareAll(found map[int64]bool, wrong, accounts int, backup time.Time) Loss {
+	l := j.Compare(found, backup)
 	if wrong > 0 {
 		l.Problems = append(l.Problems, fmt.Sprintf("%d orders have the wrong content", wrong))
 	}
 	if accounts > 0 {
 		l.Problems = append(l.Problems, fmt.Sprintf("%d accounts do not fit their orders", accounts))
 	}
-	return l, nil
+	return l
+}
+
+// WriteEach sends some orders one after the other, and records each one in the
+// journal, like Write. It is for a database that has no address: send writes the
+// order in a different way, and returns nil only after the answer of Postgres. An
+// error is an unknown result, and the next order still goes out.
+func WriteEach(ctx context.Context, journal string, count int, send func(context.Context, int64) error) error {
+	f, err := openJournal(journal)
+	if err != nil {
+		return err
+	}
+	confirmed := 0
+	for n := f.last + 1; n <= f.last+int64(count) && ctx.Err() == nil; n++ {
+		sent := time.Now()
+		if err = f.write(line{Type: Intent, N: n, At: sent}); err != nil {
+			break
+		}
+		failed := send(ctx, n)
+		answer := line{Type: Unknown, N: n, At: sent.Add(time.Since(sent))}
+		if failed == nil {
+			answer.Type = Confirmed
+			confirmed++
+		}
+		if err = f.write(answer); err != nil {
+			break
+		}
+	}
+	if err = errors.Join(err, f.Close(), ctx.Err()); err == nil && confirmed == 0 {
+		err = errors.New("the database confirmed no order")
+	}
+	return err
 }

@@ -1,0 +1,37 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCommand(t *testing.T) {
+	file := func(text string) string {
+		path := filepath.Join(t.TempDir(), "spec.json")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, x := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{nil, 2, "update plan"},
+		{[]string{"cleanup"}, 2, "reliability cleanup"},
+		{[]string{"plan"}, 1, "not readable"},
+		{[]string{"plan", "-spec", file(`{"password": "hunter2"}`)}, 1, "not readable"},
+		{[]string{"plan", "-spec", file(`{}`)}, 1, "rollback"},
+		{[]string{"run", "-spec", file(`{}`)}, 1, "absolute"},
+		{[]string{"run", "-spec", file(`{}`), "-cli", "/nowhere/bunny", "-home", "/nowhere"}, 1, "rollback"},
+	} {
+		var out bytes.Buffer
+		if code := run(x.args, &out, &out); code != x.code || !strings.Contains(out.String(), x.want) || strings.Contains(out.String(), "hunter2") {
+			t.Errorf("%q: %d\n%s", x.args, code, out.String())
+		}
+	}
+}

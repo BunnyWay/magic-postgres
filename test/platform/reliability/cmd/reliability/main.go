@@ -1,0 +1,112 @@
+// Command reliability runs one isolated test on Magic Containers. The guide is
+// test/platform/reliability/README.md.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+)
+
+const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 45]
+      Dry run: shows the names and the settings. Starts nothing.
+reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
+      Creates the resources of one test, and removes them.
+reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
+      Removes what a dead run left. It creates nothing.
+T is persistence, s3-outage, or sidecar.
+`
+
+func main() {
+	syscall.Umask(0o077)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, out, problems io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(problems, usage)
+		return 2
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(problems)
+	fail := func(err error) int {
+		fmt.Fprintln(problems, "reliability:", err)
+		return 1
+	}
+	var c reliability.Config
+	config := func() {
+		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, or sidecar")
+		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
+		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
+		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
+		flags.IntVar(&c.Minutes, "minutes", 45, "time limit of the test, without the cleanup")
+		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
+		flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
+			var usd float64
+			if _, err := fmt.Sscan(s, &usd); err != nil {
+				return err
+			}
+			c.Outside = &usd
+			return nil
+		})
+	}
+	var cli host.Process
+	program := func() {
+		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
+		flags.StringVar(&cli.Home, "home", "", "absolute path of the home folder with the login of the CLI")
+	}
+	parsed := func() bool { return flags.Parse(args[1:]) == nil && flags.NArg() == 0 }
+	driver := func() *reliability.Driver {
+		return &reliability.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Shape: host.Recorded,
+			Log: func(s string) { fmt.Fprintln(out, s) }}
+	}
+	// The signals stay caught during the cleanup.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+
+	switch args[0] {
+	case "plan":
+		if config(); !parsed() {
+			return 2
+		}
+		text, err := reliability.Plan(c)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprint(out, text)
+		return 0
+	case "run":
+		config()
+		program()
+		root := flags.String("root", "", "folder for all runs, with an absolute path and the mode 700")
+		if !parsed() {
+			return 2
+		}
+		s, err := driver().Run(ctx, *root, c)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(out, "result=%s track=%s class=%s automatic_takeover=not-implemented fencing=%s cleanup=%s\n", s.Result, s.Track, s.Class, s.Fencing, s.Cleanup)
+		return 0
+	case "cleanup":
+		program()
+		dir := flags.String("dir", "", "folder of the run, with an absolute path")
+		if !parsed() {
+			return 2
+		}
+		if err := driver().Cleanup(ctx, *dir); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(out, "cleanup=complete")
+		return 0
+	}
+	fmt.Fprint(problems, usage)
+	return 2
+}

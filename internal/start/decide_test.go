@@ -17,7 +17,7 @@ func TestStartTable(t *testing.T) {
 		"data, backups off":          {Facts{Volume: HasData, Backup: BackupNone}, Start, message.Message{}},
 		"data, backup exists":        {Facts{Volume: HasData, Backup: BackupExists, BackupsOn: true}, Start, message.Message{}},
 		"data, first backup":         {Facts{Volume: HasData, Backup: BackupNone, BackupsOn: true}, Start, message.Message{}},
-		"empty, backup exists":       {Facts{Volume: Empty, Backup: BackupExists, BackupsOn: true, AutoRestore: true}, Restore, message.Message{}},
+		"empty, backup exists":       {Facts{Volume: Empty, Backup: BackupExists, BackupsOn: true, AutoRestore: true}, Refuse, message.RestoreNotReady},
 		"empty, restore is off":      {Facts{Volume: Empty, Backup: BackupExists, BackupsOn: true}, Refuse, message.AutoRestoreOff},
 		"empty, no backup":           {Facts{Volume: Empty, Backup: BackupNone, BackupsOn: true, AutoRestore: true}, Create, message.Message{}},
 		"empty, S3 fails":            {Facts{Volume: Empty, BackupsOn: true, AutoRestore: true}, Refuse, message.BackupUnreadable},

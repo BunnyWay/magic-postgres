@@ -33,6 +33,8 @@ type Plan struct {
 	Gap *Gap
 	// Size is the size of the files of the backup on the volume.
 	Size int64
+	// request and approval are the names of both in the receipt.
+	request, approval string
 }
 
 // choose selects the backup, the timeline, and the end of the restore. A target

@@ -4,6 +4,8 @@
 
 Each line of the image starts with `[magic]`. All other lines come from Postgres.
 
+**On Magic Containers:** open your app in the dashboard, then **Logging**, **Logs**, **Application**. See [Logs](https://bunny.net/docs/magic-containers/logs). With local Docker:
+
 ```sh
 docker logs db 2>&1 | grep -F '[magic]'
 ```
@@ -112,8 +114,15 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP413` | REFUSED | S3 has no backup, but it has the record of a restore. | Attach the volume with the data, or set `BACKUP_NAME` to a new name. |
 | `MP414` | WARNING | A change file is missing in S3, but there are later changes. The image looks again for 2 minutes. | Wait. |
 | `MP415` | REFUSED | The change file did not arrive. The image does not open a database without it. | Do not delete the backups. See [A change file is missing](restore.md#a-change-file-is-missing-mp414-mp415). |
+| `MP416` | WARNING | The volume is empty, and S3 has a backup. The log has the approval for this volume. | Look for the old volume first. See [A lost volume](restore.md#a-lost-volume-restore_approval). |
+| `MP417` | REFUSED | The approval is wrong, too old, used, or for a different app, backup name, or volume. | Remove `RESTORE_APPROVAL`, and start again. |
+| `MP418` | REFUSED | The approval is correct, but this version cannot restore with it. | Attach the old volume. If it is lost, keep the empty volume and the backups. |
+| `MP419` | REFUSED | The settings have an approval, but the place in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
+| `MP420` | REFUSED | The volume is empty, and a restore needs the approval of an operator. | Attach the volume with the data. If it is lost, follow `MP416`. |
 
-The restore is off in this version. Of `MP404` to `MP415`, it can show only `MP405`, `MP409`, `MP411`, and `MP413`. See [Restore](restore.md).
+The private test image (`e8159a0`) does not have `MP416` to `MP420`. It shows `MP401` for an empty volume with a backup.
+
+The restore is off in this version. Of `MP404` to `MP420`, it can show only `MP404`, `MP405`, `MP409`, `MP411`, `MP413`, `MP414`, and `MP416` to `MP419`. See [Restore](restore.md).
 
 `MP301` is from an older version, and does not appear now. `MP317`, `MP318`, and `MP319` are for the deletion of old backups, which is off.
 

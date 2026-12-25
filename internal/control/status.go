@@ -44,6 +44,7 @@ type (
 	Why              string
 	Owner            string
 	Gate             string
+	Approval         string
 	CertificateState string
 )
 
@@ -124,6 +125,14 @@ const (
 	// GateOff means that this version of the image does not do it.
 	GateOff Gate = "off"
 
+	ApprovalUnknown Approval = unknown
+	ApprovalNone    Approval = "none"
+	// ApprovalUnused means that the settings have one, and that it did nothing at
+	// this start.
+	ApprovalUnused Approval = "unused"
+	// ApprovalUsed means that this start brought the database back with it.
+	ApprovalUsed Approval = "used"
+
 	CertificateUnknown    CertificateState = unknown
 	CertificateNone       CertificateState = "none"
 	CertificateSelfSigned CertificateState = "self_signed"
@@ -151,6 +160,9 @@ type Status struct {
 	Owner       Owner       `json:"owner"`
 	Certificate Certificate `json:"certificate"`
 	Gates       Gates       `json:"gates"`
+	// Approval is what this start did with the approval of an operator. It never
+	// tells that an instance ended.
+	Approval Approval `json:"approval"`
 }
 
 // Gates are the parts that a version can have, but not use yet.
@@ -286,6 +298,7 @@ func (s *Status) settle() error {
 		known(&s.Oldest.Why, "", WhyOff, WhyStorage, WhyGaps, WhyEvidence) &&
 		known(&s.Owner, OwnerUnknown, OwnerNone, OwnerSelf, OwnerOther) &&
 		known(&s.Gates.Restore, GateUnknown, GateOn, GateOff) && known(&s.Gates.Deletion, GateUnknown, GateOn, GateOff) &&
+		known(&s.Approval, ApprovalUnknown, ApprovalNone, ApprovalUnused, ApprovalUsed) &&
 		known(&s.Certificate.State, CertificateUnknown, CertificateNone, CertificateSelfSigned, CertificatePublic, CertificatePrivate) &&
 		versionForm.MatchString(s.Postgres) &&
 		backupForm.MatchString(s.Last.Backup) && backupForm.MatchString(s.Oldest.Backup) && backupForm.MatchString(s.Request.Backup) &&

@@ -91,7 +91,7 @@ func (e *Engine) current(ctx context.Context, p Plan, last string) error {
 			return err
 		}
 		later, newest := stored.from(p.Timeline, n+1)
-		if p.Kind == Newest {
+		if p.Kind != Copy {
 			if later > 0 {
 				return problem(ReasonMoved, "S3 has the change file "+segmentAt(p.Timeline, newest, p.SegmentSize).String()+" now, and the last one in the restore is "+last)
 			}

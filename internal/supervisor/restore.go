@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/backup"
+	"github.com/BunnyWay/magic-postgres/internal/control"
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/internal/restore"
 	"github.com/BunnyWay/magic-postgres/internal/server"
@@ -23,7 +24,7 @@ var errRestoreStopped = errors.New("the container stopped during the restore")
 // only with an owner.
 func (s *supervisor) notReady() []string {
 	return slices.DeleteFunc(s.values.NotReady(), func(name string) bool {
-		return s.owner != nil && (name == settings.AutoRestore || name == settings.RestoreFrom || name == settings.RestoreTo)
+		return s.owner != nil && (name == settings.AutoRestore || name == settings.RestoreFrom || name == settings.RestoreTo || name == settings.RestoreApproval)
 	})
 }
 
@@ -38,6 +39,11 @@ func request(v settings.Values, own restore.Place) (r restore.Request) {
 		// The settings already checked the format.
 		r.Target, _ = time.Parse(time.RFC3339, v.Get(settings.RestoreTo))
 	}
+	if v.IsSet(settings.RestoreApproval) {
+		// The same is true here. If not, the empty approval fits no volume.
+		a, _ := restore.ParseApproval(v.Get(settings.RestoreApproval))
+		r.Approval = &a
+	}
 	return r
 }
 
@@ -45,7 +51,7 @@ func request(v settings.Values, own restore.Place) (r restore.Request) {
 // only look at a database that is on the volume.
 func (s *supervisor) engine(major string) *restore.Engine {
 	e := &restore.Engine{
-		Volume: restore.Volume{Root: root, Data: s.data, Own: s.server.Own}, Major: major,
+		Volume: restore.Volume{Root: root, Data: s.data, Own: s.server.Own}, Major: major, App: s.app,
 		AutoRestore: s.values.Get(settings.AutoRestore) == "on", Owner: s.owner,
 	}
 	if s.backup != nil {
@@ -93,32 +99,16 @@ func (s *supervisor) restore(ctx context.Context, major string) error {
 	if err := s.server.Check(ctx, ""); err != nil {
 		return because(message.ConfigurationWrong, err)
 	}
-	e := s.engine(major)
-	own, err := s.backup.Source("")
+	e, r, places, err := s.asked(major)
 	if err != nil {
 		return because(message.RestoreFailed, err)
 	}
-	e.Own = own
-	r, by := request(s.values, own.Place()), &planned{s: s, places: []*backup.Source{own}}
-	if r.Source != nil && *r.Source != own.Place() {
-		source, err := s.backup.Source(r.Source.Name)
-		if err != nil {
-			return because(message.RestoreFailed, err)
-		}
-		e.Source, by.places = source, append(by.places, source)
-	}
+	by := &planned{s: s, places: places}
 	e.Tool, e.Postgres = by, by
 	e.Report, e.Every = s.progress, 30*time.Second
-	e.OnGap = func(g restore.Gap) { s.say(message.RestoreWaits, gapFacts(g)...) }
 
-	asked := []string{"The own place is " + own.Place().String() + "."}
-	if r.Source != nil {
-		asked = append(asked, "The settings name the place "+r.Source.String()+".")
-	}
-	if !r.Target.IsZero() {
-		asked = append(asked, "The settings name the moment "+r.Target.UTC().Format(time.RFC3339)+".")
-	}
-	s.say(message.Restoring, asked...)
+	details := append([]string{"The own place is " + e.Own.Place().String() + "."}, wanted(r)...)
+	s.say(message.Restoring, append(details, "The settings have the approval of an operator.")...)
 	result, err := e.Run(ctx, r)
 	var p *restore.Problem
 	switch {
@@ -129,6 +119,7 @@ func (s *supervisor) restore(ctx context.Context, major string) error {
 	}
 	s.say(message.Restored, results(result, by.last)...)
 	s.hold(result.Status)
+	s.operations.approval(control.ApprovalUsed)
 	if err := s.server.Check(ctx, s.data); err != nil {
 		return because(message.ConfigurationWrong, err)
 	}
@@ -144,6 +135,8 @@ func notRestored(err error) error {
 	case p != nil && p.Gap != nil:
 		// The engine finds a gap before it changes anything.
 		return &problem{message.RestoreGap, gapFacts(*p.Gap)}
+	case approvalWrong(err):
+		return &problem{message.ApprovalWrong, []string{"The reason: " + err.Error() + "."}}
 	}
 	return because(message.RestoreFailed, err)
 }

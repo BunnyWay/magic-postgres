@@ -280,9 +280,8 @@ func TestWrongUse(t *testing.T) {
 	}
 }
 
-// TestNoWayOut shows that only the reader of the real CLI can start a program,
-// that nothing uses the network, and that this command does not have the reader.
-// Change it only together with the live wiring.
+// TestNoWayOut keeps the planning command offline. The separate TLS canary
+// can use a PostgreSQL client; the planning command must not import it.
 func TestNoWayOut(t *testing.T) {
 	const module = "github.com/BunnyWay/magic-postgres/test/platform"
 	root := filepath.Join("..", "..")
@@ -297,11 +296,23 @@ func TestNoWayOut(t *testing.T) {
 			return err
 		}
 		reader := path == filepath.Join(root, "bunny", "bunny.go")
+		transport := path == filepath.Join(root, "tls", "client.go")
+		tlsFiles := map[string]bool{"client.go": true, "driver.go": true, "endpoint.go": true, "spec.go": true, "store.go": true, "witness.go": true}
+		tlsAddress := filepath.Dir(path) == filepath.Join(root, "tls") && tlsFiles[filepath.Base(path)]
 		for _, i := range f.Imports {
 			name := strings.Trim(i.Path.Value, `"`)
 			if name == "os/exec" && reader {
 				starts++
 				continue
+			}
+			if name == "net/netip" && tlsAddress {
+				continue
+			}
+			if transport && (name == "net" || name == "github.com/jackc/pgx/v5" || name == "github.com/jackc/pgx/v5/pgconn" || name == "github.com/jackc/pgx/v5/pgproto3") {
+				continue
+			}
+			if (name == module+"/tls" || strings.HasPrefix(name, module+"/tls/")) && path != filepath.Join(root, "tls", "cmd", "tls", "main.go") {
+				t.Errorf("%s imports the live TLS canary", path)
 			}
 			if name == "os/exec" || name == "net" || strings.HasPrefix(name, "net/") || name == "plugin" || name == "unsafe" || strings.Contains(name, "pgx") {
 				t.Errorf("%s imports %s", path, name)

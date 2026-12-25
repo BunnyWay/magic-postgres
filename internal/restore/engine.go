@@ -63,9 +63,11 @@ type Engine struct {
 	Volume Volume
 	// Major is the version of the Postgres programs.
 	Major string
-	// AutoRestore is the setting of the customer. If it is off, only a request
-	// that names both a source and a moment can run.
+	// AutoRestore is the setting of the customer. If it is off, a request must
+	// name both a source and a moment. It never replaces an Approval.
 	AutoRestore bool
+	// App is the ID of the app on the platform. Each Approval names it.
+	App string
 	// Own is the place of the database. Source is the place for a copy, with its
 	// own key. It is empty without a copy.
 	Own, Source Repository
@@ -154,24 +156,14 @@ func (e *Engine) run(ctx context.Context, r Request) (Result, error) {
 	if err := e.space(p.Size); err != nil {
 		return Result{}, err
 	}
-	discarded := receipt.Open != nil && !receipt.Open.Failed && receipt.Open.ID == r.Discard
-	if discarded {
-		receipt.Open.Failed = true
+	receipt.claim(Attempt{ID: p.Attempt, Request: p.request, Approval: p.approval, Kind: p.Kind, Source: p.Source.String(), Target: p.Target, At: e.now()})
+	if err := e.save(ctx, receipt); err != nil {
+		return Result{}, err
 	}
-	request := ""
-	if p.Kind != Newest {
-		request = r.digest(p.Own)
-		receipt.claim(Attempt{ID: p.Attempt, Request: request, Kind: p.Kind, Source: p.Source.String(), Target: p.Target, At: e.now()})
-	}
-	if discarded || p.Kind != Newest {
-		if err := e.save(ctx, receipt); err != nil {
-			return Result{}, err
-		}
-	}
-	record := Record{ID: p.Attempt, Kind: p.Kind, Request: request, Place: p.Own.String(), SystemID: p.SystemID, Backup: p.Backup, Settled: p.Kind == Newest}
+	record := Record{ID: p.Attempt, Kind: p.Kind, Request: p.request, Approval: p.approval, Place: p.Own.String(), SystemID: p.SystemID, Backup: p.Backup}
 	evidence, err := e.stage(ctx, p, &record, receipt)
 	if err != nil {
-		if p.Kind != Newest && !published(err) {
+		if !published(err) {
 			err = e.fail(ctx, receipt, err)
 		}
 		return Result{}, err
@@ -199,55 +191,37 @@ func (e *Engine) setup() error {
 // plan makes all decisions, and changes nothing.
 func (e *Engine) plan(ctx context.Context, r Request, receipt *Receipt) (p Plan, consumed bool, err error) {
 	own := e.Own.Place()
-	kind, err := r.sort(own, e.now())
+	r, kind, consumed, err := e.resolve(r, receipt)
 	if err != nil {
 		return p, false, err
 	}
-	if kind != Newest && receipt.consumed(r.digest(own)) {
-		kind, consumed, r.Target = Newest, true, time.Time{}
+	// No setting and no owner replaces the decision of an operator.
+	if r.Approval == nil {
+		return p, false, problem(ReasonNoApproval, "")
 	}
-	if o := receipt.Open; o != nil && !o.Failed && o.ID != r.Discard && (kind == Newest || o.Request != r.digest(own)) {
+	// A used approval never falls back to the newest data: a new loss needs a new
+	// decision.
+	o, request, approval := receipt.Open, r.digest(own), r.Approval.digest(own)
+	if receipt.consumed(approval) || o != nil && o.Failed && o.Approval == approval {
+		return p, false, problem(ReasonApprovalEnd, "")
+	}
+	approved, err := e.approved(*r.Approval)
+	if err != nil {
+		return p, false, err
+	}
+	if o != nil && !o.Failed && o.ID != r.Discard && (o.Request != request || o.Approval != approval) {
 		return p, false, problem(ReasonConflict, "its ID is "+o.ID)
 	}
-	if !e.AutoRestore && (kind == Newest || r.Source == nil || r.Target.IsZero()) {
-		return p, false, problem(ReasonAutoOff, "a request must name the source and the moment")
-	}
 
-	from := e.Own
-	if kind == Copy {
-		if e.Source == nil {
-			return p, false, problem(ReasonSetup, "there is no access to the source")
-		}
-		if same, _ := e.Source.Place().same(*r.Source); !same {
-			return p, false, problem(ReasonSetup, "the access is for a different source")
-		}
-		archive, err := look(ctx, e.Own)
-		if err != nil {
-			return p, false, err
-		}
-		switch archive.State {
-		case Empty:
-		case Usable, Unclear:
-			return p, false, problem(ReasonUsedPlace, "")
-		default:
-			return p, false, problem(ReasonUnreadable, "")
-		}
-		from = e.Source
-	}
-	if p, err = e.settled(ctx, from, r.Target); err != nil {
+	p, from, err := e.find(ctx, r, kind, receipt)
+	if err != nil {
 		return Plan{}, false, err
 	}
 	p.Kind, p.Attempt, p.Source, p.Own = kind, rand.Text(), from.Place(), own
-	if r.SystemID != 0 && r.SystemID != p.SystemID {
-		return Plan{}, false, problem(ReasonIdentity, "the request expects a different one")
-	}
-	if d := receipt.Done; d != nil && kind != Copy {
-		switch {
-		case d.SystemID != p.SystemID:
-			return Plan{}, false, problem(ReasonIdentity, "the last restore had a different one")
-		case d.Timeline > p.Highest:
-			return Plan{}, false, problem(ReasonLostResult, fmt.Sprintf("timeline %d is missing", d.Timeline))
-		}
+	p.request, p.approval = request, approval
+	now := e.facts(p, r, receipt)
+	if now.ID = approved.ID; now != approved {
+		return Plan{}, false, problem(ReasonApproval, "the request, the backups, or the record changed after this volume issued it")
 	}
 
 	contents, err := from.Describe(ctx, p.Backup)
@@ -261,6 +235,62 @@ func (e *Engine) plan(ctx context.Context, r Request, receipt *Receipt) (p Plan,
 	}
 	p.Size = contents.Size
 	return p, consumed, ctx.Err()
+}
+
+// resolve finds what a request means now. A request runs one time, so later it
+// asks for the newest data of the own place.
+func (e *Engine) resolve(r Request, receipt *Receipt) (_ Request, kind Kind, consumed bool, err error) {
+	own := e.Own.Place()
+	if kind, err = r.sort(own, e.now()); err != nil {
+		return r, "", false, err
+	}
+	if kind.asked() && receipt.consumed(r.digest(own)) {
+		r.Source, r.Target, r.Intent = nil, time.Time{}, ""
+		kind, err = r.sort(own, e.now())
+		return r, kind, true, err
+	}
+	if kind.asked() && !e.AutoRestore && (r.Source == nil || r.Target.IsZero()) {
+		return r, "", false, problem(ReasonAutoOff, "a request must name the source and the moment")
+	}
+	return r, kind, false, nil
+}
+
+// find makes the plan for the data of a request. It asks nobody for an approval.
+func (e *Engine) find(ctx context.Context, r Request, kind Kind, receipt *Receipt) (Plan, Repository, error) {
+	from := e.Own
+	if kind == Copy {
+		if e.Source == nil {
+			return Plan{}, nil, problem(ReasonSetup, "there is no access to the source")
+		}
+		if same, _ := e.Source.Place().same(*r.Source); !same {
+			return Plan{}, nil, problem(ReasonSetup, "the access is for a different source")
+		}
+		archive, err := look(ctx, e.Own)
+		if err != nil {
+			return Plan{}, nil, err
+		}
+		switch archive.State {
+		case Empty:
+		case Usable, Unclear:
+			return Plan{}, nil, problem(ReasonUsedPlace, "")
+		default:
+			return Plan{}, nil, problem(ReasonUnreadable, "")
+		}
+		from = e.Source
+	}
+	p, err := e.settled(ctx, from, r.Target)
+	if err != nil {
+		return Plan{}, nil, err
+	}
+	if r.SystemID != 0 && r.SystemID != p.SystemID {
+		return Plan{}, nil, problem(ReasonIdentity, "the request expects a different one")
+	}
+	if kind != Copy {
+		if err := receipt.fits(p); err != nil {
+			return Plan{}, nil, err
+		}
+	}
+	return p, from, nil
 }
 
 func look(ctx context.Context, r Repository) (Archive, error) {
@@ -365,8 +395,13 @@ func (e *Engine) fail(ctx context.Context, receipt *Receipt, cause error) error 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	receipt.Open.Failed = true
+	err := e.save(ctx, receipt)
+	if err == nil {
+		// The operator can now use the old volume again, so the approval ends.
+		err = e.Volume.retire()
+	}
 	var p *Problem
-	if err := e.save(ctx, receipt); err != nil && errors.As(cause, &p) {
+	if err != nil && errors.As(cause, &p) {
 		p.Err = errors.Join(p.Err, err)
 	}
 	return cause
@@ -404,6 +439,11 @@ func (e *Engine) settle(ctx context.Context) (Status, error) {
 		if receipt, err = e.receipt(ctx); err != nil {
 			return Status{}, err
 		}
+	}
+	// The operator said that no other instance runs. An older volume that opens
+	// now would be a second database.
+	if o := receipt.Open; o != nil && o.Kind == Recovery && !o.Failed && (record == nil || record.ID != o.ID) {
+		return Status{}, problem(ReasonConflict, "a recovery to a different volume has the ID "+o.ID)
 	}
 	// This only frees space. A folder that is not ours stays, and has no effect
 	// on the database.
@@ -447,12 +487,15 @@ func (e *Engine) complete(ctx context.Context, record *Record, receipt *Receipt,
 		default:
 			return conflict
 		}
-		receipt.complete(Done{ID: record.ID, Request: record.Request, SystemID: record.SystemID, Timeline: record.Timeline, At: e.now()})
+		receipt.complete(Done{ID: record.ID, Request: record.Request, SystemID: record.SystemID, Timeline: record.Timeline, Approval: record.Approval, At: e.now()})
 		if err := e.save(ctx, receipt); err != nil {
 			return err
 		}
 	} else if record.Settled {
 		return nil
+	}
+	if err := e.Volume.retire(); err != nil {
+		return err
 	}
 	record.Settled = true
 	return writeRecord(e.Volume.Data, *record, e.Volume.Own)

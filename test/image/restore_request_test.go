@@ -49,14 +49,15 @@ func history(t *testing.T, s *s3.Server, env ...string) (moment string) {
 }
 
 // TestRestoreToMoment deletes the volume, and asks for a moment. The same
-// settings later give the newest data, and not the moment again.
+// moment later gives the newest data, and needs a new approval.
 func TestRestoreToMoment(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
 	moment := history(t, s, "BACKUP_PASSPHRASE", "a passphrase")
 
 	env := []string{"BACKUP_INTERVAL", "5s", "BACKUP_PASSPHRASE", "a passphrase", "RESTORE_TO", moment}
-	d := Start(t, restorer(t, s, docker.Volume(t), env...))
+	first := approved(t, restorer(t, s, docker.Volume(t), env...))
+	d := Start(t, first)
 	contains(t, d.Logs(), restoring, restored, "The database has the state of "+strings.TrimRight(strings.TrimSuffix(moment, "Z"), "0"))
 	if strings.Contains(d.Logs(), "MP103") {
 		t.Error("the log says that a setting has no effect")
@@ -72,7 +73,11 @@ func TestRestoreToMoment(t *testing.T) {
 	d.Query("insert into marks values ('c')")
 	lose(t, d)
 
-	d = Start(t, restorer(t, s, docker.Volume(t), env...))
+	used := append(env[:len(env):len(env)], "RESTORE_APPROVAL", first.Env["RESTORE_APPROVAL"])
+	refusedEverywhere(t, restorer(t, s, docker.Volume(t), used...), "REFUSED MP417", "already had a result")
+	o := restorer(t, s, docker.Volume(t), env...)
+	contains(t, Refused(t, o), "WARNING MP416", "so this approval is for the newest data")
+	d = Start(t, approved(t, o))
 	contains(t, d.Logs(), restored, "already ran one time")
 	if got := d.Query(names); got != "a c" {
 		t.Errorf("the newest data is %q", got)
@@ -114,7 +119,7 @@ func TestCopy(t *testing.T) {
 		}
 	}
 	env := []string{"BACKUP_INTERVAL", "5s", "BACKUP_NAME", "copy", "RESTORE_FROM", "shop", "RESTORE_TO", moment}
-	c := Start(t, restorer(t, s, docker.Volume(t), env...))
+	c := Start(t, approved(t, restorer(t, s, docker.Volume(t), env...)))
 	contains(t, c.Logs(), restoring, restored)
 	if got := c.Query(names); got != "a" {
 		t.Errorf("the copy has %q", got)
@@ -138,7 +143,7 @@ func TestCopy(t *testing.T) {
 	c.Kill()
 
 	// The copy loses its volume too. It comes back from its own place.
-	c = Start(t, restorer(t, s, docker.Volume(t), env...))
+	c = Start(t, approved(t, restorer(t, s, docker.Volume(t), env...)))
 	contains(t, c.Logs(), "The data is from test-zone/copy.", "already ran one time")
 	if got := c.Query(names); got != "a copy" {
 		t.Errorf("the copy has %q", got)
@@ -163,11 +168,11 @@ func TestRecordNotWritten(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
 	moment := history(t, s)
+	o := approved(t, restorer(t, s, docker.Volume(t), "RESTORE_TO", moment))
 	var writes atomic.Int32
 	s.SetFaults(s3.Fault{Status: http.StatusForbidden, Match: func(r *http.Request) bool {
 		return r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "restore.json") && writes.Add(1) > 1
 	}})
-	o := restorer(t, s, docker.Volume(t), "RESTORE_TO", moment)
 	contains(t, Refused(t, o), restoring, "ERROR MP409")
 	contains(t, Refused(t, o), "ERROR MP409")
 	s.SetFaults()

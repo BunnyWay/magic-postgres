@@ -22,6 +22,8 @@ apps deploy
 apps undeploy
 apps delete
 apps volumes list
+apps endpoints list
+api
 apps volumes remove
 storage zones list
 storage zones create

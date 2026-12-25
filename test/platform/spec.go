@@ -2,9 +2,9 @@
 //
 // It keeps the budget, the time limits, and the names of all resources, and it
 // proves the cleanup. It has no access to bunny.net: all answers come through
-// interfaces. The package fake implements them for simulations, and the package
-// bunny reads two lists of the real CLI. README.md has the steps, and the work
-// that is necessary before a real run.
+// interfaces. The package fake implements them for simulations. The package bunny
+// only reads from the real CLI. README.md has the steps, and the work that is
+// necessary before a real run.
 package platform
 
 import (

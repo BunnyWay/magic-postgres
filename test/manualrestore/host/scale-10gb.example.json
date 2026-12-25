@@ -1,0 +1,21 @@
+{
+  "size": "10GB",
+  "seed": "magic",
+  "allow_large": true,
+  "disposable": true,
+  "region": "DE",
+  "runtime": "magic-containers",
+  "image": "ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST",
+  "source_volume": "30GB",
+  "restore_volume": "30GB",
+  "volume_speed": "10MB",
+  "max_hours": 10,
+  "budget": {
+    "currency": "USD",
+    "limit": 25,
+    "spent": null,
+    "spent_basis": "allocated",
+    "spent_source": "",
+    "allowance": { "usd": 0, "source": "" }
+  }
+}

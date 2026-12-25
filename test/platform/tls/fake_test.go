@@ -1,0 +1,454 @@
+package tls
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json/v2"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/xdg-go/scram"
+
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform"
+)
+
+const (
+	hunter = "hunter2-SIMULATED"
+	// These addresses only select a client or the server in memory. No test uses the
+	// network: each connection goes to this computer.
+	first  = "9.9.9.9"
+	second = "8.8.8.8"
+	public = "1.1.1.1"
+	system = "7400"
+)
+
+type object = map[string]any
+
+type fakeApp struct {
+	id, name, volume, image, registry string
+	secrets                           map[string]string
+	allow                             string
+	endpoints                         []string
+	pod                               int
+}
+
+// fake is bunny.net and Postgres in memory. Its TLS and its login are real, but it
+// proves nothing about the platform or about the image.
+type fake struct {
+	mu     sync.Mutex
+	apps   []*fakeApp
+	number int
+	calls  []string
+	// fault breaks one thing. lose is a part of a command that works, but has no answer,
+	// one time.
+	fault, lose string
+	hook        func(string)
+	// passwords counts how many clients started a login, and logins the correct ones.
+	passwords, logins int
+	// open is the last app that was public.
+	open *fakeApp
+}
+
+func newFake() *fake {
+	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app", endpoints: []string{"foreign-endpoint"}}}}
+}
+
+func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+	call := strings.Join(args, " ")
+	if f.hook != nil {
+		f.hook(call)
+	}
+	if ctx.Err() != nil {
+		return host.Reply{}, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+	out, code := f.answer(dir, args, call)
+	if f.lose != "" && strings.Contains(call, f.lose) {
+		f.lose = ""
+		return host.Reply{}, errors.New("no answer")
+	}
+	return host.Reply{Out: []byte(out), Code: code}, nil
+}
+
+func text(v any) (string, int) {
+	b, _ := json.Marshal(v)
+	return string(b), 0
+}
+
+// The names inside this endpoint are invented.
+var testForm = Form{ID: "/key", Type: "/kind", Anycast: "ANY", Address: "/reach/0/ip", Ports: "/open", Public: "/out", Container: "/in"}
+
+func (f *fake) endpoint(id string) object {
+	kind, out, address := "ANY", 5432, public
+	switch f.fault {
+	case "cdn":
+		kind = "CDN"
+	case "other port":
+		out = 5433
+	case "private address":
+		address = "10.0.0.1"
+	case "no address":
+		address = ""
+	}
+	return object{"key": id, "kind": kind, "reach": []object{{"ip": address}}, "open": []object{{"out": out, "in": 5432}}, "note": hunter}
+}
+
+func (f *fake) answer(dir string, args []string, call string) (string, int) {
+	is := func(words string) bool { return strings.HasPrefix(call+" ", words+" ") }
+	id := ""
+	if i := slices.Index(args, "--id"); i >= 0 {
+		id = args[i+1]
+	} else if is("api GET") {
+		id, _, _ = strings.Cut(strings.TrimPrefix(args[2], "/mc/apps/"), "/")
+	}
+	var a *fakeApp
+	if i := slices.IndexFunc(f.apps, func(a *fakeApp) bool { return a.id == id }); i >= 0 {
+		a = f.apps[i]
+	}
+	switch {
+	case is("--version"):
+		return platform.HelpVersion + " linux-x64\n", 0
+	case is("apps list"):
+		list := []object{}
+		for _, a := range f.apps {
+			list = append(list, object{"id": a.id, "name": a.name, "status": "active"})
+		}
+		return text(list)
+	case is("apps deploy"):
+		return f.deploy(dir)
+	case is("apps volumes list") && a == nil:
+		return "[]", 0
+	case is("api GET") && a == nil:
+		out, _ := text(object{"error": object{"title": "Not Found", "status": 404, "instance": "/v3/apps/" + id}, "status": 404})
+		return out, 1
+	case a == nil || a.name == "production-app":
+		return hunter, 1
+	case is("api GET") && strings.Contains(call, "/logs?"):
+		return f.logs(args[2])
+	case is("api GET"):
+		return text(object{"id": a.id, "name": a.name, "env": hunter})
+	case is("apps volumes list"):
+		return text([]object{{"id": a.volume, "name": volumeName, "size": volumeGB, "attachedInstancesCount": 1,
+			"volumeInstances": []object{{"region": region, "status": "attached"}}}})
+	case is("apps endpoints list"):
+		list := []object{}
+		for _, id := range a.endpoints {
+			list = append(list, f.endpoint(id))
+		}
+		return text(list)
+	case is("apps endpoints add"):
+		if f.fault == "add has no effect" {
+			return hunter, 0
+		}
+		if f.fault == "add fails" {
+			return hunter, 1
+		}
+		f.number++
+		a.endpoints = append(a.endpoints, fmt.Sprintf("endpoint-%d", f.number))
+		if f.fault == "two endpoints" {
+			a.endpoints = append(a.endpoints, "endpoint-more")
+		}
+		a.pod++
+		if f.fault == "other volume" {
+			a.volume += "x"
+		}
+		return hunter, 0
+	case is("apps endpoints remove"):
+		if f.fault == "endpoint stays" {
+			return hunter, 1
+		}
+		a.endpoints = slices.DeleteFunc(a.endpoints, func(e string) bool { return e == args[3] })
+		return hunter, 0
+	case is("apps show"):
+		_, digest, _ := strings.Cut(a.image, "@")
+		return text(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.podName()}},
+			"containerTemplates": []object{{"name": database, "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}})
+	case is("apps undeploy"):
+		return hunter, 0
+	case is("apps delete"):
+		if f.fault != "app stays" {
+			f.apps = slices.DeleteFunc(f.apps, func(x *fakeApp) bool { return x == a })
+		}
+		return hunter, 0
+	case is("apps exec"):
+		if args[slices.Index(args, "--pod")+1] != a.podName() || !strings.Contains(args[len(args)-1], factsScript) {
+			return hunter, 1
+		}
+		list, print := rules(a.allow), a.print()
+		switch f.fault {
+		case "open list":
+			list["rule_3"] = "hostssl_0.0.0.0_0.0.0.0_scram-sha-256"
+		case "more rules":
+			list["rule_4"] = "host_10.0.0.0_255.0.0.0_scram-sha-256"
+		case "self-signed inside":
+			print = fingerprint([]byte("other"))
+		}
+		out := "login text\n" + begin + "\nfingerprint=" + print + "\nsystem_id=" + system + "\n"
+		for k, v := range list {
+			out += k + "=" + v + "\n"
+		}
+		return strings.ReplaceAll(out+"@tls exit=0\n", "\n", "\r\n"), 0
+	}
+	return hunter, 1
+}
+
+func (a *fakeApp) podName() string { return fmt.Sprintf("pod-%s-%d", a.id, a.pod) }
+
+func (a *fakeApp) print() string {
+	b, _ := pem.Decode([]byte(a.secrets["SECRET_TLS_CERTIFICATE"]))
+	if b == nil {
+		return "none"
+	}
+	return fingerprint(b.Bytes)
+}
+
+var secretLine = regexp.MustCompile(`(?s)(SECRET_[A-Z_]+)=(?:"([^"\\]+)"|([^\s"#\\]+))\n`)
+
+func (f *fake) deploy(dir string) (string, int) {
+	var file struct {
+		App struct {
+			Name       string
+			Containers map[string]struct {
+				Image, Registry string
+				Env             map[string]string
+				Endpoints       []string
+			}
+		}
+	}
+	settings, _ := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
+	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
+		return hunter, 1
+	}
+	db := file.App.Containers[database]
+	f.number++
+	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry,
+		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}, endpoints: db.Endpoints}
+	a.volume = "volume-" + a.id
+	for _, m := range secretLine.FindAllStringSubmatch(string(env), -1) {
+		a.secrets[m[1]] = m[2] + m[3]
+	}
+	if f.fault == "public at once" {
+		a.endpoints = []string{"endpoint-early"}
+	}
+	f.apps = append(f.apps, a)
+	return hunter, 0
+}
+
+func (f *fake) logs(path string) (string, int) {
+	switch f.fault {
+	case "log form":
+		return "<html>" + hunter, 0
+	case "log error":
+		return hunter, 1
+	case "log silent":
+		return "[]", 0
+	}
+	list := []object{}
+	for _, l := range []string{"password " + hunter, "[magic] INFO MP605: Computers outside the app can connect.",
+		`FATAL:  no pg_hba.conf entry for host "` + first + `", user "postgres"`, `FATAL:  password authentication failed for user "postgres"`} {
+		if word, _, _ := strings.Cut(path[strings.Index(path, "=")+1:], "&"); strings.Contains(l, word) {
+			list = append(list, object{"message": object{"text": l}})
+		}
+	}
+	return text(object{"items": list})
+}
+
+// Postgres --------------------------------------------------------------------
+
+// dial is a client with this source address.
+func (f *fake) dial(source string) Dial {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		refused := &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+		if network != "tcp4" || address != public+":5432" {
+			return nil, refused
+		}
+		// After the deletion, the last app can stay reachable by a fault.
+		i := slices.IndexFunc(f.apps, func(a *fakeApp) bool { return a.id != "foreign1" && len(a.endpoints) > 0 })
+		if i >= 0 {
+			f.open = f.apps[i]
+		} else if f.fault != "address stays" || f.open == nil {
+			if f.fault == "network is down" && f.open != nil {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ENETUNREACH}
+			}
+			return nil, refused
+		}
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		defer l.Close()
+		client, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		server, err := l.Accept()
+		if err != nil {
+			return nil, err
+		}
+		go f.serve(server, f.open, source)
+		return client, nil
+	}
+}
+
+func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
+	defer func() { conn.Close() }()
+	switch {
+	case f.fault == "hidden address":
+		source = "10.0.0.1"
+	case f.fault == "loopback proxy":
+		source = "127.0.0.1"
+	case f.fault == "other computer" && source == first:
+		source = "9.9.9.10"
+	}
+	b := pgproto3.NewBackend(conn, conn)
+	send := func(m ...pgproto3.BackendMessage) bool {
+		for _, x := range m {
+			b.Send(x)
+		}
+		return b.Flush() == nil
+	}
+	refuse := func(code, text string) {
+		send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: code, Message: text})
+	}
+	m, err := b.ReceiveStartupMessage()
+	if err != nil {
+		return
+	}
+	var state *tls.ConnectionState
+	var leaf []byte
+	if _, ok := m.(*pgproto3.SSLRequest); ok {
+		if f.fault == "no tls" {
+			conn.Write([]byte("N"))
+			return
+		}
+		certificate, key := a.secrets["SECRET_TLS_CERTIFICATE"], a.secrets["SECRET_TLS_KEY"]
+		if f.fault == "other certificate" {
+			// The same name, but from a different authority.
+			p, _ := newPair(serverName(a.name[8:16]), time.Now())
+			certificate, key = p.certificate, p.key
+		}
+		own, err := tls.X509KeyPair([]byte(certificate), []byte(key))
+		if err != nil {
+			return
+		}
+		conn.Write([]byte("S"))
+		secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{own}})
+		if secure.Handshake() != nil {
+			return
+		}
+		s := secure.ConnectionState()
+		state, leaf, conn = &s, own.Certificate[0], secure
+		b = pgproto3.NewBackend(conn, conn)
+		if m, err = b.ReceiveStartupMessage(); err != nil {
+			return
+		}
+	}
+	if _, ok := m.(*pgproto3.StartupMessage); !ok {
+		return
+	}
+	listed := source == a.allow || source == "127.0.0.1" || f.fault == "list has no effect"
+	if state == nil && f.fault != "plain works" || state != nil && !listed {
+		word := "SSL encryption"
+		if state == nil {
+			word = "no encryption"
+		}
+		refuse("28000", fmt.Sprintf(`no pg_hba.conf entry for host "%s", user "postgres", database "postgres", %s`, source, word))
+		return
+	}
+	f.mu.Lock()
+	f.passwords++
+	f.mu.Unlock()
+	if !send(&pgproto3.AuthenticationSASL{AuthMechanisms: []string{"SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"}}) {
+		return
+	}
+	if !f.scram(b, send, a.secrets["SECRET_POSTGRES_PASSWORD"], leaf) {
+		refuse("28P01", `password authentication failed for user "postgres"`)
+		return
+	}
+	f.mu.Lock()
+	f.logins++
+	f.mu.Unlock()
+	send(&pgproto3.AuthenticationOk{}, &pgproto3.ParameterStatus{Name: "standard_conforming_strings", Value: "on"},
+		&pgproto3.ParameterStatus{Name: "client_encoding", Value: "UTF8"}, &pgproto3.ReadyForQuery{TxStatus: 'I'})
+	for {
+		m, err := b.Receive()
+		if err != nil {
+			return
+		}
+		if q, ok := m.(*pgproto3.Query); !ok || q.String != sessionQuery {
+			return
+		}
+		id := system
+		if f.fault == "other database" {
+			id = "7"
+		}
+		var fields []pgproto3.FieldDescription
+		for _, n := range []string{"a", "b", "c", "d"} {
+			fields = append(fields, pgproto3.FieldDescription{Name: []byte(n), DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1})
+		}
+		send(&pgproto3.RowDescription{Fields: fields},
+			&pgproto3.DataRow{Values: [][]byte{[]byte(id), []byte("true"), []byte(tls.VersionName(state.Version)), []byte(source)}},
+			&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")}, &pgproto3.ReadyForQuery{TxStatus: 'I'})
+	}
+}
+
+// scram accepts only a login that is bound to the certificate.
+func (f *fake) scram(b *pgproto3.Backend, send func(...pgproto3.BackendMessage) bool, password string, leaf []byte) bool {
+	client, err := scram.SHA256.NewClient("", password, "")
+	if err != nil {
+		return false
+	}
+	stored, err := client.GetStoredCredentialsWithError(scram.KeyFactors{Salt: "0123456789abcdef", Iters: 4096})
+	if err != nil {
+		return false
+	}
+	server, err := scram.SHA256.NewServer(func(string) (scram.StoredCredentials, error) { return stored, nil })
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(leaf)
+	talk := server.NewConversationWithChannelBindingRequired(scram.ChannelBinding{Type: scram.ChannelBindingTLSServerEndpoint, Data: sum[:]})
+	b.SetAuthType(pgproto3.AuthTypeSASL)
+	m, err := b.Receive()
+	if err != nil {
+		return false
+	}
+	begin, ok := m.(*pgproto3.SASLInitialResponse)
+	if !ok || begin.AuthMechanism != "SCRAM-SHA-256-PLUS" {
+		return false
+	}
+	reply, err := talk.Step(string(begin.Data))
+	if err != nil || !send(&pgproto3.AuthenticationSASLContinue{Data: []byte(reply)}) {
+		return false
+	}
+	b.SetAuthType(pgproto3.AuthTypeSASLContinue)
+	if m, err = b.Receive(); err != nil {
+		return false
+	}
+	end, ok := m.(*pgproto3.SASLResponse)
+	if !ok {
+		return false
+	}
+	if reply, err = talk.Step(string(end.Data)); err != nil || !talk.Valid() {
+		return false
+	}
+	return send(&pgproto3.AuthenticationSASLFinal{Data: []byte(reply)})
+}

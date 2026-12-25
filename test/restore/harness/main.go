@@ -4,7 +4,8 @@
 //	harness SETUP.json
 //
 // It is not the start of the image. It has a local file as the receipt, and an
-// owner that always agrees. The result is one line of JSON.
+// owner that always agrees. It is also the operator, who approves each request
+// for its own volume. The result is one line of JSON.
 package main
 
 import (
@@ -130,7 +131,7 @@ func run(ctx context.Context, s Setup) (r Report) {
 	replay := &watched{r: &r, change: s.Change.Timeline, inner: restore.Private{Tool: b, Own: own, User: "postgres", Run: "/run/restore", Patience: s.Patience, Log: os.Stderr}}
 	_ = os.MkdirAll("/run/restore", 0o755)
 	e := &restore.Engine{
-		Volume: restore.Volume{Root: root, Data: data, Own: own}, Major: "19", AutoRestore: true,
+		Volume: restore.Volume{Root: root, Data: data, Own: own}, Major: "19", App: "app-1", AutoRestore: true,
 		Own: catalog(s.Own, s.OwnConfig), Receipts: local{s.Own}, Owner: always{},
 		Tool: tool{b, s.Change.Timeline}, Postgres: replay,
 		Report: func(p restore.Progress) { fmt.Fprintf(os.Stderr, "PROGRESS %s %d/%d\n", p.Phase, p.Done, p.Total) }, Every: time.Second,
@@ -142,7 +143,11 @@ func run(ctx context.Context, s Setup) (r Report) {
 	if s.SourceConfig != "" {
 		e.Source = catalog(s.Source, s.SourceConfig)
 	}
-	r.Result, err = e.Run(ctx, s.Request)
+	approval, _, err := e.Offer(ctx, s.Request)
+	if err == nil {
+		s.Request.Approval = &approval
+		r.Result, err = e.Run(ctx, s.Request)
+	}
 	if err != nil {
 		r.Error = err.Error()
 		var p *restore.Problem

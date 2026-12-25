@@ -1,116 +1,197 @@
-# magic-postgres
+# Magic Postgres
 
-A Postgres 19 image for bunny.net Magic Containers.
+One PostgreSQL 19 database for your app on bunny.net Magic Containers. It has a persistent volume, and backups to Bunny Storage.
 
-**Not ready for production.** It makes backups, but it cannot restore them yet. No image is published, and nobody tested it on Magic Containers.
+You run it yourself. It is not a managed service, and it has no high availability.
 
-## State
+> **Private test only. Do not use customer data.** The image makes backups, but it cannot do a production restore yet. If you lose the volume, no supported command gets the data back.
 
-The stages are the build order.
+[Quick start](#quick-start) · [When something fails](#when-something-fails) · [Limits](#limits) · [Guides](#guides) · [Settings](#settings)
 
-| Part | State |
+## What works today
+
+Tested on Magic Containers, with test data:
+
+- Data stays after a restart, or a stop and start, on the same volume.
+- A second container in the same app connects with a password.
+- Backups go to Bunny Storage. Writes continue while the container cannot reach the storage.
+- Restores of up to 10 GB passed. **Our test helper did them, and not the image.**
+
+Not ready:
+
+- **Restore by the image.** With an empty volume and an existing backup, it refuses to start.
+- **Access from outside.** It passed only local tests.
+- **Deletion of old backups.** It is off, so the storage and its cost grow.
+- **Update to a different image.** Nobody tested it on Magic Containers.
+
+The [test evidence](docs/release-gates.md#evidence-ledger) has the exact scope of each result.
+
+## Sidecar or standalone?
+
+**Start with the sidecar.** Your app and Postgres run in one pod, and your app connects to `localhost`. Postgres has no public endpoint. Your app also has only one instance.
+
+Use standalone only if the database must be apart from your app. Clients then need [access from outside](docs/outside.md), which is not proven on the platform.
+
+## Quick start
+
+The target is five minutes, after you have the items below. Nobody measured it yet.
+
+> **Nobody ran these exact steps on Magic Containers yet.** Our live tests used generated files with the same image. Not verified: the filled template, the short `apps exec` commands, and the login of the user `app`.
+
+You need:
+
+- a bunny.net account with Magic Containers, and approval for the cost of the app, the volume, and the storage;
+- Bunny CLI 0.22.0, with a login;
+- a copy of this repository;
+- the tag and digest of the private test image, from the run in the [test evidence](docs/release-gates.md#evidence-ledger);
+- [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
+- an empty storage zone with S3, only for this database.
+
+1. In this repository, copy the template to a folder outside Git:
+
+   ```sh
+   mkdir -m 700 ~/my-db
+   cp templates/sidecar/app.template.jsonc ~/my-db/bunny.jsonc
+   install -m 600 templates/sidecar/env.template ~/my-db/.env
+   ```
+
+2. Make a backup name. Keep it for the life of the database:
+
+   ```sh
+   echo "db-$(openssl rand -hex 6)"
+   ```
+
+3. Replace each `REPLACE_…` in both files. For the size, also remove the quotes.
+
+   Make the two passwords and the passphrase in your password manager. Use only letters and numbers, 32 or more. **Without the passphrase, nobody can read the backups.**
+
+4. Check the files. These commands create nothing:
+
+   ```sh
+   sh templates/check.sh ~/my-db
+   sh templates/check-backup-name.sh ~/my-db
+   cd ~/my-db
+   bunny apps deploy --dry-run
+   ```
+
+   Correct each `WRONG` line before you continue. If a secret is missing, the CLI sends its name as the password.
+
+5. Deploy. **This step costs money:**
+
+   ```sh
+   bunny apps deploy --container db
+   ```
+
+The [deployment guide](docs/magic-containers.md#deploy) explains each step, and the standalone templates.
+
+## Check that it works
+
+Run these commands in `~/my-db`:
+
+```sh
+bunny apps exec --container db -- magic-postgres status
+bunny apps exec --container db -- bash -c "psql -U postgres -P pager=off -c 'select version()'"
+```
+
+The query must show PostgreSQL 19. The status must show these three lines:
+
+| Line | Good |
 |---|---|
-| Create, start, and stop a database | Works |
-| Access from the same app, with a password | Works |
-| pgvector, PostGIS, pg_cron, and the standard extensions | Works |
-| Backups to S3 | Works with a local S3 stand-in. Nobody tested it with Bunny S3 yet. |
-| Deletion of old backups | Off. The storage grows without a limit. Nobody tested the deletion with Bunny Storage. |
-| Protection of the volume during an S3 outage | Works with the same stand-in. |
-| Restore | Not available. Planned for stage 4. |
-| Protection against a second instance on a different computer | Not available. Planned for stage 5. |
-| Access from outside, with TLS and allowed IP addresses | Works locally, with a self-signed certificate or your own. Nobody tested it on Magic Containers yet. |
-| Certificate from an ACME authority, for example Let's Encrypt | Off, until you set the `ACME_` settings. Works with a local test authority. Nobody tested it with a real one. |
-| Alerts in the log and to a webhook | Works locally. Nobody tested it on Magic Containers yet. |
-| Status, backup, and webhook test in the console | Works locally. |
-| Language as the default sort order | Not available. Planned for stage 8. |
+| `Database` | `running` |
+| `Protection` | `Protected` |
+| `Last backup` | A name and a time |
 
-## Start
+The first backup starts automatically. Run `status` again until all three are good. `AT RISK` and `not known` are [not good](docs/backups.md#is-my-data-safe-now).
 
-Build the image, and start it with a volume:
+Then delete `.env`. Keep `bunny.jsonc` and the folder `.bunny`.
+
+## Connect your app
+
+Your app gets `DATABASE_URL`, with the user `app`. Create this user. Until then, your app must try again.
+
+```sh
+bunny apps exec --container db
+psql -U postgres
+```
+
+```sql
+create role app login;
+\password app
+create database app owner app;
+```
+
+Enter the password of `app` from your password manager. Do not give your app the user `postgres`: it controls the container, and can read the storage key.
+
+## When something fails
+
+**Do not delete the volume or the backups.** Read the log first: open your app in the dashboard, then **Logging**, **Logs**, **Application**. The lines of the image start with `[magic]`. The page [Logs](https://bunny.net/docs/magic-containers/logs) has the details.
+
+| Problem | First action |
+|---|---|
+| The database does not start | Find the `MP` code in the log, and look it up in [Messages](docs/messages.md). |
+| The log has no `[magic]` line | Look at the **System** tab. If the pull failed, check the [pull access](docs/magic-containers.md#pull-access). |
+| The volume is empty or lost | Look for the old volume, and attach it. See [What you can do today](docs/restore.md#what-you-can-do-today). |
+| The status shows `AT RISK` | Keep the container running. See [Is my data safe now?](docs/backups.md#is-my-data-safe-now) |
+| Your app cannot connect | Make sure that the user `app` exists. See [Connect your app](docs/magic-containers.md#connect-your-app-sidecar). |
+| You lost the password | Set a new one. See [The password](docs/messages.md#the-password). |
+| You must replace the app | Keep the same `BACKUP_NAME`. See [A new app](docs/backup-identity.md#a-new-app-for-the-same-database). |
+
+## Limits
+
+- **One instance for each volume and each `BACKUP_NAME`.** The image finds a second one only on the same computer and the same volume. There is no failover.
+- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
+- **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
+- **One major version.** The image refuses a volume from a different one.
+- **The container must start as root.** Postgres itself does not run as root.
+- **The volume belongs at `/var/lib/postgresql`.** If it is directly at `PGDATA`, each new container makes a new full backup.
+
+## Try it locally
+
+This needs only Docker, and makes no backups:
 
 ```sh
 docker build -t magic-postgres .
-docker run -d --name db -v db:/var/lib/postgresql magic-postgres
-docker logs db
+docker run -d --name db -e POSTGRES_PASSWORD=local-only -v db:/var/lib/postgresql magic-postgres
+docker exec db magic-postgres status
+docker exec -it db psql -U postgres
 ```
 
-The log shows the generated password one time, with message `MP601`. The database is ready at message `MP201`.
+## Guides
 
-To select your own password, set `POSTGRES_PASSWORD`, or `POSTGRES_PASSWORD_FILE` for a file.
+- [Deploy on Magic Containers](docs/magic-containers.md): how do I deploy, connect, and change it?
+- [Backups](docs/backups.md): is my data safe now?
+- [Backup name](docs/backup-identity.md): what do I do with a new app, or a clone?
+- [Restore](docs/restore.md): what can I do after a loss?
+- [Messages](docs/messages.md): what does this `MP` code mean?
+- [Connect from outside](docs/outside.md): how do TLS and the allowed addresses work?
+- [Webhook](docs/webhook.md): how do I get alerts?
+- [Extensions](docs/extensions.md): what is there, for example pgvector and PostGIS?
+- [Official Postgres image](docs/official-image.md): what is different?
+- [Sort order of an old volume](docs/sort-order.md): why does the image refuse my volume?
+- [Contributing](CONTRIBUTING.md): how do I build and test it?
 
-## Connect
+## Sort order
 
-By default, only containers in the same app can connect. They share the network, so the host is `localhost`:
+New databases sort text by character code: `B a b z ä`. A new Linux distribution cannot change this order.
 
-```sh
-docker run --rm -it --network container:db postgres:19-trixie \
-  psql "postgres://postgres:PASSWORD@localhost:5432/postgres"
+The order of a language can change, and indexes on text are then wrong. So the image refuses a language in `SORT_ORDER` with `MP209`. You can select one for a query. The same risk applies to an index on it:
+
+```sql
+select name from customers order by name collate "sv-x-icu";
 ```
-
-- **From outside:** not possible until you set `ALLOWED_IPS`. Then each connection needs TLS, also inside the app. See [Connect from outside](docs/outside.md).
-- **Console of the container:** `docker exec -it db psql -U postgres`. It needs no password.
-- **Administrator:** `POSTGRES_USER` has all rights. With its password, a person controls the container. Give your app a [separate user](docs/extensions.md#a-user-for-your-app).
-
-## Protect your data
-
-Set `S3_ENDPOINT`, `S3_BUCKET`, and `S3_SECRET_KEY`. Backups are then on:
-
-- **Changes** go to S3 every 30 seconds, or sooner on a busy database. `BACKUP_INTERVAL` changes this.
-- **The first full backup** starts immediately, also for a database that already has data. Then the image makes a small backup each day, and a full backup each week.
-- **After each backup**, the image looks for its files in S3. Only then does the log show `MP308`.
-- **If a change file is missing in S3**, the image makes a new full backup.
-
-The backups are at `/magic-postgres/NAME/repo` in the storage zone. The name is `BACKUP_NAME`, or the ID of your app. Two databases need two names.
-
-**This version cannot restore.** With an empty volume and a backup in S3, it refuses to start. It never creates an empty database in this case.
-
-| Volume | S3 | Result |
-|---|---|---|
-| Has a database | Empty, or its own backups | Starts |
-| Empty | Empty | Creates a database |
-| Empty | Has a backup | Refuses, `MP401` or `MP402` |
-| Any | Has the backups of a different database | Refuses, `MP306` |
-| Any | Has files without a complete backup | Refuses, `MP307`. A database starts if the unfinished backup is its own. |
-| Any | Does not answer | Waits, `MP305` |
-| Any | Refuses the key, or cannot be read | Refuses, `MP304` |
-| Empty | Any, and `RESTORE_FROM` or `RESTORE_TO` is set | Refuses, `MP403` |
-
-What you must know. The [backup guide](docs/backups.md) has the details:
-
-- **Old backups:** this version does not delete them, so the storage and its cost grow without a limit. `MP320` shows the size.
-- **During an S3 outage**, the changes wait on the volume. Before they fill it, the image gives them up, and shows `MP314`. You then lose all changes since the start of this gap if you lose the volume.
-- **After an outage**, the image makes a new full backup. `MP315` tells you that it protects the database again.
-- **The administrator of the database can read the S3 key.** With it, a person can delete the backups.
-- **If you lose `BACKUP_PASSPHRASE`**, nobody can read the backups. You cannot change it for existing backups.
-
-Without S3 settings, the image makes no backups, and shows the warning `MP302`. Make your own copies:
-
-```sh
-docker exec db pg_dump -U postgres -Fc postgres > postgres.dump
-```
-
-This copies one database, without the users. With `BACKUPS=off`, S3 settings, and an empty volume, the image refuses with `MP303`. A backup can exist.
-
-## Console
-
-Run these commands in the console of the container:
-
-| Command | What it does |
-|---|---|
-| `magic-postgres status` | Shows if your data is safe, the last backup, and the oldest moment in the backups |
-| `magic-postgres backup now` | Asks the schedule for a backup |
-| `magic-postgres test webhook` | Sends one test call to `WEBHOOK_URL` |
-
-For example: `docker exec db magic-postgres status`. Only root can use them. The exit code is 1 if the command has no result, or did not do what you asked.
 
 ## Settings
 
 All settings are optional. Add `_FILE` to a name to read the value from a file.
 
-The table also has settings for parts that do not exist yet:
+- **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
+- **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
+- **No effect yet:** `BACKUP_DAYS`, `AUTO_RESTORE`, and `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start.
+- **No restore yet:** with an empty volume, or without the S3 settings, `RESTORE_FROM` and `RESTORE_TO` stop the start.
+- **Not in the private test image:** `RESTORE_APPROVAL`. The current source only checks it, and nobody tested it on Magic Containers.
 
-- **No effect, with warning `MP103`:** `BACKUP_DAYS`, `AUTO_RESTORE`, `RESTORE_FROM`, `RESTORE_TO`, and `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start. `RESTORE_FROM` and `RESTORE_TO` also stop it when the volume is empty, or when no S3 settings exist.
-- **`SORT_ORDER`:** only `builtin` works. A language stops the creation of a database. See [Sort order](#sort-order).
+<details>
+<summary>All settings of the current source</summary>
 
 <!-- settings: generated by `make generate` -->
 
@@ -127,9 +208,10 @@ The table also has settings for parts that do not exist yet:
 | `BACKUP_INTERVAL` | `30s` | The longest time before a change goes to S3, from `5s` to `1h`. |
 | `BACKUP_NAME` | From the app | The name of this database in the storage zone. Set it for two databases in one app. |
 | `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
-| `AUTO_RESTORE` | `on` | Restores the newest backup when the volume is empty. |
+| `AUTO_RESTORE` | `on` | Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`. |
 | `RESTORE_FROM` | Own backup | The backup name of a different database to copy. |
 | `RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
+| `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. This version only checks it. |
 | `ALLOWED_IPS` | Nobody | IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody. |
 | `TLS_DOMAIN` | None | The domain name for the TLS certificate. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate for connections from outside, in PEM format. |
@@ -145,39 +227,4 @@ The table also has settings for parts that do not exist yet:
 
 <!-- settings: end -->
 
-When a setting applies:
-
-- `POSTGRES_USER` and `POSTGRES_DB` create a user and a database only on an empty volume.
-- `POSTGRES_PASSWORD` applies at each start. Without it, the old password stays.
-- `POSTGRES_CONFIG` applies at each start. Postgres checks it before the volume changes.
-
-## Sort order
-
-New databases sort text by character code: `B a b z ä`. This order is a part of Postgres, so a new Linux distribution cannot change it.
-
-The order of a language can change with the distribution. Indexes on text are then wrong. The image does not repair this. It refuses such a volume with `MP220`, and a language in `SORT_ORDER` with `MP209`. See [Sort order of an old volume](docs/sort-order.md).
-
-You can select a language for one query or column. The same risk applies to an index on it:
-
-```sql
-select name from customers order by name collate "sv-x-icu";
-```
-
-## Limits
-
-- **One instance for each volume.** A lock on the volume stops a second container with `MP208`. It works only between containers on the same computer. It does not find an instance on a different computer, or with a different volume.
-- **One instance for each `BACKUP_NAME`.** The image cannot find a second instance that uses a copy of the volume.
-- **Volume directly at `PGDATA`.** The image then keeps its record of the change files outside the volume. Each new container makes a new full backup.
-- **One major version.** The image refuses a volume from a different major version, and does not change it.
-- **Root only.** The container must start as root. Postgres itself does not run as root.
-
-## More
-
-- [The database does not start](docs/messages.md): all message codes.
-- [Backups](docs/backups.md): S3 outages, old backups, and unclear places.
-- [Connect from outside](docs/outside.md): TLS, allowed addresses, and your own certificate.
-- [Webhook](docs/webhook.md): alerts, their format, and all events.
-- [Extensions](docs/extensions.md): the list, and how to use them safely.
-- [Official Postgres image](docs/official-image.md): what is different, and how to use its volume.
-- [Sort order of an old volume](docs/sort-order.md): why the image refuses it, and how to move the data.
-- [Contributing](CONTRIBUTING.md): local setup and tests.
+</details>

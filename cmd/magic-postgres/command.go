@@ -157,6 +157,12 @@ func (c console) status(s control.Status) {
 	if s.Backups != control.BackupsOff {
 		c.backups(s, line)
 	}
+	if s.Approval != control.ApprovalNone {
+		line("Approval", "%s", or(s.Approval, map[control.Approval]string{
+			control.ApprovalUnused: "in the settings, but without an effect. Remove RESTORE_APPROVAL.",
+			control.ApprovalUsed:   "used at this start. It is no proof that the old instance stopped. Remove RESTORE_APPROVAL.",
+		}))
+	}
 	switch s.Certificate.State {
 	case control.CertificateNone:
 		line("Certificate", "none")

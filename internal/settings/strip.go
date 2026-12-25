@@ -20,7 +20,7 @@ func Strip(environ []string) []string {
 // notReady are settings that this version checks, but does not use. TLSDomain
 // works only with ACMEDirectory.
 var notReady = []string{
-	BackupDays, AutoRestore, RestoreFrom, RestoreTo,
+	BackupDays, AutoRestore, RestoreFrom, RestoreTo, RestoreApproval,
 	TLSDomain,
 }
 

@@ -1,0 +1,520 @@
+package tls
+
+import (
+	"context"
+	"encoding/json/v2"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+)
+
+const simulated = "simulated"
+
+func write(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The texts of the help are invented.
+const (
+	addHelp    = "bunny apps endpoints add\n\nOptions:\n --id\n --container\n --type [choices: \"cdn\", \"anycast\"]\n --public-port\n --container-port\n"
+	removeHelp = "bunny apps endpoints remove <id>\n\nOptions:\n --id\n -f, --force\n"
+)
+
+func canary(s Spec, class string) reliability.Summary {
+	c := s.config()
+	return reliability.Summary{Result: "pass", Track: reliability.Persistence, Class: class, Cleanup: "complete",
+		Passed: []reliability.Step{{Name: "Write rows"}},
+		Ledger: &reliability.Ledger{Run: "00000001", Class: class, Closed: true, Config: c,
+			App: &reliability.Resource{Kind: platform.App, State: reliability.Gone, ID: "SIM", Volume: "volume"}}}
+}
+
+func spec(t *testing.T) Spec {
+	t.Helper()
+	usd := 60.0
+	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 30, Allowance: 2, Outside: &usd,
+		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32),
+		Allow: first, Publish: anycast, Witness: 10, Form: testForm, Help: Help{write(t, addHelp), write(t, removeHelp)}}
+	return proven(t, s, canary(s, simulated))
+}
+
+func proven(t *testing.T, s Spec, c reliability.Summary) Spec {
+	t.Helper()
+	text, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Canary = write(t, string(text))
+	return s
+}
+
+func root(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "root")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func driver(f *fake) *Driver {
+	fast := host.Normal
+	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 400*time.Millisecond, 400*time.Millisecond
+	return &Driver{CLI: f, Class: simulated, Time: fast, Dial: f.dial(first), Log: func(string) {}, oneMinute: 50 * time.Millisecond}
+}
+
+// helper is the second computer. It reads the request of the run, like a person does.
+// change can make its answer wrong.
+func helper(t *testing.T, f *fake, d *Driver, source string, change func(*Answer)) {
+	d.oneMinute = time.Second
+	d.Log = func(s string) {
+		if !strings.Contains(s, "WAITING") {
+			return
+		}
+		r, err := LoadRequest(filepath.Join(d.dir, witnessDir, "request.json"))
+		if err != nil {
+			t.Error(err)
+		}
+		a, err := Witness(context.Background(), f.dial(source), r)
+		if err != nil {
+			t.Error(err)
+		}
+		if change != nil {
+			change(&a)
+		}
+		if err := a.Save(filepath.Join(d.dir, witnessDir, "answer.json")); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// safe proves that no secret and no address of a client is in a command or on the disk,
+// and that no command changed a foreign app.
+func safe(t *testing.T, f *fake, d *Driver) {
+	t.Helper()
+	all := strings.Join(f.calls, "\n")
+	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			text, _ := os.ReadFile(path)
+			all += string(text)
+		}
+		return nil
+	})
+	for _, s := range append([]string{hunter, first, second, "PRIVATE KEY"}, d.secrets...) {
+		if strings.Contains(all, s) {
+			t.Error("a secret or an address of a client is in a command or in the folder")
+		}
+	}
+	if m := regexp.MustCompile(`(?m)^apps (undeploy|delete|exec|endpoints add|endpoints remove).*foreign.*$`).FindString(all); m != "" {
+		t.Errorf("a foreign app is in %q", m)
+	}
+}
+
+func clean(t *testing.T, f *fake, d *Driver) {
+	t.Helper()
+	if len(f.apps) != 1 || f.apps[0].id != "foreign1" || len(f.apps[0].endpoints) != 1 {
+		t.Errorf("left: %d apps", len(f.apps))
+	}
+	if l, err := loadLedger(d.dir); err != nil || !l.Closed {
+		t.Errorf("the ledger is open: %v", err)
+	}
+	safe(t, f, d)
+}
+
+func TestPass(t *testing.T) {
+	f := newFake()
+	d := driver(f)
+	helper(t, f, d, second, nil)
+	s, err := d.Run(t.Context(), root(t), spec(t))
+	if err != nil || s.Result != Pass || s.Denial != "proven" || len(s.Passed) != 9 || s.Endpoint != endRemoved || s.Cleanup != "complete" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	// A simulation never says something about the platform.
+	if s.SourceIP != "not-claimed" || s.Class != simulated {
+		t.Errorf("source IP %q, class %q", s.SourceIP, s.Class)
+	}
+	if want := (LogCounts{State: "counted", Open: 1, NoRule: 1, WrongPassword: 1}); s.Logs != want {
+		t.Errorf("%+v", s.Logs)
+	}
+	// Two correct logins and one wrong password. All other clients stop before it.
+	if f.logins != 2 || f.passwords != 3 {
+		t.Errorf("%d logins, %d starts of a login", f.logins, f.passwords)
+	}
+	clean(t, f, d)
+
+	// The order: private proofs, one endpoint, then its removal before the app.
+	place := func(part string) int {
+		return slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, part) })
+	}
+	order := []int{place("apps deploy"), place("apps exec"), place("apps endpoints add"), place("apps endpoints remove"), place("apps undeploy"), place("apps delete")}
+	if !slices.IsSorted(order) || order[0] < 0 {
+		t.Errorf("order %v", order)
+	}
+	if n := strings.Count(strings.Join(f.calls, "\n"), "endpoints add"); n != 1 {
+		t.Errorf("%d endpoints", n)
+	}
+	var back Summary
+	text, _ := os.ReadFile(filepath.Join(d.dir, ResultFile))
+	if json.Unmarshal(text, &back) != nil || back.Result != Pass {
+		t.Errorf("%s", text)
+	}
+}
+
+// TestPartial shows that nothing except a real refusal is a proof.
+func TestPartial(t *testing.T) {
+	for name, x := range map[string]struct {
+		change  func(*Answer)
+		minutes int
+		missing string
+	}{
+		"no second computer": {nil, 0, "a second computer"},
+		"no answer":          {nil, -1, "before the end of the wait"},
+		"not reachable":      {func(a *Answer) { a.Encrypted, a.Plain = Unreachable, Unreachable }, 10, "no proof"},
+		"different server":   {func(a *Answer) { a.Encrypted = WrongPeer }, 10, "no proof"},
+		"private address":    {func(a *Answer) { a.Seen = seenOther }, 10, "no proof"},
+		"other request":      {func(a *Answer) { a.Nonce = "x" }, 10, "not for this request"},
+		"old answer":         {func(a *Answer) { a.At = a.At.Add(-time.Hour) }, 10, "not for this request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			d := driver(f)
+			c := spec(t)
+			if x.change != nil {
+				helper(t, f, d, second, x.change)
+			}
+			if c.Witness = x.minutes; x.minutes < 0 {
+				c.Witness = 1
+			}
+			s, err := d.Run(t.Context(), root(t), c)
+			if err != nil || s.Result != Partial || s.Denial != "not-proven" || s.SourceIP != "not-claimed" || len(s.Passed) != 8 ||
+				!strings.Contains(strings.Join(s.Missing, "\n"), x.missing) {
+				t.Fatalf("%+v %v", s, err)
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestFaults breaks one fact at a time. Each one must fail the run, and leave nothing.
+// Before the endpoint, a fault must also keep the app private.
+func TestFaults(t *testing.T) {
+	for _, x := range []struct {
+		fault, want string
+		private     bool
+		end         string
+	}{
+		{"public at once", "not planned", true, endNever},
+		{"open list", "not exactly the planned ones", true, endNever},
+		{"more rules", "not exactly the planned ones", true, endNever},
+		{"self-signed inside", "certificate of the run", true, endNever},
+		{"add fails", "code 1", false, endUnseen},
+		{"add has no effect", "no endpoint", false, endUnseen},
+		{"two endpoints", "second endpoint", false, ""},
+		{"cdn", "not Anycast", false, ""},
+		{"other port", "exactly the port 5432", false, ""},
+		{"private address", "one public IPv4 address", false, ""},
+		{"no address", "no address yet", false, ""},
+		{"no tls", "no login over the public address", false, endRemoved},
+		{"other certificate", "different-server", false, endRemoved},
+		{"other database", "different database", false, endRemoved},
+		{"hidden address", "hides the address", false, endRemoved},
+		{"loopback proxy", "proves nothing about the list", false, endRemoved},
+		{"other computer", "different public address", false, endRemoved},
+		{"plain works", "asks-password", false, endRemoved},
+		{"list has no effect", "THE DOOR IS OPEN", false, endRemoved},
+	} {
+		t.Run(x.fault, func(t *testing.T) {
+			f := newFake()
+			f.fault = x.fault
+			d := driver(f)
+			helper(t, f, d, second, nil)
+			s, err := d.Run(t.Context(), root(t), spec(t))
+			if err == nil || !strings.Contains(err.Error(), x.want) || s.Result != Fail || s.Endpoint != x.end || s.Denial == "proven" {
+				t.Fatalf("%s %q %v", s.Result, s.Endpoint, err)
+			}
+			if opened := strings.Contains(strings.Join(f.calls, "\n"), "endpoints add"); opened == x.private {
+				t.Errorf("the run opened the port: %v", opened)
+			}
+			// Without the correct server, the password must stay here.
+			if (x.fault == "no tls" || x.fault == "other certificate") && f.passwords > 0 {
+				t.Error("a client started a login with a wrong server")
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+func TestCleanupFaults(t *testing.T) {
+	t.Run("endpoint goes with the app", func(t *testing.T) {
+		f := newFake()
+		f.fault = "endpoint stays"
+		d := driver(f)
+		helper(t, f, d, second, nil)
+		s, err := d.Run(t.Context(), root(t), spec(t))
+		if err != nil || s.Result != Pass || s.Endpoint != endWithApp {
+			t.Fatalf("%+v %v", s, err)
+		}
+		clean(t, f, d)
+	})
+	t.Run("other volume", func(t *testing.T) {
+		f := newFake()
+		f.fault = "other volume"
+		d := driver(f)
+		helper(t, f, d, second, nil)
+		s, err := d.Run(t.Context(), root(t), spec(t))
+		// The endpoint goes, but nobody deletes a volume that the run does not know.
+		if err == nil || !strings.Contains(err.Error(), "not planned, so nothing is changed") || s.Cleanup != "incomplete" ||
+			s.Endpoint != endRemoved || len(f.apps[1].endpoints) > 0 {
+			t.Fatalf("%+v %v", s, err)
+		}
+		safe(t, f, d)
+	})
+	for fault, want := range map[string]string{"address stays": "public address is closed", "network is down": "public address is closed", "app stays": "NOT REMOVED"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newFake()
+			f.fault = fault
+			d := driver(f)
+			helper(t, f, d, second, nil)
+			s, err := d.Run(t.Context(), root(t), spec(t))
+			if err == nil || !strings.Contains(err.Error(), want) || s.Result != Fail || s.Cleanup != "incomplete" {
+				t.Fatalf("%+v %v", s, err)
+			}
+			// A new process ends it after the problem is gone.
+			f.fault = ""
+			again := driver(f)
+			if err := again.Cleanup(t.Context(), d.dir); err != nil {
+				t.Fatal(err)
+			}
+			if again.state.Endpoint.End == "" {
+				t.Error("nobody proved the end of the endpoint")
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestLostAnswers shows that no command to create something is sent again.
+func TestLostAnswers(t *testing.T) {
+	for _, lose := range []string{"apps deploy", "endpoints add", "endpoints remove"} {
+		t.Run(lose, func(t *testing.T) {
+			f := newFake()
+			f.lose = lose
+			d := driver(f)
+			helper(t, f, d, second, nil)
+			_, err := d.Run(t.Context(), root(t), spec(t))
+			if (err == nil) != (lose == "endpoints remove") {
+				t.Fatal(err)
+			}
+			if lose != "endpoints remove" && strings.Count(strings.Join(f.calls, "\n"), lose) != 1 {
+				t.Error("the command was sent again")
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestStop ends the run at different moments. The cleanup must always finish.
+func TestStop(t *testing.T) {
+	for _, at := range []string{"apps deploy", "apps exec", "endpoints add", "/logs?"} {
+		t.Run(at, func(t *testing.T) {
+			f := newFake()
+			ctx, cancel := context.WithCancel(t.Context())
+			f.hook = func(call string) {
+				if strings.Contains(call, at) {
+					cancel()
+				}
+			}
+			d := driver(f)
+			helper(t, f, d, second, nil)
+			s, _ := d.Run(ctx, root(t), spec(t))
+			if s.Cleanup != "complete" || (s.Result == Pass) != (at == "/logs?") {
+				t.Fatalf("%+v", s)
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+func TestLogsNeverDecide(t *testing.T) {
+	for fault, want := range map[string]string{"log form": "unknown form", "log error": "no answer", "log silent": "unclear"} {
+		f := newFake()
+		f.fault = fault
+		d := driver(f)
+		helper(t, f, d, second, nil)
+		s, err := d.Run(t.Context(), root(t), spec(t))
+		if err != nil || s.Result != Pass || s.Logs.State != want {
+			t.Errorf("%s: %s %+v %v", fault, s.Result, s.Logs, err)
+		}
+		clean(t, f, d)
+	}
+}
+
+// TestCheck starts nothing with an incomplete specification.
+func TestCheck(t *testing.T) {
+	good := spec(t)
+	if err := good.Check(simulated); err != nil {
+		t.Fatal(err)
+	}
+	other := func(change func(*reliability.Summary)) func(*Spec) {
+		return func(s *Spec) {
+			c := canary(*s, simulated)
+			change(&c)
+			*s = proven(t, *s, c)
+		}
+	}
+	for name, x := range map[string]struct {
+		change func(*Spec)
+		want   string
+	}{
+		"no choice":           {func(s *Spec) { s.Publish = "" }, "publish"},
+		"cdn":                 {func(s *Spec) { s.Publish = "cdn" }, "publish"},
+		"no address":          {func(s *Spec) { s.Allow = "" }, "allow"},
+		"everybody":           {func(s *Spec) { s.Allow = "0.0.0.0/0" }, "allow"},
+		"range":               {func(s *Spec) { s.Allow = "9.9.9.0/24" }, "allow"},
+		"two addresses":       {func(s *Spec) { s.Allow = "9.9.9.9,8.8.8.8" }, "allow"},
+		"private address":     {func(s *Spec) { s.Allow = "192.168.1.2" }, "allow"},
+		"loopback":            {func(s *Spec) { s.Allow = "127.0.0.1" }, "allow"},
+		"IPv6":                {func(s *Spec) { s.Allow = "2606:4700::1" }, "allow"},
+		"no form":             {func(s *Spec) { s.Form = Form{} }, "form"},
+		"no help":             {func(s *Spec) { s.Help = Help{} }, "help"},
+		"other help":          {func(s *Spec) { s.Help.Add = write(t, strings.ReplaceAll(addHelp, "--public-port", "--port")) }, "--public-port"},
+		"long wait":           {func(s *Spec) { s.Witness = 20 }, "witness_minutes"},
+		"no canary":           {func(s *Spec) { s.Canary = "" }, "canary"},
+		"canary class":        {other(func(c *reliability.Summary) { c.Class = reliability.ClassPlatform }), "stay apart"},
+		"failed canary":       {other(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
+		"open canary":         {other(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
+		"canary of an image":  {func(s *Spec) { s.Image = strings.ReplaceAll(s.Image, "ab", "cd") }, "different image"},
+		"no digest":           {func(s *Spec) { s.Image = platform.Repository + ":latest" }, "image"},
+		"unknown other costs": {func(s *Spec) { s.Outside = nil }, "cost"},
+	} {
+		s := good
+		x.change(&s)
+		f := newFake()
+		if _, err := driver(f).Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), x.want) || len(f.calls) > 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := good.Plan(); err == nil {
+		t.Error("a simulation is a proof for a real run")
+	}
+	real := proven(t, good, canary(good, reliability.ClassPlatform))
+	plan, err := real.Plan()
+	if err != nil || strings.Contains(plan, first) || !strings.Contains(plan, `"endpoints": []`) || !strings.Contains(plan, "endpoints add --id APP_ID") {
+		t.Errorf("%s %v", plan, err)
+	}
+}
+
+// TestPermitted tries commands at the wrong moment, and for a foreign app.
+func TestPermitted(t *testing.T) {
+	c := spec(t)
+	d := &Driver{spec: c, book: &reliability.Ledger{Config: c.config(), App: &reliability.Resource{ID: "SIM1", Pod: "pod", State: reliability.Owned}}}
+	add := addArgs("SIM1", c.Profile)
+	for _, x := range []struct {
+		what   string
+		change func()
+		args   []string
+		want   bool
+	}{
+		{"add before the private proof", func() { d.state.Endpoint.State = reliability.Planned }, add, false},
+		{"add", func() { d.state.Endpoint.State = reliability.Creating }, add, true},
+		{"add to a foreign app", func() {}, addArgs("foreign1", c.Profile), false},
+		{"add with a different port", func() {}, append(slices.Clone(add[:10]), append([]string{"22"}, add[11:]...)...), false},
+		{"add without a choice", func() { d.spec.Publish = "" }, add, false},
+		{"add a second time", func() { d.spec.Publish, d.state.Endpoint.Seen = anycast, true }, add, false},
+		{"remove before the cleanup", func() { d.removable = "e1" }, d.removeArgs("e1"), false},
+		{"remove", func() { d.ending = true }, d.removeArgs("e1"), true},
+		{"remove a different endpoint", func() {}, d.removeArgs("e2"), false},
+		{"add during the cleanup", func() { d.state.Endpoint.Seen = false }, add, false},
+		{"a different script", func() { d.ending = false }, d.execArgs("id"), false},
+		{"the environment", func() {}, []string{"apps", "env", "list", "--id", "SIM1", "--profile", c.Profile, "--output", "json"}, false},
+	} {
+		x.change()
+		if got := d.permitted(emptyDir, x.args); got != x.want {
+			t.Errorf("%s: %v", x.what, got)
+		}
+	}
+}
+
+// TestWitnessRefuses shows that the second computer connects only to a complete and
+// fresh request.
+func TestWitnessRefuses(t *testing.T) {
+	p, err := newPair(serverName("00000001"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := Request{Run: "00000001", Address: public + ":5432", Name: serverName("00000001"), CA: p.ca, Print: p.print, Ends: time.Now().Add(time.Minute)}
+	dials := 0
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		return newFake().dial(second)(ctx, network, address)
+	}
+	if a, err := Witness(t.Context(), dial, good); err != nil || a.Encrypted != Unreachable || dials != 2 {
+		t.Fatalf("%+v %v", a, err)
+	}
+	dials = 0
+	for name, change := range map[string]func(*Request){
+		"old":             func(r *Request) { r.Ends = time.Now().Add(-time.Second) },
+		"private address": func(r *Request) { r.Address = "10.0.0.1:5432" },
+		"other port":      func(r *Request) { r.Address = public + ":22" },
+		"other name":      func(r *Request) { r.Name = "example.com" },
+		"no authority":    func(r *Request) { r.CA = "" },
+		"no fingerprint":  func(r *Request) { r.Print = "" },
+	} {
+		r := good
+		change(&r)
+		if _, err := Witness(t.Context(), dial, r); err == nil || dials > 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestCertificate shows that the image accepts the pair, and that its authority can
+// sign nothing else.
+func TestCertificate(t *testing.T) {
+	name := serverName("00000001")
+	p, err := newPair(name, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := tlsconfig.Parse([]byte(p.certificate), []byte(p.key), time.Now())
+	if err != nil || m.Fingerprint() != p.print || m.Trust(nil, time.Now()) == tlsconfig.TrustPublic {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(p.ca+p.certificate, "PRIVATE") || strings.ContainsAny(p.certificate+p.key, "\"\\#") {
+		t.Error("the certificate has a key, or a character that .env does not keep")
+	}
+}
+
+// TestNoWeakClient finds each way to turn off the check of the server.
+func TestNoWeakClient(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) < 8 {
+		t.Fatal(files, err)
+	}
+	for _, name := range append(files, "cmd/tls/main.go") {
+		text, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, weak := range []string{"Insecure" + "SkipVerify", "sslmode=" + "require", "sslmode=" + "prefer", "sslmode=" + "disable"} {
+			if strings.Contains(string(text), weak) {
+				t.Errorf("%s has %s", name, weak)
+			}
+		}
+	}
+}

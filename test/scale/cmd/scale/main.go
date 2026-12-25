@@ -214,6 +214,9 @@ func (c *command) preflight(file string) (err error) {
 			return fmt.Errorf("%s has more than one value", file)
 		}
 	}
+	if spec.Full != nil {
+		return errors.New("full_volume: these commands do not watch the free space. Use the host driver in test/manualrestore/host")
+	}
 	if c.report, err = scale.NewReport(c.dir, spec); err != nil {
 		return err
 	}

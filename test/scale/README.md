@@ -2,7 +2,7 @@
 
 This package proves a backup and a restore with a large database, for example 80 GB. It uses only a connection text, so it does not depend on the image.
 
-**State:** tested with 142 MB on a local computer. Nobody ran 80 GB yet.
+**State:** tested with 142 MB on a local computer, and with 10 GB on Magic Containers. Nobody ran 80 GB yet.
 
 ## Small run
 
@@ -86,6 +86,15 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
 - A price of zero needs a reason: `"free": {"transfer_gb": "The storage is in the same region."}`.
 - `max_hours` is the time limit. After it, no command uses the database, and `plan` refuses. `own`, `found`, `cleanup`, and `report` still work.
 
+#### 80 GB on volumes of 100 GB
+
+A volume of the platform has 100 GB at most, and the usual rule wants 1.5 times the data. `full_volume` replaces this rule with a bound for each part, for exactly 80 GB and 100 GB:
+
+- `lifetime_hours` is `max_hours` and 2 hours or more for the cleanup, and 38 at most.
+- `signed_off` tells who accepts this lifetime and the cost, and when.
+
+**Only the [host driver](../manualrestore/host/README.md#80-gb) can do this run**, because it watches the free space. The commands of `scale` refuse it.
+
 #### Allowance
 
 An allowance replaces the prices that you do not know. It is a careful guess for the **whole** run, with the cleanup:
@@ -144,7 +153,7 @@ With all prices and no allowance, the cost is the worst case, and not the likely
 
 ### 3. Rules for the runner
 
-The runner for the Bunny CLI does not exist yet. It must do this:
+The [host driver](../manualrestore/host/README.md#large-run) does a run with up to 10 GB, and has a plan for 80 GB, but it does not measure the loss. `script.go` has the same steps as scripts for `psql`, because its apps have no address. A complete runner does not exist yet. It must do this:
 
 - **Before each creation:** run `preflight`. Read the free volume size and the region on the same day. Exact prices are not necessary, see "Allowance".
 - **Cost:** all runs together cost 500 USD at most. This limit is stronger than the estimate and the limit of a run. Before each creation, add the open estimates to the measured cost. If the platform does not show the cost, use the estimates of all runs. Stop when the sum is above the limit. Never report an estimate as a measured cost.

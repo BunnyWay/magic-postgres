@@ -126,6 +126,9 @@ func TestStatus(t *testing.T) {
 		"nothing": {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
 		"old look": {func(s *control.Status) { s.Storage.State = control.StorageStale }, []string{"not known", "too old"},
 			[]string{good}},
+		"approval stays": {func(s *control.Status) { s.Approval = control.ApprovalUnused }, []string{good, "Remove RESTORE_APPROVAL"}, nil},
+		"approval used":  {func(s *control.Status) { s.Approval = control.ApprovalUsed }, []string{good, "Remove RESTORE_APPROVAL", "no proof"}, nil},
+		"no approval":    {func(s *control.Status) { s.Approval = control.ApprovalNone }, []string{good}, []string{"RESTORE_APPROVAL"}},
 		"refused request": {func(s *control.Status) {
 			s.Request = control.Request{State: control.RequestRefused, Asked: at, Ended: at}
 		}, []string{"refused", "log"}, nil},

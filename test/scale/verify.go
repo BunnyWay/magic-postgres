@@ -69,6 +69,17 @@ func notRestored(source, copy Server) (problems []string) {
 	return problems
 }
 
+// chunkDigest is the number of the rows, and the same sum that insertChunk saves.
+const chunkDigest = "count(*), coalesce(sum(hash_record_extended(t, 0)::numeric), 0)::text"
+
+func (got Digest) differs(want Digest) []string {
+	if got == want {
+		return nil
+	}
+	return []string{fmt.Sprintf("chunk %d of %s is different: %d rows with sum %s, and not %d rows with sum %s",
+		want.Chunk, want.Table, got.Rows, got.Sum, want.Rows, want.Sum)}
+}
+
 // verifyData compares each chunk, and looks for rows outside of all chunks.
 func verifyData(ctx context.Context, s *session, m Manifest, progress func(done, all int)) (problems []string, _ error) {
 	for i, want := range m.Digests {
@@ -83,16 +94,12 @@ func verifyData(ctx context.Context, s *session, m Manifest, progress func(done,
 			if _, err := c.Exec(ctx, "set enable_seqscan = off"); err != nil {
 				return err
 			}
-			return c.QueryRow(ctx, `select count(*), coalesce(sum(hash_record_extended(t, 0)::numeric), 0)::text
-				from magic_scale.`+t.name+` t where id between $1 and $2`,
+			return c.QueryRow(ctx, "select "+chunkDigest+" from magic_scale."+t.name+" t where id between $1 and $2",
 				int64(want.Chunk)*t.rows+1, int64(want.Chunk+1)*t.rows).Scan(&got.Rows, &got.Sum)
 		}); err != nil {
 			return problems, fmt.Errorf("chunk %d of %s: %w", want.Chunk, want.Table, err)
 		}
-		if got != want {
-			problems = append(problems, fmt.Sprintf("chunk %d of %s is different: %d rows with sum %s, and not %d rows with sum %s",
-				want.Chunk, want.Table, got.Rows, got.Sum, want.Rows, want.Sum))
-		}
+		problems = append(problems, got.differs(want)...)
 		if progress != nil && (i+1)%len(tables) == 0 {
 			progress((i+1)/len(tables), m.Layout.Chunks)
 		}

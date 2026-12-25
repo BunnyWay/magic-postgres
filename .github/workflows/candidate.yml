@@ -1,0 +1,99 @@
+# Makes a private candidate. Only a person can start it, and only from main.
+# Read docs/private-release.md first.
+name: Private candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The full SHA of the newest commit of main.
+        type: string
+        required: true
+      publish:
+        description: Push to the private package. Without it, only the tests run.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: candidate
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read # To read the visibility of the package.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/authorize.sh
+        env:
+          COMMIT: ${{ inputs.commit }}
+          PUBLISH: ${{ inputs.publish }}
+          PUBLISH_SWITCH: ${{ vars.PRIVATE_CANDIDATE_PUBLISH }}
+          GH_TOKEN: ${{ github.token }}
+
+  gates:
+    name: Gates
+    needs: authorize
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gates.yml
+    with:
+      export: ${{ inputs.publish }}
+
+  # The only job with the right to push. It runs no tests, and builds nothing.
+  publish:
+    name: Publish
+    needs: gates
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: private-candidate
+    permissions:
+      contents: read
+      packages: write # To push the candidate.
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate
+      - id: publish
+        run: bash .github/scripts/publish.sh
+        env:
+          ARCHIVE: ${{ runner.temp }}/candidate/candidate.tar
+          ARCHIVE_SHA256: ${{ needs.gates.outputs.archive-sha256 }}
+          IMAGE_ID: ${{ needs.gates.outputs.image-id }}
+          PUBLISH_SWITCH: ${{ vars.PRIVATE_CANDIDATE_PUBLISH }}
+          GH_TOKEN: ${{ github.token }}
+
+  verify:
+    name: Verify
+    needs: [gates, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read # To download the candidate.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/verify.sh
+        env:
+          TAG: ${{ needs.publish.outputs.tag }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          IMAGE_ID: ${{ needs.gates.outputs.image-id }}
+          GH_TOKEN: ${{ github.token }}

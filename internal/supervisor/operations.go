@@ -191,6 +191,13 @@ func (o *desk) set(d control.Database) {
 	}
 }
 
+// approval keeps what this start did with the approval in the settings.
+func (o *desk) approval(a control.Approval) {
+	o.lock.Lock()
+	defer o.lock.Unlock()
+	o.known.Approval = a
+}
+
 // extensions keeps the list from the summary of the start.
 func (o *desk) extensions(list string) {
 	o.lock.Lock()
@@ -243,6 +250,10 @@ func (s *supervisor) listen(folder string) {
 	o.lock.Lock()
 	o.known.Gates = gates
 	o.lock.Unlock()
+	o.approval(control.ApprovalNone)
+	if s.values.IsSet(settings.RestoreApproval) {
+		o.approval(control.ApprovalUnused)
+	}
 	c := operations.Config{Base: o.status}
 	if s.backup != nil {
 		c.Backups = &o.backups

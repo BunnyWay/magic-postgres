@@ -45,14 +45,18 @@ const (
 
 // Facts are all inputs of the decision.
 type Facts struct {
-	Volume      Volume
-	Backup      Backup
-	BackupsOn   bool
+	Volume    Volume
+	Backup    Backup
+	BackupsOn bool
+	// AutoRestore is the setting. It selects only the reason of a refusal, and
+	// never replaces an approval.
 	AutoRestore bool
 	// RestoreAsked tells if the settings name a backup or a moment to restore.
 	RestoreAsked bool
-	// CanRestore tells if the image has all parts that a restore on request
-	// needs.
+	// Approved tells if the settings have the approval of an operator. Nobody
+	// compared it with the volume yet.
+	Approved bool
+	// CanRestore tells if the image has all parts that a restore needs.
 	CanRestore bool
 	// SortOrder is the setting. It matters only for a new database.
 	SortOrder string
@@ -68,7 +72,8 @@ const (
 	Restore
 )
 
-// Decide selects what to do. The message gives the reason for Refuse.
+// Decide selects what to do. The message gives the reason for Refuse. Only an
+// approval can lead to Restore, and only a place without a backup to Create.
 func Decide(f Facts) (Action, message.Message) {
 	switch f.Volume {
 	case Empty, HasData, Restoring:
@@ -101,24 +106,34 @@ func Decide(f Facts) (Action, message.Message) {
 	if f.Volume == HasData {
 		return Start, message.Message{}
 	}
-	// A customer who asks for old data must not get an empty database.
-	if f.RestoreAsked {
+	// A customer who asks for old data must not get an empty database. Restore
+	// only means that there is an approval. The engine compares it with the
+	// volume, and without an owner the caller always refuses.
+	if f.RestoreAsked || f.Approved {
 		switch {
-		case !f.CanRestore:
+		case f.RestoreAsked && !f.CanRestore:
 			return Refuse, message.RestoreAsked
 		case !f.BackupsOn:
 			return Refuse, message.RestoreNeedsBackups
 		case f.Backup == BackupStarted:
 			return Refuse, message.BackupUnclear
+		case !f.RestoreAsked && f.Backup == BackupNone:
+			// A copy needs a place without a backup, so this is not for a request.
+			return Refuse, message.ApprovalNoBackup
+		case !f.Approved:
+			return Refuse, message.ApprovalNeeded
 		}
 		return Restore, message.Message{}
 	}
 	switch f.Backup {
 	case BackupExists:
-		if !f.AutoRestore {
+		switch {
+		case !f.AutoRestore:
 			return Refuse, message.AutoRestoreOff
+		case !f.CanRestore:
+			return Refuse, message.RestoreNotReady
 		}
-		return Restore, message.Message{}
+		return Refuse, message.ApprovalNeeded
 	case BackupNone:
 		if f.Volume == Restoring {
 			return Refuse, message.RestoreInterrupted

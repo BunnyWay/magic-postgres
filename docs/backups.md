@@ -2,7 +2,7 @@
 
 The image makes the backups with pgBackRest. This version cannot restore them yet.
 
-**Nobody tested this with Bunny S3 or on Magic Containers.** All tests use a local S3 stand-in.
+**Tested on Magic Containers with Bunny Storage:** backups, and writes while the container could not reach the storage. See the [test evidence](release-gates.md#evidence-ledger). All other tests use a local S3 stand-in, also the ones for a full volume and for the deletion.
 
 ## Is my data safe now?
 

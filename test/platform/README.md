@@ -2,7 +2,7 @@
 
 This tool plans a run on the real platform, records what a person sees there, and proves the cleanup.
 
-**State: only plans, records, and simulations.** It never uses the network, and never starts a program. A test checks this. Nobody used it with bunny.net yet. `platform run` shows the [missing work](#before-a-real-run).
+**State: only plans, records, and simulations.** It never uses the network, and never starts a program. A test checks this. Nobody used it with bunny.net yet: the first canary was by hand. `platform run` shows the [missing work](#before-a-real-run).
 
 ```sh
 go test -race ./test/platform/...
@@ -120,16 +120,34 @@ The largest database is 66 GB: a volume has 100 GB at most, and `test/scale` kee
 
 That report shows deleted resources too. Use `status` of this tool for the cleanup.
 
+## Read a real app
+
+The package `bunny` can read one exact app from the real CLI. **No command uses it yet, and nobody tested it with bunny.net.** It cannot change anything.
+
+| Function | Proves |
+|---|---|
+| `Live` | Exactly this app is active: ID, name, containers with digest and registry, one pod, one attached volume, and no public endpoint. The result has the IDs of the volume and the pod. |
+| `Absent` | The app of a `Live` is gone. It needs three answers: the exact app is not found, no app in the list has its ID or name, and the list of its volumes is empty. |
+
+- A failed command is never a proof. The only exception is the exact read, with the code 1 and the 404 of the API as JSON.
+- `Absent` needs the result of `Live`. Without it, a wrong account also answers "not found".
+- An empty list of volumes alone proves nothing: the CLI also shows it for an answer without volumes.
+- `Absent` is one look. Repeat it 15 minutes after the last deletion.
+- An app with a public endpoint is refused, because nobody recorded the form of an endpoint.
+- A run does not use these results yet. Its cleanup still needs complete lists.
+
+`testdata/answers/README.md` shows which fields the canary recorded.
+
 ## Before a real run
 
-The commands come from the help of the Bunny CLI 0.22.0, in `testdata/help`. A test compares each option. The help does not say how the CLI answers. So no command counts as ready. The complete list is in `Gaps` in `command.go`.
+The commands come from the help of the Bunny CLI 0.22.0, in `testdata/help`. A test compares each option. For `api` and `apps endpoints list`, the help is missing. The help does not say how the CLI answers. So no command counts as ready. The complete list is in `Gaps` in `command.go`.
 
 The most important parts:
 
-1. **Answers:** record real JSON, then write an implementation of `CLI`. Use an empty folder, no `BUNNYNET_API_KEY`, and no shell. `ParseList` reads the lists of apps and zones. It refuses an update notice in the output, and each other form. The other answers are unknown.
+1. **Answers:** the answers of the changes have no parser. A deletion only starts with its answer, so `Absent` must prove the end.
 2. **Complete lists:** find out if a list has pages. Without this, no cleanup has a proof.
-3. **`bunny.jsonc`:** the CLI accepts the templates in a dry run, but nobody deployed them. The live wiring must run `config` and `templates/check.sh` before `begin`.
-4. **Private image:** the file has the ID of the registry in the account. Nobody proved the pull.
+3. **`bunny.jsonc`:** the CLI accepts the templates in a dry run, but nobody deployed them. The canary used a smaller file. The live wiring must run `config` and `templates/check.sh` before `begin`.
+4. **Name of the volume:** the platform keeps `postgres-data`, but the plan of a run expects the name of the app with `-data`. So a real volume counts as not planned.
 5. **Cost:** nothing, for a run with `allocated`. For a bill, implement `Meter`, because the CLI has no command for it.
 6. **Cases:** implement `Checker`.
 

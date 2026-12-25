@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/internal/alerts"
+	"github.com/BunnyWay/magic-postgres/internal/restore"
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 )
 
@@ -119,6 +120,14 @@ func moment(v string) string {
 	}
 	if t.After(time.Now()) {
 		return "must be in the past"
+	}
+	return ""
+}
+
+// approved checks only the form. The volume has the facts.
+func approved(v string) string {
+	if _, err := restore.ParseApproval(v); err != nil {
+		return "must be the complete text `APP/NAME/ID` from the message MP416"
 	}
 	return ""
 }

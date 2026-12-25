@@ -1,0 +1,22 @@
+{
+  "id": "app1",
+  "name": "run-db",
+  "status": "active",
+  "runtimeType": "shared",
+  "containerTemplates": [
+    {
+      "id": "template1",
+      "name": "db",
+      "image": "foreign-image",
+      "imageDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "imageRegistryId": "1249",
+      "environmentVariables": [{"name": "POSTGRES_PASSWORD", "value": "hunter2"}],
+      "endpoints": []
+    }
+  ],
+  "containerInstances": [
+    {"id": "instance1", "templateId": "template1", "podId": "pod-1", "nodeIpAddress": "192.0.2.77"}
+  ],
+  "volumes": [{"name": "postgres-data", "size": 1}],
+  "overview": {"monthlyCost": 1.5}
+}

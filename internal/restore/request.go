@@ -50,13 +50,19 @@ func (p Place) same(o Place) (same, clear bool) {
 type Kind string
 
 const (
-	// Newest repeats all changes of the own backups.
+	// Newest repeats all changes of the own backups. Nobody approved it, so it
+	// never runs.
 	Newest Kind = "newest"
 	// Moment returns the own database to an earlier state.
 	Moment Kind = "moment"
 	// Copy takes the data of a different database, with or without a moment.
 	Copy Kind = "copy"
+	// Recovery is Newest with the approval of an operator.
+	Recovery Kind = "recovery"
 )
+
+// asked tells if the customer names a moment or a different source.
+func (k Kind) asked() bool { return k == Moment || k == Copy }
 
 // Request is what the customer asks for. The zero value asks for nothing, and
 // gives the newest data.
@@ -73,6 +79,8 @@ type Request struct {
 	SystemID uint64
 	// Discard is the ID of an attempt that did not end, and that nobody needs.
 	Discard string
+	// Approval is empty without a decision of an operator. Then nothing runs.
+	Approval *Approval
 }
 
 // sort finds the kind of a request.
@@ -99,12 +107,24 @@ func (r Request) sort(own Place, now time.Time) (Kind, error) {
 	case r.Target.After(now):
 		return "", problem(ReasonFuture, "")
 	}
+	if r.Approval != nil {
+		if err := r.Approval.check(); err != nil {
+			return "", err
+		}
+		if kind == Newest {
+			kind = Recovery
+		}
+	}
 	return kind, nil
 }
 
 // digest names a request in the receipt. It has no address, because a different
-// address for the same zone does not make a new request.
+// address for the same zone does not make a new request. Each approval of the
+// newest data is a new request, because only the approval separates two losses.
 func (r Request) digest(own Place) string {
+	if r.Approval != nil && r.newest(own) {
+		return r.Approval.digest(own)
+	}
 	source := own
 	if r.Source != nil {
 		source = *r.Source
@@ -114,6 +134,19 @@ func (r Request) digest(own Place) string {
 		target = r.Target.UnixMicro()
 	}
 	content, _ := json.Marshal([]any{1, source.Bucket, source.Name, target, r.Intent})
+	return sum(content)
+}
+
+// newest tells if a request names no moment and no different source.
+func (r Request) newest(own Place) bool {
+	same := r.Source == nil
+	if !same {
+		same, _ = own.same(*r.Source)
+	}
+	return same && r.Target.IsZero()
+}
+
+func sum(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
 }

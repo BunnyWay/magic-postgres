@@ -308,6 +308,9 @@ func (r *Report) Skip(attempt int, name PhaseName, reason string) error {
 	})
 }
 
+// LossNotMeasured is the line of Missing for a run without a volume loss.
+const LossNotMeasured = "the loss of writes is not measured"
+
 // Missing returns everything that a complete and correct run still needs. It
 // checks the numbers again, and does not trust an earlier result.
 func (r *Report) Missing() (missing []string) {
@@ -357,7 +360,7 @@ func (r *Report) Missing() (missing []string) {
 		}
 	}
 	if r.Loss == nil {
-		add("the loss of writes is not measured")
+		add(LossNotMeasured)
 	} else {
 		for _, p := range r.Loss.Gate() {
 			add("writes: %s", p)

@@ -30,7 +30,8 @@ var program struct {
 }
 
 // restorer returns options for the image with the program that has a local
-// owner. The image itself cannot restore: see TestImageWithoutOwner.
+// owner. The owner alone restores nothing: see approved. The image itself cannot
+// restore at all: see TestImageWithoutOwner.
 func restorer(t *testing.T, s *s3.Server, volume string, env ...string) Options {
 	t.Helper()
 	image, _ := build(t)
@@ -49,10 +50,21 @@ func restorer(t *testing.T, s *s3.Server, volume string, env ...string) Options 
 	if program.err != nil {
 		t.Fatal(program.err)
 	}
-	return Options{Volume: volume, S3: s, Env: with(normal, env...),
+	return Options{Volume: volume, S3: s, Env: with(with(normal, "BUNNYNET_MC_APPID", "app-1"), env...),
 		Image: docker.BuildOn(t, image, `ENTRYPOINT ["bash", "-c", "install -m 755 /test/program /usr/local/bin/magic-postgres && exec tini -- magic-postgres \"$@\"", "start"]
 CMD ["postgres"]`),
 		Files: map[string][]byte{"/test/program": program.content, ownerFile: nil}}
+}
+
+// approved does what an operator does. The empty volume refuses, and shows its
+// approval. The answer has this approval in the settings, for this volume only.
+func approved(t *testing.T, o Options) Options {
+	t.Helper()
+	log := Refused(t, o)
+	contains(t, log, "WARNING MP416", "REFUSED MP420")
+	noDatabase(t, o.Volume)
+	o.Env = with(o.Env, "RESTORE_APPROVAL", approvalIn(t, log))
+	return o
 }
 
 // lose stops a database without a warning, after all its changes are in S3. Its
@@ -74,8 +86,8 @@ func lose(t *testing.T, d *Database) {
 	d.Kill()
 }
 
-// TestRestoreLostVolume is the main promise: the volume is gone, and the next
-// start brings the database back. The writer proves that no row is missing.
+// TestRestoreLostVolume is the main promise: the volume is gone, and a start
+// with an approval brings the database back. The writer proves that no row is missing.
 func TestRestoreLostVolume(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
@@ -89,7 +101,7 @@ func TestRestoreLostVolume(t *testing.T) {
 	lose(t, d)
 
 	volume := docker.Volume(t)
-	d = Start(t, restorer(t, s, volume, "BACKUP_INTERVAL", "5s"))
+	d = Start(t, approved(t, restorer(t, s, volume, "BACKUP_INTERVAL", "5s")))
 	contains(t, d.Logs(), restoring, restored, "INFO MP201", "restored log file")
 	if got := d.Query("select system_identifier::text from pg_control_system()"); got != id {
 		t.Errorf("the database is %s, want %s", got, id)
@@ -110,7 +122,7 @@ func TestRestoreLostVolume(t *testing.T) {
 	// The result of a restore can be lost too.
 	d.Query("insert into marks values ('second')")
 	lose(t, d)
-	d = Start(t, restorer(t, s, docker.Volume(t)))
+	d = Start(t, approved(t, restorer(t, s, docker.Volume(t))))
 	if got := d.Query("select string_agg(name, ' ' order by name) from marks"); got != "first second" {
 		t.Errorf("got %q", got)
 	}

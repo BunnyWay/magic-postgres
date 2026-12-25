@@ -151,7 +151,7 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) engine() *Engine {
-	return &Engine{Volume: w.volume, Major: "19", AutoRestore: true, Own: w.own, Source: w.source,
+	return &Engine{Volume: w.volume, Major: "19", App: app, AutoRestore: true, Own: w.own, Source: w.source,
 		Receipts: receipts{w, shop}, Owner: owner{w}, Tool: tool{w}, Postgres: postgres{w},
 		Now: func() time.Time { return at(200) }, Free: func(string) (int64, error) { return w.free, nil }}
 }
@@ -190,32 +190,110 @@ func (w *world) exists() bool {
 
 func (w *world) run(r Request) (Result, error) { return w.engine().Run(w.t.Context(), r) }
 
-// unchanged fails if the restore wrote anything.
+// offered asks the volume for an approval of a request, as an operator does. It
+// does not count the calls, and has no failure.
+func (w *world) offered(r Request) (Request, error) {
+	on, calls, crashAt := w.on, w.calls, w.crashAt
+	w.on, w.calls, w.crashAt = nil, nil, 0
+	a, _, err := w.engine().Offer(w.t.Context(), r)
+	w.on, w.calls, w.crashAt = on, calls, crashAt
+	r.Approval = &a
+	return r, err
+}
+
+// grant adds the approval of an operator to a request.
+func (w *world) grant(r Request) Request {
+	w.t.Helper()
+	r, err := w.offered(r)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return r
+}
+
+// force also has an approval if the volume offers none. Its ID is correct, and
+// its facts are not.
+func (w *world) force(r Request) Request {
+	w.t.Helper()
+	granted, err := w.offered(r)
+	if err == nil {
+		return granted
+	}
+	if err := w.volume.issue(ticket{Version: formatVersion, ID: idA, App: app, Place: shop.String()}); err != nil {
+		w.t.Fatal(err)
+	}
+	r.Approval = &Approval{App: app, Name: shop.Name, ID: idA}
+	return r
+}
+
+// files lists the volume without the ticket.
+func (w *world) files() []string {
+	w.t.Helper()
+	got := tree(w.t, w.volume.Root)
+	if w.hasTicket() && len(got) == 2 {
+		return nil
+	}
+	return got
+}
+
+// unchanged fails if the restore wrote anything. An offer writes the ticket.
 func (w *world) unchanged(title string) {
 	w.t.Helper()
-	if got := tree(w.t, w.volume.Root); len(got) > 0 || len(w.objects) > 0 {
+	if got := w.files(); len(got) > 0 || len(w.objects) > 0 {
 		w.t.Errorf("%s: the volume has %v, and S3 has %v", title, got, w.objects)
+	}
+}
+
+// TestRunNeedsApproval has a good owner and good backups. Neither they nor
+// AUTO_RESTORE replace the decision of an operator.
+func TestRunNeedsApproval(t *testing.T) {
+	for title, c := range map[string]struct {
+		request Request
+		empty   bool
+	}{
+		"newest":            {Request{}, false},
+		"newest, own name":  {Request{Source: &shop}, false},
+		"moment":            {Request{Source: &shop, Target: at(45)}, false},
+		"copy":              {Request{Source: &stage}, true},
+		"copy, moment":      {Request{Source: &stage, Target: at(45)}, true},
+		"attempt discarded": {Request{Discard: idA}, false},
+	} {
+		w := newWorld(t)
+		if c.empty {
+			emptyOwn(w)
+		}
+		if _, err := w.run(c.request); reasonOf(err) != ReasonNoApproval || w.exists() {
+			t.Errorf("%s: %v", title, err)
+		}
+		if slices.Contains(w.calls, "tool") || slices.Contains(w.calls, "receipt write") || w.hasTicket() {
+			t.Errorf("%s: the restore began: %v", title, w.calls)
+		}
+		w.unchanged(title)
+		// The same request with an approval works, so nothing else stopped it.
+		if _, err := w.run(w.grant(c.request)); err != nil || !w.exists() {
+			t.Errorf("%s, approved: %v", title, err)
+		}
 	}
 }
 
 func TestRunNewest(t *testing.T) {
 	w := newWorld(t)
+	request := w.grant(Request{})
 	var progress []Progress
 	e := w.engine()
 	e.Report = func(p Progress) { progress = append(progress, p) }
-	r, err := e.Run(t.Context(), Request{})
+	r, err := e.Run(t.Context(), request)
 	if err != nil || !w.exists() {
 		t.Fatal(r, err)
 	}
-	if p := r.Plan; p != w.plan || p.Kind != Newest || p.Own != shop || p.Source != shop || p.Backup != "20261224-131000F" || p.Size != 100<<20 || r.Timeline != 3 || r.Consumed {
+	if p := r.Plan; p != w.plan || p.Kind != Recovery || p.Own != shop || p.Source != shop || p.Backup != "20261224-131000F" || p.Size != 100<<20 || r.Timeline != 3 || r.Consumed {
 		t.Errorf("%+v", r)
 	}
 	if s := r.Status; !s.Restored || s.Held || s.Copy != "" {
 		t.Errorf("%+v", s)
 	}
-	// Only a request needs a receipt.
-	if len(w.objects) > 0 {
-		t.Errorf("S3 has %v", w.objects)
+	if got := w.receipt(); got.Open != nil || got.Done == nil || len(got.Consumed) != 1 {
+		t.Errorf("%+v", got)
 	}
 	if got := tree(t, filepath.Dir(w.volume.Data)); got[0] != "docker" || slices.Contains(got, "docker.restoring") {
 		t.Errorf("%v", got)
@@ -224,7 +302,7 @@ func TestRunNewest(t *testing.T) {
 		t.Errorf("%+v", progress)
 	}
 	// The database is there now, so nothing can replace it.
-	if _, err := w.run(Request{}); reasonOf(err) != ReasonVolume || !w.exists() {
+	if _, err := w.run(request); reasonOf(err) != ReasonVolume || !w.exists() {
 		t.Errorf("%v", err)
 	}
 	if s, err := w.engine().Settle(t.Context()); err != nil || !s.Restored || s.Held {
@@ -237,29 +315,41 @@ func TestRunNewest(t *testing.T) {
 func TestMomentWorksOnce(t *testing.T) {
 	w := newWorld(t)
 	request := Request{Target: at(45)}
-	r, err := w.run(request)
+	first := w.grant(request)
+	r, err := w.run(first)
 	if err != nil || r.Plan.Kind != Moment || r.Plan.Timeline != 1 || r.Timeline != 3 {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if got := w.receipt(); got.Open != nil || got.Done.Timeline != 3 || !got.consumed(request.digest(shop)) {
+	if got := w.receipt(); got.Open != nil || got.Done.Timeline != 3 || !got.consumed(request.digest(shop)) || !got.consumed(first.Approval.digest(shop)) {
 		t.Fatalf("%+v", got)
 	}
 	w.lose()
-	// The setting is still there.
-	r, err = w.run(request)
-	if err != nil || r.Plan.Kind != Newest || !r.Consumed || !r.Plan.Target.IsZero() || r.Timeline != 4 {
+	// Both settings are still there. The approval is not for this loss.
+	if _, err := w.run(first); reasonOf(err) != ReasonApprovalEnd || w.exists() {
+		t.Errorf("the used approval: %v", err)
+	}
+	if _, err := w.run(request); reasonOf(err) != ReasonNoApproval || w.exists() {
+		t.Errorf("no approval: %v", err)
+	}
+	// The operator must know that the moment does not run again.
+	if _, consumed, err := w.engine().Offer(t.Context(), request); err != nil || !consumed {
+		t.Errorf("the offer: consumed %v, %v", consumed, err)
+	}
+	r, err = w.run(w.grant(request))
+	if err != nil || r.Plan.Kind != Recovery || !r.Consumed || !r.Plan.Target.IsZero() || r.Timeline != 4 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	// Only a different intent runs it again.
 	w.lose()
 	w.own.archive = returned()
-	w.own.archive.Files = append(w.own.archive.Files, files(3, 90, 91)...)
-	w.own.archive.Histories = append(w.own.archive.Histories, history(3, 95, "1\t0/01E80000\tx\n2\t0/05A80000\tx\n"))
+	w.own.archive.Files = append(w.own.archive.Files, files(4, 90, 91)...)
+	w.own.archive.Histories = append(w.own.archive.Histories, history(4, 95, "1\t0/01E80000\tx\n2\t0/05A80000\tx\n"))
 	request.Intent = "again"
-	if r, err = w.run(request); err != nil || r.Plan.Kind != Moment || r.Consumed {
+	if r, err = w.run(w.grant(request)); err != nil || r.Plan.Kind != Moment || r.Consumed {
 		t.Errorf("%+v %v", r, err)
 	}
-	if got := w.receipt(); len(got.Consumed) != 2 {
+	// Two moments, and three approvals.
+	if got := w.receipt(); len(got.Consumed) != 5 {
 		t.Errorf("%+v", got)
 	}
 }
@@ -268,7 +358,7 @@ func TestCopyStaysHeld(t *testing.T) {
 	w := newWorld(t)
 	w.own.archive = Archive{State: Empty}
 	request := Request{Source: &stage, Target: at(45)}
-	r, err := w.run(request)
+	r, err := w.run(w.grant(request))
 	if err != nil || r.Plan.Kind != Copy || r.Plan.Source != stage || r.Plan.Own != shop || !r.Status.Held || r.Status.Copy != r.Plan.Attempt {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -279,8 +369,8 @@ func TestCopyStaysHeld(t *testing.T) {
 	}
 	// A volume loss does not adopt it.
 	w.lose()
-	r, err = w.run(request)
-	if err != nil || r.Plan.Kind != Newest || !r.Status.Held || r.Status.Copy != id {
+	r, err = w.run(w.grant(request))
+	if err != nil || r.Plan.Kind != Recovery || !r.Status.Held || r.Status.Copy != id {
 		t.Fatalf("%+v %v", r, err)
 	}
 	// Backups off: the volume alone keeps the state.
@@ -312,7 +402,7 @@ func TestCopyStaysHeld(t *testing.T) {
 	inherited := w.own.inherited
 	w.lose()
 	w.own.inherited = inherited
-	if r, err = w.run(request); err != nil || r.Status.Held || r.Status.Copy != id {
+	if r, err = w.run(w.grant(request)); err != nil || r.Status.Held || r.Status.Copy != id {
 		t.Errorf("%+v %v", r, err)
 	}
 	// The new volume knows it too.
@@ -340,14 +430,14 @@ func TestCopyStaysHeld(t *testing.T) {
 func TestDamagedRecordHolds(t *testing.T) {
 	w := newWorld(t)
 	w.own.inherited = "{"
-	if r, err := w.run(Request{}); err != nil || !r.Status.Held || r.Status.Copy != r.Plan.Attempt {
+	if r, err := w.run(w.grant(Request{})); err != nil || !r.Status.Held || r.Status.Copy != r.Plan.Attempt {
 		t.Errorf("%+v %v", r, err)
 	}
 	// A copy of a copy is a new copy.
 	w = newWorld(t)
 	w.own.archive = Archive{State: Empty}
 	w.source.inherited = string(encode(Record{Version: 1, ID: idA, Kind: Newest, Place: stage.String(), SystemID: 7, Timeline: 2, Settled: true, Copy: idA, Adopted: true}))
-	if r, err := w.run(Request{Source: &stage}); err != nil || !r.Status.Held || r.Status.Copy != r.Plan.Attempt {
+	if r, err := w.run(w.grant(Request{Source: &stage})); err != nil || !r.Status.Held || r.Status.Copy != r.Plan.Attempt {
 		t.Errorf("%+v %v", r, err)
 	}
 }
@@ -387,17 +477,16 @@ func TestRunRefuses(t *testing.T) {
 		"copy, expected other": {Request{Source: &stage, SystemID: 8}, func(w *world, e *Engine) { emptyOwn(w) }, ReasonIdentity},
 		"too old":              {Request{Target: at(1)}, func(w *world, e *Engine) {}, ReasonTooOld},
 
-		// Without the automatic restore, the customer must name both.
-		"off":                {Request{}, func(w *world, e *Engine) { e.AutoRestore = false }, ReasonAutoOff},
+		// Without the automatic restore, a request must name both.
 		"off, moment only":   {moment, func(w *world, e *Engine) { e.AutoRestore = false }, ReasonAutoOff},
-		"off, own source":    {Request{Source: &shop}, func(w *world, e *Engine) { e.AutoRestore = false }, ReasonAutoOff},
 		"off, copy, newest":  {copied, func(w *world, e *Engine) { e.AutoRestore = false; emptyOwn(w) }, ReasonAutoOff},
 		"off, request wrong": {Request{Source: &stage, Target: at(300)}, func(w *world, e *Engine) { e.AutoRestore = false }, ReasonFuture},
 	} {
 		w := newWorld(t)
+		request := w.force(c.request)
 		e := w.engine()
 		c.change(w, e)
-		if r, err := e.Run(t.Context(), c.request); reasonOf(err) != c.reason {
+		if r, err := e.Run(t.Context(), request); reasonOf(err) != c.reason {
 			t.Errorf("%s: %+v %v", title, r, err)
 		}
 		w.unchanged(title)
@@ -416,18 +505,22 @@ func TestExplicitRequestWithoutAutoRestore(t *testing.T) {
 		if request.Source == &stage {
 			emptyOwn(w)
 		}
+		approved := w.grant(request)
 		e := w.engine()
 		e.AutoRestore = false
-		if _, err := e.Run(t.Context(), request); err != nil || !w.exists() {
+		if _, err := e.Run(t.Context(), approved); err != nil || !w.exists() {
 			t.Errorf("%s: %v", title, err)
 			continue
 		}
-		// It works one time, and the newest data still needs the setting.
+		// It works one time, and the newest data needs a new approval.
 		w.lose()
 		e = w.engine()
 		e.AutoRestore = false
-		if _, err := e.Run(t.Context(), request); reasonOf(err) != ReasonAutoOff {
-			t.Errorf("%s: %v", title, err)
+		if _, err := e.Run(t.Context(), approved); reasonOf(err) != ReasonApprovalEnd || w.exists() {
+			t.Errorf("%s, used: %v", title, err)
+		}
+		if _, err := e.Run(t.Context(), w.grant(request)); err != nil || !w.exists() {
+			t.Errorf("%s, new approval: %v", title, err)
 		}
 	}
 }
@@ -459,8 +552,9 @@ func TestRunFails(t *testing.T) {
 		}, ReasonVolume},
 	} {
 		w := newWorld(t)
+		request := w.grant(Request{Target: at(45)})
 		c.change(w)
-		_, err := w.run(Request{Target: at(45)})
+		_, err := w.run(request)
 		if reasonOf(err) != c.reason || w.exists() {
 			t.Errorf("%s: %v, exists %v", title, err, w.exists())
 		}
@@ -476,7 +570,10 @@ func TestRunFails(t *testing.T) {
 			continue
 		}
 		w.on, w.change = map[string]func(context.Context) error{}, nil
-		if r, err := w.run(Request{}); err != nil || r.Plan.Kind != Newest || !w.exists() {
+		if _, err := w.run(request); reasonOf(err) != ReasonApprovalEnd || w.exists() {
+			t.Errorf("%s: the approval after a failure: %v", title, err)
+		}
+		if r, err := w.run(w.grant(Request{})); err != nil || r.Plan.Kind != Recovery || !w.exists() {
 			t.Errorf("%s: the newest data after it: %+v %v", title, r, err)
 		}
 	}
@@ -487,9 +584,10 @@ func TestCancel(t *testing.T) {
 	for _, step := range []string{"owner", "own look", "own describe", "receipt read", "receipt write", "tool", "tool ended", "replay", "replay ended"} {
 		for name, answer := range map[string]error{"reports it": context.Canceled, "says nothing": nil} {
 			w := newWorld(t)
+			request := w.grant(Request{Target: at(45)})
 			ctx, cancel := context.WithCancel(t.Context())
 			w.on[step] = func(context.Context) error { cancel(); return answer }
-			_, err := w.engine().Run(ctx, Request{Target: at(45)})
+			_, err := w.engine().Run(ctx, request)
 			if !errors.Is(err, context.Canceled) || w.exists() {
 				t.Errorf("%s, %s: %v", step, name, err)
 			}
@@ -501,7 +599,7 @@ func TestCancel(t *testing.T) {
 				t.Errorf("%s, %s: %+v", step, name, got.Open)
 			}
 			w.on = nil
-			if _, err := w.run(Request{Target: at(45)}); err != nil || !w.exists() {
+			if _, err := w.run(request); err != nil || !w.exists() {
 				t.Errorf("%s, %s: the next start: %v", step, name, err)
 			}
 		}
@@ -511,9 +609,9 @@ func TestCancel(t *testing.T) {
 // TestCrash ends the program at each call. The next start must complete the
 // same request exactly one time, and never show a half database.
 func TestCrash(t *testing.T) {
-	request := Request{Target: at(45)}
 	for n := 1; ; n++ {
 		w := newWorld(t)
+		request := w.grant(Request{Target: at(45)})
 		w.crashAt = n
 		crashed := func() (crashed bool) {
 			defer func() {
@@ -545,7 +643,7 @@ func TestCrash(t *testing.T) {
 		} else if r, err := w.run(request); err != nil || r.Plan.Kind != Moment {
 			t.Errorf("%d, %s: %+v %v", n, where, r, err)
 		}
-		if got := w.receipt(); !w.exists() || got.Open != nil || got.Done == nil || len(got.Consumed) != 1 {
+		if got := w.receipt(); !w.exists() || got.Open != nil || got.Done == nil || len(got.Consumed) != 2 || w.hasTicket() {
 			t.Errorf("%d, %s: %+v", n, where, got)
 		}
 		if _, err := os.Stat(w.volume.staging("")); !errors.Is(err, fs.ErrNotExist) {
@@ -556,27 +654,44 @@ func TestCrash(t *testing.T) {
 
 // TestOpenAttempt has a request that a crash left open.
 func TestOpenAttempt(t *testing.T) {
-	open := func(t *testing.T) (*world, string) {
+	open := func(t *testing.T) (*world, Request) {
 		w := newWorld(t)
+		first := w.grant(Request{Target: at(45)})
 		r := newReceipt(shop)
-		r.claim(Attempt{ID: idA, Request: Request{Target: at(45)}.digest(shop), Kind: Moment, Source: shop.String(), Target: at(45), At: at(150)})
+		r.claim(Attempt{ID: idA, Request: first.digest(shop), Approval: first.Approval.digest(shop), Kind: Moment, Source: shop.String(), Target: at(45), At: at(150)})
 		w.objects[shop.Receipt()] = r.encode()
-		return w, idA
+		return w, first
 	}
 	for title, request := range map[string]Request{
 		"nothing asked": {}, "other moment": {Target: at(80)}, "wrong id": {Discard: idB},
 	} {
-		w, id := open(t)
+		w, first := open(t)
+		if _, err := w.offered(request); reasonOf(err) != ReasonConflict {
+			t.Errorf("%s: offer: %v", title, err)
+		}
 		before := string(w.objects[shop.Receipt()])
+		request.Approval = first.Approval
 		_, err := w.run(request)
-		if reasonOf(err) != ReasonConflict || !strings.Contains(err.Error(), id) || string(w.objects[shop.Receipt()]) != before || w.exists() {
+		if reasonOf(err) != ReasonConflict || !strings.Contains(err.Error(), idA) || string(w.objects[shop.Receipt()]) != before || w.exists() {
 			t.Errorf("%s: %v", title, err)
 		}
+	}
+	// A different volume with the same request, also with an approval of its own.
+	w, first := open(t)
+	w.volume = disk(t)
+	if _, err := w.run(first); reasonOf(err) != ReasonApproval || w.exists() {
+		t.Errorf("other volume: %v", err)
+	}
+	if _, err := w.run(w.force(Request{Target: at(45)})); reasonOf(err) != ReasonConflict || w.exists() {
+		t.Errorf("other volume, own approval: %v", err)
 	}
 	for title, request := range map[string]Request{
 		"same": {Target: at(45)}, "discarded, newest": {Discard: idA}, "discarded, other": {Target: at(80), Discard: idA},
 	} {
-		w, _ := open(t)
+		w, first := open(t)
+		if request = w.grant(request); (title == "same") != (*request.Approval == *first.Approval) {
+			t.Errorf("%s: the approval is %s, and was %s", title, request.Approval, first.Approval)
+		}
 		if _, err := w.run(request); err != nil {
 			t.Errorf("%s: %v", title, err)
 		}
@@ -598,17 +713,19 @@ func TestReceiptIsNotSafe(t *testing.T) {
 		},
 	} {
 		w := newWorld(t)
+		request := w.grant(Request{Target: at(45)})
 		change(w)
-		if _, err := w.run(Request{Target: at(45)}); reasonOf(err) != ReasonReceipt || slices.Contains(w.calls, "tool") {
+		if _, err := w.run(request); reasonOf(err) != ReasonReceipt || slices.Contains(w.calls, "tool") {
 			t.Errorf("%s: %v", title, err)
 		}
-		if got := tree(t, w.volume.Root); len(got) > 0 {
+		if got := w.files(); len(got) > 0 {
 			t.Errorf("%s: %v", title, got)
 		}
 	}
 	w := newWorld(t)
+	request := w.grant(Request{})
 	w.objects[shop.Receipt()] = []byte("{}")
-	if _, err := w.run(Request{}); reasonOf(err) != ReasonReceipt || w.exists() {
+	if _, err := w.run(request); reasonOf(err) != ReasonReceipt || w.exists() {
 		t.Errorf("damaged: %v", err)
 	}
 }
@@ -631,7 +748,7 @@ func TestLastResult(t *testing.T) {
 		"not there":      {done(7, 3), ReasonLostResult},
 		"other database": {done(8, 2), ReasonIdentity},
 	} {
-		if _, err := c.w.run(Request{}); reasonOf(err) != c.reason {
+		if _, err := c.w.run(c.w.force(Request{})); reasonOf(err) != c.reason {
 			t.Errorf("%s: %v", title, err)
 		}
 	}
@@ -746,7 +863,7 @@ func TestSettle(t *testing.T) {
 func TestRunPublishedNotSettled(t *testing.T) {
 	w := newWorld(t)
 	w.on["replay ended"] = func(context.Context) error { w.on["receipt write"] = fails; return nil }
-	_, err := w.run(Request{Target: at(45)})
+	_, err := w.run(w.grant(Request{Target: at(45)}))
 	var p *Problem
 	if !errors.As(err, &p) || !p.Published || !w.exists() {
 		t.Fatalf("%+v, exists %v", err, w.exists())
@@ -758,7 +875,7 @@ func TestRunPublishedNotSettled(t *testing.T) {
 	// Here, the image cannot delete the rest of the restore.
 	w = newWorld(t)
 	w.on["replay ended"] = func(context.Context) error { put(t, w.volume.staging(""), "note"); return nil }
-	_, err = w.run(Request{Target: at(45)})
+	_, err = w.run(w.grant(Request{Target: at(45)}))
 	if !errors.As(err, &p) || !p.Published || !w.exists() || w.receipt().Open.Failed {
 		t.Fatalf("%+v, exists %v, %+v", err, w.exists(), w.receipt().Open)
 	}
@@ -776,7 +893,7 @@ func TestReasonOfPart(t *testing.T) {
 	for _, step := range []string{"own describe", "tool", "replay"} {
 		w := newWorld(t)
 		w.on[step] = better
-		if _, err := w.run(Request{}); reasonOf(err) != ReasonTablespace {
+		if _, err := w.run(w.grant(Request{})); reasonOf(err) != ReasonTablespace {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
@@ -789,6 +906,7 @@ func TestSettleCannotWrite(t *testing.T) {
 		w.volume.Own = func(string) error { return errors.New("no") }
 		return nil
 	}
+	request := w.grant(Request{Target: at(45)})
 	e := w.engine()
 	own := e.Volume.Own
 	e.Volume.Own = func(path string) error {
@@ -797,7 +915,7 @@ func TestSettleCannotWrite(t *testing.T) {
 		}
 		return own(path)
 	}
-	_, err := e.Run(t.Context(), Request{Target: at(45)})
+	_, err := e.Run(t.Context(), request)
 	var p *Problem
 	if !errors.As(err, &p) || p.Reason != ReasonVolume || !p.Published || !w.exists() {
 		t.Errorf("%+v, exists %v", p, w.exists())
@@ -815,7 +933,7 @@ func TestSettleCannotWrite(t *testing.T) {
 // the volume. Nobody can tell which one is right.
 func TestDeletedReceiptAndOpenRequest(t *testing.T) {
 	w := newWorld(t)
-	if _, err := w.run(Request{Target: at(45)}); err != nil {
+	if _, err := w.run(w.grant(Request{Target: at(45)})); err != nil {
 		t.Fatal(err)
 	}
 	r := newReceipt(shop)
@@ -841,11 +959,11 @@ func TestDeletedReceiptAndOpenRequest(t *testing.T) {
 // TestProgressHasLimit shows that the limit is there without a setting.
 func TestProgressHasLimit(t *testing.T) {
 	w := newWorld(t)
-	n := 0
+	n, request := 0, w.grant(Request{})
 	e := w.engine()
 	e.Report = func(Progress) { n++ }
 	e.Tool = busy{e.Tool}
-	if _, err := e.Run(t.Context(), Request{}); err != nil || n > 2 {
+	if _, err := e.Run(t.Context(), request); err != nil || n > 2 {
 		t.Errorf("%d reports, %v", n, err)
 	}
 }

@@ -22,8 +22,6 @@ const (
 	// this command contains the word "pgbackrest".
 	setupFile = "pgbackrest-archive.json"
 
-	// appID is how the platform names the app.
-	appID = "BUNNYNET_MC_APPID"
 	// waitPause is the time between two looks when S3 does not answer.
 	waitPause = 5 * time.Second
 )
@@ -56,7 +54,7 @@ func New(v settings.Values, environ []string, data string) (*Service, []string) 
 	name := v.Get(settings.BackupName)
 	if name == "" {
 		for _, line := range environ {
-			if id, ok := cutName(line, appID); ok {
+			if id, ok := cutName(line, settings.AppID); ok {
 				name = id
 			}
 		}

@@ -1,0 +1,822 @@
+// Package fake is a stand-in for the Bunny CLI and for bunny.net. The driver starts
+// it as a real program, but all resources are in the memory of the test. It never
+// uses the network, except a socket in its own folder.
+//
+// The forms of the answers are from the canary, if it recorded them. Everything
+// else is invented, so a rehearsal proves nothing about bunny.net.
+package fake
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/scale"
+)
+
+const (
+	// Class is what the stand-in for recover.sh reports.
+	Class = "simulated"
+	// WriteKey and ReadKey are the invented passwords of each zone.
+	WriteKey = "SIMULATED-write-password"
+	ReadKey  = "SIMULATED-read-password"
+	// Hunter is in outputs that nobody may show.
+	Hunter = "hunter2-SIMULATED"
+
+	socket   = "socket"
+	podName  = "FAKE_POD"
+	manifest = `format=1
+system_id=7400000000000000001
+major=19
+run=00000000-0000-0000-0000-000000000001
+seed_lsn=0/3000000
+wal_lsn=0/5000000
+wal_file=000000010000000000000005
+target=2026-12-24 10:00:00.000000+00
+end_lsn=0/6000000
+end_file=000000010000000000000006
+pitr_rows=1500
+pitr_sum=1111111111111111111111111111111111111111111111111111111111111111
+latest_rows=1740
+latest_sum=2222222222222222222222222222222222222222222222222222222222222222
+complete=yes
+`
+)
+
+// Shape has invented names. They are not a record of the real CLI.
+var Shape = host.Shape{Endpoint: "FAKE_ENDPOINT", Bucket: "FAKE_BUCKET", Secret: "FAKE_SECRET", Region: "FAKE_REGION"}
+
+// Config is a complete configuration with invented values.
+var Config = host.Config{Profile: "SIMULATED", Registry: "1249", GB: 2,
+	Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
+
+// Large returns the smallest specification of a large run: two chunks, so 75 MB. Its
+// amounts are invented.
+func Large() scale.Spec {
+	spent := 0.0
+	return scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: "DE", Runtime: "magic-containers", Image: Config.Image,
+		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1,
+		Budget: &scale.Budget{Currency: "USD", Limit: 1, Spent: &spent, SpentBasis: scale.SpentAllocated, SpentSource: "Invented for a test",
+			Allowance: &scale.Allowance{USD: 1, Source: "Invented for a test"}}}
+}
+
+// Full returns the specification with 80 GB. Its amounts are invented. The stand-in
+// only shows its numbers, and writes no data.
+func Full() scale.Spec {
+	s := Large()
+	s.Size, s.AllowLarge, s.SourceVolume, s.RestoreVolume, s.MaxHours = scale.FullSize, true, scale.FullVolume, scale.FullVolume, scale.FullHours
+	s.Full = &scale.Full{LifetimeHours: scale.FullHours + 2, SignedOff: "Invented for a test"}
+	return s
+}
+
+// App is one app in the memory.
+type App struct {
+	ID, Name string
+	Env      map[string]string
+	Folder   string
+	Stopped  bool
+	config   settings
+	hidden   int
+}
+
+type zone struct {
+	id, name string
+	hidden   int
+}
+
+type settings struct {
+	App struct {
+		Name       string `json:"name"`
+		Containers map[string]struct {
+			Image     string            `json:"image"`
+			Registry  string            `json:"registry"`
+			Env       map[string]string `json:"env"`
+			Endpoints *[]string         `json:"endpoints"`
+			Volumes   []struct {
+				Name string `json:"name"`
+				Size int    `json:"size"`
+			} `json:"volumes"`
+		} `json:"containers"`
+	} `json:"app"`
+}
+
+// Faults breaks the stand-in. A key is a part of a command, for example "apps
+// deploy". Each counter goes down with each use.
+type Faults struct {
+	// Lose does the command, and then fails. Drop only fails.
+	Lose, Drop map[string]int
+	// Cut does a command in a container, but its output ends after the first line, and
+	// the code is 0. Thin only removes the second line.
+	Cut, Thin map[string]int
+	// Linger is how many lists still show the volume of a deleted app.
+	Linger int
+	// OtherMissing gives a 404 that is not the one for the exact app.
+	OtherMissing bool
+	// Late is how many lists do not show a new resource.
+	Late int
+	// Public adds an endpoint, and PullZone a pull zone.
+	Public, PullZone bool
+	// Attached keeps the volume of a stopped app attached.
+	Attached bool
+	// Running keeps the instance of a stopped app in its answer.
+	Running bool
+	// OtherImage reports a different digest.
+	OtherImage bool
+	// Renamed gives each new "app" or "zone" a different name after its first list.
+	Renamed string
+	// SameKey gives the write password also as the read-only one.
+	SameKey bool
+	// MoreEnv is one more line in the .env of the credentials.
+	MoreEnv string
+	// Recover is the output of recover.sh for a mode, instead of the good one. With
+	// "hang", it does not end.
+	Recover map[string]string
+	// Scale breaks one part of the large run. See large.
+	Scale string
+}
+
+// Platform is the account. It already has resources of other people. Change its
+// fields only with Set.
+type Platform struct {
+	// Dir has the program and the socket.
+	Dir    string
+	Faults Faults
+	// Hook gets each command before it has an effect.
+	Hook func(call string)
+	// Exec replaces the container, for a test with the real image.
+	Exec func(a *App, args []string) (out string, code int)
+	// Deployed and Undeployed are for the same test.
+	Deployed, Undeployed func(a *App)
+	// Endpoint is the S3 address in .env, and Shape has the names there.
+	Endpoint string
+	Shape    host.Shape
+	// Class is what the stand-in for recover.sh reports.
+	Class string
+
+	mu   sync.Mutex
+	apps []*App
+	// deleted is only for Linger.
+	deleted []*App
+	zones   []*zone
+	calls   []string
+	number  int
+	listen  net.Listener
+}
+
+type request struct {
+	Args []string
+	Dir  string
+	Env  []string
+}
+
+type response struct {
+	Out, Err string
+	Code     int
+}
+
+// Start makes the program "bunny" in a new folder. It is a link to this program,
+// so its main function must call Main first.
+func Start() (*Platform, error) {
+	dir, err := os.MkdirTemp("", "drill-fake-")
+	if err != nil {
+		return nil, err
+	}
+	p := &Platform{Dir: dir, Endpoint: "de-s3.storage.bunnycdn.com", Shape: Shape, Class: Class,
+		apps: []*App{{ID: "foreign1", Name: "production-app"}}, zones: []*zone{{id: "11", name: "production-zone"}}}
+	self, err := os.Executable()
+	if err == nil {
+		err = os.Mkdir(filepath.Join(dir, "bin"), 0o700)
+	}
+	for _, name := range []string{"bunny", "bin/psql", "bin/magic-postgres", "bin/bash"} {
+		if err == nil {
+			err = os.Symlink(self, filepath.Join(dir, name))
+		}
+	}
+	if err == nil {
+		p.listen, err = net.Listen("unix", filepath.Join(dir, socket))
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	go func() {
+		for {
+			c, err := p.listen.Accept()
+			if err != nil {
+				return
+			}
+			go p.serve(c)
+		}
+	}()
+	return p, nil
+}
+
+// Close removes the folder.
+func (p *Platform) Close() {
+	p.listen.Close()
+	os.RemoveAll(p.Dir)
+}
+
+// CLI starts the program. It has an empty home, so no login is in reach.
+func (p *Platform) CLI() host.CLI {
+	return host.Process{Program: filepath.Join(p.Dir, "bunny"), Home: p.Dir}
+}
+
+// Set changes the fields. Hook can use it too.
+func (p *Platform) Set(change func(*Platform)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	change(p)
+}
+
+// Calls returns all commands.
+func (p *Platform) Calls() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.calls)
+}
+
+// Left returns the names of everything that exists.
+func (p *Platform) Left() (names []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, a := range p.apps {
+		names = append(names, a.Name)
+	}
+	for _, z := range p.zones {
+		names = append(names, z.name)
+	}
+	return names
+}
+
+func (p *Platform) serve(c net.Conn) {
+	defer c.Close()
+	var q request
+	if json.UnmarshalRead(c, &q) != nil {
+		return
+	}
+	call := strings.Join(q.Args, " ")
+	p.mu.Lock()
+	hook := p.Hook
+	p.mu.Unlock()
+	if hook != nil {
+		hook(call)
+	}
+	r := p.run(q, call)
+	json.MarshalWrite(c, r)
+}
+
+// taken uses one fault.
+func taken(m map[string]int, call string) bool {
+	for name, n := range m {
+		if n > 0 && strings.Contains(call, name) {
+			m[name]--
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Platform) run(q request, call string) response {
+	p.mu.Lock()
+	p.calls = append(p.calls, call)
+	broken := response{Out: "password=" + Hunter, Err: Hunter, Code: 1}
+	if taken(p.Faults.Drop, call) {
+		p.mu.Unlock()
+		return broken
+	}
+	lose, cut, thin := taken(p.Faults.Lose, call), taken(p.Faults.Cut, call), taken(p.Faults.Thin, call)
+	r, later := p.answer(q)
+	p.mu.Unlock()
+	if later != nil {
+		r = later() // A command in a container does not stop the others.
+	}
+	lines := strings.SplitAfter(r.Out, "\n")
+	switch {
+	case lose:
+		return broken
+	case cut:
+		return response{Out: lines[0]}
+	case thin:
+		r.Out = strings.Join(slices.Delete(lines, 1, 2), "")
+	}
+	return r
+}
+
+func (p *Platform) answer(q request) (r response, later func() response) {
+	args := q.Args
+	broken := response{Out: "password=" + Hunter, Err: Hunter, Code: 1}
+	if len(args) == 1 && args[0] == "--version" {
+		return response{Out: platform.HelpVersion + " linux-x64\nA new version is available\n"}, nil
+	}
+	option := func(name string) string {
+		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		return ""
+	}
+	has := func(words ...string) bool { return len(args) >= len(words) && slices.Equal(args[:len(words)], words) }
+	// The real login is out of reach, and the CLI finds no foreign settings.
+	if option("--profile") != Config.Profile || len(q.Env) != 3 || !has("apps", "exec") && option("--output") != "json" {
+		return broken, nil
+	}
+	app := func() *App {
+		i := slices.IndexFunc(p.apps, func(a *App) bool { return a.ID == option("--id") })
+		if i < 0 {
+			return nil
+		}
+		return p.apps[i]
+	}
+	answer := func(v any) (response, func() response) {
+		text, _ := json.Marshal(v)
+		return response{Out: string(text) + "\n", Err: "notice " + Hunter}, nil
+	}
+	type object = map[string]any
+
+	switch {
+	case has("apps", "list"):
+		list := []object{}
+		for _, a := range p.apps {
+			if a.hidden--; a.hidden >= 0 {
+				continue
+			}
+			list = append(list, object{"id": a.ID, "name": a.Name, "status": status(a)})
+			if p.Faults.Renamed == "app" && a.Env != nil {
+				a.Name = "renamed-by-somebody"
+			}
+		}
+		return answer(list)
+	case has("storage", "zones", "list"):
+		list := []object{}
+		for _, z := range p.zones {
+			if z.hidden--; z.hidden >= 0 {
+				continue
+			}
+			pull := []object{}
+			if p.Faults.PullZone {
+				pull = append(pull, object{"Id": 1})
+			}
+			list = append(list, object{"Id": z.id, "Name": z.name, "Region": "DE", "PullZones": pull, "Password": WriteKey, "ReadOnlyPassword": ReadKey})
+			if p.Faults.Renamed == "zone" && z.id != "11" {
+				z.name = "renamed-by-somebody"
+			}
+		}
+		return answer(list)
+
+	case has("storage", "zones", "create"):
+		p.number++
+		z := &zone{id: fmt.Sprint(5000 + p.number), name: args[3], hidden: p.Faults.Late}
+		if !slices.Contains(args, "--s3") || !slices.Contains(args, "--force") || option("--region") != "DE" {
+			return broken, nil
+		}
+		p.zones = append(p.zones, z)
+		return answer(object{"Id": z.id, "Password": WriteKey})
+	case has("storage", "zones", "credentials"):
+		i := slices.IndexFunc(p.zones, func(z *zone) bool { return z.id == args[3] })
+		if i < 0 || option("--connection") != "s3" || !slices.Contains(args, "--save-env") {
+			return broken, nil
+		}
+		key := WriteKey
+		if slices.Contains(args, "--read-only") && !p.Faults.SameKey {
+			key = ReadKey
+		}
+		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=https://%s\n%s=de\n", p.Shape.Bucket, p.zones[i].name, p.Shape.Secret, key, p.Shape.Endpoint, p.Endpoint, p.Shape.Region)
+		if p.Faults.MoreEnv != "" {
+			text += p.Faults.MoreEnv + "\n"
+		}
+		// Like the CLI, this keeps the mode of a file that exists.
+		if os.WriteFile(filepath.Join(q.Dir, ".env"), []byte(text), 0o644) != nil {
+			return broken, nil
+		}
+		return response{Out: text}, nil
+	case has("storage", "zones", "delete"):
+		n := len(p.zones)
+		p.zones = slices.DeleteFunc(p.zones, func(z *zone) bool { return z.id == args[3] || z.name == args[3] })
+		if len(p.zones) == n {
+			return broken, nil
+		}
+		return answer(object{"Id": args[3]})
+
+	case has("apps", "deploy"):
+		a, ok := p.deploy(q.Dir)
+		if !ok || option("--container") != "db" {
+			return broken, nil
+		}
+		return answer(object{"id": a.ID, "deployed": true, "image": a.config.App.Containers["db"].Image, "endpoints": []object{}})
+	case has("api", "GET"):
+		id := strings.TrimPrefix(args[2], "/mc/apps/")
+		for _, a := range p.apps {
+			if a.ID == id {
+				return answer(object{"id": a.ID, "name": a.Name, "environment": Hunter})
+			}
+		}
+		no := object{"title": "Not Found", "status": 404, "detail": "Application not found", "instance": "/v3/apps/" + id}
+		if p.Faults.OtherMissing {
+			no["instance"] = "/v3/" + Hunter
+		}
+		r, _ = answer(object{"error": no, "status": 404})
+		r.Code = 1
+		return r, nil
+	case has("apps", "volumes", "list"):
+		a := app()
+		if a == nil {
+			i := slices.IndexFunc(p.deleted, func(a *App) bool { return a.ID == option("--id") })
+			if p.Faults.Linger--; i < 0 || p.Faults.Linger < 0 {
+				return answer([]object{})
+			}
+			a = p.deleted[i]
+		}
+		attached, instances := 1, []object{{"region": "DE", "status": "attached"}}
+		if a.Stopped && !p.Faults.Attached {
+			attached, instances = 0, []object{}
+		}
+		v := a.config.App.Containers["db"].Volumes[0]
+		return answer([]object{{"id": "volume-" + a.ID, "name": v.Name, "size": v.Size, "attachedInstancesCount": attached, "volumeInstances": instances}})
+	}
+
+	a := app()
+	if a == nil {
+		return broken, nil
+	}
+	switch {
+	case has("apps", "endpoints", "list"):
+		if p.Faults.Public {
+			return answer([]object{{"id": "e1"}})
+		}
+		return answer([]object{})
+	case has("apps", "show"):
+		c := a.config.App.Containers["db"]
+		_, digest, _ := strings.Cut(c.Image, "@")
+		if p.Faults.OtherImage {
+			digest = "sha256:" + strings.Repeat("cd", 32)
+		}
+		instances := []object{}
+		if !a.Stopped || p.Faults.Running {
+			instances = append(instances, object{"podId": "pod-" + a.ID})
+		}
+		return answer(object{"id": a.ID, "name": a.Name, "status": status(a), "containerInstances": instances,
+			"containerTemplates": []object{{"name": "db", "imageDigest": digest, "imageRegistryId": c.Registry, "environmentVariables": a.Env}}})
+	case has("apps", "undeploy"):
+		a.Stopped = true
+		a.end()
+		if p.Undeployed != nil {
+			p.Undeployed(a)
+		}
+		return answer(object{"id": a.ID, "undeployed": true})
+	case has("apps", "delete"):
+		a.end()
+		p.apps = slices.DeleteFunc(p.apps, func(x *App) bool { return x == a })
+		p.deleted = append(p.deleted, a)
+		return answer(object{"id": a.ID, "deleted": true})
+	case has("apps", "exec"):
+		i := slices.Index(args, "--")
+		if a.Stopped || i < 0 || option("--pod") != "pod-"+a.ID {
+			return broken, nil
+		}
+		run := p.Exec
+		if run == nil {
+			run = p.exec
+		}
+		return r, func() response {
+			out, code := run(a, args[i+1:])
+			// A terminal ends each line like this.
+			return response{Out: strings.ReplaceAll(strings.ReplaceAll(out, "\r", ""), "\n", "\r\n"), Code: code}
+		}
+	}
+	return broken, nil
+}
+
+func status(a *App) string {
+	if a.Stopped {
+		return "inactive"
+	}
+	return "active"
+}
+
+// deploy reads bunny.jsonc and .env in the folder of the command, like the CLI.
+func (p *Platform) deploy(dir string) (*App, bool) {
+	text, err := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
+	secrets, err2 := os.ReadFile(filepath.Join(dir, ".env"))
+	p.number++
+	a := &App{ID: fmt.Sprintf("SIM%d", p.number), Env: map[string]string{}, hidden: p.Faults.Late}
+	if err != nil || err2 != nil || json.Unmarshal(text, &a.config) != nil {
+		return nil, false
+	}
+	c, ok := a.config.App.Containers["db"]
+	if !ok || c.Endpoints == nil || len(*c.Endpoints) > 0 || len(c.Volumes) != 1 {
+		return nil, false
+	}
+	have := map[string]string{}
+	for line := range strings.Lines(string(secrets)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		have[name] = value
+	}
+	for name, value := range c.Env {
+		if secret, ok := have[value]; ok {
+			value = secret
+		}
+		a.Env[name] = value
+	}
+	a.Name, a.Folder = a.config.App.Name, filepath.Join(p.Dir, "pod-"+a.ID)
+	if os.Mkdir(a.Folder, 0o700) != nil {
+		return nil, false
+	}
+	p.apps = append(p.apps, a)
+	if p.Deployed != nil {
+		p.Deployed(a)
+	}
+	return a, true
+}
+
+// end kills all processes of the app, like the end of a container.
+func (a *App) end() {
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range files {
+		text, _ := os.ReadFile(f)
+		if a.Folder != "" && slices.Contains(strings.Split(string(text), "\x00"), podName+"="+a.Folder) {
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(f)))
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+}
+
+// exec runs the script with the real bash of this computer, in the folder of the
+// app. Only psql, magic-postgres, and the bash for recover.sh are stand-ins.
+func (p *Platform) exec(a *App, args []string) (string, int) {
+	if len(args) != 3 || args[0] != "bash" || args[1] != "-c" {
+		return Hunter, 1
+	}
+	p.mu.Lock()
+	fault := p.Faults.Scale
+	p.mu.Unlock()
+	// The floor is for the volume, and not for the disk of this computer. With the
+	// fault, the real job.sh sees too little free space.
+	floor := "1 "
+	if job, ok := strings.CutPrefix(fault, "low "); ok && strings.Contains(args[2], " start "+job+" ") {
+		floor = "999999999999999 "
+	}
+	script := strings.ReplaceAll(args[2], fmt.Sprintf("DRILL_FLOOR=%d ", int64(scale.FullFloor)), "DRILL_FLOOR="+floor)
+	cmd := exec.Command("/bin/bash", "-c", strings.ReplaceAll(script, host.Inside, a.Folder))
+	cmd.Dir, cmd.Env = a.Folder, []string{"PATH=" + filepath.Join(p.Dir, "bin") + ":/usr/bin:/bin", podName + "=" + a.Folder,
+		"DRILL_JOBS=" + filepath.Join(a.Folder, "jobs")}
+	for name, value := range a.Env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	cmd.Env = append(cmd.Env, fmt.Sprintf("FAKE_GB=%d", a.config.App.Containers["db"].Volumes[0].Size))
+	p.mu.Lock()
+	cmd.Env = append(cmd.Env, "FAKE_CLASS="+p.Class)
+	cmd.Env = append(cmd.Env, "FAKE_SCALE="+p.Faults.Scale)
+	for mode, text := range p.Faults.Recover {
+		cmd.Env = append(cmd.Env, "FAKE_"+mode+"="+text)
+	}
+	p.mu.Unlock()
+	out, _ := cmd.CombinedOutput()
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+// Main is the stand-in for the programs. It returns false for all other names.
+func Main() (code int, ok bool) {
+	args := os.Args[1:]
+	switch filepath.Base(os.Args[0]) {
+	case "bunny":
+		return client(args), true
+	case "psql":
+		return psql(args), true
+	case "magic-postgres":
+		return image(args), true
+	case "bash":
+		if len(args) > 1 && filepath.Base(args[0]) == "job.sh" && args[1] == "room" {
+			return room(), true
+		}
+		if len(args) > 0 && filepath.Base(args[0]) == "job.sh" {
+			syscall.Exec("/bin/bash", append([]string{"/bin/bash"}, args...), os.Environ()) // The real one.
+		}
+		return recovery(args), true
+	}
+	return 0, false
+}
+
+func client(args []string) int {
+	c, err := net.Dial("unix", filepath.Join(filepath.Dir(os.Args[0]), socket))
+	if err != nil {
+		return 99
+	}
+	defer c.Close()
+	dir, _ := os.Getwd()
+	if json.MarshalWrite(c, request{args, dir, os.Environ()}) != nil || c.(*net.UnixConn).CloseWrite() != nil {
+		return 98
+	}
+	var r response
+	if json.UnmarshalRead(c, &r) != nil {
+		return 97
+	}
+	io.WriteString(os.Stdout, r.Out)
+	io.WriteString(os.Stderr, r.Err)
+	return r.Code
+}
+
+func mark(name string) string { return filepath.Join(os.Getenv(podName), "done-"+name) }
+
+func done(name string) bool {
+	_, err := os.Stat(mark(name))
+	return err == nil
+}
+
+func psql(args []string) int {
+	file := filepath.Base(args[len(args)-1])
+	switch {
+	case args[len(args)-1] == "select 42":
+		fmt.Println("42")
+	case file == "seed.sql" && !done("seed"):
+		os.WriteFile(mark("seed"), nil, 0o600)
+		fmt.Println("seed=done")
+	case slices.Contains([]string{"load.sql", "archived.sql", "tail.sql", "check.sql", "order.sql"}, file):
+		return large(args[len(args)-1], args)
+	case file == "after-backup.sql" && done("backup"):
+		fmt.Print(manifest)
+	default:
+		fmt.Println("ERROR: " + Hunter)
+		return 3
+	}
+	return 0
+}
+
+func image(args []string) int {
+	switch strings.Join(args, " ") {
+	case "status":
+		fmt.Println("Database      running\nLast backup   20261224-100000F, from 2026-12-24T10:00:00Z")
+		if done("backup") {
+			fmt.Println("Your request  done at 2026-12-24T10:01:00Z: 20261224-100100F")
+		}
+		return 0
+	case "backup now":
+		if done("seed") && os.WriteFile(mark("backup"), nil, 0o600) == nil {
+			return 0
+		}
+	}
+	return 1
+}
+
+// room shows an empty volume, with the parts that a volume with 30 GB had. The time of
+// the fault "full backup" is after the load, and "small copy" is on the destination.
+func room() int {
+	gb, _ := strconv.Atoi(os.Getenv("FAKE_GB"))
+	size, used, free := gb*978_291_234, 34_209_792, gb*927_732_121-34_209_792
+	switch fault := os.Getenv("FAKE_SCALE"); {
+	case fault == "small room", fault == "small copy" && os.Getenv("BACKUPS") == "off":
+		free = 89_000_000_000
+	case fault == "tight room":
+		free = 91_000_000_000
+	case fault == "other disk":
+		size = 500_000_000_000
+	case fault == "full backup" && done("backup"):
+		free = 5_999_999_999
+	}
+	fmt.Printf("volume_bytes=%d\nused_bytes=%d\nfree_bytes=%d\n", size, used, free)
+	return 0
+}
+
+var good = regexp.MustCompile(`(?m)^(run|system_id|pitr_rows|pitr_sum|latest_rows|latest_sum)=(.*)$`)
+
+// recovery stands in for recover.sh. It has the same rules for the settings.
+func recovery(args []string) int {
+	refuse := func(why string) int {
+		fmt.Printf("result=fail\nreason=%s\n", why)
+		return 1
+	}
+	if len(args) > 0 && (filepath.Base(args[0]) == "watch.sh" || filepath.Base(args[0]) == "copy.sh") {
+		return large(args[0], args)
+	}
+	if len(args) != 3 || filepath.Base(args[0]) != "recover.sh" {
+		return refuse("wrong arguments")
+	}
+	script, _ := os.ReadFile(args[0])
+	text, _ := os.ReadFile(args[2])
+	switch {
+	case !strings.Contains(string(script), "result=pass"):
+		return refuse("the script is not complete")
+	case os.Getenv("DRILL_SOURCE_STOPPED") != "yes" || os.Getenv("BACKUPS") != "off" || os.Getenv("S3_SECRET_KEY") != "" || os.Getenv("S3_BUCKET") != "":
+		return refuse("the settings are wrong")
+	case os.Getenv("DRILL_S3_READ_KEY") != ReadKey || os.Getenv("DRILL_PASSPHRASE") == "" || os.Getenv("DRILL_S3_BUCKET") == "":
+		return refuse("the key is wrong")
+	}
+	mode := args[1]
+	if other := os.Getenv("FAKE_" + mode); other == "hang" {
+		time.Sleep(time.Hour)
+	} else if other != "" {
+		fmt.Print(other)
+		return map[bool]int{true: 1}[strings.Contains(other, "result=fail")]
+	}
+	v := map[string]string{}
+	for _, m := range good.FindAllStringSubmatch(string(text), -1) {
+		v[m[1]] = m[2]
+	}
+	fmt.Printf("result=pass\nclass=%s\nautomatic_failover=not-tested\nmode=%s\ntools=invented 1, (none)\nrun=%s\nsystem_id=%s\nrows=%s\nrows_sha256=%s\n"+
+		"backup=20261224-100000F_20261224-100100I\nbackup_bytes=75000000\ncopy_seconds=1\ntimeline=00000002\nkey_upload=denied\nbackups_unchanged=yes\nclean_stop=yes\nchecksums=good\n", os.Getenv("FAKE_CLASS"), mode, v["run"], v["system_id"], v[mode+"_rows"], v[mode+"_sum"])
+	if os.Getenv("DRILL_BOUNDED") != "" {
+		fmt.Println("copy_rule=bounded")
+	}
+	return 0
+}
+
+var lastChunk = regexp.MustCompile(`generate_series\([0-9]+::bigint, ([0-9]+)\)`)
+
+// large stands in for psql, watch.sh, and copy.sh in the large run. The data is
+// invented, but its form is the real one.
+func large(path string, args []string) int {
+	folder, fault := filepath.Dir(path), os.Getenv("FAKE_SCALE")
+	// Both apps see the orders, as if they come from the backup.
+	list := filepath.Join(filepath.Dir(os.Getenv(podName)), "orders")
+	now := func() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
+	server := func(timeline int) {
+		fmt.Printf("server=%d|7400000000000000001|PostgreSQL 19 (invented)\nsetting=block_size=8192\n", timeline)
+	}
+	chunks := func(file, wrong string) (n int) {
+		text, _ := os.ReadFile(filepath.Join(folder, file))
+		if m := lastChunk.FindSubmatch(text); m != nil {
+			n, _ = strconv.Atoi(string(m[1]))
+		}
+		for i := range n + 1 {
+			sum := i + 1
+			if wrong != "" && fault == wrong && i == n {
+				sum = 0
+			}
+			fmt.Printf("chunk=%d 17000:%d 300:-%d 16500:%d\n", i, sum, i, i)
+		}
+		return n + 1
+	}
+	usage := func(n int) { fmt.Printf("usage=%d %d 9\n", 8_000_000+n*33_500_000, 8_000_000+n*33_500_000) }
+	check := func(timeline int, wrong string) {
+		fmt.Println("began=" + now())
+		server(timeline)
+		usage(chunks("check.sql", wrong))
+		text, _ := os.ReadFile(list)
+		orders := strings.Fields(string(text))
+		if fault == "lost order" && timeline > 1 {
+			orders = orders[1:]
+		}
+		fmt.Printf("outside=0\nindexes=7 0\norders=%s\nwrong=0 0\nended=%s\ncomplete=yes\n", strings.Join(orders, " "), now())
+	}
+	switch file := filepath.Base(path); file {
+	case "load.sql", "archived.sql":
+		if fault == "full" {
+			fmt.Println("psql:" + path + ":9: ERROR:  53100\n" + Hunter)
+			return 3
+		}
+		fmt.Printf("began=%s\nended=%s\ncomplete=yes\n", now(), now())
+	case "tail.sql":
+		fmt.Printf("began=%s\nended=%s\nwal_written=5\n", now(), now())
+		server(1)
+		usage(chunks(file, ""))
+		fmt.Println("complete=yes")
+	case "check.sql":
+		check(1, "source")
+	case "order.sql":
+		n := strings.TrimPrefix(args[slices.Index(args, "-v")+1], "n=")
+		f, err := os.OpenFile(list, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return 3
+		}
+		fmt.Fprintln(f, n)
+		f.Close()
+		fmt.Println("confirmed=" + n)
+	case "copy.sh":
+		at := time.Now().UTC().Format("2006-01-02 15:04:05.000")
+		for _, text := range []string{"starting PostgreSQL 19", "starting backup recovery with redo LSN 0/1", "archive recovery complete", "database system is ready to accept connections"} {
+			fmt.Printf("log=%s UTC [7] LOG:  %s\n", at, text)
+		}
+		check(2, "copy")
+	case "watch.sh":
+		if fault == "no watch" {
+			return 1
+		}
+		volume, free, pause := 2_000_000_000, 1_810_000_000, 2
+		if os.Getenv("FAKE_GB") == "100" {
+			volume, free = 97_829_123_400, 9_000_000_000
+		}
+		switch fault {
+		case "low peak":
+			free = 5_000_000_000
+		case "long pause":
+			pause = 141
+		}
+		text := fmt.Sprintf("volume_bytes=%d\nfirst_used_bytes=50000000\nmost_used_bytes=190000000\nleast_free_bytes=%d\n"+
+			"most_wal_bytes=64000000\nmost_waiting_files=9\nlooks=3\nlongest_pause_seconds=%d\nbegan=%s\nended=%[4]s\n", volume, free, pause, now())
+		os.WriteFile(filepath.Join(args[1], "peak"), []byte(text), 0o600)
+		time.Sleep(time.Hour)
+	}
+	return 0
+}

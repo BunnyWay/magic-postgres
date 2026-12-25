@@ -1,0 +1,675 @@
+{
+  "started": "2026-12-25T09:40:13.532097916Z",
+  "machine": {
+    "image": "postgres:19-trixie",
+    "memory": "1g",
+    "cpus": "1",
+    "device": "/dev/nvme0n1",
+    "rate": "10mb"
+  },
+  "workload": {
+    "rows": 900000,
+    "updates": 2000,
+    "rate": 50,
+    "clients": 8
+  },
+  "runs": [
+    {
+      "candidate": "64MB",
+      "round": 1,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "64MB",
+        "min_wal_size": "5MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 396.351562201,
+        "wal_bytes": 1699407656,
+        "full_pages": 175858,
+        "timed": 0,
+        "requested": 45,
+        "checkpoint_buffers": 203534,
+        "peak_wal_bytes": 79691776,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.981930318,
+        "P50": 2.794,
+        "P95": 352.749,
+        "P99": 468.54,
+        "Max": 608.75,
+        "wal_bytes": 112877592,
+        "full_pages": 14499,
+        "timed": 0,
+        "requested": 3,
+        "checkpoint_buffers": 13134,
+        "peak_wal_bytes": 69206016,
+        "peak_queue": 0
+      },
+      "hints": 48,
+      "recovery": {
+        "seconds": 15.067062615,
+        "replay_seconds": 9.9,
+        "replay_bytes": 67323320
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.982397838,
+        "P50": 2.38,
+        "P95": 3.077,
+        "P99": 3.592,
+        "Max": 15.953,
+        "wal_bytes": 35008616,
+        "full_pages": 4658,
+        "timed": 0,
+        "requested": 1,
+        "checkpoint_buffers": 1581,
+        "peak_wal_bytes": 67108864,
+        "peak_queue": 33
+      },
+      "drain_seconds": 1.04591545,
+      "settled_wal_bytes": 67108864,
+      "stop_seconds": 3.265038147,
+      "busy": [
+        "1.43",
+        "0.93",
+        "1.08"
+      ]
+    },
+    {
+      "candidate": "256MB",
+      "round": 1,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "256MB",
+        "min_wal_size": "64MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 263.577970841,
+        "wal_bytes": 1098733896,
+        "full_pages": 71503,
+        "timed": 0,
+        "requested": 7,
+        "checkpoint_buffers": 78875,
+        "peak_wal_bytes": 272629760,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.98274086,
+        "P50": 2.369,
+        "P95": 3.082,
+        "P99": 1058.669,
+        "Max": 1453.45,
+        "wal_bytes": 17702488,
+        "full_pages": 2021,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 908,
+        "peak_wal_bytes": 268435456,
+        "peak_queue": 1
+      },
+      "hints": 1,
+      "recovery": {
+        "seconds": 30.149082407,
+        "replay_seconds": 17.95,
+        "replay_bytes": 131274120
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.982664868,
+        "P50": 2.371,
+        "P95": 2.989,
+        "P99": 519.37,
+        "Max": 913.914,
+        "wal_bytes": 27542168,
+        "full_pages": 3723,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 0,
+        "peak_wal_bytes": 268435456,
+        "peak_queue": 26
+      },
+      "drain_seconds": 0.534414227,
+      "settled_wal_bytes": 268435456,
+      "stop_seconds": 5.343269117,
+      "busy": [
+        "1.08",
+        "0.94",
+        "0.82"
+      ]
+    },
+    {
+      "candidate": "1GB",
+      "round": 1,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "1GB",
+        "min_wal_size": "256MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 206.119603871,
+        "wal_bytes": 614875368,
+        "full_pages": 4143,
+        "timed": 0,
+        "requested": 1,
+        "checkpoint_buffers": 1385,
+        "peak_wal_bytes": 608174080,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982288887,
+        "P50": 2.928,
+        "P95": 7065.19,
+        "P99": 7569.135,
+        "Max": 7887.062,
+        "wal_bytes": 72307800,
+        "full_pages": 11942,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 2136,
+        "peak_wal_bytes": 692060160,
+        "peak_queue": 0
+      },
+      "hints": 0,
+      "recovery": {
+        "seconds": 125.61700204,
+        "replay_seconds": 107.41,
+        "replay_bytes": 691642256
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.982795219,
+        "P50": 2.31,
+        "P95": 2.913,
+        "P99": 3.652,
+        "Max": 93.392,
+        "wal_bytes": 29897696,
+        "full_pages": 3954,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 0,
+        "peak_wal_bytes": 693108736,
+        "peak_queue": 29
+      },
+      "drain_seconds": 0.532720037,
+      "settled_wal_bytes": 693108736,
+      "stop_seconds": 5.454836018,
+      "busy": [
+        "0.82",
+        "2.32",
+        "0.96"
+      ]
+    },
+    {
+      "candidate": "256MB",
+      "round": 2,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "256MB",
+        "min_wal_size": "64MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 263.062367018,
+        "wal_bytes": 1099648504,
+        "full_pages": 71625,
+        "timed": 0,
+        "requested": 7,
+        "checkpoint_buffers": 80698,
+        "peak_wal_bytes": 272629760,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982658097,
+        "P50": 2.375,
+        "P95": 3.149,
+        "P99": 961.24,
+        "Max": 1337.158,
+        "wal_bytes": 17775232,
+        "full_pages": 2055,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 820,
+        "peak_wal_bytes": 268435456,
+        "peak_queue": 1
+      },
+      "hints": 1,
+      "recovery": {
+        "seconds": 29.951532099,
+        "replay_seconds": 18.17,
+        "replay_bytes": 132310704
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.981193924,
+        "P50": 2.35,
+        "P95": 2.942,
+        "P99": 100.297,
+        "Max": 481.159,
+        "wal_bytes": 27606584,
+        "full_pages": 3693,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 0,
+        "peak_wal_bytes": 268435456,
+        "peak_queue": 27
+      },
+      "drain_seconds": 0.531974379,
+      "settled_wal_bytes": 268435456,
+      "stop_seconds": 5.3520026,
+      "busy": [
+        "0.96",
+        "0.75",
+        "1.19"
+      ]
+    },
+    {
+      "candidate": "1GB",
+      "round": 2,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "1GB",
+        "min_wal_size": "256MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 209.581530271,
+        "wal_bytes": 620128248,
+        "full_pages": 4170,
+        "timed": 0,
+        "requested": 1,
+        "checkpoint_buffers": 1206,
+        "peak_wal_bytes": 614465536,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982142074,
+        "P50": 2.637,
+        "P95": 3804.199,
+        "P99": 4618.985,
+        "Max": 5097.794,
+        "wal_bytes": 62784976,
+        "full_pages": 11536,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 1929,
+        "peak_wal_bytes": 688914432,
+        "peak_queue": 0
+      },
+      "hints": 0,
+      "recovery": {
+        "seconds": 125.594003169,
+        "replay_seconds": 107.1,
+        "replay_bytes": 688409840
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.982087287,
+        "P50": 2.355,
+        "P95": 2.935,
+        "P99": 3.568,
+        "Max": 11.044,
+        "wal_bytes": 29817416,
+        "full_pages": 3944,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 0,
+        "peak_wal_bytes": 689963008,
+        "peak_queue": 29
+      },
+      "drain_seconds": 1.040194933,
+      "settled_wal_bytes": 689963008,
+      "stop_seconds": 5.344158481,
+      "busy": [
+        "1.19",
+        "1.43",
+        "0.93"
+      ]
+    },
+    {
+      "candidate": "64MB",
+      "round": 2,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "64MB",
+        "min_wal_size": "5MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 398.647667209,
+        "wal_bytes": 1697770136,
+        "full_pages": 175449,
+        "timed": 0,
+        "requested": 45,
+        "checkpoint_buffers": 203370,
+        "peak_wal_bytes": 78643200,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982628337,
+        "P50": 2.645,
+        "P95": 353.082,
+        "P99": 555.028,
+        "Max": 733.741,
+        "wal_bytes": 91739008,
+        "full_pages": 11541,
+        "timed": 0,
+        "requested": 2,
+        "checkpoint_buffers": 10587,
+        "peak_wal_bytes": 72351744,
+        "peak_queue": 0
+      },
+      "hints": 47,
+      "recovery": {
+        "seconds": 8.033123144,
+        "replay_seconds": 5.28,
+        "replay_bytes": 32022488
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.982719026,
+        "P50": 2.534,
+        "P95": 3.193,
+        "P99": 3.831,
+        "Max": 15.595,
+        "wal_bytes": 34704120,
+        "full_pages": 4616,
+        "timed": 0,
+        "requested": 1,
+        "checkpoint_buffers": 1537,
+        "peak_wal_bytes": 67108864,
+        "peak_queue": 33
+      },
+      "drain_seconds": 0.529580345,
+      "settled_wal_bytes": 67108864,
+      "stop_seconds": 3.375215368,
+      "busy": [
+        "0.93",
+        "0.95",
+        "1.11"
+      ]
+    },
+    {
+      "candidate": "1GB",
+      "round": 3,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "1GB",
+        "min_wal_size": "256MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 215.776995925,
+        "wal_bytes": 652639848,
+        "full_pages": 4103,
+        "timed": 0,
+        "requested": 1,
+        "checkpoint_buffers": 2257,
+        "peak_wal_bytes": 645922816,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982485681,
+        "P50": 2.45,
+        "P95": 98.366,
+        "P99": 687.982,
+        "Max": 927.915,
+        "wal_bytes": 23109464,
+        "full_pages": 10837,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 513,
+        "peak_wal_bytes": 683671552,
+        "peak_queue": 0
+      },
+      "hints": 0,
+      "recovery": {
+        "seconds": 124.656339457,
+        "replay_seconds": 106.5,
+        "replay_bytes": 682267984
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.98225053,
+        "P50": 2.312,
+        "P95": 2.909,
+        "P99": 3.354,
+        "Max": 11.239,
+        "wal_bytes": 29818280,
+        "full_pages": 3944,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 0,
+        "peak_wal_bytes": 683671552,
+        "peak_queue": 29
+      },
+      "drain_seconds": 0.53768391,
+      "settled_wal_bytes": 683671552,
+      "stop_seconds": 5.317297782,
+      "busy": [
+        "1.11",
+        "0.88",
+        "0.76"
+      ]
+    },
+    {
+      "candidate": "64MB",
+      "round": 3,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "64MB",
+        "min_wal_size": "5MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 403.479643567,
+        "wal_bytes": 1709627872,
+        "full_pages": 177198,
+        "timed": 0,
+        "requested": 45,
+        "checkpoint_buffers": 204123,
+        "peak_wal_bytes": 81788928,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982182213,
+        "P50": 2.618,
+        "P95": 322.665,
+        "P99": 404.228,
+        "Max": 605.39,
+        "wal_bytes": 91916904,
+        "full_pages": 11617,
+        "timed": 0,
+        "requested": 2,
+        "checkpoint_buffers": 10372,
+        "peak_wal_bytes": 69206016,
+        "peak_queue": 0
+      },
+      "hints": 47,
+      "recovery": {
+        "seconds": 8.00949064,
+        "replay_seconds": 5.46,
+        "replay_bytes": 33827384
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.982300545,
+        "P50": 2.506,
+        "P95": 3.104,
+        "P99": 3.849,
+        "Max": 13.942,
+        "wal_bytes": 34840024,
+        "full_pages": 4643,
+        "timed": 0,
+        "requested": 1,
+        "checkpoint_buffers": 1881,
+        "peak_wal_bytes": 67108864,
+        "peak_queue": 33
+      },
+      "drain_seconds": 1.044762971,
+      "settled_wal_bytes": 67108864,
+      "stop_seconds": 3.175566786,
+      "busy": [
+        "0.76",
+        "1.87",
+        "5.00"
+      ]
+    },
+    {
+      "candidate": "256MB",
+      "round": 3,
+      "settings": {
+        "checkpoint_completion_target": "0.9",
+        "checkpoint_timeout": "5min",
+        "checkpoint_warning": "30s",
+        "data_checksums": "on",
+        "fsync": "on",
+        "full_page_writes": "on",
+        "max_wal_size": "256MB",
+        "min_wal_size": "64MB",
+        "server_version": "19.0 (Debian 19.0-2.pgdg13+1)",
+        "shared_buffers": "128MB",
+        "synchronous_commit": "on",
+        "wal_segment_size": "1MB"
+      },
+      "load": {
+        "name": "load",
+        "seconds": 258.514733573,
+        "wal_bytes": 1076258168,
+        "full_pages": 46042,
+        "timed": 0,
+        "requested": 7,
+        "checkpoint_buffers": 75095,
+        "peak_wal_bytes": 275775488,
+        "peak_queue": 1
+      },
+      "update": {
+        "name": "update",
+        "seconds": 39.982334819,
+        "P50": 2.286,
+        "P95": 1887.749,
+        "P99": 2548.681,
+        "Max": 2947.414,
+        "wal_bytes": 52906552,
+        "full_pages": 29328,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 2998,
+        "peak_wal_bytes": 268435456,
+        "peak_queue": 0
+      },
+      "hints": 1,
+      "recovery": {
+        "seconds": 30.231931529,
+        "replay_seconds": 18.37,
+        "replay_bytes": 136800864
+      },
+      "outage": {
+        "name": "outage",
+        "seconds": 39.98292126,
+        "P50": 1.93,
+        "P95": 2.891,
+        "P99": 6.305,
+        "Max": 237.462,
+        "wal_bytes": 27228208,
+        "full_pages": 3646,
+        "timed": 0,
+        "requested": 0,
+        "checkpoint_buffers": 0,
+        "peak_wal_bytes": 268435456,
+        "peak_queue": 26
+      },
+      "drain_seconds": 0.510599034,
+      "settled_wal_bytes": 268435456,
+      "stop_seconds": 5.029960176,
+      "busy": [
+        "5.00",
+        "4.03",
+        "2.57"
+      ]
+    }
+  ]
+}

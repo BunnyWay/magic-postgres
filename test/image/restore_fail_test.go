@@ -83,7 +83,7 @@ func TestRestoreFailures(t *testing.T) {
 	t.Run("killed, and then stopped", func(t *testing.T) {
 		t.Parallel()
 		s, volume := sameS3(t, good), docker.Volume(t)
-		o := restorer(t, s, volume)
+		o := approved(t, restorer(t, s, volume))
 		s.SetFaults(s3.Fault{Delay: time.Second, Match: changesAfter(3)})
 		d := Run(t, o)
 		waitForFault(t, s)
@@ -113,6 +113,7 @@ func TestRestoreFailures(t *testing.T) {
 	t.Run("S3 stops for some seconds", func(t *testing.T) {
 		t.Parallel()
 		s := sameS3(t, good)
+		o := approved(t, restorer(t, s, docker.Volume(t)))
 		after, began := changesAfter(3), atomic.Int64{}
 		s.SetFaults(s3.Fault{Cut: true, Match: func(r *http.Request) bool {
 			if began.Load() == 0 && !after(r) {
@@ -121,7 +122,7 @@ func TestRestoreFailures(t *testing.T) {
 			began.CompareAndSwap(0, time.Now().UnixNano())
 			return time.Since(time.Unix(0, began.Load())) < 8*time.Second
 		}})
-		d := Run(t, restorer(t, s, docker.Volume(t)))
+		d := Run(t, o)
 		// The default of the tool for one question is 1 minute.
 		waitFor(t, d, "INFO MP201", 1, 3*time.Minute)
 		if s.Affected() == 0 {
@@ -133,7 +134,7 @@ func TestRestoreFailures(t *testing.T) {
 	t.Run("a different owner", func(t *testing.T) {
 		t.Parallel()
 		s, volume := sameS3(t, good), docker.Volume(t)
-		o := restorer(t, s, volume)
+		o := approved(t, restorer(t, s, volume))
 		s.SetFaults(s3.Fault{Delay: 500 * time.Millisecond, Match: changesAfter(3)})
 		d := Run(t, o)
 		waitForFault(t, s)
@@ -148,8 +149,8 @@ func TestRestoreFailures(t *testing.T) {
 	})
 
 	// refuses expects that there is no database, and that the backups do not
-	// change. A request also writes its record.
-	refuses := func(name string, change func(s *s3.Server), env []string, texts ...string) {
+	// change. An approved request also writes its record.
+	refuses := func(name string, operator bool, change func(s *s3.Server), env []string, texts ...string) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, volume := sameS3(t, good), docker.Volume(t)
@@ -159,8 +160,11 @@ func TestRestoreFailures(t *testing.T) {
 				delete(all, record("shop"))
 				return all
 			}
-			before := backups()
-			contains(t, Refused(t, restorer(t, s, volume, env...)), texts...)
+			before, o := backups(), restorer(t, s, volume, env...)
+			if operator {
+				o = approved(t, o)
+			}
+			contains(t, Refused(t, o), texts...)
 			noDatabase(t, volume)
 			if !maps.Equal(before, backups()) {
 				t.Error("the backups changed")
@@ -168,7 +172,7 @@ func TestRestoreFailures(t *testing.T) {
 		})
 	}
 	nothing := func(*s3.Server) {}
-	refuses("change file damaged before the upload", func(s *s3.Server) {
+	refuses("change file damaged before the upload", true, func(s *s3.Server) {
 		// The checksum in the name is correct, so only Postgres can see it.
 		key := middleFile(t, s)
 		content, _ := s.Read(key)
@@ -188,11 +192,13 @@ func TestRestoreFailures(t *testing.T) {
 		s.Delete(key)
 		s.Write(fmt.Sprintf("%s-%x.gz", key[:strings.LastIndex(key, "-")], sha1.Sum(plain)), packed.Bytes())
 	}, nil, "ERROR MP408", "did not get to the last change file")
-	refuses("automatic restore is off", nothing, []string{"AUTO_RESTORE", "off"}, "REFUSED MP402")
-	refuses("moment after the end", nothing, []string{"RESTORE_TO", end}, "ERROR MP408", "the backups end before this moment")
-	refuses("source without a backup", nothing, []string{"BACKUP_NAME", "copy", "RESTORE_FROM", "other"}, "ERROR MP408", "no backup")
-	refuses("copy to a used place", nothing, []string{"RESTORE_FROM", "other"}, "ERROR MP408", "this place is in use")
-	refuses("damaged record", func(s *s3.Server) { s.Write(record("shop"), []byte(`{`)) }, nil, "ERROR MP408", "record")
+	refuses("automatic restore is off", false, nothing, []string{"AUTO_RESTORE", "off"}, "REFUSED MP402")
+	// Only Postgres finds the end of the changes, so the volume offers an approval.
+	refuses("moment after the end", true, nothing, []string{"RESTORE_TO", end}, "ERROR MP408", "the backups end before this moment")
+	// Here, the volume offers no approval, and tells why.
+	refuses("source without a backup", false, nothing, []string{"BACKUP_NAME", "copy", "RESTORE_FROM", "other"}, "REFUSED MP420", "There is no approval", "no backup")
+	refuses("copy to a used place", false, nothing, []string{"RESTORE_FROM", "other"}, "REFUSED MP420", "There is no approval", "this place is in use")
+	refuses("damaged record", false, func(s *s3.Server) { s.Write(record("shop"), []byte(`{`)) }, nil, "REFUSED MP420", "There is no approval", "record")
 
 	t.Run("upload interrupted by the loss", func(t *testing.T) {
 		t.Parallel()
@@ -221,7 +227,7 @@ func TestRestoreFailures(t *testing.T) {
 			t.Error("S3 changed")
 		}
 		// A moment before the gap is the explicit way out. Postgres proves it.
-		d = Start(t, restorer(t, s, volume, "RESTORE_TO", moment))
+		d = Start(t, approved(t, restorer(t, s, volume, "RESTORE_TO", moment)))
 		contains(t, d.Logs(), restored, "The change file "+file+" is missing in S3. The moment is before it.")
 		if got := d.Query("select count(*)::text from numbers"); got != "5000" {
 			t.Errorf("%s rows", got)
@@ -231,10 +237,11 @@ func TestRestoreFailures(t *testing.T) {
 	t.Run("upload arrives late", func(t *testing.T) {
 		t.Parallel()
 		s := sameS3(t, good)
+		o := approved(t, restorer(t, s, docker.Volume(t)))
 		key := middleFile(t, s)
 		content, _ := s.Read(key)
 		s.Delete(key)
-		d := Run(t, restorer(t, s, docker.Volume(t)))
+		d := Run(t, o)
 		waitFor(t, d, "WARNING MP414", 1, 30*time.Second)
 		s.Write(key, content)
 		waitFor(t, d, "INFO MP201", 1, time.Minute)
@@ -248,12 +255,13 @@ func TestRestoreFailures(t *testing.T) {
 		// waits 10 minutes, and never opens the database. TestRestore in
 		// test/restore has the end of this time.
 		s, volume := sameS3(t, good), docker.Volume(t)
+		o := approved(t, restorer(t, s, volume))
 		key := middleFile(t, s)
 		content, _ := s.Read(key)
 		content = bytes.Clone(content)
 		content[len(content)/2] ^= 0xff
 		s.Write(key, content)
-		d := Run(t, restorer(t, s, volume))
+		d := Run(t, o)
 		waitFor(t, d, "ERROR: [", 3, time.Minute)
 		noDatabase(t, volume)
 		if log := d.Logs(); strings.Contains(log, "archive recovery complete") || strings.Contains(log, restored) {

@@ -59,6 +59,7 @@ func TestPlace(t *testing.T) {
 func TestSort(t *testing.T) {
 	other := shop
 	other.Endpoint = "ny-s3.storage.bunnycdn.com"
+	good := &Approval{App: "app-1", Name: "shop", ID: idA}
 	for name, c := range map[string]struct {
 		in     Request
 		kind   Kind
@@ -74,6 +75,11 @@ func TestSort(t *testing.T) {
 		"wrong place":       {Request{Source: &Place{}, Target: noon}, "", ReasonRequest},
 		"wrong intent":      {Request{Target: noon, Intent: "a\nb"}, "", ReasonRequest},
 		"future":            {Request{Target: noon.Add(2 * time.Hour)}, "", ReasonFuture},
+		"approved":          {Request{Approval: good}, Recovery, ""},
+		"approved, own":     {Request{Source: &shop, Approval: good}, Recovery, ""},
+		"approved, moment":  {Request{Target: noon, Approval: good}, Moment, ""},
+		"approved, copy":    {Request{Source: &stage, Approval: good}, Copy, ""},
+		"approved, wrong":   {Request{Target: noon, Approval: &Approval{}}, "", ReasonApproval},
 	} {
 		kind, err := c.in.sort(shop, noon.Add(time.Hour))
 		if kind != c.kind || reasonOf(err) != c.reason {
@@ -94,6 +100,7 @@ func TestDigest(t *testing.T) {
 		"source written": Request{Source: &shop, Target: noon}.digest(shop),
 		"other address":  Request{Source: &address, Target: noon}.digest(shop),
 		"expected id":    Request{Target: noon, SystemID: 7, Discard: "x"}.digest(shop),
+		"approved":       Request{Target: noon, Approval: &Approval{App: "app-1", Name: "shop", ID: idA}}.digest(shop),
 	} {
 		if same != first {
 			t.Errorf("%s: a new request", name)

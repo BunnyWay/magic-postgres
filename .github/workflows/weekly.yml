@@ -1,0 +1,23 @@
+# Builds with the newest base image and packages, and runs all tests.
+# It is off until a person sets the variable. It cannot publish.
+# See docs/private-release.md for the limits.
+name: Weekly check
+
+on:
+  schedule:
+    - cron: "23 4 * * 2"
+
+permissions: {}
+
+concurrency:
+  group: weekly
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    name: Gates
+    # A skipped job uses no runner.
+    if: vars.WEEKLY_CHECK == 'enabled'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gates.yml

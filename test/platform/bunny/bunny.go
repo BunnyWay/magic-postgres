@@ -1,8 +1,9 @@
-// Package bunny reads lists from the real Bunny CLI. It is the only part of the
-// runner that starts a program, and no command uses it yet.
+// Package bunny reads from the real Bunny CLI. It is the only part of the runner
+// that starts a program, and no command uses it yet.
 //
-// It knows two commands, both read-only. It never opens the login of the CLI,
-// and no error has the text of the CLI: the list of zones has passwords.
+// All its commands are read-only. It never opens the login of the CLI, and no
+// error has the text of the CLI: the list of zones has passwords, and an app has
+// its environment.
 package bunny
 
 import (
@@ -21,8 +22,12 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
-// allowed has all commands that this package can start, except --version.
-var allowed = []platform.Op{platform.ListApps, platform.ListZones}
+// lists has the commands of Run, and exact those of Live and Absent. This package
+// can start no other command, except --version.
+var (
+	lists = []platform.Op{platform.ListApps, platform.ListZones}
+	exact = []platform.Op{platform.ShowApp, platform.GetApp, platform.ListVolumes, platform.ListEndpoints}
+)
 
 const (
 	callLimit = time.Minute
@@ -33,7 +38,8 @@ const (
 	maxMessage = 64 << 10
 )
 
-// Reader implements platform.CLI for the two lists. All fields are necessary.
+// Reader reads from one account. It implements platform.CLI only for the two
+// lists of the account. All fields are necessary.
 type Reader struct {
 	// Program is the absolute path of the CLI. A computer can have more than one.
 	Program string
@@ -50,11 +56,45 @@ type Reader struct {
 // never counts as complete.
 func (r Reader) Run(ctx context.Context, c platform.Command) (platform.Answer, error) {
 	var none platform.Answer
+	if !slices.Contains(lists, c.Op()) {
+		return none, notPermitted
+	}
+	out, err := r.read(ctx, c, "")
+	if err != nil {
+		return none, err
+	}
+	found, err := platform.ParseList(c.Op(), out.text)
+	if err != nil {
+		return none, err
+	}
+	unknown := "the CLI does not say if a page is missing"
+	if out.message > 0 {
+		// It is probably the update notice, but nobody recorded its text.
+		unknown += fmt.Sprintf(", and it wrote a separate message of %d bytes", out.message)
+	}
+	return platform.Answer{Resources: found, Unknown: unknown}, nil
+}
+
+const notPermitted = platform.Plain("this command is not in the list of permitted commands")
+
+// read starts the CLI only for the exact arguments of a permitted command. app is
+// the ID of the only app that the command can name. After a normal end with an
+// error, the output has the text and the code too.
+func (r Reader) read(ctx context.Context, c platform.Command, app string) (output, error) {
+	var none output
 	op := c.Op()
-	want := append(strings.Fields(string(op)), "--profile", r.Profile, "--output", "json")
+	want := strings.Fields(string(op))
 	switch {
-	case !slices.Contains(allowed, op):
-		return none, platform.Plain("this command is not in the list of permitted commands")
+	case slices.Contains(lists, op):
+	case !slices.Contains(exact, op) || app == "":
+		return none, notPermitted
+	case op == platform.GetApp:
+		want = append(want, "/mc/apps/"+app)
+	default:
+		want = append(want, "--id", app)
+	}
+	want = append(want, "--profile", r.Profile, "--output", "json")
+	switch {
 	case r.Profile == "" || !slices.Equal(c.Args(), want):
 		return none, platform.Plain("the command does not have exactly the permitted profile and arguments")
 	case !filepath.IsAbs(r.Program) || !filepath.IsAbs(r.Home):
@@ -65,29 +105,83 @@ func (r Reader) Run(ctx context.Context, c platform.Command) (platform.Answer, e
 
 	// The forms of the answers are only known for one version. This call gets no
 	// login.
-	version, _, err := r.start(ctx, "", "--version")
+	version, err := r.start(ctx, "", "--version")
 	if err != nil {
 		return none, err
 	}
-	line, _, _ := strings.Cut(string(version), "\n") // An update notice can follow.
+	line, _, _ := strings.Cut(string(version.text), "\n") // An update notice can follow.
 	if words := strings.Fields(line); len(words) != 2 || words[0] != platform.HelpVersion {
 		return none, platform.Plain("the CLI does not have the version " + platform.HelpVersion)
 	}
 
-	stdout, message, err := r.start(ctx, r.Home, want...)
+	return r.start(ctx, r.Home, want...)
+}
+
+// Live reads everything about the target, and proves that exactly it runs.
+func (r Reader) Live(ctx context.Context, t platform.Target) (platform.Live, error) {
+	if err := t.Check(); err != nil {
+		return platform.Live{}, err
+	}
+	at := time.Now()
+	var a platform.Answers
+	for _, x := range []struct {
+		op   platform.Op
+		into *[]byte
+	}{
+		{platform.ShowApp, &a.Show}, {platform.ListVolumes, &a.Volumes},
+		{platform.ListEndpoints, &a.Endpoints}, {platform.GetApp, &a.Get},
+	} {
+		out, err := r.about(ctx, x.op, t)
+		if err != nil {
+			return platform.Live{}, err
+		}
+		*x.into = out.text
+	}
+	found, err := t.Compare(a)
 	if err != nil {
-		return none, err
+		return platform.Live{}, err
 	}
-	found, err := platform.ParseList(op, stdout)
+	return platform.Live{Target: found, At: at}, nil
+}
+
+// Absent proves that the app of an earlier observation does not exist, and that no
+// volume of it is left. A failed command is never a proof, with one exception: the
+// exact read of the app must fail with "not found".
+func (r Reader) Absent(ctx context.Context, l platform.Live) (platform.Absence, error) {
+	at := time.Now()
+	if err := l.Check(at); err != nil {
+		return platform.Absence{}, err
+	}
+	apps, err := r.about(ctx, platform.ListApps, l.Target)
 	if err != nil {
-		return none, err
+		return platform.Absence{}, err
 	}
-	unknown := "the CLI does not say if a page is missing"
-	if message > 0 {
-		// It is probably the update notice, but nobody recorded its text.
-		unknown += fmt.Sprintf(", and it wrote a separate message of %d bytes", message)
+	get, err := r.about(ctx, platform.GetApp, l.Target)
+	if err != nil && get.code != platform.NotFoundCode {
+		return platform.Absence{}, err
 	}
-	return platform.Answer{Resources: found, Unknown: unknown}, nil
+	volumes, err := r.about(ctx, platform.ListVolumes, l.Target)
+	if err != nil {
+		return platform.Absence{}, err
+	}
+	remains := platform.Remains{Apps: apps.text, Volumes: volumes.text, Get: get.text, Code: get.code}
+	if err := l.Absent(remains, at); err != nil {
+		return platform.Absence{}, err
+	}
+	return platform.Absence{Live: l, At: at}, nil
+}
+
+// about runs one command for the app of the target. Its error names the command.
+func (r Reader) about(ctx context.Context, op platform.Op, t platform.Target) (output, error) {
+	c, err := platform.Spec{Profile: t.Profile}.Command(op, platform.Resource{ID: t.App, App: t.App})
+	if err != nil {
+		return output{}, err
+	}
+	out, err := r.read(ctx, c, t.App)
+	if err != nil {
+		err = fmt.Errorf("%s: %w", op, err)
+	}
+	return out, err
 }
 
 func either(v, normal time.Duration) time.Duration {
@@ -100,11 +194,12 @@ func either(v, normal time.Duration) time.Duration {
 // start runs the program without a shell and without input, in a new empty
 // folder, so it finds no bunny.jsonc and no linked app. It gets only three
 // variables, so it never sees an API key of the caller. Without a home, the empty
-// folder is the home. message is the length of stderr.
-func (r Reader) start(ctx context.Context, home string, args ...string) (stdout []byte, message int, _ error) {
+// folder is the home.
+func (r Reader) start(ctx context.Context, home string, args ...string) (output, error) {
+	var none output
 	dir, err := os.MkdirTemp("", "bunny-read-")
 	if err != nil {
-		return nil, 0, platform.Plain("no temporary folder")
+		return none, platform.Plain("no temporary folder")
 	}
 	defer os.RemoveAll(dir)
 	if home == "" {
@@ -130,20 +225,28 @@ func (r Reader) start(ctx context.Context, home string, args ...string) (stdout 
 	}
 	if ctx.Err() != nil {
 		if own, ok := errors.AsType[platform.Plain](context.Cause(ctx)); ok {
-			return nil, 0, own
+			return none, own
 		}
-		return nil, 0, ctx.Err()
+		return none, ctx.Err()
 	}
 	if e, ok := errors.AsType[*exec.ExitError](err); ok {
-		return nil, 0, platform.Plain(fmt.Sprintf("the CLI ended with the code %d. Its text is not shown", e.ExitCode()))
+		return output{out.text.Bytes(), problem.text.Len(), e.ExitCode()},
+			platform.Plain(fmt.Sprintf("the CLI ended with the code %d. Its text is not shown", e.ExitCode()))
 	}
 	switch {
 	case errors.Is(err, exec.ErrWaitDelay):
-		return nil, 0, platform.Plain("the CLI did not end completely")
+		return none, platform.Plain("the CLI did not end completely")
 	case err != nil:
-		return nil, 0, platform.Plain("the CLI did not start")
+		return none, platform.Plain("the CLI did not start")
 	}
-	return out.text.Bytes(), problem.text.Len(), nil
+	return output{text: out.text.Bytes(), message: problem.text.Len()}, nil
+}
+
+// output is what a program wrote to stdout, and the length of stderr.
+type output struct {
+	text    []byte
+	message int
+	code    int
 }
 
 // limited keeps an output, and stops the program if it is too long.

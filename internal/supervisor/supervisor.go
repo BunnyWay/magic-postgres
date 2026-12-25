@@ -37,6 +37,8 @@ type supervisor struct {
 	backup *backup.Service
 	// owner is empty until stage 5. Without it, there is no restore.
 	owner restore.Owner
+	// app is the ID of the app from the platform, or empty.
+	app string
 	// data is the database folder.
 	data string
 	// volume is where the customer attached the volume, or empty.
@@ -135,7 +137,7 @@ func (s *supervisor) run(ctx context.Context, environ, args []string) error {
 // settings reads all settings, and reports every error at one time.
 func (s *supervisor) settings(environ, args []string) error {
 	values, problems, warnings := settings.Load(environ)
-	s.values = values
+	s.values, s.app = values, settings.App(environ)
 	for _, line := range environ {
 		if folder, ok := strings.CutPrefix(line, "PGDATA="); ok {
 			s.data = folder
@@ -211,6 +213,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		AutoRestore:  s.values.Get(settings.AutoRestore) == "on",
 		RestoreAsked: s.values.IsSet(settings.RestoreFrom) || s.values.IsSet(settings.RestoreTo),
 		CanRestore:   s.owner != nil,
+		Approved:     s.values.IsSet(settings.RestoreApproval),
 		SortOrder:    s.values.Get(settings.SortOrder),
 	}
 	if s.backup != nil && (volume == start.Empty || volume == start.HasData || volume == start.Restoring) {
@@ -223,6 +226,14 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	action, reason := start.Decide(facts)
 	switch action {
 	case start.Refuse:
+		switch reason {
+		case message.AutoRestoreOff, message.RestoreNotReady, message.ApprovalNeeded:
+			e, r, _, err := s.asked(major)
+			if err != nil {
+				return because(message.BackupUnreadable, err)
+			}
+			return s.unapproved(ctx, e, r, reason, details)
+		}
 		return &problem{reason, details}
 	case start.Start:
 		if err := s.server.Check(ctx, s.data); err != nil {
@@ -246,7 +257,11 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		}
 	default:
 		if s.owner == nil {
-			return &problem{message.RestoreNotReady, details}
+			e, r, _, err := s.asked(major)
+			if err != nil {
+				return because(message.BackupUnreadable, err)
+			}
+			return s.unowned(ctx, e, r, details)
 		}
 		if err := s.restore(ctx, major); err != nil {
 			return err

@@ -41,11 +41,12 @@ func holed(w *world) {
 // customer starts the container many times.
 func TestGapStays(t *testing.T) {
 	w := newWorld(t)
+	request := w.grant(Request{})
 	holed(w)
 	for range 2 {
 		x := &waiting{w: w}
 		w.calls = nil
-		_, err := x.engine(0, nil).Run(t.Context(), Request{})
+		_, err := x.engine(0, nil).Run(t.Context(), request)
 		var p *Problem
 		if !errors.As(err, &p) || p.Reason != ReasonGap || p.Gap == nil || p.Gap.Missing != name(1, 59) || p.Gap.Safe != name(1, 58) {
 			t.Fatalf("%v", err)
@@ -66,16 +67,18 @@ func TestGapStays(t *testing.T) {
 // TestGapFills has a file that is only late. The restore then has all changes.
 func TestGapFills(t *testing.T) {
 	w := newWorld(t)
+	w.own.archive = simple()
+	request := w.grant(Request{})
 	holed(w)
 	x := &waiting{w: w}
-	r, err := x.engine(3, func() { w.own.archive = simple() }).Run(t.Context(), Request{})
+	r, err := x.engine(3, func() { w.own.archive = simple() }).Run(t.Context(), request)
 	if err != nil || r.Plan.End != name(1, 60) || x.pauses != 3 || len(x.heard) != 1 {
 		t.Errorf("%+v %v, %d pauses, %+v", r, err, x.pauses, x.heard)
 	}
 	// A complete place has no wait.
 	w = newWorld(t)
 	x = &waiting{w: w}
-	if _, err := x.engine(0, nil).Run(t.Context(), Request{}); err != nil || x.pauses != 0 || len(x.heard) != 0 {
+	if _, err := x.engine(0, nil).Run(t.Context(), w.grant(Request{})); err != nil || x.pauses != 0 || len(x.heard) != 0 {
 		t.Errorf("%v, %d pauses", err, x.pauses)
 	}
 }
@@ -91,10 +94,11 @@ func TestGapAndOtherAnswers(t *testing.T) {
 		"stop":          {func(w *world, cancel context.CancelFunc) { cancel() }, ""},
 	} {
 		w := newWorld(t)
+		request := w.grant(Request{})
 		holed(w)
 		x := &waiting{w: w}
 		ctx, cancel := context.WithCancel(t.Context())
-		_, err := x.engine(2, func() { c.change(w, cancel) }).Run(ctx, Request{})
+		_, err := x.engine(2, func() { c.change(w, cancel) }).Run(ctx, request)
 		cancel()
 		if c.reason == "" && !errors.Is(err, context.Canceled) || c.reason != "" && reasonOf(err) != c.reason || x.pauses != 2 {
 			t.Errorf("%s: %v, %d pauses", title, err, x.pauses)
@@ -109,13 +113,13 @@ func TestMomentBeforeGap(t *testing.T) {
 	w := newWorld(t)
 	holed(w)
 	x := &waiting{w: w}
-	if r, err := x.engine(0, nil).Run(t.Context(), Request{Target: at(45)}); err != nil || x.pauses != 0 || !w.exists() {
+	if r, err := x.engine(0, nil).Run(t.Context(), w.grant(Request{Target: at(45)})); err != nil || x.pauses != 0 || !w.exists() {
 		t.Errorf("%+v %v, %d pauses", r, err, x.pauses)
 	}
 	w = newWorld(t)
 	holed(w)
 	w.on["replay"] = func(context.Context) error { return problem(ReasonTooNew, "x") }
-	if _, err := w.run(Request{Target: at(58)}); reasonOf(err) != ReasonGap || !strings.Contains(err.Error(), name(1, 59)) || w.exists() {
+	if _, err := w.run(w.grant(Request{Target: at(58)})); reasonOf(err) != ReasonGap || !strings.Contains(err.Error(), name(1, 59)) || w.exists() {
 		t.Errorf("%v", err)
 	}
 }
@@ -145,7 +149,7 @@ func TestLateChanges(t *testing.T) {
 		w := newWorld(t)
 		w.own.archive = simple()
 		w.on["replay ended"] = func(context.Context) error { c.change(w); return nil }
-		_, err := w.run(Request{})
+		_, err := w.run(w.grant(Request{}))
 		if reasonOf(err) != c.reason || w.exists() != (c.reason == "") {
 			t.Errorf("%s: %v, exists %v", title, err, w.exists())
 		}
@@ -159,14 +163,14 @@ func TestLateChanges(t *testing.T) {
 	w.own.archive = simple()
 	w.on["replay ended"] = func(context.Context) error { add(61)(w); return nil }
 	w.change = func(e *Evidence) { e.LastFile = name(1, 61) }
-	if _, err := w.run(Request{}); err != nil {
+	if _, err := w.run(w.grant(Request{})); err != nil {
 		t.Error(err)
 	}
 	// A moment has its own proof.
 	w = newWorld(t)
 	w.own.archive = simple()
 	w.on["replay ended"] = func(context.Context) error { add(61, 63)(w); return nil }
-	if _, err := w.run(Request{Target: at(45)}); err != nil {
+	if _, err := w.run(w.grant(Request{Target: at(45)})); err != nil {
 		t.Error(err)
 	}
 }
@@ -200,7 +204,7 @@ func TestCopyOfWorkingSource(t *testing.T) {
 		if c.filled {
 			at = 1
 		}
-		_, err := x.engine(at, func() { arrive(61) }).Run(t.Context(), Request{Source: &stage})
+		_, err := x.engine(at, func() { arrive(61) }).Run(t.Context(), w.grant(Request{Source: &stage}))
 		if reasonOf(err) != c.reason || w.exists() != (c.reason == "") || x.pauses != c.pauses {
 			t.Errorf("%s: %v, exists %v, %d pauses", title, err, w.exists(), x.pauses)
 		}

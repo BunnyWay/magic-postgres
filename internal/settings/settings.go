@@ -40,6 +40,7 @@ const (
 	AutoRestore      = "AUTO_RESTORE"
 	RestoreFrom      = "RESTORE_FROM"
 	RestoreTo        = "RESTORE_TO"
+	RestoreApproval  = "RESTORE_APPROVAL"
 	AllowedIPs       = "ALLOWED_IPS"
 	TLSDomain        = "TLS_DOMAIN"
 	TLSCertificate   = "TLS_CERTIFICATE"
@@ -77,11 +78,13 @@ var All = []Setting{
 		Help: "Encrypts the backups. If you lose it, nobody can read them."},
 
 	{Name: AutoRestore, Default: "on", check: oneOf("on", "off"),
-		Help: "Restores the newest backup when the volume is empty."},
+		Help: "Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`."},
 	{Name: RestoreFrom, DefaultText: "Own backup", check: backupName,
 		Help: "The backup name of a different database to copy."},
 	{Name: RestoreTo, DefaultText: "Newest data", check: moment,
 		Help: "The moment to restore, for example `2026-12-24T10:00:00Z`."},
+	{Name: RestoreApproval, check: approved,
+		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. This version only checks it."},
 
 	{Name: AllowedIPs, DefaultText: "Nobody", check: addresses,
 		Help: "IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody."},

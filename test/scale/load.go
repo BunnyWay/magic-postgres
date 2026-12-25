@@ -276,6 +276,14 @@ func prepare(ctx context.Context, c *pgx.Conn, l Layout) error {
 	})
 }
 
+// insertChunk adds the rows of one chunk, and their digest. $4 is the chunk, and $5
+// the name of the table.
+func (t table) insertChunk() string {
+	return `
+				with new as (insert into magic_scale.` + t.name + ` as t ` + t.insert + ` returning hash_record_extended(t, 0) as hash)
+				insert into magic_scale.chunks select $4::int, $5::text, count(*), sum(hash::numeric)::text from new`
+}
+
 // writeChunk writes one chunk and its digests in one transaction.
 func writeChunk(ctx context.Context, c *pgx.Conn, l Layout, chunk int) error {
 	return pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
@@ -286,9 +294,7 @@ func writeChunk(ctx context.Context, c *pgx.Conn, l Layout, chunk int) error {
 		for _, t := range tables {
 			// The digest comes from the new rows, before they go to the volume.
 			// So it is independent of a later read.
-			_, err := tx.Exec(ctx, `
-				with new as (insert into magic_scale.`+t.name+` as t `+t.insert+` returning hash_record_extended(t, 0) as hash)
-				insert into magic_scale.chunks select $4::int, $5::text, count(*), sum(hash::numeric)::text from new`,
+			_, err := tx.Exec(ctx, t.insertChunk(),
 				[]byte(l.Seed), int64(chunk)*t.rows+1, int64(chunk+1)*t.rows, chunk, t.name)
 			if err != nil {
 				return err
@@ -328,14 +334,23 @@ func loaded(ctx context.Context, s *session) (digests map[Digest]Digest, _ error
 	})
 }
 
+const (
+	serverQuery = `select version(), (select system_identifier::text from pg_control_system()),
+		('x' || left(pg_walfile_name(pg_current_wal_lsn()), 8))::bit(32)::int`
+	settingsQuery = `select name, current_setting(name) from pg_settings where name in ('wal_segment_size', 'max_wal_size',
+		'data_checksums', 'shared_buffers', 'archive_mode', 'archive_timeout', 'block_size', 'full_page_writes', 'wal_compression')`
+	usageQuery = `select size, size - orders, wal from
+		(select pg_database_size(current_database()) as size, pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint as wal,
+			coalesce(pg_total_relation_size(to_regclass('magic_scale.orders')), 0)
+			+ coalesce(pg_total_relation_size(to_regclass('magic_scale.accounts')), 0) as orders)`
+)
+
 func describe(ctx context.Context, c *pgx.Conn) (s Server, _ error) {
-	err := c.QueryRow(ctx, `select version(), (select system_identifier::text from pg_control_system()),
-		('x' || left(pg_walfile_name(pg_current_wal_lsn()), 8))::bit(32)::int`).Scan(&s.Version, &s.SystemID, &s.Timeline)
+	err := c.QueryRow(ctx, serverQuery).Scan(&s.Version, &s.SystemID, &s.Timeline)
 	if err != nil {
 		return s, err
 	}
-	rows, err := c.Query(ctx, `select name, current_setting(name) from pg_settings where name in ('wal_segment_size', 'max_wal_size',
-		'data_checksums', 'shared_buffers', 'archive_mode', 'archive_timeout', 'block_size', 'full_page_writes', 'wal_compression')`)
+	rows, err := c.Query(ctx, settingsQuery)
 	if err != nil {
 		return s, err
 	}
@@ -369,9 +384,6 @@ func Measure(ctx context.Context, dsn string) (u Usage, _ error) {
 }
 
 func measure(ctx context.Context, c *pgx.Conn) (u Usage, _ error) {
-	err := c.QueryRow(ctx, `select size, size - orders, wal from
-		(select pg_database_size(current_database()) as size, pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint as wal,
-			coalesce(pg_total_relation_size(to_regclass('magic_scale.orders')), 0)
-			+ coalesce(pg_total_relation_size(to_regclass('magic_scale.accounts')), 0) as orders)`).Scan(&u.Size, &u.Data, &u.WAL)
+	err := c.QueryRow(ctx, usageQuery).Scan(&u.Size, &u.Data, &u.WAL)
 	return u, err
 }

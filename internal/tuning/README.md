@@ -8,6 +8,7 @@ Recommends Postgres settings for a CPU and memory budget. **No other part uses i
 | `Resolve` | The profile for a budget |
 | `Render` | The lines for `postgresql.conf` |
 | `Assigned`, `AssignedArgs` | The names that the administrator set |
+| `Fresh`, `InitArgs` | The limits for the change files of a new database, as options for `initdb` |
 | `capture` | A tool for tests: the settings that a running Postgres really uses |
 | `cmd/tuning` | Shows a profile, and writes the evidence |
 
@@ -45,11 +46,36 @@ The number of CPUs of the host never counts. The largest profile that fits appli
 
 It never recommends a value for `fsync`, `full_page_writes`, `synchronous_commit`, checksums, the archive, or the size of the change files.
 
+## Change files of a new database
+
+`Fresh` is the only part that can become active without a profile. It needs the size of the volume, and not the memory.
+
+| Volume | `max_wal_size` | `min_wal_size` |
+|---|---|---|
+| Unknown, or below 4 GB | 64 MB, from `initdb` | 5 MB, from `initdb` |
+| 4 GB to below 8 GB | 128 MB | 32 MB |
+| 8 GB and more | 256 MB | 64 MB |
+
+- **Only a new database.** The values go into `initdb --set`, which writes them into the file on the volume. A restore and an existing database never run `initdb`, so their file does not change.
+- **The administrator wins.** `POSTGRES_CONFIG`, the command, and `ALTER SYSTEM` come later than this file. If one of them already has one of the two names, `Fresh` returns nothing.
+- **The reserve stays.** The limit is at most 1/32 of the volume. This is less than half of the free space that the guard for an S3 outage protects. A test compares it with the guard.
+- **256 MB is a careful start, and not an optimum.** `FreshMost` changes only after the comparison on Magic Containers. [test/tuning](../../test/tuning/README.md) has the local results and the next steps.
+
+### Integration
+
+`start.CreateDatabase` calls `server.Init`, and only for a new database. Give `Init` more options, and add them to its `initdb` command:
+
+1. Only if a volume is mounted, read its complete size with `statfs`. Without a volume, use 0.
+2. Collect the names with `Assigned(POSTGRES_CONFIG)` and `AssignedArgs(command)`. If `Assigned` returns an error, use no options.
+3. Pass `InitArgs(Fresh(size, 1 MB, names))` to `Init`.
+
+Test it in the real image: a new database has the values, each source of the administrator wins, and a restore and an existing volume keep their file byte for byte.
+
 ## Rules for the integration
 
 1. **Order:** put the text of `Render` before the file on the volume and before `POSTGRES_CONFIG`. The last value wins, so each value of the administrator wins, also from `ALTER SYSTEM` and from the command.
 2. **Names:** give `Resolve` the names from the file on the volume, `postgresql.auto.conf`, `POSTGRES_CONFIG`, and the command. Some settings depend on each other, so one name removes its complete group. If `Assigned` returns an error, use no profile.
-3. **New database:** `initdb` writes `max_connections`, `shared_buffers`, `max_wal_size`, and `min_wal_size` into the file on the volume. With 1 MB change files, `max_wal_size` is only 64 MB. These lines win too. So remove them directly after `initdb`, and only then.
+3. **New database:** `initdb` writes `max_connections`, `shared_buffers`, `max_wal_size`, and `min_wal_size` into the file on the volume. With 1 MB change files, `max_wal_size` is only 64 MB. These lines win too. So remove them directly after `initdb`, and only then. The exception is `Fresh`: it replaces the last two in `initdb` itself.
 4. **Existing database:** never remove a line. An app can need its 100 connections.
 5. **Restore:** use no profile until the replay is complete. If `max_connections` is lower than in the source, Postgres stops with `insufficient parameter settings`. A test shows this. `hot_standby = off` also prevents it.
 6. **Quota:** call `Detect(os.ReadFile)` once at each start. Log its error, and continue with the limits that it returns.

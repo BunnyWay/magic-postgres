@@ -20,8 +20,11 @@ type Record struct {
 	Version int    `json:"version"`
 	ID      string `json:"id"`
 	Kind    Kind   `json:"kind"`
-	// Request is empty for the newest data.
-	Request  string `json:"request,omitempty"`
+	// Request is empty for the newest data without an approval. The image does
+	// not make such a restore now, but a volume can have it.
+	Request string `json:"request,omitempty"`
+	// Approval is the approval in the receipt.
+	Approval string `json:"approval,omitempty"`
 	Place    string `json:"place"`
 	SystemID uint64 `json:"system_id,string"`
 	Timeline uint32 `json:"timeline"`
@@ -37,8 +40,9 @@ type Record struct {
 
 func (r *Record) valid() bool {
 	return r.Version == formatVersion && idPattern.MatchString(r.ID) && r.Place != "" && r.SystemID != 0 && r.Timeline > 1 &&
+		(r.Approval == "" || digestPattern.MatchString(r.Approval)) &&
 		(r.Copy == "" || idPattern.MatchString(r.Copy)) &&
-		(r.Kind == Newest && r.Request == "" || (r.Kind == Moment || r.Kind == Copy) && digestPattern.MatchString(r.Request))
+		(r.Kind == Newest && r.Request == "" || (r.Kind == Moment || r.Kind == Copy || r.Kind == Recovery) && digestPattern.MatchString(r.Request))
 }
 
 // readRecord returns nothing if the database did not come from a restore.

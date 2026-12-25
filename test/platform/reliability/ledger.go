@@ -1,0 +1,366 @@
+// Package reliability runs small, isolated reliability tests on Magic Containers.
+// Each run creates one private app of its own, and for S3 one zone, and removes
+// them again. README.md has the commands, and what a result does not prove.
+package reliability
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
+)
+
+// Track is one test.
+type Track string
+
+const (
+	Persistence Track = "persistence"
+	S3Outage    Track = "s3-outage"
+	Sidecar     Track = "sidecar"
+)
+
+// Tracks has all tests.
+var Tracks = []Track{Persistence, S3Outage, Sidecar}
+
+// Config is what the operator selects. It has no field for a secret.
+type Config struct {
+	Track    Track  `json:"track"`
+	Profile  string `json:"profile"`
+	Image    string `json:"image"`
+	Registry string `json:"registry"`
+	// Minutes limits the test. The cleanup has its own time.
+	Minutes int `json:"minutes"`
+	// Allowance is a careful guess for this run, and never a measured cost.
+	Allowance float64 `json:"allowance_usd"`
+	// Outside is the sum for all runs that are not in the same root folder, also
+	// for the open ones. Nil refuses.
+	Outside *float64 `json:"outside_usd"`
+}
+
+const (
+	region       = "DE"
+	tier         = "ssd"
+	s3Host       = "de-s3.storage.bunnycdn.com"
+	database     = "db"
+	client       = "app"
+	volumeName   = "postgres-data"
+	volumeGB     = 1
+	maxMinutes   = 60
+	maxAllowance = 5
+	// maxOpen is for one root folder. Four runs are permitted, and the 10 GB
+	// restore is the fourth one.
+	maxOpen = 3
+)
+
+// Check refuses a configuration that is not complete.
+func (c Config) Check() error {
+	switch {
+	case !slices.Contains(Tracks, c.Track):
+		return platform.Plain(fmt.Sprintf("the track must be one of %v", Tracks))
+	case c.Minutes < 1 || c.Minutes > maxMinutes:
+		return platform.Plain(fmt.Sprintf("the test needs a limit from 1 to %d minutes", maxMinutes))
+	case !(c.Allowance > 0 && c.Allowance <= maxAllowance):
+		return platform.Plain(fmt.Sprintf("the allowance must be above 0, and %d USD at most", maxAllowance))
+	case c.Outside == nil || !(*c.Outside >= 0 && *c.Outside <= platform.TotalLimit):
+		return platform.Plain("the cost of all other runs is unknown")
+	}
+	return c.target(Resource{ID: "check", Name: "check"}).Check()
+}
+
+func (c Config) target(r Resource) platform.Target {
+	t := platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: region, Pod: r.Pod,
+		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
+		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: volumeGB}}
+	if c.Track == Sidecar {
+		t.Containers = append(t.Containers, platform.TargetContainer{Name: client, Image: c.Image, Registry: c.Registry})
+	}
+	return t
+}
+
+// State is how far a resource is.
+type State string
+
+const (
+	Planned  State = "planned"  // No command to create it started.
+	Creating State = "creating" // It can exist, also after an error.
+	Owned    State = "owned"    // Its ID is known.
+	Gone     State = "gone"     // Several looks proved that it does not exist.
+)
+
+// Resource is something that only this run creates.
+type Resource struct {
+	Kind   platform.Kind `json:"kind"`
+	Name   string        `json:"name"`
+	State  State         `json:"state"`
+	ID     string        `json:"id,omitempty"`
+	Volume string        `json:"volume,omitempty"`
+	Pod    string        `json:"pod,omitempty"`
+	Began  time.Time     `json:"began,omitzero"`
+}
+
+// Ledger is on the disk before each creation, so a new process can clean up.
+type Ledger struct {
+	Run    string    `json:"run"`
+	Class  string    `json:"class"`
+	Config Config    `json:"config"`
+	Began  time.Time `json:"began"`
+	App    *Resource `json:"app"`
+	Zone   *Resource `json:"zone,omitempty"`
+	// StartAsked is the time of the second deployment. It must start the same app.
+	// If it creates a different one, that app has the same name, and goes to Extra.
+	StartAsked time.Time   `json:"start_asked,omitzero"`
+	Started    bool        `json:"started,omitempty"`
+	Extra      []*Resource `json:"extra,omitempty"`
+	// Closed is true after the proof that nothing is left.
+	Closed bool `json:"closed"`
+}
+
+const (
+	ledgerFile = "ledger.json"
+	// emptyDir is where most commands run, so the CLI finds no settings.
+	emptyDir    = "empty"
+	evidenceDir = "evidence"
+	// privateDir has all files with secrets. The cleanup deletes it first.
+	privateDir = "private"
+	appDir     = privateDir + "/app"
+	keyDir     = privateDir + "/key"
+)
+
+func newLedger(c Config, run, class string) *Ledger {
+	l := &Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
+		App: &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: Planned}}
+	if c.Track == S3Outage {
+		l.Zone = &Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: Planned}
+	}
+	return l
+}
+
+// all returns the resources in the order of the cleanup.
+func (l *Ledger) all() []*Resource {
+	list := append([]*Resource{l.App}, l.Extra...)
+	if l.Zone != nil {
+		list = append(list, l.Zone)
+	}
+	return list
+}
+
+func (l *Ledger) save(dir string) error {
+	text, err := json.Marshal(l, jsontext.WithIndent("  "))
+	if err != nil {
+		return err
+	}
+	return writeSynced(filepath.Join(dir, ledgerFile), text)
+}
+
+// writeSynced replaces a file, so that a crash leaves the old or the new one.
+func writeSynced(path string, text []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".new-") // It has the mode 600.
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(append(text, '\n'))
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	folder, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(folder.Sync(), folder.Close())
+}
+
+var (
+	runName  = regexp.MustCompile(`^[0-9a-f]{8}\z`)
+	identity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\z`)
+	number   = regexp.MustCompile(`^[0-9]{1,18}\z`)
+)
+
+// usableID tells if an ID can be in a command. With a number, the CLI reads the
+// exact zone. With each other text, it looks for a name.
+func (r *Resource) usableID(id string) bool {
+	return identity.MatchString(id) && (r.Kind != platform.Zone || number.MatchString(id))
+}
+
+func loadLedger(dir string) (*Ledger, error) {
+	damaged := platform.Plain("the ledger is missing or damaged: " + filepath.Base(dir))
+	text, err := os.ReadFile(filepath.Join(dir, ledgerFile))
+	if err != nil {
+		return nil, damaged
+	}
+	var l Ledger
+	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || !runName.MatchString(l.Run) || l.App == nil || l.Config.Check() != nil {
+		return nil, damaged
+	}
+	// The names come only from the run, so a changed file selects no other resource.
+	want := newLedger(l.Config, l.Run, l.Class)
+	if (want.Zone == nil) != (l.Zone == nil) || len(l.Extra) > 0 && l.StartAsked.IsZero() {
+		return nil, damaged
+	}
+	for _, r := range l.all() {
+		if r == nil {
+			return nil, damaged
+		}
+		name := want.App.Name
+		if r == l.Zone {
+			name = want.Zone.Name
+		}
+		known := slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State)
+		if !known || r.Name != name || (r.Kind == platform.Zone) != (r == l.Zone) || r.ID != "" && !r.usableID(r.ID) ||
+			r.State == Owned && r.ID == "" || (r.State == Planned || r.State == Creating) && r.ID != "" ||
+			r.Volume != "" && !identity.MatchString(r.Volume) || r.Pod != "" && !identity.MatchString(r.Pod) {
+			return nil, damaged
+		}
+	}
+	return &l, nil
+}
+
+func lock(path, busy string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, platform.Plain("a folder is not usable")
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		return nil, platform.Plain(busy)
+	}
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // A child between fork and exec has the file too.
+		f.Close()
+	}, nil
+}
+
+// reserve makes the folder of a new run in root. It compares the allowances of all
+// runs in root, and of those outside, with the limit for all runs. An allowance
+// always counts, also after the end of its run.
+func reserve(root string, c Config, class string) (dir string, l *Ledger, err error) {
+	if err := safeRoot(root, class); err != nil {
+		return "", nil, err
+	}
+	unlock, err := lock(filepath.Join(root, "lock"), "a different run starts now. Try again")
+	if err != nil {
+		return "", nil, err
+	}
+	defer unlock()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", nil, platform.Plain("the root folder is not readable")
+	}
+	sum, open := *c.Outside+c.Allowance, 0
+	for _, e := range entries {
+		if e.Name() == "lock" || !e.IsDir() && !runName.MatchString(e.Name()) {
+			continue
+		}
+		old, err := loadLedger(filepath.Join(root, e.Name()))
+		if err != nil {
+			return "", nil, err // An unknown run has an unknown cost.
+		}
+		sum += old.Config.Allowance
+		if !old.Closed {
+			open++
+		}
+	}
+	if sum > platform.TotalLimit {
+		return "", nil, platform.Plain(fmt.Sprintf("all runs together would cost %.2f USD, and the limit is %d USD", sum, platform.TotalLimit))
+	}
+	if open >= maxOpen {
+		return "", nil, platform.Plain(fmt.Sprintf("%d runs are open in this folder. End one, or use cleanup", open))
+	}
+	l = newLedger(c, randomHex(4), class)
+	dir = filepath.Join(root, l.Run)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", nil, err
+	}
+	for _, name := range []string{emptyDir, evidenceDir, privateDir} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			return "", nil, err
+		}
+	}
+	return dir, l, l.save(dir)
+}
+
+// safeRoot refuses a folder in a repository, and one below settings of the CLI. The
+// CLI looks there too, and could change a foreign app. The stand-in does not look.
+func safeRoot(root, class string) error {
+	info, err := os.Lstat(root)
+	if !filepath.IsAbs(root) || err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		return platform.Plain("the root folder needs an absolute path, must exist, and needs the mode 700")
+	}
+	for up := filepath.Clean(root); ; up = filepath.Dir(up) {
+		for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
+			if _, err := os.Lstat(filepath.Join(up, name)); !os.IsNotExist(err) && class == ClassPlatform {
+				return platform.Plain("the root folder, or one above it, has " + name)
+			}
+		}
+		if up == filepath.Dir(up) {
+			return nil
+		}
+	}
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// settings returns bunny.jsonc. A secret is only the name of a line in .env. The
+// list of the endpoints is always empty.
+func (l *Ledger) settings(endpoint string) ([]byte, []string, error) {
+	type object = map[string]any
+	c := l.Config
+	env := map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
+	secrets := []string{"SECRET_POSTGRES_PASSWORD"}
+	if c.Track == S3Outage {
+		env["BACKUPS"], env["BACKUP_NAME"], env["BACKUP_PASSPHRASE"] = "on", "reliability-"+l.Run, "SECRET_BACKUP_PASSPHRASE"
+		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, "SECRET_S3_SECRET_KEY"
+		secrets = append(secrets, "SECRET_BACKUP_PASSPHRASE", "SECRET_S3_SECRET_KEY")
+	}
+	containers := object{database: object{"image": c.Image, "registry": c.Registry, "env": env, "endpoints": []string{},
+		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}}}}
+	if c.Track == Sidecar {
+		// The same image stands in for the app of a customer, because its digest is
+		// proven. Its own database has a different port, and no volume.
+		containers[client] = object{"image": c.Image, "registry": c.Registry, "endpoints": []string{}, "env": map[string]string{
+			"POSTGRES_PASSWORD": "SECRET_OWN_PASSWORD", "BACKUPS": "off", "POSTGRES_CONFIG": "port = 5433",
+			"CLIENT_PASSWORD": "SECRET_POSTGRES_PASSWORD"}}
+		secrets = append(secrets, "SECRET_OWN_PASSWORD")
+	}
+	text, err := json.Marshal(object{"version": "2026-05-11", "app": object{"name": l.App.Name, "regions": []string{region},
+		"scaling": object{"min": 1, "max": 1}, "containers": containers}}, jsontext.WithIndent("  "), json.Deterministic(true))
+	return text, secrets, err
+}
+
+// Plan returns the dry run as text. It starts nothing, and writes nothing.
+func Plan(c Config) (string, error) {
+	if err := c.Check(); err != nil {
+		return "", err
+	}
+	l := newLedger(c, "RUN", ClassPlatform)
+	text, _, err := l.settings(s3Host)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\nOwned by the run:\n")
+	for _, r := range l.all() {
+		fmt.Fprintf(&b, "- %s %s\n", r.Kind, r.Name)
+	}
+	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
+		c.Minutes, c.Allowance, *c.Outside, text, strings.Join(notProven(c.Track), "\n- "))
+	return b.String(), nil
+}

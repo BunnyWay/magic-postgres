@@ -120,6 +120,8 @@ type Spec struct {
 	// database or plans a resource.
 	MaxHours float64 `json:"max_hours"`
 	Budget   *Budget `json:"budget"`
+	// Full is only for the host driver. See Full.
+	Full *Full `json:"full_volume,omitzero"`
 }
 
 // Budget has the current prices, or an allowance for the whole run. The operator
@@ -190,7 +192,9 @@ func (s Spec) local() bool { return s.Region == localRegion && s.Runtime == loca
 
 // LocalOnly tells if the run needs no budget: it is small, and it stays on this
 // computer. If somebody gives a budget, then the run needs all fields.
-func (s Spec) LocalOnly() bool { return s.local() && s.Size <= largeSize && s.Budget == nil }
+func (s Spec) LocalOnly() bool {
+	return s.local() && s.Size <= largeSize && s.Budget == nil && s.Full == nil
+}
 
 // CheckSize compares a measured size of the data with the target. The layout has
 // only complete chunks, so a difference of half a chunk is normal.
@@ -257,8 +261,12 @@ func (s Spec) priced(hours float64) float64 {
 	}
 	b := s.Budget
 	gb := float64(s.Size) / 1e9
+	life := max(hours, s.MaxHours) + cleanupHours
+	if s.Full != nil {
+		life = max(life, s.Full.LifetimeHours)
+	}
 	volumes := (float64(s.SourceVolume) + float64(s.RestoreVolume)) / 1e9
-	return (max(hours, s.MaxHours)+cleanupHours)*(volumes*price(b.VolumeGBHour)+
+	return life*(volumes*price(b.VolumeGBHour)+
 		stored*gb*price(b.StorageGBHour)+
 		2*price(b.ComputeHour)) +
 		sent*gb*price(b.TransferGB)
@@ -312,6 +320,9 @@ func (s Spec) Preflight() (problems []string) {
 	// The cost counts only if each part of it is correct.
 	complete := estimate.Cost != nil && s.MaxHours > 0 && s.MaxHours <= maxRunHours
 	need := Bytes(float64(s.Size) * (1 + headroom))
+	if s.Full != nil {
+		problems, need = append(problems, s.fullProblems()...), 0
+	}
 	for _, v := range []struct {
 		name string
 		size Bytes

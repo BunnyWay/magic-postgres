@@ -3,6 +3,7 @@ package restore
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -35,7 +36,8 @@ type Receipt struct {
 	Open *Attempt `json:"open,omitempty"`
 	// Done is the last request that ended well.
 	Done *Done `json:"done,omitempty"`
-	// Consumed has each request that ended well. They never run again.
+	// Consumed has each request and each approval that ended well. They never
+	// run again.
 	Consumed []string `json:"consumed"`
 	// Adopted is the ID of the copy that the customer accepted.
 	Adopted string `json:"adopted,omitempty"`
@@ -43,12 +45,14 @@ type Receipt struct {
 
 // Attempt is one try of a request.
 type Attempt struct {
-	ID      string    `json:"id"`
-	Request string    `json:"request"`
-	Kind    Kind      `json:"kind"`
-	Source  string    `json:"source"`
-	Target  time.Time `json:"target,omitzero"`
-	At      time.Time `json:"at"`
+	ID      string `json:"id"`
+	Request string `json:"request"`
+	// Approval permits this attempt. A different one cannot continue it.
+	Approval string    `json:"approval,omitempty"`
+	Kind     Kind      `json:"kind"`
+	Source   string    `json:"source"`
+	Target   time.Time `json:"target,omitzero"`
+	At       time.Time `json:"at"`
 	// Failed means that the attempt ended without a database. A different
 	// request can then follow.
 	Failed bool `json:"failed,omitempty"`
@@ -60,6 +64,7 @@ type Done struct {
 	Request  string    `json:"request"`
 	SystemID uint64    `json:"system_id,string"`
 	Timeline uint32    `json:"timeline"`
+	Approval string    `json:"approval,omitempty"`
 	At       time.Time `json:"at"`
 }
 
@@ -87,11 +92,12 @@ func (r *Receipt) valid() bool {
 		seen[digest] = true
 	}
 	if o := r.Open; o != nil && (!idPattern.MatchString(o.ID) || !digestPattern.MatchString(o.Request) || seen[o.Request] ||
-		o.Kind != Moment && o.Kind != Copy || o.Source == "" || o.At.IsZero()) {
+		o.Approval != "" && !digestPattern.MatchString(o.Approval) || seen[o.Approval] ||
+		o.Kind != Moment && o.Kind != Copy && o.Kind != Recovery || o.Source == "" || o.At.IsZero()) {
 		return false
 	}
 	// A restore always begins a new timeline, so the first one is 2.
-	if d := r.Done; d != nil && (!idPattern.MatchString(d.ID) || !seen[d.Request] || d.SystemID == 0 || d.Timeline < 2 || d.At.IsZero()) {
+	if d := r.Done; d != nil && (!idPattern.MatchString(d.ID) || !seen[d.Request] || d.Approval != "" && !seen[d.Approval] || d.SystemID == 0 || d.Timeline < 2 || d.At.IsZero()) {
 		return false
 	}
 	return r.Version == formatVersion && (r.Done != nil) == (len(r.Consumed) > 0) && (r.Adopted == "" || idPattern.MatchString(r.Adopted))
@@ -101,6 +107,18 @@ func (r *Receipt) encode() []byte { return encode(r) }
 
 func (r *Receipt) consumed(request string) bool { return slices.Contains(r.Consumed, request) }
 
+// fits tells if the backups of the own place have the last result.
+func (r *Receipt) fits(p Plan) error {
+	switch d := r.Done; {
+	case d == nil:
+	case d.SystemID != p.SystemID:
+		return problem(ReasonIdentity, "the last restore had a different one")
+	case d.Timeline > p.Highest:
+		return problem(ReasonLostResult, fmt.Sprintf("timeline %d is missing", d.Timeline))
+	}
+	return nil
+}
+
 func (r *Receipt) claim(a Attempt) { r.Open = &a }
 
 // complete records a result. It ends the open attempt only if it is the same.
@@ -109,7 +127,11 @@ func (r *Receipt) complete(d Done) {
 		r.Open = nil
 	}
 	r.Done = &d
-	r.Consumed = append(r.Consumed, d.Request)
+	for _, used := range []string{d.Request, d.Approval} {
+		if used != "" && !r.consumed(used) {
+			r.Consumed = append(r.Consumed, used)
+		}
+	}
 }
 
 func encode(v any) []byte {
