@@ -22,10 +22,12 @@ const maxSkew = 5 * time.Minute
 //
 // It is the reason why a wrong selection of the product cannot delete a file.
 type Gate struct {
+	// Host and Zone are what the backup tool knows.
 	Host, Zone string
 	Fixture    Fixture
 	Selection  Selection
-	Upstream   http.Handler
+	// Upstream gets each permitted request: a stand-in, or the Zone of bunny.net.
+	Upstream http.Handler
 	// Expire permits the deletion. Without it, the gate only permits reads.
 	Expire bool
 	// Before sees each deletion before S3. False cuts the connection.

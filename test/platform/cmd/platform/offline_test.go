@@ -51,6 +51,8 @@ var liveFiles = map[string][]string{
 	tree + "/tls/spec.go":              {"net/netip"},
 	tree + "/tls/store.go":             {"net/netip"},
 	tree + "/tls/witness.go":           {"net/netip"},
+
+	tree + "/retention/cmd/retention/run.go": {"os/exec"},
 }
 
 // live tells if an import can use the network, start a program, or avoid the
