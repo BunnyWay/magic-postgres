@@ -48,7 +48,7 @@ var (
 	SettingsWrong = add(Message{
 		Code: "MP101", Level: Refusal,
 		What: "The database does not start, because some settings are wrong.",
-		Next: "Correct the settings above, then deploy again.",
+		Next: "Correct the settings above, then start the container again.",
 	})
 	SettingUnknown = add(Message{
 		Code: "MP102", Level: Warning,
@@ -90,7 +90,7 @@ var (
 	OtherFolder = add(Message{
 		Code: "MP204", Level: Refusal,
 		What: "The volume has a database, but not in the folder that this image uses.",
-		Next: "Set PGDATA to the folder above, then deploy again.",
+		Next: "Set PGDATA to the folder above, then start the container again.",
 	})
 	Damaged = add(Message{
 		Code: "MP205", Level: Refusal,
@@ -127,7 +127,7 @@ var (
 		Code: "MP211", Level: Error,
 		What: "The image could not create the database.",
 		Data: "The volume has no database, and no data is lost.",
-		Next: "Correct the problem above, then deploy again. The creation then starts from zero.",
+		Next: "Correct the problem above, then start the container again. The creation then starts from zero.",
 	})
 	StoppedAlone = add(Message{
 		Code: "MP212", Level: Error,
@@ -138,13 +138,13 @@ var (
 	ConfigurationWrong = add(Message{
 		Code: "MP213", Level: Refusal,
 		What: "Postgres does not accept its configuration.",
-		Next: "Correct POSTGRES_CONFIG or the command of the container, then deploy again.",
+		Next: "Correct POSTGRES_CONFIG or the command of the container, then start the container again.",
 	})
 	StartFailed = add(Message{
 		Code: "MP214", Level: Error,
 		What: "The image could not start the database.",
 		Data: "The data stays on the volume.",
-		Next: "Correct the problem above, then deploy again.",
+		Next: "Correct the problem above, then start the container again.",
 	})
 	Stopped = add(Message{
 		Code: "MP215", Level: Info,
@@ -155,7 +155,7 @@ var (
 	VolumeUnreadable = add(Message{
 		Code: "MP216", Level: Refusal,
 		What: "The image cannot read the volume.",
-		Next: "Make sure that the volume works, then deploy again.",
+		Next: "Make sure that the volume works, then start the container again.",
 	})
 
 	LargeChangeFiles = add(Message{
@@ -168,7 +168,7 @@ var (
 	RootFolder = add(Message{
 		Code: "MP218", Level: Refusal,
 		What: "The database is in the top folder of the volume. PGDATA cannot name this folder.",
-		Next: "Attach the volume at /var/lib/postgresql/data, set PGDATA to /var/lib/postgresql/data, then deploy again.",
+		Next: "Attach the volume at /var/lib/postgresql/data, and set PGDATA to this folder. Then start the container again.",
 	})
 	JobsOff = add(Message{
 		Code: "MP219", Level: Warning,
@@ -225,7 +225,7 @@ var (
 	BackupUnreadable = add(Message{
 		Code: "MP304", Level: Refusal,
 		What: "Backups are on, but the image cannot read the backups in S3.",
-		Next: "Correct the problem above, then deploy again.",
+		Next: "Correct the problem above, then start the container again.",
 	})
 	BackupWaiting = add(Message{
 		Code: "MP305", Level: Warning,
@@ -259,7 +259,7 @@ var (
 		Code: "MP310", Level: Error,
 		What: "The image could not prepare the backups, so the database does not accept connections.",
 		Data: "The data stays on the volume.",
-		Next: "Correct the problem above, then deploy again.",
+		Next: "Correct the problem above, then start the container again.",
 	})
 	ChangesWait = add(Message{
 		Code: "MP311", Level: Warning,
@@ -331,7 +331,7 @@ var (
 		Code: "MP602", Level: Error,
 		What: "The image could not set the password, because this user cannot log in to the database.",
 		Data: "The data stays on the volume.",
-		Next: "Set POSTGRES_USER to a user that exists, then deploy again.",
+		Next: "Set POSTGRES_USER to a user that exists, then start the container again.",
 	})
 	UserMissing = add(Message{
 		Code: "MP603", Level: Warning,

@@ -34,13 +34,24 @@ func TestRules(t *testing.T) {
 	}
 }
 
+// TestDeploy: on Magic Containers, a deploy ignores a changed setting. Only a
+// message about the image or the volume can ask for one.
+func TestDeploy(t *testing.T) {
+	permitted := map[string]bool{OtherVersion.Code: true, WrongMount.Code: true}
+	for _, m := range All {
+		if text := strings.ToLower(m.What + m.Data + m.Next); strings.Contains(text, "deploy") && !permitted[m.Code] {
+			t.Errorf("%s asks for a deploy: %q", m.Code, m.Next)
+		}
+	}
+}
+
 func TestText(t *testing.T) {
 	got := SettingsWrong.Text("A is wrong.", "B is\nwrong.")
 	want := `[magic] REFUSED MP101: The database does not start, because some settings are wrong.
 [magic] - A is wrong.
 [magic] - B is wrong.
 [magic] Data: The existing data did not change.
-[magic] Next: Correct the settings above, then deploy again.
+[magic] Next: Correct the settings above, then start the container again.
 `
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)

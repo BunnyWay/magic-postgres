@@ -7,7 +7,7 @@ var (
 		Code: "MP416", Level: Warning,
 		What: "The volume is empty, and S3 has a backup. Only an operator can approve a recovery to this volume.",
 		Data: "The image wrote only the ID of the approval to the volume. The backups did not change.",
-		Next: "First look for the old volume. If it is lost, stop the old instance, and make sure that it cannot start again. Then set the approval, and deploy again with this volume.",
+		Next: "First look for the old volume. If it is lost, stop the old instance, and make sure that it cannot start again. Then set the approval, and start the container again with this volume.",
 	})
 	ApprovalWrong = add(Message{
 		Code: "MP417", Level: Refusal,

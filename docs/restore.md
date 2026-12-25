@@ -181,8 +181,7 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 
 | Reason in the log | What to do |
 |---|---|
-| `an earlier restore did not end` | Deploy the volume of the restore with the same settings again, and let the restore end. If this volume is lost, see [The new volume is lost too](#the-new-volume-is-lost-too). |
-| `this volume is older` | This is the old volume, from before a complete restore. Use the restored volume. To read the old data, start the old volume with a new `BACKUP_NAME`, and not with your app. Its scheduled jobs then run too. |
+| `an earlier restore did not end` | Start the container with the volume of the restore and the same settings, and let the restore end. If this volume is lost, see [The new volume is lost too](#the-new-volume-is-lost-too). |
 | `the backups changed during the restore` | A different container writes to the same place. Stop it, and start again. |
 | `this instance does not own the place in S3` | A different volume restores the same place. Decide which volume is the correct one, and stop the other container. |
 | `changes are missing in the backups` | See [A change file is missing](#a-change-file-is-missing-mp414-mp415). |
@@ -190,7 +189,7 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 | `nobody can tell which state was current at this moment` | Select a moment that is more than 1 minute away from the one in the log. |
 | `there is no proof that the restored database is correct` | A change file can be damaged. Keep all files. Select a moment before the last file in the log. |
 | `the result of the last restore is not in the backups` | The last restore ended, but its volume went away before a backup. Keep all files, and look for this volume. |
-| `this volume is older than the last restore` | A restore ended on a different volume. Use that volume. This one never starts again with this backup ID. |
+| `this volume is older than the last restore` | A restore ended on a different volume. Use that volume. This one never starts again with this backup ID. To read its old data, start it with a [random backup ID](backup-identity.md#make-a-random-backup-id) in `BACKUP_NAME`, and not with your app. Its scheduled jobs then run too. |
 | `the volume is too small` | Attach a larger one. The log has the size. |
 | `the record of earlier restores is not clear` | Make sure that the S3 key can read and write. Do not delete the record. |
 

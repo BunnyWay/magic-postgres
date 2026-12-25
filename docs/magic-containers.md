@@ -117,7 +117,7 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 1. Get a certificate for a domain name, for example `db.example.com`. The image cannot get one: see [the gates](#parts-that-are-off).
 2. Write the certificate and the key into `.env`, between the quotes.
 3. Set `ALLOWED_IPS` to the addresses of your clients. The CLI makes an IPv4 address, so use IPv4. `check.sh` refuses `/0`.
-4. Deploy. Then find the address, and create an A record for it:
+4. Deploy the new app. Then find the address, and create an A record for it:
 
    ```sh
    bunny apps endpoints list
