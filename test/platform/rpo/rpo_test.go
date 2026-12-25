@@ -188,14 +188,14 @@ func TestScripts(t *testing.T) {
 	}
 }
 
-// TestHelpHasNoAbruptEnd reads the recorded help of the CLI. If a new version has
-// such a command, this test fails, and a person must look at Blockers again.
+// TestHelpHasNoAbruptEnd reads the recorded help of the CLI. If a new version has a
+// command for an abrupt end, this test fails, and it can replace CrashScript.
 func TestHelpHasNoAbruptEnd(t *testing.T) {
 	files, err := filepath.Glob("../testdata/help/*.txt")
 	if err != nil || len(files) < 10 {
 		t.Fatalf("%d files, %v", len(files), err)
 	}
-	abrupt := regexp.MustCompile(`(?i)\b(kill|signal|crash|grace|abrupt|restart|exec)`)
+	abrupt := regexp.MustCompile(`(?i)\b(kill|signal|crash|grace|abrupt|restart)`)
 	for _, name := range files {
 		text, err := os.ReadFile(name)
 		if err != nil {

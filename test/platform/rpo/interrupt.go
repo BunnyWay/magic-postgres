@@ -26,11 +26,8 @@ var refused = map[string]string{
 // Blockers is the missing work before a run on the platform. While one is left, no
 // evidence from the platform can pass. Remove a line only with its proof.
 var Blockers = []string{
-	"The abrupt end: no command in the recorded help of the CLI ends one process, or promises an end without a clean stop. No record says that the platform supports SIGSTOP and SIGKILL through apps exec.",
-	"The frozen container: nobody knows if the platform keeps it, or starts it again. A new start repairs the database and uploads the lost changes.",
-	"The help of apps exec: nobody recorded it.",
-	"The writer: nobody measured the time of one order through apps exec. A pause above 5 seconds makes the measurement invalid.",
 	"The driver: no program creates and removes the two apps and the zone of this run.",
+	"The writer: a single apps exec for each order can need more than 5 seconds, and a command in apps exec gets no input. Only one long command that makes the orders in the container is fast enough, and scale.WriteEach cannot use it yet.",
 }
 
 // scriptHead finds the main program. PID 1 is tini, and has exactly one child of

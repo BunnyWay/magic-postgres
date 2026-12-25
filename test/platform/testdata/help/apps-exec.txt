@@ -1,0 +1,31 @@
+bunny apps exec
+
+Open an interactive shell in a running container, or run one command with `--
+<command>`.
+
+Options:
+      --id         App ID (defaults to the linked app; prompts when none)
+                                                                        [string]
+      --pod        Pod (instance) name; prompts when left out           [string]
+      --container  Container name or ID; prompts when left out          [string]
+
+Global Options:
+  -p, --profile  Configuration profile to use      [string] [default: "default"]
+  -o, --output   Output format
+        [string] [choices: "text", "json", "table", "csv", "markdown"] [default:
+                                                                         "text"]
+      --api-key  API key (takes priority over profile and environment)  [string]
+  -v, --verbose  Enable verbose output                [boolean] [default: false]
+      --help     Show help                                             [boolean]
+      --version  Show version number                                   [boolean]
+
+Examples:
+  bunny apps exec                           Pick a pod and container, then open
+                                            a shell
+  bunny apps exec --pod <pod> --container   Open a shell in the api container of
+  api                                       one pod
+  bunny apps exec -- whoami                 Run one command and print its output
+  bunny apps exec --container api -- sh -c  Run a pipeline through the
+  'ls /app | head'                          container's shell
+  bunny apps exec --pod <pod> --container   Print the session's WebSocket URL
+  api --output json                         instead of connecting
