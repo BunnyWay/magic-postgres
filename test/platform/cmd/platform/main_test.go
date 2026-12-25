@@ -94,7 +94,7 @@ func completed(t *testing.T, specFile, name, zone string) string {
 	}
 	return strings.NewReplacer(
 		platform.Repository+":REPLACE_TAG@sha256:REPLACE_DIGEST", s.Image,
-		"REPLACE_APP_NAME", name, "REPLACE_REGION", s.Region, "REPLACE_BACKUP_NAME", name,
+		"REPLACE_APP_NAME", name, "REPLACE_REGION", s.Region,
 		"REPLACE_GHCR_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
 		"REPLACE_S3_ENDPOINT", "https://s3.example.com", "REPLACE_STORAGE_ZONE", zone, `"REPLACE_SIZE_GB"`, "5",
 		"REPLACE_APP_IMAGE", "ghcr.io/example/app", "REPLACE_APP_TAG", "v2", "REPLACE_APP_DIGEST", strings.Repeat("ab", 32),

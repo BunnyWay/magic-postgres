@@ -19,9 +19,6 @@
         "env": {
           "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
           "BACKUPS": "on",
-          // The ID of the backups. Do not invent it: echo "db-$(openssl rand -hex 6)"
-          // Never change it, and use it for one database only. Guide: docs/backup-identity.md
-          "BACKUP_NAME": "REPLACE_BACKUP_NAME",
           "BACKUP_PASSPHRASE": "SECRET_BACKUP_PASSPHRASE",
           "S3_ENDPOINT": "REPLACE_S3_ENDPOINT",
           "S3_BUCKET": "REPLACE_STORAGE_ZONE",
