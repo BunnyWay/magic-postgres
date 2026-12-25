@@ -18,11 +18,13 @@ func TestOutage(t *testing.T) {
 
 func TestSlow(t *testing.T) {
 	s, c := standIn(t)
-	s.SetFaults(Slow(2, 200*time.Millisecond))
+	// A normal answer takes milliseconds, but a busy computer can make it much slower.
+	const delay = 2 * time.Second
+	s.SetFaults(Slow(2, delay))
 	for i, slow := range []bool{false, true, false, true} {
 		start := time.Now()
 		c.do(200, "GET", "", "list-type=2", nil)
-		if took := time.Since(start); (took >= 200*time.Millisecond) != slow {
+		if took := time.Since(start); (took >= delay) != slow {
 			t.Errorf("request %d took %v", i+1, took)
 		}
 	}

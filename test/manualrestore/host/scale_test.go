@@ -200,8 +200,8 @@ func TestScaleRealImage(t *testing.T) {
 			t.Errorf("%s has no time", name)
 		}
 	}
-	// The container sees the disk of this computer, and not a volume with 2 GB.
-	if len(r.Open) != 3 {
+	// The container sees a volume with 2 GB, so only the loss of writes stays open.
+	if !slices.Equal(r.Open, []string{scale.LossNotMeasured}) {
 		t.Errorf("not proven: %q", r.Open)
 	}
 	// One of the two chunks is in the backup, and the other one only in change files.

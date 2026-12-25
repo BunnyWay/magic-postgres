@@ -712,8 +712,10 @@ func realImage(t *testing.T) (*fake.Platform, *host.Driver) {
 		mu.Lock()
 		defer mu.Unlock()
 		a.Env["SSL_CERT_FILE"] = ca
+		// Only this test writes to the volume, so df does not show other work on the host.
+		volume := docker.SmallVolume(t, image, d.Config.GB*1e9>>20)
 		containers[a.ID] = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Hosts: []string{name}, Env: a.Env,
-			Volumes: map[string]string{docker.Volume(t): "/var/lib/postgresql"}, Files: map[string][]byte{ca: store.CA}})
+			Volumes: map[string]string{volume: "/var/lib/postgresql"}, Files: map[string][]byte{ca: store.CA}})
 	}
 	undeployed := func(a *fake.App) { containers[a.ID].Stop() }
 	inside := func(a *fake.App, args []string) (string, int) {
