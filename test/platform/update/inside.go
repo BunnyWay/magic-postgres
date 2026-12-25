@@ -19,9 +19,9 @@ const (
 	// same socket for a moment, and its folder ends with ".creating".
 	readyScript = query + ` -c "select 'ready=' || 42 where current_setting('data_directory') not like '%.creating'"`
 
-	// extensionScript installs extensions with data and an index. Nothing updates
+	// ExtensionScript installs extensions with data and an index. Nothing updates
 	// them later, because an older image cannot undo that.
-	extensionScript = query +
+	ExtensionScript = query +
 		` -c "create extension amcheck"` +
 		` -c "create extension vector" -c "create table update_vector as select n, array[n, 1000 - n, 7]::vector as v from generate_series(1, 1000) n"` +
 		` -c "alter table update_vector alter v type vector(3)" -c "create index on update_vector using hnsw (v vector_l2_ops)"` +
@@ -33,9 +33,9 @@ const (
 		` -c "create index on update_hstore using gin (h)"` +
 		` -c "select 'installed=' || 5"`
 
-	// factsScript changes nothing. build is the sum of the program and of all
+	// FactsScript changes nothing. build is the sum of the program and of all
 	// packages, so it shows which image really runs.
-	factsScript = `build=$({ sha256sum <"$(command -v magic-postgres)"; dpkg-query -W; } | sha256sum); echo "build=${build%% *}"; ` + query +
+	FactsScript = `build=$({ sha256sum <"$(command -v magic-postgres)"; dpkg-query -W; } | sha256sum); echo "build=${build%% *}"; ` + query +
 		` -c "set enable_seqscan = off"` +
 		` -c "select 'version=' || current_setting('server_version_num')"` +
 		` -c "select 'system_id=' || system_identifier from pg_control_system()"` +
@@ -60,14 +60,16 @@ var answers = map[string]string{
 
 var extensions = []string{"ext_amcheck", "ext_vector", "ext_postgis", "ext_pg_trgm", "ext_hstore"}
 
-func writeScript(run string, from, to int) string {
-	return query + fmt.Sprintf(` -c "create table if not exists update_rows (n int primary key, body text not null)"`+
+// WriteScript adds rows that everybody can calculate again.
+func WriteScript(run string, from, to int) string {
+	// A notice about an existing table would be an unknown line.
+	return query + fmt.Sprintf(` -c "set client_min_messages = warning" -c "create table if not exists update_rows (n int primary key, body text not null)"`+
 		` -c "create index if not exists update_rows_body on update_rows (body)"`+
 		` -c "insert into update_rows select n, md5('%s:' || n) from generate_series(%d, %d) n" -c "select 'written=' || %[3]d"`, run, from, to)
 }
 
-// sum calculates the rows again on this computer.
-func sum(run string, rows int) string {
+// Sum calculates the rows again on this computer.
+func Sum(run string, rows int) string {
 	all := make([]string, rows)
 	for i := range all {
 		all[i] = fmt.Sprintf("%d:%x", i+1, md5.Sum(fmt.Appendf(nil, "%s:%d", run, i+1)))
@@ -115,6 +117,32 @@ func (d *Driver) ask(ctx context.Context, label, script string) (map[string]stri
 	return values, nil
 }
 
+// FactNames are the lines of FactsScript.
+var FactNames = append([]string{"build", "version", "system_id", "catalog", "started", "rows", "sum", "indexes",
+	"ask_vector", "ask_postgis", "ask_trgm", "ask_hstore"}, extensions...)
+
+// CheckFacts compares an answer of FactsScript with the rows of WriteScript and the data
+// of ExtensionScript.
+func CheckFacts(got map[string]string, run string, rows int) error {
+	if got["rows"] != strconv.Itoa(rows) || got["sum"] != Sum(run, rows) {
+		return platform.Plain("ROWS ARE LOST OR CHANGED")
+	}
+	for name, want := range answers {
+		if got[name] != want {
+			return platform.Plain(name + ": the extension does not give the known answer")
+		}
+	}
+	for _, name := range extensions {
+		if got[name] == "" {
+			return platform.Plain(name[4:] + ": the extension is missing")
+		}
+	}
+	if !digits.MatchString(got["indexes"]) || got["indexes"] == "0" {
+		return platform.Plain("no index has a good check")
+	}
+	return nil
+}
+
 // Revision is what runs at one moment, seen by the platform and in the container.
 type Revision struct {
 	Digest string `json:"digest"`
@@ -142,28 +170,21 @@ var (
 // look reads the revision, and compares the rows and the extensions with the known
 // values. Wrong data ends the test.
 func (d *Driver) look(ctx context.Context, rows int) (Revision, error) {
-	got, err := d.ask(ctx, "facts", factsScript)
+	got, err := d.ask(ctx, "facts", FactsScript)
 	if err != nil {
 		return Revision{}, err
 	}
-	if got["rows"] != strconv.Itoa(rows) || got["sum"] != sum(d.book.Run, rows) {
-		return Revision{}, stop("ROWS ARE LOST OR CHANGED")
+	if err := CheckFacts(got, d.book.Run, rows); err != nil {
+		return Revision{}, fatal{err}
 	}
 	r := Revision{Digest: d.image.digest(), Pod: d.book.App.Pod, Volume: d.book.App.Volume, Build: got["build"], Version: got["version"],
 		Catalog: got["catalog"], SystemID: got["system_id"], Rows: rows, Extensions: map[string]string{}}
-	for name, want := range answers {
-		if got[name] != want {
-			return Revision{}, stop(name + ": the extension does not give the known answer")
-		}
-	}
 	for _, name := range extensions {
-		if r.Extensions[name[4:]] = got[name]; got[name] == "" {
-			return Revision{}, stop(name[4:] + ": the extension is missing")
-		}
+		r.Extensions[name[4:]] = got[name]
 	}
 	r.Started, err = strconv.ParseInt(got["started"], 10, 64)
 	if err != nil || !hash.MatchString(r.Build) || !version.MatchString(r.Version) || !digits.MatchString(r.Catalog) ||
-		!digits.MatchString(r.SystemID) || !digits.MatchString(got["indexes"]) || got["indexes"] == "0" {
+		!digits.MatchString(r.SystemID) {
 		return Revision{}, stop("the facts of the database are not complete")
 	}
 	return r, nil

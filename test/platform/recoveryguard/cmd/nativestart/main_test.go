@@ -18,8 +18,14 @@ func TestCommand(t *testing.T) {
 		want string
 	}{
 		{nil, 2, "nativestart plan"},
-		{[]string{"--help"}, 0, "recoveryguard cleanup"},
-		{[]string{"cleanup"}, 2, "nativestart plan"},
+		{[]string{"--help"}, 0, "nativestart cleanup"},
+		{[]string{"other"}, 2, "nativestart plan"},
+		{[]string{"cleanup"}, 1, "absolute paths"},
+		{append([]string{"cleanup", "-root", "/nowhere"}, nowhere...), 1, "root folder"},
+		{append([]string{"restore-plan"}, good...), 0, "apps env set RESTORE_APPROVAL ID2/db-RANDOM/APPROVAL --id ID2"},
+		{append([]string{"restore-plan", "-group", "lost"}, good...), 0, "for each of 1 groups"},
+		{append([]string{"restore-plan", "-group", "other"}, good...), 1, "-group must be"},
+		{append(append([]string{"restore"}, good...), nowhere...), 1, "root folder"},
 		{append([]string{"plan"}, good...), 0, "logs?search=MP401"},
 		{append([]string{"plan"}, good[:8]...), 1, "cost of all other runs is unknown"},
 		{append([]string{"plan"}, append(good, nowhere...)...), 2, "not defined"},

@@ -66,7 +66,7 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	if left := f.left(); !slices.Equal(left, []string{"production-app", "production-zone"}) {
 		t.Errorf("left: %q", left)
 	}
-	for _, u := range []*unit{d.source, d.guard} {
+	for _, u := range d.units {
 		if l, err := loadLedger(u.dir); err != nil || !l.Closed {
 			t.Errorf("a ledger is open: %v", err)
 		}
@@ -205,9 +205,7 @@ func TestKilled(t *testing.T) {
 		}
 		func() {
 			defer func() { recover() }()
-			var err error
-			d.config = config()
-			if d.source, d.guard, err = reserve(dir, d.config, d.Class); err != nil {
+			if err := d.reserve(dir, config(), 2); err != nil {
 				t.Error(err)
 			}
 			d.test(t.Context())
@@ -233,15 +231,15 @@ func TestKilled(t *testing.T) {
 
 func TestReserve(t *testing.T) {
 	dir := root(t)
-	if _, _, err := reserve(dir, config(), "simulated"); err != nil {
+	if err := driver(newFake()).reserve(dir, config(), 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := reserve(dir, config(), "simulated"); err == nil || !strings.Contains(err.Error(), "open") {
+	if err := driver(newFake()).reserve(dir, config(), 2); err == nil || !strings.Contains(err.Error(), "open") {
 		t.Errorf("a run too many: %v", err)
 	}
 	c, usd := config(), 497.0
 	c.Outside = &usd
-	if _, _, err := reserve(dir, c, "simulated"); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
+	if err := driver(newFake()).reserve(dir, c, 2); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
 		t.Errorf("above the limit: %v", err)
 	}
 	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
@@ -265,9 +263,7 @@ func TestReserve(t *testing.T) {
 // TestPermitted has commands that the test part never sends.
 func TestPermitted(t *testing.T) {
 	d := driver(newFake())
-	var err error
-	d.config = config()
-	if d.source, d.guard, err = reserve(root(t), d.config, d.Class); err != nil {
+	if err := d.reserve(root(t), config(), 2); err != nil {
 		t.Fatal(err)
 	}
 	a, z := d.source.book.App, d.source.book.Zone
@@ -276,8 +272,8 @@ func TestPermitted(t *testing.T) {
 	if d.permitted(d.guard, appDir, d.deployArgs()) {
 		t.Error("the guard app can start before the source stopped")
 	}
-	d.stopped = true
-	if !d.permitted(d.guard, appDir, d.deployArgs()) || d.permitted(d.source, appDir, d.deployArgs()) || d.permitted(d.source, emptyDir, d.stopArgs()) {
+	d.source.stopped = true
+	if !d.permitted(d.guard, appDir, d.deployArgs()) || d.permitted(d.source, appDir, d.deployArgs()) || d.permitted(d.source, emptyDir, d.stopArgs(d.source)) {
 		t.Error("wrong order")
 	}
 	for _, call := range []string{"apps undeploy --id foreign1 --force", "apps delete --id SIM1 --force", "storage zones delete 5001 --force",
@@ -292,8 +288,8 @@ func TestPermitted(t *testing.T) {
 // no secret is there. Each script fits into one command: 2400 bytes passed live.
 func TestSettings(t *testing.T) {
 	c := config()
-	one, _ := c.settings("x", s3Host, "z", "p", false)
-	two, _ := c.settings("x", s3Host, "z", "p", true)
+	one, _ := c.settings("x", s3Host, "z", named("p"), false)
+	two, _ := c.settings("x", s3Host, "z", named("p"), true)
 	var a, b map[string]any
 	if json.Unmarshal(one, &a) != nil || json.Unmarshal(two, &b) != nil {
 		t.Fatal("no JSON")

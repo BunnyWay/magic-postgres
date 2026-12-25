@@ -274,8 +274,7 @@ func TestNativePlan(t *testing.T) {
 		t.Errorf("%s %v", text, err)
 	}
 	n := native(newNativeFake(""))
-	n.config = config()
-	if n.source, n.guard, err = reserve(root(t), n.config, n.Class); err != nil {
+	if err := n.reserve(root(t), config(), 2); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.search(t.Context(), n.guard, codeReady); err == nil {

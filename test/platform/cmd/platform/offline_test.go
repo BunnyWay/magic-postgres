@@ -41,6 +41,7 @@ var planned = map[string][]string{
 // these imports. None of them can be in the planning command.
 var liveFiles = map[string][]string{
 	tree + "/bunny/bunny.go":           {"os/exec"},
+	tree + "/recoveryguard/zone.go":    {"net/http", "net/url"},
 	tree + "/retention/gate.go":        {"net", "net/http"},
 	tree + "/retention/inside/main.go": {"os/exec"},
 	tree + "/retention/zone.go":        {"net", "net/http", "net/url"},

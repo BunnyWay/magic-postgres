@@ -449,9 +449,9 @@ func TestScripts(t *testing.T) {
 	}
 	for name, x := range map[string]struct{ script, want string }{
 		"ready":      {readyScript, "select 'ready=' || 42 where current_setting('data_directory') not like '%.creating'"},
-		"write":      {writeScript("0123abcd", 1, 5), "insert into update_rows select n, md5('0123abcd:' || n) from generate_series(1, 5) n"},
-		"facts":      {factsScript, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
-		"extensions": {extensionScript, "create index on update_trgm using gin (w gin_trgm_ops)"},
+		"write":      {WriteScript("0123abcd", 1, 5), "insert into update_rows select n, md5('0123abcd:' || n) from generate_series(1, 5) n"},
+		"facts":      {FactsScript, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
+		"extensions": {ExtensionScript, "create index on update_trgm using gin (w gin_trgm_ops)"},
 	} {
 		cmd := exec.Command("bash", "-c", framed(x.script))
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
