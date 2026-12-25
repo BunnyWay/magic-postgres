@@ -19,13 +19,15 @@ need_image "$candidate"
 # A new tag for each attempt, so no push can move a tag.
 tag=candidate-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
 login
-# The last check before the push.
+# The last check of the privacy.
 need_private_package
 existing=$(versions) || refuse "GitHub does not show the versions of the package."
 jq -se --arg tag "$tag" 'all(.[]; .tags | index($tag) == null)' <<<"$existing" >/dev/null \
   || refuse "The tag exists already."
 
 docker tag "$candidate" "$REMOTE:$tag"
+# The last check before the push. Keep nothing between these two lines.
+need_main_before_push
 docker push --quiet "$REMOTE:$tag" >/dev/null
 digest=$(docker image inspect "$REMOTE:$tag" \
   | jq -er --arg remote "$REMOTE@" '[.[0].RepoDigests[] | select(startswith($remote)) | ltrimstr($remote)] | if length == 1 then .[0] else error("not one digest") end') \

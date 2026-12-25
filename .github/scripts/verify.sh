@@ -24,6 +24,7 @@ done
 login
 docker pull --quiet "$REMOTE@$DIGEST" >/dev/null || refuse "The candidate cannot be downloaded."
 need_image "$REMOTE@$DIGEST"
+facts=$(image_facts "$REMOTE@$DIGEST") || exit 1
 
 {
   echo "### Private candidate"
@@ -33,4 +34,8 @@ need_image "$REMOTE@$DIGEST"
   echo "\`$REMOTE@$DIGEST\`"
   echo
   echo "Commit \`$GITHUB_SHA\`, tag \`$TAG\`."
+  echo
+  echo "| Evidence | Value in the image |"
+  echo "|---|---|"
+  echo "$facts"
 } >>"$GITHUB_STEP_SUMMARY"

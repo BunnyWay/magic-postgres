@@ -20,16 +20,36 @@ All of them run the same gates: the workflow tests, `go vet`, and all tests of t
 gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true
 ```
 
-Without `publish=true`, only the tests run. The commit must be the newest one of `main`.
+Without `publish=true`, only the tests run.
+
+The workflow asks GitHub for `main` two times:
+
+| Time | Run | Accepted commit |
+|---|---|---|
+| Authorize | Each attempt | Only the newest commit of `main` |
+| Directly before the push | First attempt | The newest commit, or a commit in the history of `main` |
+| Directly before the push | New attempt | Only the newest commit |
+
+So a merge to `main` during the gates does not stop the first attempt. An error or an unclear answer is a refusal. **If `main` moved, start a new run, and not a new attempt.** GitHub can repeat only the job "Publish", a long time after the authorization.
 
 | Job | Rights | Work |
 |---|---|---|
-| Authorize | Read | Checks the person's input, the repository, and the package |
-| Gates | Read the code | Runs all tests, and compares the candidate with the tested image |
-| Publish | Push packages | Checks the privacy again, and pushes the tested file. Builds nothing. |
-| Verify | Read | Downloads the digest on a new computer, and compares it with the tested image |
+| Authorize | Read | Checks the person's input, the newest commit of `main`, the repository, and the package |
+| Gates | Read the code | Runs all tests, compares the candidate with the tested image, and reads the release evidence |
+| Publish | Push packages | Checks the privacy and `main` again, and pushes the tested file. Builds nothing. |
+| Verify | Read | Downloads the digest on a new computer, compares it with the tested image, and shows the release evidence |
 
 **Use only the digest from the summary of "Verify".** If this job fails, do not use the image.
+
+The summary also shows the release evidence from the downloaded image:
+
+| Value | Source |
+|---|---|
+| UTC build time | The creation time in the image. It is the time of the newest layer, so a build from a cache shows the time of the first build. |
+| Base image digest, Git revision | Labels. The gates write them during the build. |
+| PostgreSQL, Debian, pgBackRest, extension packages | The programs and the package list in the image. They run without a network and without a token. |
+
+A missing value is a failure. The gates read the same values before the push.
 
 Each attempt has its own tag: `candidate-COMMIT-RUN-ATTEMPT`. The workflow never moves a tag, and never writes `latest` or a version tag. GitHub does not lock tags, so a person can still move one. A digest cannot change.
 
@@ -50,6 +70,8 @@ What the workflow cannot prevent:
 
 - A person with write access to the repository can change a workflow in a branch, and push to the package.
 - An administrator can make the package public after the check.
+- `main` can move, or lose the commit, during the push. The last check is directly before it.
+- An old run uses the scripts of its own commit. A run from before this check does not have it.
 - If the repository becomes public, its old workflow logs also become public.
 
 ## Setup
