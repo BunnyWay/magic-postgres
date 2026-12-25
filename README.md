@@ -211,7 +211,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `AUTO_RESTORE` | `on` | Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`. |
 | `RESTORE_FROM` | Own backup | The backup name of a different database to copy. |
 | `RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
-| `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. This version only checks it. |
+| `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
 | `ALLOWED_IPS` | Nobody | IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody. |
 | `TLS_DOMAIN` | None | The domain name for the TLS certificate. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate for connections from outside, in PEM format. |

@@ -242,13 +242,9 @@ func (o *desk) status(context.Context) control.Status {
 func (s *supervisor) listen(folder string) {
 	o := &s.operations
 	// Nothing in the product turns the deletion on: a test of the backups
-	// protects this. With an owner, the restore works.
-	gates := control.Gates{Restore: control.GateOff, Deletion: control.GateOff}
-	if s.owner != nil {
-		gates.Restore = control.GateOn
-	}
+	// protects this.
 	o.lock.Lock()
-	o.known.Gates = gates
+	o.known.Gates = control.Gates{Restore: control.GateOn, Deletion: control.GateOff}
 	o.lock.Unlock()
 	o.approval(control.ApprovalNone)
 	if s.values.IsSet(settings.RestoreApproval) {

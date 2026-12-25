@@ -16,13 +16,14 @@ import (
 // also with an Owner.
 //
 // The empty volume issues the ID for one request, so a copy of the settings has
-// no effect on a different volume, and a new moment needs a new approval. An approval ends with its first clear result: a restored
-// database, or a failure. After a crash or a stop, the same approval continues.
+// no effect on a different volume, and a new moment needs a new approval. An
+// approval ends with its first clear result: a restored database, or a failure.
+// After a crash or a stop, the same approval continues. If its volume is lost, a
+// new approval gives the open attempt up.
 //
 // It is not a proof that the old instance ended, and it is not a lock. Two
 // volumes with one approval each, or a copy of a volume, can both begin. The
-// receipt then usually finds the second one, but S3 cannot promise this. So the
-// engine still needs an Owner.
+// Owner then usually finds the second one, but S3 cannot promise this.
 type Approval struct {
 	// App is the ID of the app on the platform. Name is the name of the backups.
 	App, Name string
@@ -64,6 +65,9 @@ type ticket struct {
 	Request string `json:"request,omitempty"`
 	// After is the ID of the last result in the receipt, or empty.
 	After string `json:"after,omitempty"`
+	// GivesUp is the ID of an open attempt that ends when this one begins. Its
+	// volume is lost, or the operator does not want it.
+	GivesUp string `json:"gives_up,omitempty"`
 }
 
 func (v Volume) ticketPath(end string) string { return v.Data + ".recovery." + end }
@@ -118,61 +122,66 @@ func (e *Engine) facts(p Plan, request Request, r *Receipt) ticket {
 	if r.Done != nil {
 		t.After = r.Done.ID
 	}
+	if r.Open != nil && !r.Open.Failed {
+		t.GivesUp = r.Open.ID
+	}
 	return t
+}
+
+// Offer is an approval that an operator can give.
+type Offer struct {
+	Approval Approval
+	// Consumed means that the request already ran one time, so the approval is
+	// for the newest data.
+	Consumed bool
+	// GivesUp is an open attempt that ends with this approval, or nil.
+	GivesUp *Attempt
 }
 
 // Offer returns the approval that an operator can give for a request on this
 // empty volume. It restores nothing, and writes only the ticket. A second call
-// returns the same approval, as long as the facts are the same. "consumed" means
-// that the request already ran one time, so the approval is for the newest data.
-func (e *Engine) Offer(ctx context.Context, r Request) (a Approval, consumed bool, err error) {
+// returns the same approval, as long as the facts are the same.
+func (e *Engine) Offer(ctx context.Context, r Request) (Offer, error) {
 	r.Approval = nil
 	receipt, err := e.readable(ctx)
 	if err != nil {
-		return Approval{}, false, err
+		return Offer{}, err
 	}
 	own := e.Own.Place()
 	r, kind, consumed, err := e.resolve(r, receipt)
 	if err != nil {
-		return Approval{}, false, err
+		return Offer{}, err
 	}
 	p, _, err := e.find(ctx, r, kind, receipt)
 	if err != nil {
-		return Approval{}, false, err
+		return Offer{}, err
 	}
 
-	want := e.facts(p, r, receipt)
-	old, err := e.Volume.ticket()
-	want.ID = old.ID
-	offered := Approval{App: e.App, Name: own.Name, ID: old.ID}
-	digest := offered.digest(own)
-	valid := err == nil && old == want && !receipt.consumed(digest)
-	open := receipt.Open
-	mine := open != nil && open.Approval == digest
-	switch {
-	case open != nil && !open.Failed && open.ID != r.Discard && !(valid && mine):
-		return Approval{}, false, problem(ReasonConflict, "its ID is "+open.ID)
-	case valid && !(mine && open.Failed):
-		return offered, consumed, nil
+	offer := Offer{Approval: Approval{App: e.App, Name: own.Name}, Consumed: consumed}
+	want, open := e.facts(p, r, receipt), receipt.Open
+	if want.GivesUp != "" {
+		offer.GivesUp = open
+	}
+	if old, err := e.Volume.ticket(); err == nil {
+		offer.Approval.ID = old.ID
+		digest, now := offer.Approval.digest(own), want
+		mine := open != nil && open.Approval == digest
+		if now.ID = old.ID; mine {
+			now.GivesUp = old.GivesUp
+		}
+		if old == now && !receipt.consumed(digest) && !receipt.givenUp(digest) && !(mine && open.Failed) {
+			if mine {
+				offer.GivesUp = nil
+			}
+			return offer, nil
+		}
 	}
 	want.ID = rand.Text()
-	offered.ID = want.ID
+	offer.Approval.ID = want.ID
 	if err := errors.Join(ctx.Err(), e.Volume.issue(want)); err != nil {
-		return Approval{}, false, err
+		return Offer{}, err
 	}
-	return offered, consumed, nil
-}
-
-// Verify tells if the approval of a request fits this volume and its backups
-// now. It needs no owner, because it changes nothing and permits nothing: it is
-// no proof that the old instance ended. Run looks at everything again.
-func (e *Engine) Verify(ctx context.Context, r Request) error {
-	receipt, err := e.readable(ctx)
-	if err != nil {
-		return err
-	}
-	_, _, err = e.plan(ctx, r, receipt)
-	return err
+	return offer, nil
 }
 
 // readable checks what an approval needs, without an owner, and returns the

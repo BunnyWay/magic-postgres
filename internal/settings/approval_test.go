@@ -27,7 +27,7 @@ func TestApprovalWithOthers(t *testing.T) {
 		if (text == "") != (c.problem == "") || !strings.Contains(text, c.problem) {
 			t.Errorf("%s: %q", name, text)
 		}
-		if c.problem == "" && (v.Get(RestoreApproval) != approval || !slices.Contains(v.NotReady(), RestoreApproval)) {
+		if c.problem == "" && (v.Get(RestoreApproval) != approval || len(v.NotReady()) > 0) {
 			t.Errorf("%s: %q, not ready %v", name, v.Get(RestoreApproval), v.NotReady())
 		}
 	}

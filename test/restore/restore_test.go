@@ -1,7 +1,7 @@
 // Package restore tests the parts of the restore with the real pgBackRest and
 // the real Postgres. The S3 stand-in is the only part that is not real.
 //
-// It does not test the image, because the image cannot restore yet.
+// It does not test the start of the image: see test/image.
 package restore
 
 import (

@@ -84,7 +84,7 @@ var All = []Setting{
 	{Name: RestoreTo, DefaultText: "Newest data", check: moment,
 		Help: "The moment to restore, for example `2026-12-24T10:00:00Z`."},
 	{Name: RestoreApproval, check: approved,
-		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. This version only checks it."},
+		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
 	{Name: AllowedIPs, DefaultText: "Nobody", check: addresses,
 		Help: "IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody."},

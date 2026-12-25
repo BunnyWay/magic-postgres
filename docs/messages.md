@@ -99,14 +99,12 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP315` | INFO | A checked full backup protects the database again after a gap. | Nothing. |
 | `MP316` | WARNING | The volume is almost full. | Make it larger, or delete data. |
 | `MP320` | WARNING | This version does not delete old backups. The storage grows without a limit. | Watch its size and cost. See [Old backups](backups.md#old-backups). |
-| `MP401` | REFUSED | A backup exists, but this version cannot restore it. | Attach the volume with the data, or deploy an image that can restore. |
-| `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. |
-| `MP403` | REFUSED | `RESTORE_FROM` or `RESTORE_TO` is set, but this version cannot restore. | Attach the volume with the data. For a new database, remove both settings. |
+| `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. If it is lost, follow `MP416`. |
 | `MP404` | REFUSED | The settings ask for a restore, but backups are off. | Set `BACKUPS` to `auto` or `on`. |
 | `MP405` | REFUSED | An earlier restore on this volume did not end, and its backup is not in S3. | Correct the S3 settings, `BACKUP_NAME`, and `RESTORE_FROM`. |
 | `MP406` | INFO | The volume is empty. The restore begins. | Wait for `MP407`. Do not stop the container. |
-| `MP407` | INFO | The restore is complete, up to the last change file in the log. **This does not prove that no change is lost.** | Wait for `MP201`. See [What you can lose](restore.md#what-you-can-lose). |
-| `MP408` | ERROR | The restore failed. The volume has no database, and the backups did not change. | Read the reason in the log. See [Restore](restore.md#messages). |
+| `MP407` | INFO | The restore is complete, up to the last change file in the log. **This does not prove that no change is lost.** | Wait for `MP201`, and remove `RESTORE_APPROVAL`. See [What you can lose](restore.md#what-you-can-lose). |
+| `MP408` | ERROR | The restore failed. The volume has no database, and the backups did not change. | Read the reason in the log, and remove `RESTORE_APPROVAL`. See [Restore](restore.md#messages). |
 | `MP409` | ERROR | The database is on the volume, but the record of its restore is not clear. Nobody can connect. | Do not delete anything. Correct the problem in the log, and start again. |
 | `MP410` | INFO | The restore continues. The log has the progress. | Wait for `MP407`. |
 | `MP411` | WARNING | This database is a copy, so its scheduled jobs are off. This version cannot turn them on. | Run the commands of a job yourself. See [Jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). |
@@ -114,17 +112,14 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP413` | REFUSED | S3 has no backup, but it has the record of a restore. | Attach the volume with the data, or set `BACKUP_NAME` to a new name. |
 | `MP414` | WARNING | A change file is missing in S3, but there are later changes. The image looks again for 2 minutes. | Wait. |
 | `MP415` | REFUSED | The change file did not arrive. The image does not open a database without it. | Do not delete the backups. See [A change file is missing](restore.md#a-change-file-is-missing-mp414-mp415). |
-| `MP416` | WARNING | The volume is empty, and S3 has a backup. The log has the approval for this volume. | Look for the old volume first. See [A lost volume](restore.md#a-lost-volume-restore_approval). |
+| `MP416` | WARNING | The volume is empty, and S3 has a backup. The log has the approval for this volume. If an earlier recovery did not end, the approval gives it up. | Look for the old volume first. See [A lost volume](restore.md#a-lost-volume-restore_approval). |
 | `MP417` | REFUSED | The approval is wrong, too old, used, or for a different app, backup name, or volume. | Remove `RESTORE_APPROVAL`, and start again. |
-| `MP418` | REFUSED | The approval is correct, but this version cannot restore with it. | Attach the old volume. If it is lost, keep the empty volume and the backups. |
 | `MP419` | REFUSED | The settings have an approval, but the place in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
 | `MP420` | REFUSED | The volume is empty, and a restore needs the approval of an operator. | Attach the volume with the data. If it is lost, follow `MP416`. |
 
-The private test image (`e8159a0`) does not have `MP416` to `MP420`. It shows `MP401` for an empty volume with a backup.
+The private test image (`e8159a0`) cannot restore, and does not have `MP416` to `MP420`. It shows `MP401` for an empty volume with a backup.
 
-The restore is off in this version. Of `MP404` to `MP420`, it can show only `MP404`, `MP405`, `MP409`, `MP411`, `MP413`, `MP414`, and `MP416` to `MP419`. See [Restore](restore.md).
-
-`MP301` is from an older version, and does not appear now. `MP317`, `MP318`, and `MP319` are for the deletion of old backups, which is off.
+`MP301`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now. `MP317`, `MP318`, and `MP319` are for the deletion of old backups, which is off.
 
 ## Access
 

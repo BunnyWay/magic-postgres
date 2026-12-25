@@ -347,7 +347,7 @@ func StandardCheck(t *testing.T, d *Database, w *writer.Writer) {
 		target.Without[check.Upload], target.Without[check.Restored] = "no backups", "no backups"
 	} else {
 		target.Uploaded = func(file string) bool { return uploaded(d.s3, file) }
-		// The image cannot restore yet, so the backup tool does it.
+		// The backup tool does it, so this proves the backups without our program.
 		target.Restore = func() (string, error) { return copyOf(t, d), nil }
 	}
 	if w == nil {

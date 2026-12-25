@@ -219,7 +219,7 @@ func TestCommands(t *testing.T) {
 		if got.Protection() != control.ProtectionUnknown {
 			t.Errorf("the protection is %s", got.Protection())
 		}
-		if got.Gates != (control.Gates{Restore: control.GateOff, Deletion: control.GateOff}) {
+		if got.Gates != (control.Gates{Restore: control.GateOn, Deletion: control.GateOff}) {
 			t.Errorf("the gates are %+v", got.Gates)
 		}
 	}

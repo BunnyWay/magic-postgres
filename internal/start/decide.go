@@ -56,8 +56,6 @@ type Facts struct {
 	// Approved tells if the settings have the approval of an operator. Nobody
 	// compared it with the volume yet.
 	Approved bool
-	// CanRestore tells if the image has all parts that a restore needs.
-	CanRestore bool
 	// SortOrder is the setting. It matters only for a new database.
 	SortOrder string
 }
@@ -108,11 +106,9 @@ func Decide(f Facts) (Action, message.Message) {
 	}
 	// A customer who asks for old data must not get an empty database. Restore
 	// only means that there is an approval. The engine compares it with the
-	// volume, and without an owner the caller always refuses.
+	// volume, before it changes anything.
 	if f.RestoreAsked || f.Approved {
 		switch {
-		case f.RestoreAsked && !f.CanRestore:
-			return Refuse, message.RestoreAsked
 		case !f.BackupsOn:
 			return Refuse, message.RestoreNeedsBackups
 		case f.Backup == BackupStarted:
@@ -127,11 +123,8 @@ func Decide(f Facts) (Action, message.Message) {
 	}
 	switch f.Backup {
 	case BackupExists:
-		switch {
-		case !f.AutoRestore:
+		if !f.AutoRestore {
 			return Refuse, message.AutoRestoreOff
-		case !f.CanRestore:
-			return Refuse, message.RestoreNotReady
 		}
 		return Refuse, message.ApprovalNeeded
 	case BackupNone:

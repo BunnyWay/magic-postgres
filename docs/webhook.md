@@ -53,7 +53,7 @@ Each call is a `POST` with JSON:
 | `start_waits` | `MP305` | S3 does not answer, so the database does not start yet. |
 | `database_ready` | `MP201` | The database runs. The webhook gets it only after `start_waits`. |
 | `database_stopped` | `MP212` | Postgres stopped on its own. |
-| `restore_started`, `restore_done`, `restore_stopped` | `MP406`, `MP407`, `MP412` | See [Restore](restore.md). It is off in this version. |
+| `restore_started`, `restore_done`, `restore_stopped` | `MP406`, `MP407`, `MP412` | See [Restore](restore.md). |
 | `restore_failed` | `MP408`, `MP409`, `MP415` | The restore gave no open database. |
 | `backup_failed` | `MP309` | The image could not make or confirm a backup. |
 | `backup_done` | `MP308` | The webhook gets it only after `backup_failed` or `changes_missing`. |

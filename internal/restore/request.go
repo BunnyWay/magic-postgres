@@ -77,8 +77,6 @@ type Request struct {
 	Intent string
 	// SystemID is the database that the customer expects, or zero.
 	SystemID uint64
-	// Discard is the ID of an attempt that did not end, and that nobody needs.
-	Discard string
 	// Approval is empty without a decision of an operator. Then nothing runs.
 	Approval *Approval
 }

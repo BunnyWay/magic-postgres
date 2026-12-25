@@ -1,7 +1,7 @@
 package message
 
-// The messages of an image that can restore. MP401, MP402, and MP403 are in the
-// list of all messages.
+// The messages of a restore. MP402 is in the list of all messages. MP401 and
+// MP403 are from an older version. Do not use them again.
 var (
 	RestoreNeedsBackups = add(Message{
 		Code: "MP404", Level: Refusal,
@@ -23,13 +23,13 @@ var (
 		Code: "MP407", Level: Info,
 		What: "The restore is complete. Postgres repeated the changes to the end above, and stopped cleanly.",
 		Data: "Changes that did not reach S3 are lost. The image cannot see if there were any.",
-		Next: "Wait for the message MP201.",
+		Next: "Wait for the message MP201. Then remove RESTORE_APPROVAL, because it does not work again.",
 	})
 	RestoreFailed = add(Message{
 		Code: "MP408", Level: Error,
 		What: "The image did not restore the database, so nobody can connect.",
 		Data: "The volume has no database. The backups in S3 did not change.",
-		Next: "Do not delete the backups. Correct the problem above, then deploy again. The restore starts from zero.",
+		Next: "Do not delete the backups. Correct the problem above, remove RESTORE_APPROVAL, and deploy again. The log then shows the approval for a new restore.",
 	})
 	RestoreUnsettled = add(Message{
 		Code: "MP409", Level: Error,

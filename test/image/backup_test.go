@@ -207,13 +207,13 @@ func TestFirstBackupInterrupted(t *testing.T) {
 func TestEmptyVolumeWithBackup(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
-	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "RESTORE_FROM", "other")}, "REFUSED MP403")
-	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "RESTORE_TO", "2026-01-01T00:00:00Z")}, "REFUSED MP403")
+	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "RESTORE_FROM", "other")}, "REFUSED MP420", "There is no approval")
+	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "RESTORE_TO", "2026-01-01T00:00:00Z")}, "REFUSED MP420", "There is no approval")
 
 	d := Start(t, Options{Volume: docker.Volume(t), S3: s})
 	waitFor(t, d, fullDone, 1, time.Minute)
 	d.Kill()
-	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s}, "REFUSED MP401")
+	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s}, "REFUSED MP420")
 	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "AUTO_RESTORE", "off")}, "REFUSED MP402")
 	refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "BACKUPS", "off")}, "REFUSED MP303")
 }

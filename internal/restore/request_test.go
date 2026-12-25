@@ -99,7 +99,7 @@ func TestDigest(t *testing.T) {
 		"below 1 µs":     Request{Target: noon.Add(300)}.digest(shop),
 		"source written": Request{Source: &shop, Target: noon}.digest(shop),
 		"other address":  Request{Source: &address, Target: noon}.digest(shop),
-		"expected id":    Request{Target: noon, SystemID: 7, Discard: "x"}.digest(shop),
+		"expected id":    Request{Target: noon, SystemID: 7}.digest(shop),
 		"approved":       Request{Target: noon, Approval: &Approval{App: "app-1", Name: "shop", ID: idA}}.digest(shop),
 	} {
 		if same != first {

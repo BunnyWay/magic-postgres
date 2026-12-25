@@ -55,8 +55,8 @@ func TestEmptyLock(t *testing.T) {
 // start, a creation, or a restore.
 func TestEmptyLockRefuses(t *testing.T) {
 	for backup := BackupNotKnown; backup <= BackupUnclear+1; backup++ {
-		for bits := range 16 {
-			f := Facts{Volume: LockEmpty, Backup: backup, BackupsOn: bits&1 != 0, AutoRestore: bits&2 != 0, RestoreAsked: bits&4 != 0, CanRestore: bits&8 != 0}
+		for bits := range 8 {
+			f := Facts{Volume: LockEmpty, Backup: backup, BackupsOn: bits&1 != 0, AutoRestore: bits&2 != 0, RestoreAsked: bits&4 != 0}
 			if action, reason := Decide(f); action != Refuse || reason != message.LockEmpty {
 				t.Errorf("%+v: %v %s", f, action, reason.Code)
 			}

@@ -1,23 +1,18 @@
 package message
 
-// The messages about a recovery that an operator approves. The image itself
-// only checks an approval: it has no proof that the old instance ended.
+// The messages about a recovery that an operator approves. MP418 is from an older
+// version. Do not use it again.
 var (
 	ApprovalOffered = add(Message{
 		Code: "MP416", Level: Warning,
 		What: "The volume is empty, and S3 has a backup. Only an operator can approve a recovery to this volume.",
 		Data: "The image wrote only the ID of the approval to the volume. The backups did not change.",
-		Next: "First look for the old volume. Before you set the approval, stop the old instance, and make sure that it cannot start again.",
+		Next: "First look for the old volume. If it is lost, stop the old instance, and make sure that it cannot start again. Then set the approval, and deploy again with this volume.",
 	})
 	ApprovalWrong = add(Message{
 		Code: "MP417", Level: Refusal,
 		What: "The image does not accept the approval in the settings.",
 		Next: "Remove RESTORE_APPROVAL, and start again. If this volume can have an approval, the log then shows it.",
-	})
-	ApprovalNotReady = add(Message{
-		Code: "MP418", Level: Refusal,
-		What: "The approval fits this volume, but this version of the image cannot restore with it.",
-		Next: "Attach the old volume if you have it. If not, keep this volume and the backups, and wait for an image that can restore.",
 	})
 	ApprovalNoBackup = add(Message{
 		Code: "MP419", Level: Refusal,

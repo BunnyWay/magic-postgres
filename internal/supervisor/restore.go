@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/backup"
@@ -19,14 +18,6 @@ import (
 // errRestoreStopped means that somebody stopped the container before the
 // restored database got its name.
 var errRestoreStopped = errors.New("the container stopped during the restore")
-
-// notReady lists the settings that have no effect. The ones of a restore work
-// only with an owner.
-func (s *supervisor) notReady() []string {
-	return slices.DeleteFunc(s.values.NotReady(), func(name string) bool {
-		return s.owner != nil && (name == settings.AutoRestore || name == settings.RestoreFrom || name == settings.RestoreTo || name == settings.RestoreApproval)
-	})
-}
 
 // request translates the settings.
 func request(v settings.Values, own restore.Place) (r restore.Request) {
@@ -52,10 +43,11 @@ func request(v settings.Values, own restore.Place) (r restore.Request) {
 func (s *supervisor) engine(major string) *restore.Engine {
 	e := &restore.Engine{
 		Volume: restore.Volume{Root: root, Data: s.data, Own: s.server.Own}, Major: major, App: s.app,
-		AutoRestore: s.values.Get(settings.AutoRestore) == "on", Owner: s.owner,
+		AutoRestore: s.values.Get(settings.AutoRestore) == "on",
 	}
 	if s.backup != nil {
 		e.Receipts = s.backup.Receipts()
+		e.Owner = restore.Approved{Receipts: e.Receipts}
 	}
 	return e
 }
@@ -107,8 +99,14 @@ func (s *supervisor) restore(ctx context.Context, major string) error {
 	e.Tool, e.Postgres = by, by
 	e.Report, e.Every = s.progress, 30*time.Second
 
-	details := append([]string{"The own place is " + e.Own.Place().String() + "."}, wanted(r)...)
-	s.say(message.Restoring, append(details, "The settings have the approval of an operator.")...)
+	e.OnPlan = func(p restore.Plan) {
+		details := append([]string{"The own place is " + p.Own.String() + "."}, wanted(r)...)
+		details = append(details, "The settings have the approval of an operator.")
+		if p.GivesUp != "" {
+			details = append(details, "The approval gives up the earlier recovery "+p.GivesUp+".")
+		}
+		s.say(message.Restoring, details...)
+	}
 	result, err := e.Run(ctx, r)
 	var p *restore.Problem
 	switch {

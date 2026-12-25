@@ -1,6 +1,6 @@
 # Backups
 
-The image makes the backups with pgBackRest. This version cannot restore them yet.
+The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
 
 **Tested on Magic Containers with Bunny Storage:** backups, and writes while the container could not reach the storage. See the [test evidence](release-gates.md#evidence-ledger). All other tests use a local S3 stand-in, also the ones for a full volume and for the deletion.
 

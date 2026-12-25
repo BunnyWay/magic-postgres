@@ -1,13 +1,7 @@
 package image
 
 import (
-	"maps"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,45 +9,16 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
-// ownerFile makes a container the owner: see the program in the folder "owner".
-const ownerFile = "/test/owner"
-
 const (
 	restoring = "INFO MP406"
 	restored  = "INFO MP407"
 )
 
-var program struct {
-	sync.Once
-	content []byte
-	err     error
-}
-
-// restorer returns options for the image with the program that has a local
-// owner. The owner alone restores nothing: see approved. The image itself cannot
-// restore at all: see TestImageWithoutOwner.
+// restorer returns options for the image in an app of the platform. It restores
+// nothing without an approval: see approved.
 func restorer(t *testing.T, s *s3.Server, volume string, env ...string) Options {
 	t.Helper()
-	image, _ := build(t)
-	program.Do(func() {
-		_, file, _, _ := runtime.Caller(0)
-		path := filepath.Join(t.TempDir(), "program")
-		cmd := exec.Command("go", "build", "-ldflags=-s", "-o", path, "./owner")
-		cmd.Dir, cmd.Env = filepath.Dir(file), append(os.Environ(), "CGO_ENABLED=0")
-		out, err := cmd.CombinedOutput()
-		if program.err = err; err != nil {
-			t.Logf("%s", out)
-			return
-		}
-		program.content, program.err = os.ReadFile(path)
-	})
-	if program.err != nil {
-		t.Fatal(program.err)
-	}
-	return Options{Volume: volume, S3: s, Env: with(with(normal, "BUNNYNET_MC_APPID", "app-1"), env...),
-		Image: docker.BuildOn(t, image, `ENTRYPOINT ["bash", "-c", "install -m 755 /test/program /usr/local/bin/magic-postgres && exec tini -- magic-postgres \"$@\"", "start"]
-CMD ["postgres"]`),
-		Files: map[string][]byte{"/test/program": program.content, ownerFile: nil}}
+	return Options{Volume: volume, S3: s, Env: with(with(normal, "BUNNYNET_MC_APPID", "app-1"), env...)}
 }
 
 // approved does what an operator does. The empty volume refuses, and shows its
@@ -128,20 +93,5 @@ func TestRestoreLostVolume(t *testing.T) {
 	}
 	if got := d.Query("select substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8)"); got != "00000003" {
 		t.Errorf("the timeline is %s", got)
-	}
-}
-
-// TestImageWithoutOwner shows that the program of the image never restores.
-func TestImageWithoutOwner(t *testing.T) {
-	s := S3(t)
-	t.Parallel()
-	d := Start(t, Options{Volume: docker.Volume(t), S3: s})
-	waitFor(t, d, fullDone, 1, time.Minute)
-	lose(t, d)
-	for want, env := range map[string]map[string]string{
-		"REFUSED MP401": normal,
-		"REFUSED MP403": with(normal, "RESTORE_TO", time.Now().UTC().Format(time.RFC3339)),
-	} {
-		refusedEverywhere(t, Options{Volume: docker.Volume(t), S3: s, Env: maps.Clone(env)}, want)
 	}
 }
