@@ -29,7 +29,7 @@ need_commit() {
 need_run() {
   [[ ${GITHUB_REPOSITORY:-} == "$REPOSITORY" ]] || refuse "This is a different repository."
   [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]] || refuse "Only a person can start this."
-  [[ ${GITHUB_REF:-} == refs/heads/main ]] || refuse "Only main can become a candidate."
+  [[ ${GITHUB_REF:-} == refs/heads/main ]] || refuse "Only main can start this."
   need_commit
 }
 
@@ -117,6 +117,29 @@ versions() {
     --jq '.[] | {digest: .name, tags: .metadata.container.tags}'
 }
 
+# All conditions of a release tag that can change after the image exists.
+# Input: COMMIT, DIGEST, TAG, PUBLISH_SWITCH, GH_TOKEN.
+need_release() {
+  local existing answer
+  need_run
+  need_switch
+  need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
+  need_format "${TAG:-}" '[1-9][0-9]*\.[0-9]+-20[0-9]{6}T[0-9]{4}([0-9]{2})?Z' "The tag"
+  need_private_package
+  existing=$(versions) || refuse "GitHub does not show the versions of the package."
+  # The digest must be in the list, so an empty or old list is not a free tag.
+  answer=$(jq -ser --arg tag "$TAG" --arg digest "$DIGEST" '
+    if all(.[]; (.digest | type == "string") and (.tags | type == "array" and all(.[]; type == "string")))
+      then . else error("not clear") end
+    | if any(.[]; .tags | index($tag)) then "taken"
+      elif map(select(.digest == $digest)) | length == 1 then "free"
+      else error("not clear") end' <<<"$existing" 2>/dev/null) \
+    || refuse "The list does not show the digest clearly."
+  [[ $answer == free ]] || refuse "The tag exists already."
+  need_main_history
+  need_full_suite
+}
+
 # The login lives in a temporary folder, and only until the script ends.
 login() {
   DOCKER_CONFIG=$(mktemp -d)
@@ -129,6 +152,10 @@ login() {
 need_image() { # image
   [[ $(docker image inspect --format '{{.Id}}' "$1") == "$IMAGE_ID" ]] \
     || refuse "This is not the image of the build."
+  need_revision "$1"
+}
+
+need_revision() { # image
   [[ $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1") == "$COMMIT" ]] \
     || refuse "The image is from a different commit."
 }

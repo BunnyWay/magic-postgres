@@ -1,0 +1,70 @@
+# Gives a tested digest its fixed release tag, in the private package. It builds
+# nothing. Only a person can start it, and it is off until a person sets the variable.
+# Read docs/private-release.md first.
+name: Private release tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The full SHA of the commit of the image.
+        type: string
+        required: true
+      digest:
+        description: The digest that passed all release gates, with sha256.
+        type: string
+        required: true
+      tag:
+        description: PostgreSQL version and UTC build time, for example 19.0-20261225T1114Z.
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read # To download the image.
+      statuses: read # To read the result of the full suite.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/release-check.sh
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+          TAG: ${{ inputs.tag }}
+          PUBLISH_SWITCH: ${{ vars.PRIVATE_RELEASE_TAG }}
+          GH_TOKEN: ${{ github.token }}
+
+  # The only job with the right to write. It does not run the image.
+  tag:
+    name: Tag
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: private-release
+    permissions:
+      contents: read
+      packages: write # To write the tag.
+      statuses: read # To read the result of the full suite again.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/release-tag.sh
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+          TAG: ${{ inputs.tag }}
+          PUBLISH_SWITCH: ${{ vars.PRIVATE_RELEASE_TAG }}
+          GH_TOKEN: ${{ github.token }}

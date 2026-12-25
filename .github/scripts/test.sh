@@ -18,8 +18,9 @@ case "$*" in
   "api --method GET repos/BunnyWay/magic-postgres/compare/$COMMIT...$NEXT") printf "%s" "$COMPARE_ANSWER"; [[ $COMPARE_FAILS == no ]] ;;
   "api --method GET repos/BunnyWay/magic-postgres/commits/$COMMIT/statuses?per_page=100") cat "$STATUSES"; [[ $STATUSES_FAIL == no ]] ;;
   *"/git/"* | *"/compare/"* | *"/commits/"*) exit 9 ;;
-  *"/versions?per_page=100"*) printf "%s" "$VERSIONS" ;;
-  *"orgs/BunnyWay/packages/container/magic-postgres-candidate"*) [[ $PACKAGE_ANSWER != none ]] && printf "%s" "$PACKAGE_ANSWER" ;;
+  *"/versions?per_page=100"*) printf "%s" "$VERSIONS"; [[ $VERSIONS_FAIL == no ]] ;;
+  *"orgs/BunnyWay/packages/container/magic-postgres-candidate"*) [[ ! -e $CALLS.public ]] || PACKAGE_ANSWER=${PACKAGE_ANSWER/\"private\"/\"public\"}
+    [[ $PACKAGE_ANSWER != none ]] && printf "%s" "$PACKAGE_ANSWER" ;;
   *"repos/BunnyWay/magic-postgres"*) [[ $REPOSITORY_ANSWER != none ]] && printf "%s" "$REPOSITORY_ANSWER" ;;
   *) exit 9 ;;
 esac'
@@ -37,6 +38,11 @@ case "$1" in
     [[ $(wc -l <"$CALLS.builds") == 1 || -z $SECOND_METADATA ]] || printf "%s" "$SECOND_METADATA" >"$4"
     [[ $BUILD_FAILS == no ]] ;;
   save) echo image >"$3" ;;
+  pull) [[ $PULL_FAILS == no ]] ;;
+  buildx)
+    [[ $3 != "$TAG_FAILS_AT" ]] || exit 1
+    [[ $3 != create || $OPENS == no ]] || touch "$CALLS.public"
+    [[ $3 != inspect ]] || echo "$TAGGED" ;;
   run) printf "%s" "$VERSION_ROWS"; [[ $RUN_FAILS == no ]] ;;
   image)
     case "$*" in
@@ -91,11 +97,13 @@ good=(
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
   "METADATA=$(metadata "${base#*:}")"
-  ANONYMOUS=403 VERSIONS= GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
+  ANONYMOUS=403 VERSIONS= VERSIONS_FAIL=no GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
   "ARCHIVE_SHA256=${archive_sum%% *}" "IMAGE_ID=sha256:$(repeat b 64)" "LOCAL_ID=sha256:$(repeat b 64)" "LOCAL_REVISION=$sha"
   "DIGEST=sha256:$(repeat c 64)" "TAG=candidate-$sha-7-1" VERIFY_PAUSE=0
+  PULL_FAILS=no TAG_FAILS_AT=never OPENS=no "TAGGED=sha256:$(repeat c 64)"
 )
 listed='VERSIONS={"digest":"sha256:'$(repeat c 64)'","tags":["candidate-'$sha'-7-1"]}'
+release=19.0-20261225T1114Z
 
 failures=0
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
@@ -106,7 +114,8 @@ run() { # script, changes. MAIN_NOW and SUITE_NOW are the answers about main and
   local script=$1 archive=$work/archive
   shift
   [[ $script != build ]] || archive=$work/exported
-  rm -f "$work/calls" "$work/calls.builds" "$work/output" "$work/summary" "$work/exported"
+  [[ $script != release-* ]] || set -- "$listed" "TAG=$release" "$@"
+  rm -f "$work/calls" "$work/calls.public" "$work/calls.builds" "$work/output" "$work/summary" "$work/exported"
   : >"$work/calls"
   env -i "${good[@]}" "ARCHIVE=$archive" "$@" bash "./$script.sh" >"$work/log" 2>&1
 }
@@ -122,13 +131,13 @@ refuses() { # name, message, script, changes
   shift 2
   if run "$@"; then fail "$name: accepted"; fi
   grep -qF -- "$message" "$work/log" || { fail "$name: wrong reason"; cat "$work/log"; }
-  if grep -q '^docker push' "$work/calls"; then fail "$name: pushed"; fi
+  if grep -qE '^docker (push|buildx imagetools create)' "$work/calls"; then fail "$name: pushed"; fi
   [[ ! -s $work/output && ! -s $work/summary ]] || fail "$name: wrote a result"
   if grep -q token-for-tests "$work/calls" "$work/log"; then fail "$name: the token leaked"; fi
 }
 
 # Privacy: each script with package rights has the same refusals.
-for script in authorize publish verify; do
+for script in authorize publish verify release-check release-tag; do
   accepts "$script: good state" "$script" "$([[ $script == verify ]] && echo "$listed" || echo X=)"
   refuses "$script: public repository" "repository is not private" "$script" 'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":false,"visibility":"public"}'
   refuses "$script: internal repository" "repository is not private" "$script" 'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":true,"visibility":"internal"}'
@@ -165,7 +174,7 @@ good_main=$(main_is "$sha")
 other=$(repeat d 40)
 none="no proof of the full suite"
 red="full suite is not green"
-for script in authorize publish; do
+for script in authorize publish release-check release-tag; do
   for attempt in 1 2 10; do
     accepts "$script: newest commit, attempt $attempt" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
     MAIN_NOW=$moved accepts "$script: older commit, attempt $attempt" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
@@ -268,6 +277,61 @@ refuses "the build fails" "build failed" build BUILD_FAILS=yes
 refuses "no base image" "show its base image" build 'METADATA={}'
 refuses "base image changed" "changed during the build" build "SECOND_METADATA=$(metadata "$(repeat 0 64)")"
 
+# The release tag: both jobs refuse a wrong input or an existing tag.
+for script in release-check release-tag; do
+  refuses "$script: switch off" "Publication is off" "$script" PUBLISH_SWITCH=
+  for tag in "" latest 19 19.0 "candidate-$sha-7-1" 19beta1-20261225T1114Z 19.0-20261225T1114 19.0-20261225 "$release-1" "$release"$'\n'; do
+    refuses "$script: tag '$tag'" "The tag has a wrong format" "$script" "TAG=$tag"
+  done
+  refuses "$script: no digest" "digest has a wrong format" "$script" DIGEST=
+  refuses "$script: a tag as the digest" "digest has a wrong format" "$script" "DIGEST=$release"
+  refuses "$script: existing tag" "exists already" "$script" "$listed"'{"digest":"sha256:1","tags":["'$release'"]}'
+  refuses "$script: existing tag on this digest" "exists already" "$script" "${listed/\"]/\",\"$release\"]}"
+  for list in VERSIONS= VERSIONS={ VERSIONS=null "${listed/cccc/dddd}" "$listed${listed#*=}" "$listed"'{"digest":"sha256:1","tags":null}' \
+    "$listed"'{"digest":"sha256:1","tags":"'$release'"}' "$listed"'{"message":"Not Found"}'; do
+    refuses "$script: list '$list'" "does not show the digest clearly" "$script" "$list"
+  done
+  refuses "$script: the list fails" "does not show the versions" "$script" VERSIONS_FAIL=yes
+done
+
+# The tag must agree with the content of the image.
+bad_facts release-check
+accepts "seconds in the tag" release-check TAG=19.0-20261225T111405Z
+for tag in 18.0-20261225T1114Z 19.1-20261225T1114Z 1.0-20261225T1114Z; do
+  refuses "version of $tag" "PostgreSQL version in the image is different" release-check "TAG=$tag"
+done
+for tag in 19.0-20261225T1115Z 19.0-20261224T1114Z 19.0-20261225T111406Z 19.0-20261225T0514Z; do
+  refuses "time of $tag" "build time of the image is different" release-check "TAG=$tag"
+done
+for version in 19beta1 19rc1 20devel; do
+  refuses "version $version" "no stable PostgreSQL version" release-check "VERSION_ROWS=${rows/(PostgreSQL) 19.0/(PostgreSQL) $version}"
+done
+refuses "release of a different commit" "from a different commit" release-check "LOCAL_REVISION=$scripts_sha"
+refuses "no download" "cannot be downloaded" release-check PULL_FAILS=yes
+run release-check X= || fail "release check"
+if grep -qE '^docker (push|build|buildx|tag)' "$work/calls"; then fail "the release check writes or builds"; fi
+
+run release-tag X= || fail "release tag"
+remote=ghcr.io/bunnyway/magic-postgres-candidate
+[[ $(grep '^docker' "$work/calls") == "docker login ghcr.io --username person --password-stdin
+docker buildx imagetools create --prefer-index=false --tag $remote:$release $remote@sha256:$(repeat c 64)
+docker buildx imagetools inspect --format {{.Manifest.Digest}} $remote:$release" ]] || fail "the release does more than one tag"
+[[ $(grep -B1 '^docker buildx imagetools create' "$work/calls" | head -1) == *"/commits/$sha/statuses?per_page=100" ]] || fail "the full suite is not the last check before the tag"
+[[ $(tail -1 "$work/calls") == curl* ]] || fail "no privacy check after the tag"
+grep -qF "$remote:$release@sha256:$(repeat c 64)" "$work/summary" || fail "no release in the summary"
+if grep -q token-for-tests "$work/calls" "$work/log" "$work/summary"; then fail "the token leaked"; fi
+[[ -z $(find "$work" -mindepth 1 -name 'tmp.*') ]] || fail "the login stays on the disk"
+bad_tag() { # message, change. The tag exists, but no result says that it is usable.
+  if run release-tag "$2"; then fail "$2: accepted"; fi
+  grep -qF "$1" "$work/log" || { fail "$2: wrong reason"; cat "$work/log"; }
+  [[ ! -s $work/summary ]] || fail "$2: wrote a result"
+}
+bad_tag "does not confirm the tag" TAG_FAILS_AT=create
+bad_tag "does not show the new tag" TAG_FAILS_AT=inspect
+bad_tag "different digest" "TAGGED=sha256:$(repeat d 64)"
+bad_tag "different digest" TAGGED=
+bad_tag "package is not private" OPENS=yes
+
 # Gates.
 accepts "gates" gates X=
 for command in "mod verify" "vet ./..." "test -short -count=1 ./..." "test -count=1 -timeout=45m ./..."; do
@@ -284,14 +348,21 @@ forbid "a trigger runs foreign code with rights" 'pull_request_target|workflow_r
 forbid "a workflow runs on a private runner" 'self-hosted'
 if grep -hE '^ *(- )?uses:' ./*.yml | grep -vE 'uses: (\./\.github/workflows/[a-z]+\.yml|actions/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$'; then fail "an action has no fixed commit"; fi
 if grep -hE '^ *(- )?run:.*\$\{\{|^ {10,}[^ :#]+ .*\$\{\{' ./*.yml | grep -vE '^ *[A-Za-z0-9_-]+: \$\{\{'; then fail "a script contains an expression"; fi
-[[ $(cat ./*.yml | grep -cE ': *write') == 1 ]] || fail "not exactly one write right"
-grep -q '^      packages: write' candidate.yml || fail "the write right is in a different workflow"
-[[ $(cat ./*.yml | grep -cE '^      statuses: read( |$)') == 2 && $(grep -c 'statuses:' candidate.yml) == 2 ]] || fail "not exactly two rights to read statuses"
+[[ $(cat ./*.yml | grep -cE ': *write') == 2 ]] || fail "not exactly two write rights"
+[[ $(cat ./*.yml | grep -cE '^      statuses: read( |$)') == 4 ]] || fail "not exactly four rights to read statuses"
+for file in candidate.yml release.yml; do
+  [[ $(grep -c '^      packages: write' "$file") == 1 && $(grep -c 'statuses:' "$file") == 2 ]] || fail "$file: wrong rights"
+  [[ $(sed -n '/^on:/,/^permissions:/p' "$file" | grep -E '^  [a-z]') == "  workflow_dispatch:" ]] || fail "$file: a person is not the only start"
+done
 # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
-if grep -niE 'github[._]sha' candidate.yml ../scripts/{lib,authorize,build,publish,verify}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
+if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
 [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 1 && $(grep -c ' ref:' candidate.yml) == 1 ]] || fail "the source is not the input commit"
 [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
-if grep -nE 'gates|setup-go|go (test|run|vet)' candidate.yml; then fail "a candidate runs the tests again"; fi
+if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
+for name in commit digest tag; do
+  [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 2 ]] || fail "a release script does not get the input $name"
+done
+[[ $(grep -c '^          PUBLISH_SWITCH: ${{ vars.PRIVATE_RELEASE_TAG }}$' release.yml) == 2 && $(grep -c 'run:' release.yml) == 2 ]] || fail "the release has no switch of its own"
 for file in ./*.yml; do
   grep -qx 'permissions: {}' "$file" || fail "$file: rights by default"
   [[ $(grep -c 'uses: actions/checkout@' "$file") == $(grep -c 'persist-credentials: false' "$file") ]] || fail "$file: checkout keeps the token"
