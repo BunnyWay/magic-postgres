@@ -132,9 +132,9 @@ func TestMounts(t *testing.T) {
 	}
 }
 
-// TestMountsOnGVisor has the type, the source, and the options that Magic
-// Containers showed on 25 December 2026, and the two sizes from statfs. The
-// line is the same with a volume and without one.
+// TestMountsOnGVisor has the lines of /proc/self/mountinfo and the two sizes from
+// statfs that Magic Containers showed on 25 December 2026. An app with a volume and
+// an app without one had the same lines.
 func TestMountsOnGVisor(t *testing.T) {
 	const (
 		top     = "/var/lib/postgresql"
@@ -142,9 +142,15 @@ func TestMountsOnGVisor(t *testing.T) {
 		noDisk  = 3936817758208
 		oneGB   = 965046272
 		unknown = -1
+		// The image does not attach these two.
+		system = `48 47 0:49 / / rw - overlay none rw
+55 48 0:55 / /etc/hosts rw - 9p none rw,trans=fd,rfdno=77,wfdno=77,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+`
+		recorded = `66 48 0:64 / /var/lib/postgresql rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+`
 	)
 	line := func(folder string) string {
-		return "20 1 0:20 / " + folder + " rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs\n"
+		return strings.Replace(recorded, top, folder, 1)
 	}
 	for name, c := range map[string]struct {
 		sizes         map[string]int64
@@ -160,7 +166,7 @@ func TestMountsOnGVisor(t *testing.T) {
 		"version folder":     {map[string]int64{top: noDisk, top + "/19": oneGB}, top + "/19", "", false},
 		"old place":          {map[string]int64{top: noDisk, top + "/data": oneGB}, "", top + "/data", false},
 	} {
-		mounts := "1 0 0:1 / / rw - overlay none rw\n"
+		mounts := system
 		for folder := range c.sizes {
 			mounts += line(folder)
 		}
