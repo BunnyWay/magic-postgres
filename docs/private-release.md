@@ -8,7 +8,7 @@ A person can push a tested image to a private package on GitHub. Nothing publish
 
 | Workflow | Starts | Can push |
 |---|---|---|
-| CI | Each pull request, and each push to `main` | No |
+| CI | Each pull request and push to `main`, once `CI_CHECK=enabled` | No |
 | Private candidate | A person, from `main` | Only with `publish`, and only when publication is on |
 | Weekly check | Each Tuesday, but [off by default](#weekly-check) | No |
 

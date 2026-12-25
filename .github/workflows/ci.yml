@@ -16,6 +16,8 @@ concurrency:
 jobs:
   gates:
     name: Gates
+    # Keep hosted runner spend opt-in until the repository budget is set.
+    if: vars.CI_CHECK == 'enabled'
     permissions:
       contents: read
     uses: ./.github/workflows/gates.yml
