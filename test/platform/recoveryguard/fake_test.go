@@ -53,6 +53,8 @@ type fake struct {
 	// The test with the real image replaces these.
 	exec             func(a *fakeApp, script string) (string, int)
 	started, stopped func(a *fakeApp)
+	// logs has the complete log of an app. Without it, a request gets no log.
+	logs func(a *fakeApp) string
 }
 
 func newFake() *fake {
@@ -100,7 +102,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 	if i := slices.Index(args, "--id"); i >= 0 {
 		id = args[i+1]
 	} else if is("api GET") {
-		id = strings.TrimPrefix(args[2], "/mc/apps/")
+		id, _, _ = strings.Cut(strings.TrimPrefix(args[2], "/mc/apps/"), "/")
 	}
 	var a *fakeApp
 	if i := slices.IndexFunc(f.apps, func(a *fakeApp) bool { return a.id == id }); i >= 0 {
@@ -148,6 +150,26 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return "[]", 0
 	case a == nil || a.name == "production-app":
 		return hunter, 1
+	case is("api GET") && strings.Contains(args[2], "/logs?") && f.logs != nil:
+		_, word, _ := strings.Cut(args[2], "search=")
+		word, _, _ = strings.Cut(word, "&")
+		found := []object{}
+		for line := range strings.Lines(f.logs(a)) {
+			if strings.Contains(line, word) {
+				found = append(found, object{"message": line, "secret": hunter})
+			}
+		}
+		return text(object{"items": found[:min(len(found), logLimit)]})
+	case is("apps env set"), is("apps env remove"), is("apps restart"):
+		// The platform gives the volume to a new container.
+		f.stopped(a)
+		if is("apps env set") {
+			a.db.Env[args[3]] = args[4]
+		} else if is("apps env remove") {
+			delete(a.db.Env, args[3])
+		}
+		f.started(a)
+		return hunter, 0
 	case is("api GET"):
 		return text(object{"id": a.id, "name": a.name, "env": hunter})
 	case is("apps volumes list"):

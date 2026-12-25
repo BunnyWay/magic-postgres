@@ -143,7 +143,7 @@ func (d *Driver) test(ctx context.Context) error {
 		{"Deploy the initial image with an empty volume", func() error { return d.deploy(ctx) }},
 		{"Write rows, and use extensions", func() (err error) {
 			// Only the facts decide, so a lost answer does not repeat a change.
-			_, lost := d.ask(ctx, "extensions", extensionScript)
+			_, lost := d.ask(ctx, "extensions", ExtensionScript)
 			if first, err = d.write(ctx, 1, rowsEach); err != nil {
 				return errors.Join(lost, err)
 			}
@@ -184,7 +184,7 @@ func (d *Driver) test(ctx context.Context) error {
 
 // write sends rows one time. After a lost answer, only the rows decide.
 func (d *Driver) write(ctx context.Context, from, to int) (Revision, error) {
-	_, lost := d.ask(ctx, "write", writeScript(d.book.Run, from, to))
+	_, lost := d.ask(ctx, "write", WriteScript(d.book.Run, from, to))
 	r, err := d.look(ctx, to)
 	if err != nil {
 		return r, errors.Join(lost, err)

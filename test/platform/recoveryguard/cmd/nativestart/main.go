@@ -1,5 +1,6 @@
-// Command nativestart proves the refusal of an empty volume with an existing backup in
-// the own start of the platform. The guide is test/platform/recoveryguard/NATIVE.md.
+// Command nativestart proves the refusal of an empty volume with an existing backup, and
+// the restore after an approval, in the own start of the platform. The guide is
+// test/platform/recoveryguard/NATIVE.md.
 package main
 
 import (
@@ -11,7 +12,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/recoveryguard"
@@ -22,8 +26,15 @@ const usage = `nativestart plan -profile P -registry ID -image NAME:TAG@sha256:D
       Dry run: shows the names, the searches, and the settings. Starts nothing.
 nativestart run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one zone and two private apps, reads their logs, and removes everything.
-To clean up after a dead run: recoveryguard cleanup, with both folders of the run.
-It never restores a backup, and never sets an approval.
+      It never restores a backup, and never sets an approval.
+nativestart restore-plan  (the options of plan) [-group G]
+      Dry run of the restore cases.
+nativestart restore  (the options of run) [-group G] [-files 900]
+      Restores lost volumes with the approval from the log. The groups lost, copy, and
+      interrupted run at the same time, each one in its own folder below the root folder.
+      The allowance is for each group.
+nativestart cleanup -root FOLDER -cli /PATH/bunny -home /HOME
+      Removes what all dead runs below the root folder left. It leaves a run that works.
 `
 
 func main() {
@@ -36,10 +47,11 @@ func run(args []string, out, problems io.Writer) int {
 		fmt.Fprint(out, usage)
 		return 0
 	}
-	if len(args) == 0 || args[0] != "plan" && args[0] != "run" {
+	if len(args) == 0 || !slices.Contains([]string{"plan", "run", "restore-plan", "restore", "cleanup"}, args[0]) {
 		fmt.Fprint(problems, usage)
 		return 2
 	}
+	restore, dry := strings.HasPrefix(args[0], "restore"), strings.HasSuffix(args[0], "plan")
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(problems)
 	fail := func(err error) int {
@@ -48,21 +60,31 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	var c recoveryguard.Config
 	var cli host.Process
-	var root string
-	flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
-	flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
-	flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
-	flags.IntVar(&c.Minutes, "minutes", 30, "time limit of the test, without the cleanup")
-	flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
-	flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
-		var usd float64
-		if _, err := fmt.Sscan(s, &usd); err != nil {
-			return err
-		}
-		c.Outside = &usd
-		return nil
-	})
-	if args[0] == "run" {
+	var root, group string
+	files, groups, minutes := 0, recoveryguard.GroupNames, 30
+	if restore {
+		minutes = 45
+		flags.StringVar(&group, "group", "", "only this group: "+strings.Join(groups, ", "))
+	}
+	if args[0] == "restore" {
+		flags.IntVar(&files, "files", recoveryguard.DefaultFiles, "change files for the interrupted restore")
+	}
+	if args[0] != "cleanup" {
+		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
+		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
+		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
+		flags.IntVar(&c.Minutes, "minutes", minutes, "time limit of the test, without the cleanup")
+		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run, or for each group")
+		flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
+			var usd float64
+			if _, err := fmt.Sscan(s, &usd); err != nil {
+				return err
+			}
+			c.Outside = &usd
+			return nil
+		})
+	}
+	if !dry {
 		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
 		flags.StringVar(&cli.Home, "home", "", "absolute path of the home folder with the login of the CLI")
 		flags.StringVar(&root, "root", "", "folder for all runs, with an absolute path and the mode 700")
@@ -70,8 +92,17 @@ func run(args []string, out, problems io.Writer) int {
 	if flags.Parse(args[1:]) != nil || flags.NArg() > 0 {
 		return 2
 	}
-	if args[0] == "plan" {
+	if group != "" {
+		if !slices.Contains(groups, group) {
+			return fail(errors.New("-group must be one of " + strings.Join(groups, ", ")))
+		}
+		groups = []string{group}
+	}
+	if dry {
 		text, err := recoveryguard.NativePlan(c)
+		if restore {
+			text, err = recoveryguard.RestorePlan(c, groups)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -84,9 +115,32 @@ func run(args []string, out, problems io.Writer) int {
 	// The signals stay caught during the cleanup.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	n := recoveryguard.Native{Driver: &recoveryguard.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal,
-		Log: func(s string) { fmt.Fprintln(out, s) }}}
-	s, err := n.Run(ctx, root, c)
+	driver := func(prefix string, time host.Timing) *recoveryguard.Driver {
+		return &recoveryguard.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: time,
+			Log: func(s string) { fmt.Fprintln(out, prefix+s) }}
+	}
+	switch args[0] {
+	case "cleanup":
+		if err := driver("", host.Normal).CleanupAll(ctx, root); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(out, "cleanup=complete")
+		return 0
+	case "restore":
+		fine := host.Normal
+		fine.Poll = 5 * time.Second // The times to the first query depend on it.
+		results, err := recoveryguard.RunGroups(ctx, root, c, groups, func(group string) *recoveryguard.Restore {
+			return &recoveryguard.Restore{Driver: driver("["+group+"] ", fine), Group: group, Files: files}
+		})
+		for _, s := range results {
+			fmt.Fprintf(out, "group=%s result=%s class=%s times=%v fencing=%s cleanup=%s\n", s.Group, s.Result, s.Class, s.Times, s.Fencing, s.Cleanup)
+		}
+		if err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	s, err := recoveryguard.Native{Driver: driver("", host.Normal)}.Run(ctx, root, c)
 	if err != nil {
 		return fail(err)
 	}

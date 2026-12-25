@@ -9,14 +9,27 @@ The image restores a lost volume from the backups in S3, after a one-time approv
 1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
 2. Look for the old volume. If you have it, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
 3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
-4. Start the image with an empty volume. It refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
-5. Set it, and deploy again **with the same volume**. The restore begins with `MP406`.
+4. Start the image with an empty volume. In a new app, set `BACKUP_NAME` to the old backup name. **Without it, you get a new and empty database.** If you never set a name, it is the ID of the old app. The image refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
+5. [Set it](#change-a-setting-on-magic-containers) for the container **with the same volume**. The restore begins with `MP406`.
 6. Wait for `MP407`, and then for `MP201`. Compare the newest rows with your app.
-7. Remove `RESTORE_APPROVAL`. It does not work again.
+7. [Remove](#change-a-setting-on-magic-containers) `RESTORE_APPROVAL`. It does not work again.
 
 **With the approval, you say that the old instance stopped, and that only this volume restores.** Without it, the image changes nothing in S3. It writes only the ID of the approval to the volume.
 
 **Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you.
+
+### Change a setting on Magic Containers
+
+**Do not use `bunny apps deploy` for this.** For an existing app, it ignores a changed variable, and reports success. `ID` is the ID of the app that restores:
+
+```sh
+bunny apps env set RESTORE_APPROVAL APP/NAME/ID --id ID --container db
+bunny apps env remove RESTORE_APPROVAL --id ID --container db
+```
+
+- Each command starts the container again, with the same volume.
+- To see that the container has the approval, look at the line `Approval` of `magic-postgres status` after the restore.
+- `RESTORE_APPROVAL`, `RESTORE_FROM`, and `RESTORE_TO` are no secrets. **Never write a passphrase, a password, or a key into a command.** It stays in the history of the shell. Use a [file](magic-containers.md#change-something-later).
 
 ### What an approval permits
 
@@ -110,7 +123,7 @@ There is no setting that ignores a gap.
 
 ## A moment (RESTORE_TO)
 
-The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2026-12-24T10:00:00Z`. The start refuses, and shows the approval for this moment. Set it, and deploy again.
+The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2026-12-24T10:00:00Z`. The start refuses, and shows the approval for this moment. [Set it](#change-a-setting-on-magic-containers).
 
 The old volume refuses with `MP409` while the restore is open, and after it is complete. It starts again if the restore fails with `MP408`.
 
@@ -121,7 +134,7 @@ The moment must follow these rules:
 - **At least one change after the moment is in S3, before a gap.** Only this proves that Postgres stopped at the correct place.
 - It is 1 minute or more away from the end of an earlier restore. The clocks of S3 and of Postgres can differ.
 
-If Postgres does not get to the moment, there is no database. Select an earlier moment, and deploy again.
+If Postgres does not get to the moment, there is no database. Set an earlier moment. The log then shows a new approval.
 
 **A moment works one time.** After a new loss, the same setting with a new approval gives the newest data, and the log says so. Remove `RESTORE_TO` after `MP407`. To return to the same moment again, change it by 1 second.
 
@@ -135,7 +148,7 @@ A copy takes the data of a different database in the same storage zone:
 2. Set `BACKUP_NAME` to a new name. The place must be empty.
 3. Set `RESTORE_FROM` to the `BACKUP_NAME` of the original. Set `RESTORE_TO` if you want a moment.
 4. Use the same `BACKUP_PASSPHRASE` as the original.
-5. Set the approval from `MP416`, and deploy again.
+5. [Set](#change-a-setting-on-magic-containers) the approval from `MP416`.
 
 The restore only reads the place of the original. **But the copy has the same S3 key.** This key can also write there.
 

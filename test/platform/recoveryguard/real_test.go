@@ -1,7 +1,13 @@
 package recoveryguard
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
+	"maps"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,53 +18,86 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
-// TestRealImage runs the same scripts in the unchanged image, with the S3 stand-in.
-// Only the platform is a stand-in, so it is no evidence for bunny.net. GUARD_TEST_IMAGE
-// is a local image. Without it, the test builds the project.
-func TestRealImage(t *testing.T) {
-	docker.Need(t)
-	image := os.Getenv("GUARD_TEST_IMAGE")
-	if image == "" {
-		image = docker.Build(t, "../../..")
-	}
-	const ca = "/etc/s3-ca.pem"
-	f := newFake()
-	d := driver(f)
-	d.Class = "local-image"
-	d.Time.Poll, d.Time.Ready, d.Time.Gone = 500*time.Millisecond, 2*time.Minute, 20*time.Second
+const caFile = "/etc/s3-ca.pem"
 
-	var store *s3.Server
-	containers := map[string]*docker.Container{}
+// realPlatform gives each app of the fake a real container, and each zone a stand-in.
+type realPlatform struct {
+	*fake
+	image      string
+	store      *s3.Server
+	volumes    map[string]string
+	containers map[string][]*docker.Container
+}
+
+func newRealPlatform(t *testing.T, image string) *realPlatform {
+	f := &realPlatform{fake: newFake(), image: image, volumes: map[string]string{}, containers: map[string][]*docker.Container{}}
+	last := func(a *fakeApp) *docker.Container { return f.containers[a.id][len(f.containers[a.id])-1] }
 	f.hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 			var err error
-			if store, err = s3.Start(words[3], fakeKey, "read-only-password"); err != nil {
+			if f.store, err = s3.Start(words[3], fakeKey, "read-only-password"); err != nil {
 				t.Error(err)
 				return
 			}
-			t.Cleanup(store.Close)
-			f.endpoint = fmt.Sprintf("%s:%d", s3Host, store.Port)
+			t.Cleanup(f.store.Close)
+			f.endpoint = fmt.Sprintf("%s:%d", s3Host, f.store.Port)
 		}
 	}
 	f.started = func(a *fakeApp) {
-		o := docker.Options{Image: image, Ports: []string{}, Env: a.db.Env, Hosts: []string{s3Host}, Files: map[string][]byte{ca: store.CA},
-			Volumes: map[string]string{docker.Volume(t): mount}}
-		o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = ca, a.id
+		if f.volumes[a.id] == "" {
+			f.volumes[a.id] = docker.Volume(t)
+		}
+		o := docker.Options{Image: image, Ports: []string{}, Env: maps.Clone(a.db.Env), Hosts: []string{s3Host}, Files: map[string][]byte{caFile: f.store.CA},
+			Volumes: map[string]string{f.volumes[a.id]: mount}}
+		o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.id
 		if a.db.Command != nil {
 			o.Entrypoint, o.Args = a.db.Command[0], a.db.Command[1:]
 		}
-		containers[a.id] = docker.Start(t, o)
+		f.containers[a.id] = append(f.containers[a.id], docker.Start(t, o))
+		// Like the platform, Docker starts a container again after its end.
+		if out, err := exec.Command("docker", "update", "--restart", "unless-stopped", last(a).ID).CombinedOutput(); err != nil {
+			t.Errorf("%s", out)
+		}
 	}
-	f.stopped = func(a *fakeApp) { containers[a.id].Stop() }
+	f.stopped = func(a *fakeApp) { last(a).Stop() }
 	f.exec = func(a *fakeApp, script string) (string, int) {
-		cmd := exec.Command("docker", "exec", "-t", containers[a.id].ID, "bash", "-c", script)
+		cmd := exec.Command("docker", "exec", "-t", last(a).ID, "bash", "-c", script)
 		out, _ := cmd.CombinedOutput()
 		if text := string(out); !strings.Contains(text, "@guard exit=0") {
 			t.Logf("%s", text)
 		}
 		return string(out), cmd.ProcessState.ExitCode()
 	}
+	f.logs = func(a *fakeApp) (all string) {
+		for _, c := range f.containers[a.id] {
+			all += c.Logs()
+		}
+		return all
+	}
+	return f
+}
 
+func (f *realPlatform) driver() *Driver {
+	d := driver(f.fake)
+	d.Class = "local-image"
+	d.Time.Poll, d.Time.Ready, d.Time.Gone = 500*time.Millisecond, 3*time.Minute, 20*time.Second
+	return d
+}
+
+func realImage(t *testing.T) string {
+	docker.Need(t)
+	if image := os.Getenv("GUARD_TEST_IMAGE"); image != "" {
+		return image
+	}
+	return docker.Build(t, "../../..")
+}
+
+// TestRealImage runs the same scripts in the unchanged image, with the S3 stand-in.
+// Only the platform is a stand-in, so it is no evidence for bunny.net. GUARD_TEST_IMAGE
+// is a local image. Without it, the test builds the project.
+func TestRealImage(t *testing.T) {
+	f := newRealPlatform(t, realImage(t))
+	d := f.driver()
 	s, err := d.Run(t.Context(), root(t), config())
 	for _, step := range s.Passed {
 		t.Logf("%5.1fs %s %v", step.Seconds, step.Name, step.Facts)
@@ -66,5 +105,52 @@ func TestRealImage(t *testing.T) {
 	if err != nil || s.Result != "pass" {
 		t.Fatalf("%s %v", s.Result, err)
 	}
-	clean(t, f, d)
+	clean(t, f.fake, d)
+}
+
+// TestRealRestore does the five restore cases with the unchanged image. All groups run
+// at the same time, like on the platform.
+func TestRealRestore(t *testing.T) {
+	image := realImage(t)
+	dir, c := root(t), config()
+	c.Minutes = 15
+	platforms, runs := map[string]*realPlatform{}, map[string]*Restore{}
+	for _, group := range GroupNames {
+		f := newRealPlatform(t, image)
+		platforms[group], runs[group] = f, &Restore{Driver: f.driver(), Group: group, Files: 20}
+		zone := f.hook
+		f.hook = func(call string) {
+			switch zone(call); {
+			case group != groupInterrupted:
+			case strings.HasPrefix(call, "apps env set"):
+				// A few change files must take as long as the many ones of a live run.
+				f.store.SetFaults(s3.Fault{Delay: time.Second, Match: func(r *http.Request) bool {
+					return r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/0000000100000000/")
+				}})
+			case strings.HasPrefix(call, "apps restart"):
+				// The stop needs a moment, and the restore still reads slowly then.
+				time.AfterFunc(5*time.Second, func() { f.store.SetFaults() })
+			}
+		}
+		runs[group].S3 = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			pool := x509.NewCertPool()
+			pool.AppendCertsFromPEM(f.store.CA)
+			local := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, DisableKeepAlives: true,
+				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+					return new(net.Dialer).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", f.store.Port))
+				}}
+			return local.RoundTrip(r)
+		})}
+	}
+	results, err := RunGroups(t.Context(), dir, c, GroupNames, func(group string) *Restore { return runs[group] })
+	for _, s := range results {
+		for _, step := range s.Passed {
+			t.Logf("%s %5.1fs %s %v", s.Group, step.Seconds, step.Name, step.Facts)
+		}
+		t.Logf("%s %s %v", s.Group, s.Result, s.Times)
+		clean(t, platforms[s.Group].fake, runs[s.Group].Driver)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }

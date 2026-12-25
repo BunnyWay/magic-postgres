@@ -2,7 +2,9 @@
 
 Does the image refuse to start if a fresh volume points to an existing backup, and nobody approved a recovery? Two private apps with 1 GB each, one zone, and nothing else.
 
-**State: tested only on a local computer**, with a stand-in for the platform and with the real image. Nobody ran it with bunny.net. One fact is [open](#open-facts), and the run finds it out itself.
+**State: passed on Magic Containers in DE with real Bunny Storage and private canary `e8159a0`.** Run `0c15596f`, `evidence/recoveryguard.json`. Both apps, their volumes, and the zone were verified removed.
+
+[NATIVE.md](NATIVE.md) has the runs where the platform itself starts the image: the refusal, and **the restore with an approval**.
 
 ## What it proves
 
@@ -20,7 +22,7 @@ Does the image refuse to start if a fresh volume points to an existing backup, a
 - The last case shows that the looks at the port, the volume, and S3 are not blind.
 - "Unchanged" compares the name, the size, and the time of all files below `/magic-postgres`.
 - "Empty" permits one file: the ID of an approval (`MP416`). The candidate `e8159a0` does not write it.
-- The run never sets an approval, and never restores.
+- This run never sets an approval, and never restores.
 
 ## Run
 
@@ -38,7 +40,7 @@ image=ghcr.io/bunnyway/magic-postgres-candidate:canary-e8159a0-51665737636@sha25
 "$up/recoveryguard" run -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 340 \
   -minutes 30 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
-# Only if it died, or ended with an incomplete cleanup. The first line of the run shows both folders.
+# Only if it died, or ended with an incomplete cleanup. The first line of the run shows both folders, with the source first.
 "$up/recoveryguard" cleanup -dir "$up/runs/GUARD" -dir "$up/runs/SOURCE" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
@@ -56,22 +58,14 @@ image=ghcr.io/bunnyway/magic-postgres-candidate:canary-e8159a0-51665737636@sha25
 - Secrets are only in `private`, with mode 600. No command, log, or evidence has one.
 - The evidence has only message codes and numbers, and no line of a log.
 
-## Open facts
+## Facts from the platform
 
-**1. `command` in `bunny.jsonc`.** It must replace the program of the image, so that the container stays idle. The CLI 0.22.0 sends it as `entryPoint.commandArray`. Nobody deployed it.
-
-- Proof: `/proc/1/cmdline` in the guard app starts with `tini -- sleep`. The run looks at this before the first case.
-- Without it, the run ends with `BLOCKED` after 15 minutes at most, and cleans up. If the platform takes the command only as arguments, the image itself refuses with `MP401`. A local test showed this.
-
-**2. The own start of the platform.** A pass does not prove it: the run starts the program through `apps exec`. This proof needs one guard app without a `command`, and these recorded answers, 10 minutes at most after its creation:
-
-- `api GET /mc/apps/ID/logs?search=MP401&limit=100` for this exact app, with a line `REFUSED MP401`. Nobody recorded the form of this answer.
-- The same with `MP202` and `MP201`, without a line. This counts only if the first answer has its line.
-- `apps show` for an app whose container ends again and again. Nobody recorded its status.
+- `command` in `bunny.jsonc` replaces the program of the image, so the container stays idle. `/proc/1/cmdline` in the guard app started with `tini -- sleep`. Without it, the run ends with `BLOCKED`.
+- This run starts the program through `apps exec`. The own start of the platform is in [NATIVE.md](NATIVE.md).
 
 ## Not proven by a pass
 
-- A restore, with or without an approval
+- A restore. The [restore cases](NATIVE.md#restore-with-an-approval) have it.
 - Automatic takeover and fencing: the stopped source only keeps S3 quiet
 - A volume that lost its data
 - A real outage of Bunny Storage: the run closes the name of S3 only in its own container

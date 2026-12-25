@@ -28,10 +28,13 @@ type Driver struct {
 	// Log gets each step and each command, but never an output or a secret.
 	Log func(string)
 
-	config        Config
+	// S3 reads the zone for the restore cases. Nil is a normal client.
+	S3 S3Client
+
+	config Config
+	// units has all apps. The source is the first one, and guard is the second one.
+	units         []*unit
 	source, guard *unit
-	// stopped is the proof that the source stopped. Before it, there is no guard app.
-	stopped       bool
 	endpoint, key string
 	passphrase    string
 	secrets       []string
@@ -64,60 +67,78 @@ func (f fatal) Unwrap() error { return f.error }
 
 func stop(text string) error { return fatal{platform.Plain(text)} }
 
-// Run does the test in two new folders of root, and always the cleanup. The end of ctx
-// stops the test, but not the cleanup.
-func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err error) {
+// outcome is the end of a run.
+type outcome struct {
+	result, cleanup, problems string
+	ended                     time.Time
+}
+
+// session does the test in new folders of root, one for each app, and always the
+// cleanup. The end of ctx stops the test, but not the cleanup. summary returns what goes
+// into the file.
+func (d *Driver) session(ctx context.Context, root string, c Config, apps int, file string, test func(context.Context) error, summary func(outcome) any) (err error) {
 	if err := c.Check(); err != nil {
-		return s, err
+		return err
 	}
-	d.config = c
-	if d.source, d.guard, err = reserve(root, c, d.Class); err != nil {
-		return s, err
+	if err := d.reserve(root, c, apps); err != nil {
+		return err
 	}
-	d.Log("# Folders of the run: " + d.guard.dir + " and " + d.source.dir)
+	var folders []string
 	var unlock []func()
-	for _, u := range []*unit{d.source, d.guard} {
+	for _, u := range d.units {
+		folders = append(folders, u.dir)
 		free, err := lock(filepath.Join(u.dir, "lock"))
 		if err != nil {
-			return s, err
+			return err
 		}
 		unlock = append(unlock, free)
 	}
-	s = Summary{Class: d.Class, Image: c.Image, Refusal: "not-tested", Restore: "not-tested", Takeover: "not-tested", Fencing: "not-claimed", NotProven: NotProven}
+	d.Log("# Folders of the run, with the source first: " + strings.Join(folders, " "))
 	defer func() {
 		// Also after a panic. The cleanup takes the locks again.
 		for _, free := range unlock {
 			free()
 		}
 		left := d.cleanup(ctx)
-		s.Cleanup, s.Result, s.Passed, s.Ended = "complete", "pass", d.steps, time.Now().UTC()
-		s.Source, s.Guard = d.source.book, d.guard.book
+		end := outcome{result: "pass", cleanup: "complete", ended: time.Now().UTC()}
 		if left != nil {
-			s.Cleanup = "incomplete"
-		}
-		for _, step := range d.steps {
-			if step.Name == cases("")[0].name {
-				s.Refusal = step.Facts["refused"]
-			}
+			end.cleanup = "incomplete"
 		}
 		if err = errors.Join(err, left); err != nil {
-			s.Result, s.Problems = "fail", err.Error()
+			end.result, end.problems = "fail", err.Error()
 		}
+		s := summary(end)
 		text, bad := json.Marshal(s)
 		if bad == nil && d.leaks(string(text)) {
 			bad = platform.Plain("a secret is in the result, so nothing is saved")
 		}
 		if bad == nil {
-			bad = save(filepath.Join(d.source.dir, ResultFile), s)
+			bad = save(filepath.Join(d.source.dir, file), s)
 		}
-		if err = errors.Join(err, bad); err != nil {
-			s.Result = "fail"
-		}
+		err = errors.Join(err, bad)
 	}()
 	work, cancel := context.WithTimeout(ctx, time.Duration(c.Minutes)*time.Minute)
 	defer cancel()
 	err = errors.New("the test did not end") // For a panic.
-	err = d.test(work)
+	return test(work)
+}
+
+// Run does the test, and always the cleanup.
+func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err error) {
+	err = d.session(ctx, root, c, 2, ResultFile, d.test, func(end outcome) any {
+		s = Summary{Result: end.result, Class: d.Class, Image: c.Image, Refusal: "not-tested", Restore: "not-tested", Takeover: "not-tested",
+			Fencing: "not-claimed", Passed: d.steps, NotProven: NotProven, Cleanup: end.cleanup, Problems: end.problems,
+			Source: d.source.book, Guard: d.guard.book, Ended: end.ended}
+		for _, step := range d.steps {
+			if step.Name == cases("")[0].name {
+				s.Refusal = step.Facts["refused"]
+			}
+		}
+		return s
+	})
+	if err != nil {
+		s.Result = "fail"
+	}
 	return s, err
 }
 
@@ -132,7 +153,7 @@ func (d *Driver) test(ctx context.Context) error {
 	}{
 		{"Create one zone without a pull zone", func() (map[string]string, error) { return d.zone(ctx) }},
 		{"Start the source in the empty zone, and wait for its first backup", func() (map[string]string, error) { return d.fill(ctx) }},
-		{"Stop the source", func() (map[string]string, error) { return nil, d.stopSource(ctx) }},
+		{"Stop the source", func() (map[string]string, error) { return nil, d.stopUnit(ctx, d.source) }},
 		{"Create the guard app with a new volume, and keep it idle", func() (_ map[string]string, err error) {
 			before, err = d.idle(ctx)
 			return before, err
@@ -199,25 +220,25 @@ func (d *Driver) fill(ctx context.Context) (map[string]string, error) {
 	return map[string]string{"app": d.source.book.App.ID, "volume": d.source.book.App.Volume}, err
 }
 
-// stopSource proves several times that no instance of the source runs. This only keeps
-// S3 quiet for the comparison. It is no proof for a takeover.
-func (d *Driver) stopSource(ctx context.Context) error {
-	if err := d.live(ctx, d.source); err != nil {
+// stopUnit proves several times that no instance of an app runs. This only keeps S3
+// quiet for the comparison. It is no proof for a takeover.
+func (d *Driver) stopUnit(ctx context.Context, u *unit) error {
+	if err := d.live(ctx, u); err != nil {
 		return err
 	}
-	if err := d.change(ctx, d.source, emptyDir, d.stopArgs()); err != nil {
+	if err := d.change(ctx, u, emptyDir, d.stopArgs(u)); err != nil {
 		return err
 	}
 	looks := 0
 	return d.until(ctx, d.Time.Ready, "complete stop", func() error {
-		if err := d.inactive(ctx); err != nil {
+		if err := d.inactive(ctx, u); err != nil {
 			looks = 0
 			return err
 		}
 		if looks++; looks < d.Time.Looks {
 			return platform.Plain("more looks are necessary")
 		}
-		d.stopped = true
+		u.stopped = true
 		return nil
 	})
 }
@@ -304,8 +325,29 @@ func (d *Driver) keyArgs() []string {
 	return append([]string{"storage", "zones", "credentials", d.source.book.Zone.ID, "--connection", "s3", "--save-env"}, d.tail()...)
 }
 
-func (d *Driver) stopArgs() []string {
-	return append([]string{"apps", "undeploy", "--id", d.source.book.App.ID, "--force"}, d.tail()...)
+func (d *Driver) stopArgs(u *unit) []string {
+	return append([]string{"apps", "undeploy", "--id", u.book.App.ID, "--force"}, d.tail()...)
+}
+
+func (d *Driver) restartArgs(u *unit) []string {
+	return append([]string{"apps", "restart", "--id", u.book.App.ID}, d.tail()...)
+}
+
+// approveArgs is the only setting that the test changes in a command. It is no secret.
+func (d *Driver) approveArgs(u *unit) []string {
+	return append([]string{"apps", "env", "set", approvalName, u.approval, "--id", u.book.App.ID, "--container", database}, d.tail()...)
+}
+
+func (d *Driver) forgetArgs(u *unit, name string) []string {
+	return append([]string{"apps", "env", "remove", name, "--id", u.book.App.ID, "--container", database}, d.tail()...)
+}
+
+// free tells if an app can start: the source and each other app with the same place in
+// S3 must have the proof of a stop.
+func (d *Driver) free(u *unit) bool {
+	return !slices.ContainsFunc(d.units, func(o *unit) bool {
+		return o != u && !o.stopped && (o == d.source || o.book.App.State != reliability.Planned && o.env["BACKUP_NAME"] == u.env["BACKUP_NAME"])
+	})
 }
 
 // permitted has every command of the test, and none of them deletes. The cleanup has
@@ -316,7 +358,7 @@ func (d *Driver) permitted(u *unit, dir string, args []string) bool {
 	reads := func(words ...string) bool { return is(append(words, d.tail()...)) }
 	switch dir {
 	case appDir:
-		return is(d.deployArgs()) && a.State == reliability.Creating && (u == d.source && z.State == reliability.Owned || u == d.guard && d.stopped)
+		return is(d.deployArgs()) && a.State == reliability.Creating && (u == d.source && z.State == reliability.Owned || u != d.source && d.free(u))
 	case keyDir:
 		return u == d.source && z.State == reliability.Owned && is(d.keyArgs())
 	case emptyDir:
@@ -330,7 +372,10 @@ func (d *Driver) permitted(u *unit, dir string, args []string) bool {
 		return u == d.source
 	case a.State != reliability.Owned || a.ID == "":
 		return false
-	case u == d.source && !d.stopped && is(d.stopArgs()):
+	case (u == d.source || u.approval != "") && !u.stopped && is(d.stopArgs(u)):
+		return true
+	case u != d.source && u.approval != "" && !u.stopped && (is(d.approveArgs(u)) || is(d.restartArgs(u)) ||
+		is(d.forgetArgs(u, approvalName)) || is(d.forgetArgs(u, momentName))):
 		return true
 	}
 	if head := d.head(u); a.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head) {
@@ -489,15 +534,18 @@ func (d *Driver) create(ctx context.Context, u *unit, r *reliability.Resource, d
 	})
 }
 
-// deploy writes the settings and the secrets into a private folder, and starts the CLI
-// there. So no secret is an argument. Nobody deploys again, so the folder goes.
-func (d *Driver) deploy(ctx context.Context, u *unit) error {
+// write saves the settings and the secrets in a private folder. The CLI starts there, so
+// no secret is an argument.
+func (d *Driver) write(u *unit, guard bool) error {
 	path := filepath.Join(u.dir, appDir)
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return err
 	}
-	defer os.RemoveAll(path)
-	text, err := d.config.settings(u.book.App.Name, d.endpoint, d.source.book.Zone.Name, placeName(d.source.book.Run), u == d.guard)
+	more := u.env
+	if more == nil {
+		more = named(placeName(d.source.book.Run))
+	}
+	text, err := d.config.settings(u.book.App.Name, d.endpoint, d.source.book.Zone.Name, more, guard)
 	if err != nil {
 		return err
 	}
@@ -510,8 +558,14 @@ func (d *Driver) deploy(ctx context.Context, u *unit) error {
 	for i, name := range secretNames {
 		fmt.Fprintf(&env, "%s=%s\n", name, values[i])
 	}
-	if err := errors.Join(os.WriteFile(filepath.Join(path, "bunny.jsonc"), text, 0o600),
-		os.WriteFile(filepath.Join(path, ".env"), []byte(env.String()), 0o600)); err != nil {
+	return errors.Join(os.WriteFile(filepath.Join(path, "bunny.jsonc"), text, 0o600),
+		os.WriteFile(filepath.Join(path, ".env"), []byte(env.String()), 0o600))
+}
+
+// deploy starts the CLI in the private folder. Nobody deploys again, so the folder goes.
+func (d *Driver) deploy(ctx context.Context, u *unit) error {
+	defer os.RemoveAll(filepath.Join(u.dir, appDir))
+	if err := d.write(u, u == d.guard); err != nil {
 		return err
 	}
 	if err := d.create(ctx, u, u.book.App, appDir, d.deployArgs()); err != nil {
@@ -573,10 +627,10 @@ func volumes(r *reliability.Resource, out []byte) (list []volume, err error) {
 	return list, nil
 }
 
-// inactive is one look that finds no instance of the source, and its free volume.
-func (d *Driver) inactive(ctx context.Context) error {
-	r := d.source.book.App
-	out, err := d.read(ctx, d.source, platform.ShowApp)
+// inactive is one look that finds no instance of an app, and its free volume.
+func (d *Driver) inactive(ctx context.Context, u *unit) error {
+	r := u.book.App
+	out, err := d.read(ctx, u, platform.ShowApp)
 	if err != nil {
 		return err
 	}
@@ -592,7 +646,7 @@ func (d *Driver) inactive(ctx context.Context) error {
 	if app.ID != r.ID || app.Name != r.Name {
 		return stop("the platform shows a different app")
 	}
-	if out, err = d.read(ctx, d.source, platform.ListVolumes); err != nil {
+	if out, err = d.read(ctx, u, platform.ListVolumes); err != nil {
 		return err
 	}
 	list, err := volumes(r, out)
@@ -694,15 +748,44 @@ func (d *Driver) Cleanup(ctx context.Context, dir string) error {
 	return cleaner.Cleanup(ctx, dir)
 }
 
-// cleanup removes the guard app first, and then the source with the zone. A problem
-// with the first one does not stop the second one.
+// CleanupAll removes what all dead runs in root left, also in the folders of the groups.
+// A run that still works has a lock, so it stays, and gives an error.
+func (d *Driver) CleanupAll(ctx context.Context, root string) error {
+	var problems []error
+	var apps, zones []string
+	for _, dir := range append([]string{root}, groupDirs(root)...) {
+		old, err := ledgers(dir)
+		problems = append(problems, err)
+		for path, l := range old {
+			if l.Closed {
+				continue
+			} else if l.Zone == nil {
+				apps = append(apps, path)
+			} else {
+				zones = append(zones, path)
+			}
+		}
+	}
+	slices.Sort(apps)
+	slices.Sort(zones)
+	for _, path := range append(apps, zones...) {
+		d.Log("# " + path)
+		problems = append(problems, d.Cleanup(ctx, path))
+	}
+	return errors.Join(problems...)
+}
+
+// cleanup removes the source with the zone last. A problem with one app does not stop
+// the others.
 func (d *Driver) cleanup(ctx context.Context) (err error) {
 	ctx = context.WithoutCancel(ctx)
+	units := slices.Clone(d.units)
+	slices.Reverse(units)
 	// Without the secrets on the disk, also if the CLI does not answer.
-	for _, u := range []*unit{d.guard, d.source} {
+	for _, u := range units {
 		err = errors.Join(err, os.RemoveAll(filepath.Join(u.dir, privateDir)))
 	}
-	for _, u := range []*unit{d.guard, d.source} {
+	for _, u := range units {
 		if u.book.App.State == reliability.Planned && (u.book.Zone == nil || u.book.Zone.State == reliability.Planned) {
 			// Nothing started, so this needs no answer of the platform.
 			u.book.Closed = true

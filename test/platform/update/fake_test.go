@@ -240,7 +240,7 @@ var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+
 func (f *fake) inside(a *fakeApp, script string) (string, int) {
 	out := ""
 	switch m := wrote.FindStringSubmatch(script); {
-	case strings.Contains(script, extensionScript):
+	case strings.Contains(script, ExtensionScript):
 		out = "installed=5\n"
 	case m != nil:
 		a.run = m[1]
@@ -250,7 +250,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		out = "written=" + m[3] + "\n"
 	case strings.Contains(script, readyScript):
 		out = "ready=42\n"
-	case strings.Contains(script, factsScript):
+	case strings.Contains(script, FactsScript):
 		running, starts := a.image, a.starts
 		if a.old > 0 {
 			a.old--
@@ -266,7 +266,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 			return map[bool]string{true: bad, false: good}[f.broken(fault)]
 		}
 		out = fmt.Sprintf("build=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", contentOf(running),
-			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, sum(a.run, a.rows))
+			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, Sum(a.run, a.rows))
 		for _, name := range extensions {
 			out += name + "=" + pick("extension version", "2.0", "1.0") + "\n"
 		}
