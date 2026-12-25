@@ -187,6 +187,11 @@ func (s Spec) canary(class string) error {
 // settings returns bunny.jsonc. The app starts without an endpoint. A secret is only
 // the name of a line in .env.
 func (s Spec) settings(app, allow string) ([]byte, error) {
+	return s.file(app, []string{}, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off", "ALLOWED_IPS": allow,
+		"TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE", "TLS_KEY": "SECRET_TLS_KEY"})
+}
+
+func (s Spec) file(app string, endpoints any, env map[string]any) ([]byte, error) {
 	type object = map[string]any
 	// The guard of the test host reads the name, and wants it as the first field.
 	type first struct {
@@ -197,9 +202,8 @@ func (s Spec) settings(app, allow string) ([]byte, error) {
 	}
 	return json.Marshal(object{"version": "2026-05-11", "app": first{app, []string{region},
 		object{"min": 1, "max": 1}, object{database: object{
-			"image": s.Image, "registry": s.Registry, "endpoints": []string{},
-			"env": object{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off", "ALLOWED_IPS": allow,
-				"TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE", "TLS_KEY": "SECRET_TLS_KEY"},
+			"image": s.Image, "registry": s.Registry, "endpoints": endpoints,
+			"env":     env,
 			"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}},
 		}}}}, jsontext.WithIndent("  "), json.Deterministic(true))
 }

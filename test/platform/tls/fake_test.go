@@ -258,7 +258,7 @@ func (f *fake) deploy(dir string) (string, int) {
 			Containers map[string]struct {
 				Image, Registry string
 				Env             map[string]string
-				Endpoints       []string
+				Endpoints       []any
 			}
 		}
 	}
@@ -271,8 +271,11 @@ func (f *fake) deploy(dir string) (string, int) {
 	db := file.App.Containers[database]
 	f.number++
 	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry,
-		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}, endpoints: db.Endpoints}
+		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}}
 	a.volume = "volume-" + a.id
+	for n := range db.Endpoints {
+		a.endpoints = append(a.endpoints, fmt.Sprintf("endpoint-of-file-%d", n))
+	}
 	for _, m := range secretLine.FindAllStringSubmatch(string(env), -1) {
 		a.secrets[m[1]] = m[2] + m[3]
 	}
