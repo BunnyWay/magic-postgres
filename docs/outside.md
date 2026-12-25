@@ -1,6 +1,6 @@
 # Connect from outside
 
-By default, only containers in the same app can connect. **Nobody tested the access from outside on Magic Containers yet.**
+By default, only containers in the same app can connect.
 
 ## Open the database
 
@@ -11,6 +11,13 @@ Each connection then needs three things:
 - an address on the list;
 - TLS;
 - the password.
+
+| From the internet | Proof |
+|---|---|
+| **IPv4** | One run on Magic Containers with the private candidate image, an Anycast address, and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list. |
+| **IPv6** | **Not tested on Magic Containers.** The platform gave only an IPv4 address. The list and TLS passed local tests with IPv6. |
+
+The run had one region (DE), no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
 
 **This changes your app too.** Its containers now also need TLS: add `sslmode=require` to the connection text. The list does not apply to them.
 

@@ -2,7 +2,7 @@
 
 One disposable app gets a public Anycast address for a short time. The run proves who can connect, and removes everything.
 
-**State: two complete runs passed on Magic Containers for the old image `e8159a0`** (DE, CLI 0.22.0, December 25, 2026, second computer in UK). A new digest needs its own run.
+**State: complete runs passed on Magic Containers** (DE, CLI 0.22.0, December 25, 2026, second computer in UK): two for the old image `e8159a0`, and `1470dd59` for the candidate `sha256:f9a7b161…`. A new digest needs its own run.
 
 ## What it proves
 
@@ -232,7 +232,7 @@ From the runs `ea555dac` and `7912b9e0` with the old image. The times are from `
 | Does a new endpoint start a new pod? | No. The pod was the same before and after. |
 | Does a certificate with many lines arrive unchanged? | Yes, the certificate and its key. A chain of several certificates is not tested. |
 | Does the server see the real address of a client? | Yes, for IPv4 |
-| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later |
+| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In the run `1470dd59`, the first login worked only at the third look, 20 seconds after the first one. |
 | How long does it need to close? | 3 to 4 seconds after the start of the removal |
 | Can one app have two Anycast endpoints? | No: `Only one Anycast endpoint is allowed per application.` One endpoint can have several ports, but only from `bunny.jsonc`. `apps endpoints add` knows one port. |
 | Does the address lead to a new pod at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |

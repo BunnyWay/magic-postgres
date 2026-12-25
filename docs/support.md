@@ -7,7 +7,7 @@ This page is for the next private test image. The old test image `e8159a0` can d
 | **Local** | Tests with the real image, on a local computer with an S3 stand-in |
 | **Old image** | A run on Magic Containers with the image `e8159a0`. It proves nothing about a newer image. |
 
-**"Old image" is `e8159a0`.** The restore ran on Magic Containers with a newer private candidate image. The [test evidence](release-gates.md#evidence-ledger) has the exact scope of each run.
+**"Old image" is `e8159a0`.** The restore and the access from outside ran on Magic Containers with a newer private candidate image. The [test evidence](release-gates.md#evidence-ledger) has the exact scope of each run.
 
 ## Supported
 
@@ -24,7 +24,7 @@ This page is for the next private test image. The old test image `e8159a0` can d
 | Volume of `postgres:19-trixie` | Local |
 | Import from and export to a normal Postgres with `pg_dump` | Local. The export, and the import from version 18, had one manual check. |
 | All extensions in [the list](extensions.md#list) | Local. After an update and a rollback: only `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector`. |
-| [Access from outside](outside.md) with TLS, a password, and a list of addresses, IPv4 and IPv6 | Local |
+| [Access from outside](outside.md) with TLS, a password, and a list of addresses, IPv4 and IPv6 | Local. IPv4 also on Magic Containers, with the newer candidate image. |
 | Certificate from an authority (ACME) | Local, with a test authority |
 | [Webhook](webhook.md) and status command | Local |
 
