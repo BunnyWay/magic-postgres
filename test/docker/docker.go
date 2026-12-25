@@ -57,9 +57,9 @@ func Build(t *testing.T, folder string) string {
 // BuildOn builds an image from another one, with more commands.
 func BuildOn(t *testing.T, image, commands string) string {
 	t.Helper()
-	base := label + ":" + strings.ToLower(rand.Text()[:12])
+	// The tag stays. The removal of the last tag deletes the image, and other tests need it.
+	base := label + ":" + strings.TrimPrefix(must(t, nil, "image", "inspect", "-f", "{{.Id}}", image), "sha256:")
 	must(t, nil, "tag", image, base)
-	t.Cleanup(func() { run(nil, "rmi", base) })
 	return must(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "build", "-q", "--label", label, "-")
 }
 
