@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -28,6 +29,8 @@ type CLI interface {
 type Process struct {
 	// Program and Home are absolute paths. Home has the login of the CLI.
 	Program, Home string
+	// Out gets the output when it arrives. The reply is then empty.
+	Out io.Writer
 }
 
 const maxOutput = 8 << 20
@@ -42,6 +45,9 @@ func (p Process) Run(ctx context.Context, dir string, args []string) (Reply, err
 	cmd := exec.CommandContext(ctx, p.Program, args...)
 	cmd.Dir, cmd.Env = dir, []string{"HOME=" + p.Home, "NO_COLOR=1", "PATH=/usr/bin:/bin"}
 	cmd.Stdout, cmd.WaitDelay = &out, 5*time.Second
+	if p.Out != nil {
+		cmd.Stdout = p.Out
+	}
 	// Ctrl-C reaches only the driver, so it cannot cut a creation. A time limit
 	// stops the whole group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

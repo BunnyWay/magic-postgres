@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -35,6 +36,9 @@ func TestMain(m *testing.M) {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 		defer stop()
 		d := driver(host.Process{Program: os.Args[1], Home: filepath.Dir(os.Args[1])}, os.Args[2])
+		if len(os.Args) > 3 {
+			d = quick(d)
+		}
 		if s, err := d.Run(ctx); err != nil {
 			fmt.Printf("cleanup=%s\n%v\n", s.Cleanup, err)
 			os.Exit(1)
@@ -700,8 +704,12 @@ func TestRealImage(t *testing.T) {
 // that nothing is left.
 func realImage(t *testing.T) (*fake.Platform, *host.Driver) {
 	t.Helper()
+	return realApps(t, docker.Build(t, "../../.."))
+}
+
+func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
+	t.Helper()
 	const name, ca = "de-s3.storage.bunnycdn.com", "/etc/s3-ca.pem"
-	image := docker.Build(t, "../../..")
 	p, d := start(t)
 	d.Class, d.Time.Poll, d.Time.Ready = "local-stand-in", 200*time.Millisecond, 3*time.Minute
 
@@ -716,15 +724,25 @@ func realImage(t *testing.T) (*fake.Platform, *host.Driver) {
 		volume := docker.SmallVolume(t, image, d.Config.GB*1e9>>20)
 		containers[a.ID] = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Hosts: []string{name}, Env: a.Env,
 			Volumes: map[string]string{volume: "/var/lib/postgresql"}, Files: map[string][]byte{ca: store.CA}})
+		// The platform starts a container again that ended.
+		if out, err := exec.Command("docker", "update", "--restart", "unless-stopped", containers[a.ID].ID).CombinedOutput(); err != nil {
+			t.Errorf("%v %s", err, out)
+		}
 	}
 	undeployed := func(a *fake.App) { containers[a.ID].Stop() }
-	inside := func(a *fake.App, args []string) (string, int) {
+	stream := func(a *fake.App, args []string, out io.Writer) int {
 		mu.Lock()
 		c := containers[a.ID]
 		mu.Unlock()
 		cmd := exec.Command("docker", append([]string{"exec", "-t", c.ID}, args...)...)
-		out, _ := cmd.CombinedOutput()
-		return string(out), cmd.ProcessState.ExitCode()
+		cmd.Stdout, cmd.Stderr = out, out
+		cmd.Run()
+		return cmd.ProcessState.ExitCode()
+	}
+	inside := func(a *fake.App, args []string) (string, int) {
+		var out strings.Builder
+		code := stream(a, args, &out)
+		return out.String(), code
 	}
 	// The name of the zone is random, so the store starts with the zone.
 	hook := func(call string) {
@@ -741,7 +759,9 @@ func realImage(t *testing.T) (*fake.Platform, *host.Driver) {
 			p.Set(func(p *fake.Platform) { p.Endpoint = fmt.Sprintf("%s:%d", name, s.Port) })
 		}
 	}
-	p.Set(func(p *fake.Platform) { p.Deployed, p.Undeployed, p.Exec, p.Hook = deployed, undeployed, inside, hook })
+	p.Set(func(p *fake.Platform) {
+		p.Deployed, p.Undeployed, p.Exec, p.Stream, p.Hook = deployed, undeployed, inside, stream, hook
+	})
 	t.Cleanup(func() { clean(t, p, d.Dir) })
 	return p, d
 }

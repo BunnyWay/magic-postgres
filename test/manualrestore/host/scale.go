@@ -262,12 +262,18 @@ func (l *large) start(ctx context.Context, r *Resource, source bool) error {
 // scan runs a script of the package scale as a job. The lines of the log are only in
 // the output of copy.sh.
 func (l *large) scan(ctx context.Context, r *Resource, job string) (s scale.Scan, log string, _ error) {
-	out, err := l.d.job(ctx, r, job)
+	s, _, log, err := l.d.scan(ctx, r, job)
+	return s, log, err
+}
+
+// scan also returns the output that ParseScan accepted.
+func (d *Driver) scan(ctx context.Context, r *Resource, job string) (s scale.Scan, text, log string, _ error) {
+	out, err := d.job(ctx, r, job)
 	if err != nil {
-		return s, "", err
+		return s, "", "", err
 	}
-	if l.d.leaks(out) {
-		return s, "", stop("a secret is in the output of the job " + job)
+	if d.leaks(out) {
+		return s, "", "", stop("a secret is in the output of the job " + job)
 	}
 	var rest, lines strings.Builder
 	for text := range strings.Lines(out) {
@@ -280,7 +286,7 @@ func (l *large) scan(ctx context.Context, r *Resource, job string) (s scale.Scan
 	if s, err = scale.ParseScan(rest.String()); err != nil {
 		err = fmt.Errorf("the job %s: %w", job, err)
 	}
-	return s, lines.String(), err
+	return s, rest.String(), lines.String(), err
 }
 
 // measure saves one phase. After an error, the report shows it as incomplete.

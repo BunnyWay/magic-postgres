@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
 // State is how far a resource is.
@@ -40,6 +41,8 @@ type Resource struct {
 	Began  time.Time `json:"began,omitzero"`
 	// Jobs has each job that perhaps started in this app. No job starts again.
 	Jobs []string `json:"jobs,omitempty"`
+	// Absent has the time of each look that proved the state Gone.
+	Absent []time.Time `json:"absent,omitempty"`
 }
 
 // Ledger is on the disk before each creation, so a new process can clean up.
@@ -51,22 +54,32 @@ type Ledger struct {
 	Zone        *Resource `json:"zone"`
 	Source      *Resource `json:"source"`
 	Destination *Resource `json:"destination"`
+	// SystemID is only for the crash test: the only database that it can end.
+	SystemID string `json:"system_id,omitempty"`
 }
 
 const ledgerFile = "ledger.json"
 
 func newLedger(c Config, run string, simulated bool) *Ledger {
 	name := func(part string) string { return "mpg-drill-" + run + "-" + part }
+	s3, src, dst := name("s3"), name("src"), name("dst")
+	if c.Loss != nil {
+		s3, src, dst = c.Loss.ZoneName(), c.Loss.SourceName(), c.Loss.CopyName()
+	}
 	return &Ledger{Run: run, Simulated: simulated, Config: c,
-		Zone:        &Resource{Kind: platform.Zone, Name: name("s3"), State: Planned},
-		Source:      &Resource{Kind: platform.App, Name: name("src"), Dir: "source", State: Planned},
-		Destination: &Resource{Kind: platform.App, Name: name("dst"), Dir: "destination", State: Planned},
+		Zone:        &Resource{Kind: platform.Zone, Name: s3, State: Planned},
+		Source:      &Resource{Kind: platform.App, Name: src, Dir: "source", State: Planned},
+		Destination: &Resource{Kind: platform.App, Name: dst, Dir: "destination", State: Planned},
 	}
 }
 
 // jobs returns all jobs of an app, in their order.
 func (l *Ledger) jobs(r *Resource) []string {
 	switch {
+	case r == l.Source && l.Config.Loss != nil:
+		return []string{loadJob, afterJob, checkSourceJob}
+	case l.Config.Loss != nil:
+		return []string{"latest", checkCopyJob}
 	case r == l.Source && l.Config.Scale != nil:
 		return []string{watchJob, loadJob, archivedJob, afterJob, tailJob, checkSourceJob}
 	case r == l.Source:
@@ -125,7 +138,10 @@ func loadLedger(dir string) (*Ledger, error) {
 	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || l.Run == "" || l.Zone == nil || l.Source == nil || l.Destination == nil {
 		return nil, platform.Plain("the ledger is damaged")
 	}
-	if !runName.MatchString(l.Run) {
+	if !runName.MatchString(l.Run) || l.Config.Loss != nil && l.Config.Loss.Run != l.Run {
+		return nil, platform.Plain("the ledger is damaged")
+	}
+	if _, err := rpo.CrashScript(l.SystemID); l.SystemID != "" && err != nil {
 		return nil, platform.Plain("the ledger is damaged")
 	}
 	for _, r := range l.all() {

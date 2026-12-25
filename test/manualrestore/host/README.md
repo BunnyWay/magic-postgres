@@ -190,13 +190,7 @@ The budget is 300 USD at most for this run, and 500 USD for all runs. The 270 US
 
 ### The loss of writes is not measured
 
-`rpo` is always `not-measured`. The source stops cleanly and uploads everything, so this run proves only that a manual restore is correct. A measurement needs three parts that do not exist:
-
-1. **A writer outside of the source** that sends orders all the time, with no pause above 5 seconds. The app has no address, so `scale write` cannot reach it. It needs a third private app, or a private connection.
-2. **A sudden loss.** `undeploy` and `delete` can be a clean stop. Nobody knows a command of the platform that ends an app without one.
-3. **A journal that survives**, on a different volume or computer, with the moment of the loss.
-
-`scale lost`, `scale ready`, and the loss gate of the package scale are ready for this.
+`rpo` is always `not-measured`. The source stops cleanly and uploads everything, so this run proves only that a manual restore is correct. The [crash test](../../platform/rpo/README.md) measures the loss with a small database. It is a variant of this drill, in `loss.go`.
 
 ## Tests
 

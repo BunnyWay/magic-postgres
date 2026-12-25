@@ -39,9 +39,7 @@ var (
 // The exit code of the CLI is only a second sign: see framed. Without both signs, the
 // error is unknown: the connection can end while the script still runs.
 func (d *Driver) inside(ctx context.Context, r *Resource, limit time.Duration, label, script string) (string, error) {
-	args := []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", d.Config.Profile, "--"}
-	shown := strings.Join(args, " ") + " bash -c <" + label + ">"
-	args = append(args, "bash", "-c", framed(script))
+	args, shown := d.exec(r, label, script)
 	reply, err := d.call(ctx, emptyDir, limit, args, shown)
 	if _, ok := errors.AsType[fatal](err); ok {
 		return "", fmt.Errorf("%s: %w", label, err)
@@ -60,6 +58,13 @@ func (d *Driver) inside(ctx context.Context, r *Resource, limit time.Duration, l
 		return "", platform.Plain(label + " failed with the code " + code[1] + d.why(text))
 	}
 	return text, nil
+}
+
+// exec returns the command for a script, and its form for the log.
+func (d *Driver) exec(r *Resource, label, script string) (args []string, shown string) {
+	args = []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", d.Config.Profile, "--"}
+	shown = strings.Join(args, " ") + " bash -c <" + label + ">"
+	return append(args, "bash", "-c", framed(script)), shown
 }
 
 // unknown is an error after which the script can still run, or can have an effect.
@@ -140,6 +145,11 @@ func (d *Driver) fill(ctx context.Context, r *Resource, f drillFiles) (m manifes
 	if _, err := d.inside(ctx, r, d.Time.Call, "seed.sql", seedScript); err != nil {
 		return m, err
 	}
+	if d.loss != nil {
+		if err := d.loss.load(ctx, r); err != nil {
+			return m, err
+		}
+	}
 	limit := d.Time.Ready
 	if d.large != nil {
 		if err := d.large.load(ctx, r); err != nil {
@@ -178,6 +188,11 @@ func (d *Driver) fill(ctx context.Context, r *Resource, f drillFiles) (m manifes
 			return m, err
 		}
 	}
+	if d.loss != nil {
+		if err := d.loss.backup(last); err != nil {
+			return m, err
+		}
+	}
 	if m.text, err = d.job(ctx, r, afterJob); err != nil {
 		return m, err
 	}
@@ -194,6 +209,9 @@ func (d *Driver) fill(ctx context.Context, r *Resource, f drillFiles) (m manifes
 	}
 	if d.large != nil {
 		return m, d.large.tail(ctx, r)
+	}
+	if d.loss != nil {
+		return m, d.loss.source(ctx, r)
 	}
 	return m, nil
 }
@@ -213,8 +231,14 @@ func (d *Driver) prepare(ctx context.Context, r *Resource, f drillFiles, m manif
 	if err := d.put(ctx, r, "recover.sh", f.recover); err != nil {
 		return err
 	}
-	if err := d.put(ctx, r, "manifest", []byte(m.text)); err != nil || d.large == nil {
+	if err := d.put(ctx, r, "manifest", []byte(m.text)); err != nil {
 		return err
+	}
+	if d.loss != nil {
+		return d.loss.put(ctx, r, false)
+	}
+	if d.large == nil {
+		return nil
 	}
 	return d.large.start(ctx, r, false)
 }

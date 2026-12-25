@@ -135,7 +135,7 @@ func (d *Driver) absent(ctx context.Context, r *Resource, seen func()) error {
 	if r.ID == "" {
 		limit += time.Until(late)
 	}
-	looks := 0
+	r.Absent = nil
 	return d.until(ctx, max(limit, d.Time.Gone), "proof that it does not exist", func() (bool, error) {
 		there, err := d.find(ctx, r)
 		if err == nil && there && seen != nil {
@@ -146,11 +146,11 @@ func (d *Driver) absent(ctx context.Context, r *Resource, seen func()) error {
 			err = d.leftOf(ctx, r)
 		}
 		if err != nil || there {
-			looks = 0
+			r.Absent = nil
 			return false, err
 		}
-		looks++
-		return looks >= d.Time.Looks && (r.ID != "" || time.Now().After(late)), nil
+		r.Absent = append(r.Absent, time.Now().UTC())
+		return len(r.Absent) >= d.Time.Looks && (r.ID != "" || time.Now().After(late)), nil
 	})
 }
 

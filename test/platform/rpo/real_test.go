@@ -76,7 +76,7 @@ func TestRealCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if l := look(); l.Supervisor != "S" || l.Alive == 0 || len(l.crashed()) != 2 {
+	if l := look(); l.Supervisor != "S" || l.Alive == 0 || len(l.Crashed()) != 2 {
 		t.Errorf("before the crash: %+v", l)
 	}
 	// A wrong ID must change nothing.
@@ -103,13 +103,13 @@ func TestRealCrash(t *testing.T) {
 		t.Error("the database still accepts writes")
 	}
 	after, objects := look(), store.Objects()
-	if p := after.crashed(); p != nil || after.SystemID != id {
+	if p := after.Crashed(); p != nil || after.SystemID != id {
 		t.Errorf("%+v %q", after, p)
 	}
 	// Two intervals of the archive.
 	time.Sleep(12 * time.Second)
 	last := look()
-	if !after.same(last) || !maps.Equal(objects, store.Objects()) || restarts() != "0 true" {
+	if !after.Same(last) || !maps.Equal(objects, store.Objects()) || restarts() != "0 true" {
 		t.Errorf("something changed after the crash: %+v %+v, %s", after, last, restarts())
 	}
 	if out, err := inside(script); err == nil {
@@ -127,7 +127,7 @@ func TestRealCrash(t *testing.T) {
 		return err == nil && n == fmt.Sprint(confirmed)
 	})
 	until("upload after the new start", func() bool { return !maps.Equal(objects, store.Objects()) })
-	if l := look(); after.same(l) || len(l.crashed()) == 0 {
+	if l := look(); after.Same(l) || len(l.Crashed()) == 0 {
 		t.Errorf("the new start is not visible: %+v", l)
 	}
 	if restarts() == "0 true" {

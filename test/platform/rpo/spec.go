@@ -1,6 +1,6 @@
 // Package rpo specifies one small test of the writes that a crash costs on Magic
 // Containers, and checks its evidence. It creates nothing and has no access to
-// bunny.net. README.md has the steps, and what blocks a run on the platform.
+// bunny.net: test/manualrestore/host does the run. README.md has the steps.
 package rpo
 
 import (
@@ -21,12 +21,14 @@ const (
 	Platform   Class = "platform"
 )
 
+// VolumeGB is the size of both volumes.
+const VolumeGB = 2
+
 // The hard limits. No specification can change them.
 const (
 	region       = "DE"
 	database     = "db"
 	volumeName   = "postgres-data"
-	volumeGB     = 2
 	maxData      = scale.Bytes(100e6)
 	maxOrders    = 10_000
 	maxMinutes   = 60
@@ -72,7 +74,7 @@ func (s Spec) ZoneName() string   { return "mpg-rpo-" + s.Run + "-s3" }
 func (s Spec) target(name, id, pod, volume string) platform.Target {
 	return platform.Target{Profile: s.Profile, App: id, Name: name, Region: region, Pod: pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: s.Image, Registry: s.Registry}},
-		Volume:     platform.TargetVolume{ID: volume, Name: volumeName, GB: volumeGB}}
+		Volume:     platform.TargetVolume{ID: volume, Name: volumeName, GB: VolumeGB}}
 }
 
 // Check returns all reasons to refuse the specification.

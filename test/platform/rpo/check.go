@@ -1,6 +1,8 @@
 package rpo
 
 import (
+	nano "encoding/json"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/scale"
+	"github.com/BunnyWay/magic-postgres/test/writer"
 )
 
 // The files of one run. The folder is on the computer of the runner, and never on a
@@ -40,7 +43,10 @@ type Evidence struct {
 	Source App       `json:"source"`
 	Copy   App       `json:"copy"`
 	// Backup is the end of the last backup before the crash.
-	Backup    time.Time `json:"backup_ended_at"`
+	Backup time.Time `json:"backup_ended_at"`
+	// Delay is how much longer the slowest answer of the writer was on its way than the
+	// fastest one. An answer that arrives late makes the loss look smaller.
+	Delay     float64   `json:"answer_delay_seconds"`
 	Interrupt Interrupt `json:"interrupt"`
 	Recovery  Recovery  `json:"recovery"`
 }
@@ -104,6 +110,11 @@ type Verdict struct {
 	// Failover is always the same, because a manual recovery proves nothing about it.
 	Failover string `json:"automatic_failover"`
 	Fencing  string `json:"fencing"`
+}
+
+// Text returns the verdict for a person. Its durations are nanoseconds.
+func (v Verdict) Text() ([]byte, error) {
+	return json.Marshal(v, jsontext.WithIndent("  "), nano.FormatDurationAsNano(true))
 }
 
 // Check reads the folder of a run. A file that is missing or damaged is an error.
@@ -192,6 +203,9 @@ func (r *record) judge() Verdict {
 	r.orders()
 	loss := r.copy.Orders(r.journal, r.Backup)
 	r.problems = append(r.problems, loss.Gate()...)
+	delay := time.Duration(r.Delay * float64(time.Second))
+	r.need(delay > 0, "the delay of the answers is unknown")
+	r.need(loss.Window > writer.MaxLoss || loss.Window+delay <= writer.MaxLoss, "the loss with the delay of the answers is %v, and the limit is %v", loss.Window+delay, writer.MaxLoss)
 
 	v := Verdict{Result: string(r.spec.Class), Class: r.spec.Class, Problems: r.problems, Loss: &loss, Failover: "not-tested", Fencing: "not-claimed"}
 	if v.Class == Platform {
@@ -291,12 +305,12 @@ func (r *record) crash() {
 		name string
 		look Look
 	}{{"first look", i.After}, {"last look", i.Last}} {
-		for _, p := range x.look.crashed() {
+		for _, p := range x.look.Crashed() {
 			r.need(false, "%s: %s", x.name, p)
 		}
 		r.need(lookForms["s3_last"].MatchString(x.look.S3Last), "%s: the newest change file in S3 is unknown", x.name)
 	}
-	r.need(i.After.same(i.Last), "the source or S3 changed after the crash")
+	r.need(i.After.Same(i.Last), "the source or S3 changed after the crash")
 	r.need(i.After.SystemID == r.manifest.Server.SystemID, "the crash was in a different database")
 }
 

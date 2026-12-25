@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -378,6 +379,82 @@ func TestGateScale(t *testing.T) {
 		run(r == destination, r, jobScript("status", checkCopyJob))
 		run(false, r, jobScript("status", "pitr"))
 	}
+}
+
+// TestGateLoss: the source ends one time, by the exact script, and only then it can be
+// deleted. The destination comes only after the source is gone.
+func TestGateLoss(t *testing.T) {
+	b := newBench(t)
+	c, outside := b.book.Config, 1.0
+	b.book.Config = LossConfig(rpo.Spec{Class: rpo.Platform, Profile: c.Profile, Registry: c.Registry, Image: c.Image, Minutes: 60, Cleanup: 60, Allowance: 5, Outside: &outside})
+	b.book = newLedger(b.book.Config, b.book.Config.Loss.Run, false)
+	source, destination := b.book.Source, b.book.Destination
+	b.own(b.book.Zone, "50")
+	b.own(source, "a1")
+	run := func(ok bool, r *Resource, script string) {
+		t.Helper()
+		args := []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
+		if err := b.permit(emptyDir, args); (err == nil) != ok {
+			t.Errorf("%.90q: %v", script, err)
+		}
+	}
+	files := func(r *Resource) {
+		t.Helper()
+		list, err := lossFiles(r == source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range list {
+			run(true, r, sumScript(name, fmt.Sprintf("%x", sha256.Sum256(text))))
+			run(false, r, sumScript(name, fmt.Sprintf("%x", sha256.Sum256(append(text, ' ')))))
+		}
+	}
+	files(source)
+	end, err := rpo.CrashScript("7500000000000000001")
+	other, err2 := rpo.CrashScript("7500000000000000002")
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	run(false, source, end) // The ledger does not know the database.
+	b.book.SystemID = "7500000000000000001"
+	b.save()
+	run(false, source, other)
+	run(false, source, end+"id")
+	run(false, source, writerScript+" -c x")
+	run(false, source, orderScript("1"))
+	run(false, source, jobScript("peak", watchJob))
+	run(true, source, writerScript)
+	run(false, source, writerScript)
+	run(true, source, rpo.LookScript)
+	run(false, source, rpo.LookScript+"id")
+	const undeploy, remove = "apps undeploy --id a1 --force" + tail, "apps delete --id a1 --force" + tail
+	b.want(false, emptyDir, undeploy)
+	b.want(false, emptyDir, remove)
+	run(true, source, end)
+	run(false, source, end)
+	run(true, source, rpo.LookScript)
+	b.want(true, emptyDir, undeploy)
+	b.look()
+	b.want(true, emptyDir, remove)
+	b.look()
+	run(false, source, rpo.LookScript)
+
+	// A stopped source is not enough for the destination.
+	destination.State = Creating
+	b.save()
+	folder := b.stage(destination.Dir, map[string]string{".env": "", settingsFile: b.settings(destination, destinationEnv())})
+	b.want(false, folder, "apps deploy --container db"+tail)
+	source.State = Gone
+	b.save()
+	b.want(true, folder, "apps deploy --container db"+tail)
+	b.own(destination, "a2")
+	files(destination)
+	for _, script := range []string{writerScript, rpo.LookScript, end, statusScript, backupScript} {
+		run(false, destination, script)
+	}
+	b.want(false, emptyDir, "apps undeploy --id a2 --force"+tail)
+	b.want(false, emptyDir, "apps delete --id a2 --force"+tail)
+	b.want(false, emptyDir, "storage zones delete 50 --force"+tail)
 }
 
 // TestScaleSize uses the numbers of the real 10 GB run, but loads nothing.
