@@ -175,6 +175,18 @@ func TestPass(t *testing.T) {
 	}
 }
 
+// TestTemporaryHost shows that the run waits while the host is no address.
+func TestTemporaryHost(t *testing.T) {
+	f := newFake()
+	f.temporary = 3
+	d := driver(f)
+	helper(t, f, d, second, nil)
+	if s, err := d.Run(t.Context(), root(t), spec(t)); err != nil || s.Result != Pass || f.temporary != 0 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	clean(t, f, d)
+}
+
 // TestPartial shows that nothing except a real refusal is a proof.
 func TestPartial(t *testing.T) {
 	for name, x := range map[string]struct {
@@ -240,7 +252,8 @@ func TestFaults(t *testing.T) {
 		{"no address", "no address yet", false, ""},
 		{"null address", "no address yet", false, ""},
 		{"host is a name", "but a name", false, ""},
-		{"host with port", "an address with a port", false, ""},
+		{"host without port", "an address without a port", false, ""},
+		{"host, other port", "an address with a different port", false, ""},
 		{"host is IPv6", "an IPv6 address", false, ""},
 		// One run shows both unknown values.
 		{"unknown type+host", `only "anycast" is known; the host is not one public IPv4 address`, false, ""},

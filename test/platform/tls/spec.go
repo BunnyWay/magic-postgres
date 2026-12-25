@@ -188,8 +188,15 @@ func (s Spec) canary(class string) error {
 // the name of a line in .env.
 func (s Spec) settings(app, allow string) ([]byte, error) {
 	type object = map[string]any
-	return json.Marshal(object{"version": "2026-05-11", "app": object{"name": app, "regions": []string{region},
-		"scaling": object{"min": 1, "max": 1}, "containers": object{database: object{
+	// The guard of the test host reads the name, and wants it as the first field.
+	type first struct {
+		Name       string   `json:"name"`
+		Regions    []string `json:"regions"`
+		Scaling    object   `json:"scaling"`
+		Containers object   `json:"containers"`
+	}
+	return json.Marshal(object{"version": "2026-05-11", "app": first{app, []string{region},
+		object{"min": 1, "max": 1}, object{database: object{
 			"image": s.Image, "registry": s.Registry, "endpoints": []string{},
 			"env": object{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off", "ALLOWED_IPS": allow,
 				"TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE", "TLS_KEY": "SECRET_TLS_KEY"},

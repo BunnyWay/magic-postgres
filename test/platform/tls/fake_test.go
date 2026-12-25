@@ -57,6 +57,8 @@ type fake struct {
 	// one time.
 	fault, lose string
 	hook        func(string)
+	// temporary is how many looks give a name before the address.
+	temporary int
 	// passwords counts how many clients started a login, and logins the correct ones.
 	passwords, logins int
 	// open is the last app that was public.
@@ -91,10 +93,9 @@ func text(v any) (string, int) {
 	return string(b), 0
 }
 
-// endpoint has the fields that the CLI 0.22.0 gave on the platform. The value of type and
-// the form of host are assumptions: nobody recorded them.
+// endpoint has the fields and the forms that the CLI 0.22.0 gave on the platform.
 func (f *fake) endpoint(id string) object {
-	e := object{"id": id, "container": database, "name": anycast, "type": anycast, "host": public, "ssl": nil, "ports": "5432\u21925432"}
+	e := object{"id": id, "container": database, "name": anycast, "type": anycast, "host": public + ":5432", "ssl": nil, "ports": "5432\u21925432"}
 	change := map[string]object{
 		"cdn":               {"type": "cdn"},
 		"type case":         {"type": "Anycast"},
@@ -106,15 +107,20 @@ func (f *fake) endpoint(id string) object {
 		"no public port":    {"ports": "5432"},
 		"ports are a list":  {"ports": []string{"5432\u21925432"}},
 		"new field":         {"note": hunter},
-		"private address":   {"host": "10.0.0.1"},
+		"private address":   {"host": "10.0.0.1:5432"},
 		"no address":        {"host": ""},
 		"null address":      {"host": nil},
 		"host is a name":    {"host": "app.example.com"},
-		"host with port":    {"host": public + ":5432"},
-		"host is IPv6":      {"host": "2606:4700::1"},
+		"host without port": {"host": public},
+		"host, other port":  {"host": public + ":5433"},
+		"host is IPv6":      {"host": "[2606:4700::1]:5432"},
 		"unknown type+host": {"type": "Anycast", "host": "app.example.com"},
 	}
 	maps.Copy(e, change[f.fault])
+	if f.temporary > 0 {
+		f.temporary--
+		e["host"] = "app.example.com"
+	}
 	switch f.fault {
 	case "no ssl field":
 		delete(e, "ssl")
@@ -258,7 +264,8 @@ func (f *fake) deploy(dir string) (string, int) {
 	}
 	settings, _ := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
 	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
-	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
+	// The guard of the test host refuses a different first field.
+	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil || !regexp.MustCompile(`"app":\s*\{\s*"name"`).Match(settings) {
 		return hunter, 1
 	}
 	db := file.App.Containers[database]

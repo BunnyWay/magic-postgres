@@ -161,7 +161,7 @@ func (d *Driver) test(ctx context.Context) error {
 				}
 				return err
 			})
-			return map[string]string{"system_id": system, "fingerprint": d.state.Print}, err
+			return map[string]string{"system_id": system, "fingerprint": d.state.Print, "pod": d.book.App.Pod}, err
 		}},
 		{"Open port 5432 on one Anycast address", func() (map[string]string, error) {
 			err := d.publish(ctx)
@@ -210,7 +210,9 @@ func (d *Driver) test(ctx context.Context) error {
 			if err != nil {
 				return nil, err
 			}
-			return d.enter(ctx, password, system)
+			facts, err := d.enter(ctx, password, system)
+			facts["pod"] = d.book.App.Pod
+			return facts, err
 		}},
 	} {
 		d.Log("# " + step.name)
