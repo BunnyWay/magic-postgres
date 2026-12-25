@@ -62,6 +62,8 @@ func TestConfigOptions(t *testing.T) {
 		"[global]expire-auto":               "n",
 		"[global]archive-async":             "y",
 		"[global]spool-path":                "/var/lib/postgresql/magic/spool",
+		"[global:archive-push]process-max":  "4",
+		"[global:verify]process-max":        "2",
 		"[main]pg1-path":                    "/var/lib/postgresql/19/docker",
 		"[main]pg1-socket-path":             "/run/postgresql",
 		"[main]pg1-port":                    "5432",

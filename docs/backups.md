@@ -92,6 +92,7 @@ The image deletes backups that nobody needs for the last `BACKUP_DAYS`, 14 by de
 - **The image looks after each backup and each start.** With the normal schedule, it finds an old full backup about one time each week.
 - **It first downloads all backups, and checks each file.** A download can have a cost. Then it deletes one full backup, with its small backups and changes, and looks at S3 again.
 - **During the check, no backup starts**, also not with `backup now`. The changes still go to S3. The check stops after 6 hours, or if changes are missing.
+- **The check can need 30 minutes** for 60,000 small change files. A database with constant writes makes so many in 3 weeks. We measured this on Magic Containers, in the region of the storage zone. Large files or a different region need more time. The check uses about one CPU.
 - `MP317` names the deleted backups. After `MP319`, the image deletes nothing until its next start.
 - **Do not delete single files, and do not run `pgbackrest expire`.** You can lose the last good backup.
 
