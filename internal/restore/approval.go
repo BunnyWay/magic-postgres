@@ -25,7 +25,7 @@ import (
 // volumes with one approval each, or a copy of a volume, can both begin. The
 // Owner then usually finds the second one, but S3 cannot promise this.
 type Approval struct {
-	// App is the ID of the app on the platform. Name is the name of the backups.
+	// App is the ID of the app on the platform. Name is the backup ID.
 	App, Name string
 	// ID is from the ticket on the volume.
 	ID string
@@ -35,7 +35,7 @@ type Approval struct {
 func ParseApproval(text string) (Approval, error) {
 	parts := strings.Split(text, "/")
 	if len(parts) != 3 {
-		return Approval{}, problem(ReasonApproval, "it must have an app, a backup name, and an ID")
+		return Approval{}, problem(ReasonApproval, "it must have an app, a backup ID, and its own ID")
 	}
 	a := Approval{App: parts[0], Name: parts[1], ID: parts[2]}
 	return a, a.check()
@@ -45,7 +45,7 @@ func (a Approval) String() string { return a.App + "/" + a.Name + "/" + a.ID }
 
 func (a Approval) check() error {
 	if !namePattern.MatchString(a.App) || !namePattern.MatchString(a.Name) || !idPattern.MatchString(a.ID) {
-		return problem(ReasonApproval, "it must have an app, a backup name, and an ID")
+		return problem(ReasonApproval, "it must have an app, a backup ID, and its own ID")
 	}
 	return nil
 }
@@ -209,7 +209,7 @@ func (e *Engine) readable(ctx context.Context) (*Receipt, error) {
 // match, there is no restore.
 func (e *Engine) approved(a Approval) (ticket, error) {
 	if a.App != e.App || a.Name != e.Own.Place().Name {
-		return ticket{}, problem(ReasonApproval, "it is for a different app or backup name")
+		return ticket{}, problem(ReasonApproval, "it is for a different app or backup ID")
 	}
 	t, err := e.Volume.ticket()
 	if err != nil {

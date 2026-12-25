@@ -58,7 +58,7 @@ var (
 	PlaceRestored = add(Message{
 		Code: "MP413", Level: Refusal,
 		What: "S3 has no backup, but it has the record of a restore. So the image creates no empty database.",
-		Next: "Attach the volume with the data, or set BACKUP_NAME to a new name.",
+		Next: "Attach the volume with the data, or set BACKUP_NAME to a new, random backup ID.",
 	})
 	RestoreWaits = add(Message{
 		Code: "MP414", Level: Warning,

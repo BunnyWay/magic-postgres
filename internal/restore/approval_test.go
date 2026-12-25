@@ -467,7 +467,7 @@ func TestOldVolumeReturns(t *testing.T) {
 		if _, err := w.run(w.grant(request)); err != nil {
 			t.Fatalf("%s: %v", title, err)
 		}
-		start("after the restore", ReasonConflict)
+		start("after the restore", ReasonOlder)
 		if s, err := w.engine().Settle(t.Context()); err != nil || !s.Restored {
 			t.Errorf("%s, the restored volume: %+v %v", title, s, err)
 		}

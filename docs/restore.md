@@ -9,9 +9,9 @@ The image restores a lost volume from the backups in S3, after a one-time approv
 1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
 2. Look for the old volume. If you have it, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
 3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
-4. Start the image with an empty volume. In a new app, set `BACKUP_NAME` to the old backup name. **Without it, you get a new and empty database.** If you never set a name, it is the ID of the old app. The image refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
+4. Start the image with an empty volume. In a new app, set `BACKUP_NAME` to the [backup ID](backup-identity.md#a-new-app-for-the-same-database) of the old app. **Without it, you get a new and empty database.** The image refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
 5. [Set it](#change-a-setting-on-magic-containers) for the container **with the same volume**. The restore begins with `MP406`.
-6. Wait for `MP407`, and then for `MP201`. Compare the newest rows with your app.
+6. Wait for `MP407`, and then for `MP201`. Compare the newest rows with your app. The warning `MP313` some seconds later is normal, because the image makes a new full backup after a restore.
 7. [Remove](#change-a-setting-on-magic-containers) `RESTORE_APPROVAL`. It does not work again.
 
 **With the approval, you say that the old instance stopped, and that only this volume restores.** Without it, the image changes nothing in S3. It writes only the ID of the approval to the volume.
@@ -35,14 +35,14 @@ bunny apps env remove RESTORE_APPROVAL --id ID --container db
 
 Each restore to an empty volume needs one: the newest data, a moment, and a copy. `AUTO_RESTORE=on` does not replace it. There is no value such as `true`.
 
-An approval is for one volume, one app, one backup name, one `RESTORE_FROM` and `RESTORE_TO`, and the state of the backups at that time.
+An approval is for one volume, one app, one backup ID, one `RESTORE_FROM` and `RESTORE_TO`, and the state of the backups at that time.
 
 | Case | Result |
 |---|---|
 | A crash or a stop during the restore | The same approval continues on the same volume. |
 | The restore failed, or it is complete | The approval ends. A new restore needs a new one. |
 | A different empty volume or app | `MP417` |
-| A different backup name | `MP417`, or `MP419` if the place has no backup |
+| A different backup ID | `MP417`, or `MP419` if the place has no backup |
 | The backups have a new timeline or a different database | `MP417` |
 | `RESTORE_FROM` or `RESTORE_TO` changed after the approval | `MP417` |
 | `BUNNYNET_MC_APPID` is missing, or has no single value | No approval. No other name replaces it. |
@@ -66,7 +66,7 @@ If you lose the volume during a restore, start again at step 3 with a new empty 
 | **The volume is not a copy.** | A copy has the same ID, so the approval works there too. |
 | **The app is the correct one.** | A person can also set `BUNNYNET_MC_APPID`. |
 
-After a complete restore, the old volume does not start again with this backup name. It refuses with `MP409`.
+After a complete restore, the old volume does not start again with this backup ID. It refuses with `MP409`.
 
 ## The newest data
 
@@ -138,15 +138,15 @@ If Postgres does not get to the moment, there is no database. Set an earlier mom
 
 **A moment works one time.** After a new loss, the same setting with a new approval gives the newest data, and the log says so. Remove `RESTORE_TO` after `MP407`. To return to the same moment again, change it by 1 second.
 
-With `AUTO_RESTORE=off`, you must set both `RESTORE_FROM` and `RESTORE_TO`. For your own database, `RESTORE_FROM` is its own `BACKUP_NAME`.
+With `AUTO_RESTORE=off`, you must set both `RESTORE_FROM` and `RESTORE_TO`. For your own database, `RESTORE_FROM` is its own [backup ID](backup-identity.md#write-down-the-backup-id), also if the app has no `BACKUP_NAME`.
 
 ## A copy (RESTORE_FROM)
 
 A copy takes the data of a different database in the same storage zone:
 
 1. Use a new app with an empty volume.
-2. Set `BACKUP_NAME` to a new name. The place must be empty.
-3. Set `RESTORE_FROM` to the `BACKUP_NAME` of the original. Set `RESTORE_TO` if you want a moment.
+2. Set `RESTORE_FROM` to the [backup ID](backup-identity.md#write-down-the-backup-id) of the original. Set `RESTORE_TO` if you want a moment.
+3. Leave `BACKUP_NAME` out: the copy uses the ID of its own app. Only a second database in one app needs a [random ID](backup-identity.md#make-a-random-backup-id).
 4. Use the same `BACKUP_PASSPHRASE` as the original.
 5. [Set](#change-a-setting-on-magic-containers) the approval from `MP416`.
 
@@ -190,6 +190,7 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 | `nobody can tell which state was current at this moment` | Select a moment that is more than 1 minute away from the one in the log. |
 | `there is no proof that the restored database is correct` | A change file can be damaged. Keep all files. Select a moment before the last file in the log. |
 | `the result of the last restore is not in the backups` | The last restore ended, but its volume went away before a backup. Keep all files, and look for this volume. |
+| `this volume is older than the last restore` | A restore ended on a different volume. Use that volume. This one never starts again with this backup ID. |
 | `the volume is too small` | Attach a larger one. The log has the size. |
 | `the record of earlier restores is not clear` | Make sure that the S3 key can read and write. Do not delete the record. |
 

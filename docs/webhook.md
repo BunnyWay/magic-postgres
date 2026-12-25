@@ -4,7 +4,7 @@ The image sends its alerts to your address. **Nobody tested this on Magic Contai
 
 ## Set it up
 
-1. Set `WEBHOOK_URL`, or `WEBHOOK_URL_FILE` for a file. Deploy again.
+1. Set `WEBHOOK_URL`, or `WEBHOOK_URL_FILE` for a file. For an existing app, [send the change with a file](magic-containers.md#a-secret). `bunny apps deploy` ignores it.
 2. Send a test call from the console of the container:
 
    ```sh
