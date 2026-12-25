@@ -22,11 +22,11 @@ Tested on Magic Containers, with test data and the old image:
 Tested on Magic Containers, with some MB of test data and the new image:
 
 - **Restore of a lost volume.** The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval).
+- **Access from outside over IPv4,** with TLS, a password, and a [list of addresses](docs/outside.md). IPv6 passed only local tests.
 
 Passed only local tests:
 
 - **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. Above 100 GB of backups, it does not work, and the storage grows.
-- **Access from outside.**
 - **Update to a different image.**
 
 The [test evidence](docs/release-gates.md#evidence-ledger) has the exact scope of each result.
@@ -35,7 +35,7 @@ The [test evidence](docs/release-gates.md#evidence-ledger) has the exact scope o
 
 **Start with the sidecar.** Your app and Postgres run in one pod, and your app connects to `localhost`. Postgres has no public endpoint. Your app also has only one instance.
 
-Use standalone only if the database must be apart from your app. Clients then need [access from outside](docs/outside.md), which is not proven on the platform.
+Use standalone only if the database must be apart from your app. Clients then need [access from outside](docs/outside.md).
 
 ## Quick start
 
