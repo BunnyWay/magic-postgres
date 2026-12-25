@@ -10,10 +10,15 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/restore"
 )
 
-// TestVolumeOnGVisor has the two sizes from Magic Containers. The lock, the
-// restore, and the limits of a new database follow the answer.
+// TestVolumeOnGVisor has the line of /proc/self/mountinfo and the two sizes from
+// Magic Containers. The line is the same with a volume and without one. The lock,
+// the restore, and the limits of a new database follow the answer.
 func TestVolumeOnGVisor(t *testing.T) {
-	const approval = "app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const (
+		approval = "app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		recorded = `66 48 0:64 / /var/lib/postgresql rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+`
+	)
 	for name, c := range map[string]struct {
 		size     int64
 		attached bool
@@ -27,7 +32,7 @@ func TestVolumeOnGVisor(t *testing.T) {
 			s, e, _, log := lost(t, appID, "RESTORE_APPROVAL="+approval)
 			root := e.Volume.Root
 			s.data = e.Volume.Data
-			mounts := "20 1 0:20 / " + root + " rw - 9p none rw,trans=fd,directfs\n"
+			mounts := strings.Replace(recorded, "/var/lib/postgresql", root, 1)
 			size := func(string) (int64, error) { return c.size, nil }
 			if wrong, err := s.attach(mounts, root, size); err != nil || wrong != "" {
 				t.Fatalf("%q %v", wrong, err)
