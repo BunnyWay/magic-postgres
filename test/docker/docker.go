@@ -12,10 +12,13 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // label marks everything that the tests create, so that it is easy to delete.
 const label = "magic-postgres-test"
+
+const postgresPort = "5432"
 
 // Need skips a test that needs Docker, when only the fast tests run.
 func Need(t *testing.T) {
@@ -51,12 +54,35 @@ func Build(t *testing.T, folder string) string {
 	return must(t, nil, "build", "-q", "--label", label, folder)
 }
 
+// BuildOn builds an image from another one, with more commands.
+func BuildOn(t *testing.T, image, commands string) string {
+	t.Helper()
+	base := label + ":" + strings.ToLower(rand.Text()[:12])
+	must(t, nil, "tag", image, base)
+	t.Cleanup(func() { run(nil, "rmi", base) })
+	return must(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "build", "-q", "--label", label, "-")
+}
+
 // Volume creates an empty volume. It lives as long as the test.
 func Volume(t *testing.T) string {
 	t.Helper()
 	name := "magic-test-" + strings.ToLower(rand.Text()[:12])
 	must(t, nil, "volume", "create", "--label", label, name)
 	t.Cleanup(func() { run(nil, "volume", "rm", "-f", name) })
+	return name
+}
+
+// SmallVolume creates a volume in memory that has a fixed size. It keeps its
+// files while the test runs, also when no other container uses it.
+func SmallVolume(t *testing.T, image string, megabytes int) string {
+	t.Helper()
+	name := "magic-test-" + strings.ToLower(rand.Text()[:12])
+	must(t, nil, "volume", "create", "--label", label, "--opt", "type=tmpfs", "--opt", "device=tmpfs",
+		"--opt", fmt.Sprintf("o=size=%dm", megabytes), name)
+	t.Cleanup(func() { run(nil, "volume", "rm", "-f", name) })
+	// Docker deletes the memory when the last container stops.
+	holder := must(t, nil, "run", "-d", "--label", label, "-v", name+":/volume", "--entrypoint", "sleep", image, "infinity")
+	t.Cleanup(func() { run(nil, "rm", "-f", holder) })
 	return name
 }
 
@@ -71,6 +97,13 @@ type Options struct {
 	// Entrypoint replaces the entrypoint of the image.
 	Entrypoint string
 	Args       []string
+	// User replaces the Linux user of the image.
+	User string
+	// Hosts are names that lead to this computer.
+	Hosts []string
+	// Ports are the ports that this computer can reach. The default is the
+	// Postgres port.
+	Ports []string
 }
 
 // Container is a container of one test. The test removes it at the end, and
@@ -83,12 +116,24 @@ type Container struct {
 // Start creates and starts a container.
 func Start(t *testing.T, o Options) *Container {
 	t.Helper()
-	args := []string{"create", "--label", label, "--add-host", "host.docker.internal:host-gateway", "-p", "127.0.0.1::5432"}
+	args := []string{"create", "--label", label, "--add-host", "host.docker.internal:host-gateway"}
+	if o.Ports == nil {
+		o.Ports = []string{postgresPort}
+	}
+	for _, name := range o.Hosts {
+		args = append(args, "--add-host", name+":host-gateway")
+	}
+	for _, port := range o.Ports {
+		args = append(args, "-p", "127.0.0.1::"+port)
+	}
 	for name, value := range o.Env {
 		args = append(args, "-e", name+"="+value)
 	}
 	for volume, folder := range o.Volumes {
 		args = append(args, "-v", volume+":"+folder)
+	}
+	if o.User != "" {
+		args = append(args, "--user", o.User)
 	}
 	if o.Entrypoint != "" {
 		args = append(args, "--entrypoint", o.Entrypoint)
@@ -114,10 +159,28 @@ func Start(t *testing.T, o Options) *Container {
 	return c
 }
 
+// StartInPod starts a second container in the pod of a container. It returns
+// nil if the first container stopped in the meantime.
+func StartInPod(t *testing.T, image string, first *Container) *Container {
+	t.Helper()
+	id := must(t, nil, "create", "--label", label, "--network", "container:"+first.ID, image)
+	t.Cleanup(func() { run(nil, "rm", "-f", id) })
+	if _, err := run(nil, "start", id); err != nil {
+		if _, running := first.Address(); running != nil {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	return &Container{t: t, ID: id}
+}
+
 // Address returns the address of the Postgres port on this computer. It can
 // change when the container starts again. A stopped container has none.
-func (c *Container) Address() (string, error) {
-	out, err := run(nil, "port", c.ID, "5432")
+func (c *Container) Address() (string, error) { return c.AddressOf(postgresPort) }
+
+// AddressOf returns the address of a different port on this computer.
+func (c *Container) AddressOf(port string) (string, error) {
+	out, err := run(nil, "port", c.ID, port)
 	line, _, _ := strings.Cut(out, "\n")
 	return line, err
 }
@@ -127,10 +190,22 @@ func (c *Container) Exec(args ...string) (string, error) {
 	return run(nil, append([]string{"exec", "-u", "postgres", c.ID}, args...)...)
 }
 
+// ExecRoot runs a command in the container as root.
+func (c *Container) ExecRoot(args ...string) (string, error) {
+	return run(nil, append([]string{"exec", c.ID}, args...)...)
+}
+
 // Stop stops the container cleanly, with the 30-second limit of the platform.
 func (c *Container) Stop() {
 	c.t.Helper()
 	must(c.t, nil, "stop", "-t", "30", c.ID)
+}
+
+// Signal sends one signal to the first process, and does not wait. Stop sends
+// the stop signal of the image, and the official image selects SIGINT.
+func (c *Container) Signal(name string) {
+	c.t.Helper()
+	must(c.t, nil, "kill", "-s", name, c.ID)
 }
 
 // Kill stops the container without a warning.
@@ -145,8 +220,37 @@ func (c *Container) Restart() {
 	must(c.t, nil, "start", c.ID)
 }
 
+// Stopped tells if the container ended.
+func (c *Container) Stopped() bool {
+	state, err := run(nil, "inspect", "-f", "{{.State.Status}}", c.ID)
+	return err == nil && state == "exited"
+}
+
+// Wait returns the exit code when the container stops.
+func (c *Container) Wait(limit time.Duration) int {
+	c.t.Helper()
+	for deadline := time.Now().Add(limit); ; time.Sleep(50 * time.Millisecond) {
+		var code int
+		state := must(c.t, nil, "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", c.ID)
+		if _, err := fmt.Sscanf(state, "exited %d", &code); err == nil {
+			return code
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("the container does not stop: %s", state)
+		}
+	}
+}
+
 // Logs returns everything that the container wrote.
 func (c *Container) Logs() string {
 	out, _ := exec.Command("docker", "logs", c.ID).CombinedOutput()
 	return string(out)
+}
+
+// Shell runs a script in a new container, inside the folder of a volume, and
+// returns the output. Docker copies the rights of this folder from the image
+// into a new volume. So use the folder that the image uses.
+func Shell(t *testing.T, image, volume, folder, script string) string {
+	t.Helper()
+	return must(t, nil, "run", "--rm", "--label", label, "-v", volume+":"+folder, "-w", folder, "--entrypoint", "bash", image, "-ec", script)
 }

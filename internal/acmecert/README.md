@@ -1,0 +1,52 @@
+# acmecert
+
+Gets and renews the certificate of a public authority. `tlsconfig` checks, stores, and publishes it. `internal/supervisor/renewal.go` connects it with the database, only if the customer sets the `ACME_` settings. **Nobody tested it with a real authority.**
+
+| Part | Responsibility |
+|---|---|
+| `Endpoint` | The names that an authority can check, and the address to listen on. The zero value opens no port. |
+| `Challenge` | The answers for HTTP-01. The port is open only during an order. |
+| `Issuer` | The guard: names, time limit, and a first check of the answer. |
+| `Controller` | The pace, the proof that Postgres uses the certificate, the way back, and the access from outside. |
+| `Authority` | The seam for the ACME library. |
+| `ACME` | Connects [acmez](https://github.com/mholt/acmez) to the seam. |
+| `Account` | The account keys, on the volume and outside the database folder. |
+| `Plan` | The time of the next request, next to the account keys. |
+
+## Rules
+
+- Only the controller can cause a request. A different caller of `Refresh` gets `ReasonPace`.
+- After one trusted certificate, the running app never uses a self-signed one. At the end of the trusted one, the access closes.
+- The access opens only after Postgres shows the certificate to a client.
+
+| Event | Next request |
+|---|---|
+| Good certificate | At `RenewAt`, plus a random part: a tenth of the time that is left, 12 hours at most |
+| Failure | 15 minutes, then double, up to 6 hours |
+| Certificate that nobody can use | 34 hours |
+| `Later` from the authority | Its time, up to 48 hours |
+
+Each pause after a failure also gets a random part of up to a quarter. The `Plan` is on the volume before each request, so a crash or a restart does not make the pause shorter. If the volume does not accept it, nobody asks the authority. A different setup has its own plan.
+
+## The ACME library
+
+`acmez` does the protocol. The bridge adds these rules:
+
+- There is no default authority. `NewACME` needs its address, and `AcceptTerms`.
+- Each authority has its own account key. The key is on the volume before the authority gets it.
+- An unsafe or damaged key file stops the requests. The image does not replace it.
+- The only check is HTTP-01. A profile that the authority does not have is a failure.
+- All requests go to the host of the directory, over HTTPS, without a redirect or a proxy.
+- `Retry-After` becomes `Later`. The library alone drops it.
+- An error never has a text of the authority or of the library.
+
+## Tests
+
+| Test | Authority | Proves |
+|---|---|---|
+| `TestPebble…` | Pebble, in the test process | A real order with HTTP-01 and a profile |
+| `TestPebbleContainer` | The same, in a container without a network | The same for a public IPv4 and IPv6 address. Needs Docker. |
+| `TestRefusals`, `TestRetryAfter` | Pebble with changed answers | The rules above |
+| All others | A fake in memory | The guard and the controller, with the clock of `testing/synctest` |
+
+No test connects to a different computer.

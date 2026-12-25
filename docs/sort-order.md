@@ -1,0 +1,71 @@
+# Sort order of an old volume
+
+Postgres can take the order of text from the operating system. Alpine and Debian sort differently, and so do two versions of Debian. An index from one system is then wrong on the other: **a query misses rows, and Postgres reports no error.**
+
+The image examines this at each start with existing data, before anybody can connect. Without a proof, it refuses with `MP220`.
+
+For this, it starts Postgres without access from outside. So a refusal can change the owner of files and write a checkpoint, but not your data. The old image can still use the volume.
+
+| Volume | Result |
+|---|---|
+| New database of this image | Opens. The order is a part of Postgres. |
+| `postgres:19-trixie` | Opens |
+| Any image, with the `builtin` provider or `--locale=C` | Opens, sometimes with `MP221` |
+| `postgres:19-alpine`, with its defaults | Refused, also without an index on text |
+| An older Debian, with its defaults | Refused |
+
+## Move the data (MP220)
+
+**Supported: `pg_dump`, and an import into a new volume.** The import builds all indexes and generated columns again.
+
+1. Stop your app. Keep the old volume.
+2. Start the old volume with its old image, and make the copy:
+
+   ```sh
+   docker run -d --name old -v db:/var/lib/postgresql postgres:19-alpine
+   docker exec old pg_dump -U postgres --load-via-partition-root shop > shop.sql
+   docker stop old
+   ```
+
+3. Start this image with a **new** volume. Wait for `MP201`, then import:
+
+   ```sh
+   docker run -d --name new -v db-new:/var/lib/postgresql -e POSTGRES_DB=shop magic-postgres
+   docker exec -i -u postgres new psql -X -v ON_ERROR_STOP=1 -U postgres -d shop < shop.sql
+   ```
+
+4. Compare the data. Delete the old volume only after that.
+
+- `--load-via-partition-root` puts each row into the correct part of a split table. Without it, the import can fail.
+- **Text then sorts by character code:** `B a b`. A query with `order by` can give a different order than before.
+- `pg_dump` copies one database, and no users. Repeat it for each database. Create the users before the import.
+- The import does not correct a value that your app or a trigger computed. Compute it again.
+
+## Why REINDEX and REFRESH are not sufficient
+
+`REINDEX` builds only indexes. `REFRESH VERSION` changes no data: it only records that the data is correct. These stay wrong:
+
+| Object | Why |
+|---|---|
+| Generated column that is stored, for example `lower(name)` | Postgres computes it only when it writes the row. |
+| Materialized view | It keeps the old result until `REFRESH MATERIALIZED VIEW`. |
+| Table that is split by text | A row stays in the wrong part. |
+| Check constraint | Postgres does not examine old rows again. |
+
+**After `REFRESH VERSION`, the image opens the database, and cannot see this damage.** For an Alpine volume, `REFRESH VERSION` fails, because Alpine records no version.
+
+So the image never runs these commands, and there is no setting to skip the check.
+
+## Unused sort orders (MP221)
+
+The database has a sort order from a different system, but no index and no split table uses it. The database opens.
+
+If a new index uses this order, the next start refuses with `MP220`. Before you use it:
+
+1. Make sure that no generated column, materialized view, or check constraint uses it. The image does not examine them.
+2. Run `ALTER COLLATION "sv-x-icu" REFRESH VERSION`, with the name from the log, in each database.
+
+## What the check does not see
+
+- **It trusts the recorded version.** If a volume from Debian 13 ran on Alpine for some time, its indexes can be wrong, and the image opens it. Move such data with `pg_dump` too.
+- For an order that is not the default of the database, it examines only indexes and split tables.

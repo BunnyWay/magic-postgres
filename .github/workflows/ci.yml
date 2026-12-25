@@ -1,0 +1,23 @@
+# Tests each change. It has no secrets, and cannot publish.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# Only the newest change runs, so a series of pushes does not use many minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: Gates
+    # Keep hosted runner spend opt-in until the repository budget is set.
+    if: vars.CI_CHECK == 'enabled'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gates.yml

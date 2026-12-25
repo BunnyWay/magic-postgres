@@ -120,7 +120,8 @@ func TestDamagedDatabase(t *testing.T) {
 		update pg_index set indisready = true where indexrelid = 'orders_code'::regclass`)
 	sql(t, d.DSN(), `delete from `+writer.Table+` where n = 10`)
 	sql(t, d.DSN(), `update check_hstore set n = 501 where n = 500`)
-	sql(t, d.DSN(), `create extension citext`)
+	sql(t, d.DSN(), `create extension citext; set allow_system_table_mods = on;
+		update pg_extension set extname = 'unknown' where extname = 'citext'`)
 
 	target.Logins["inside"] = strings.Replace(d.DSN(), "reference-password", "wrong", 1)
 	target.Owners = func() (int, error) { return 2, nil }
@@ -139,7 +140,7 @@ func TestDamagedDatabase(t *testing.T) {
 		"confirmed rows: 1 rows were confirmed, but are missing",
 		"tables and indexes: postgres: orders_code has 1 damages",
 		"extensions: hstore gives a wrong answer",
-		"extensions: citext has no question",
+		"extensions: unknown has no question",
 		"upload: a new row is not in S3",
 		"restore: no backup",
 		"one owner: 2 instances",

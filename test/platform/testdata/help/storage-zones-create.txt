@@ -1,0 +1,60 @@
+bunny storage zones create [name]
+
+Create a new storage zone.
+
+Positionals:
+  name  Name for the new storage zone                                   [string]
+
+Options:
+      --region          Main storage region code (e.g. DE, NY, LA, SG)  [string]
+      --tier            Storage tier: hdd (Standard) or ssd (Edge)
+                                                [string] [choices: "hdd", "ssd"]
+      --s3              Enable S3-compatible API access on the zone    [boolean]
+      --replication     Replication region codes (comma-separated or repeated)
+                                                                         [array]
+      --pull-zone       Create a pull zone to serve the storage zone over the
+                        web                                            [boolean]
+      --pull-zone-name  Name for the pull zone (defaults to the storage zone
+                        name)                                           [string]
+      --domain          Custom domain to add to the pull zone (implies
+                        --pull-zone)                                    [string]
+      --link            Link this directory to the new zone (skips prompt). Use
+                        --no-link to skip without prompting.           [boolean]
+      --connection      Show connection details for http (HTTP API), ftp, or s3
+                                         [string] [choices: "http", "ftp", "s3"]
+      --format          Emit client config (sdk, rclone, aws, s3cmd, env)
+                        instead of the table
+                      [string] [choices: "rclone", "aws", "s3cmd", "env", "sdk"]
+      --save-env        Save the connection details to .env (needs --connection)
+                                                                       [boolean]
+  -f, --force           Skip prompts and confirmations (use flag values only)
+                                                      [boolean] [default: false]
+
+Global Options:
+  -p, --profile  Configuration profile to use      [string] [default: "default"]
+  -o, --output   Output format
+        [string] [choices: "text", "json", "table", "csv", "markdown"] [default:
+                                                                         "text"]
+      --api-key  API key (takes priority over profile and environment)  [string]
+  -v, --verbose  Enable verbose output                [boolean] [default: false]
+      --help     Show help                                             [boolean]
+      --version  Show version number                                   [boolean]
+
+Examples:
+  bunny storage zones create                Interactive: prompts for name, tier,
+                                            region, and S3
+  bunny storage zones create my-zone        Create a zone in Frankfurt
+  --region DE
+  bunny storage zones create my-zone        Create a zone with replication
+  --region NY --replication LA,SG           regions
+  bunny storage zones create my-zone        Create an SSD zone (always DE) with
+  --tier ssd --s3                           S3-compatible access
+  bunny storage zones create my-zone        Also create a pull zone to serve the
+  --region DE --pull-zone                   files on the web
+  bunny storage zones create my-zone        Create a pull zone and add a custom
+  --region DE --domain cdn.example.com      domain to it
+  bunny storage zones create my-zone        Link this directory and save the
+  --region DE --connection http --save-env  connection details to .env
+  --link
+  bunny storage zones create my-zone        Create without any prompts
+  --region DE --force

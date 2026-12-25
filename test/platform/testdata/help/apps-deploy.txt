@@ -1,0 +1,61 @@
+bunny apps deploy [image]
+
+Deploy an app.
+
+Positionals:
+  image  Container image reference to deploy (e.g. ghcr.io/me/api:v1)   [string]
+
+Options:
+      --dockerfile           Build from Dockerfile, then deploy. Pass a path or
+                             use bare flag for ./Dockerfile.            [string]
+      --context              Docker build context directory (defaults to dirname
+                             of Dockerfile)                             [string]
+      --tag                  Override the auto-generated image tag      [string]
+      --registry             Registry ID to push to, or "bunny" for the
+                             bunny.net registry (overrides bunny.jsonc) [string]
+      --container            Target container by name (required when bunny.jsonc
+                             has multiple containers)                   [string]
+      --name                 App name (used during first-run walkthrough; skips
+                             the interactive prompt)                    [string]
+      --region               Region ID for a new app (skips the interactive
+                             prompt; required without a terminal)       [string]
+      --port                 Override the container port (affects generated
+                             Dockerfile and endpoint)                   [number]
+      --command              Override the container CMD (passed as a single
+                             string, split on whitespace)               [string]
+      --config               Use this file as the app config (overrides
+                             cwd-detected bunny.jsonc). Useful in CI / agent
+                             flows where no bunny.jsonc is checked in.  [string]
+      --dry-run              Print the would-be bunny.jsonc and Dockerfile
+                             without writing anything or contacting the API to
+                             deploy                                    [boolean]
+      --add-alongside        Add a container even when the app has containers
+                             bunny.jsonc doesn't list                  [boolean]
+      --allow-split-volumes  Deploy a volume to more than one region or
+                             instance, each keeping its own separate data
+                                                                       [boolean]
+      --push                 Push and deploy after building (default: true). Use
+                             --no-push to build only.                  [boolean]
+
+Global Options:
+  -p, --profile  Configuration profile to use      [string] [default: "default"]
+  -o, --output   Output format
+        [string] [choices: "text", "json", "table", "csv", "markdown"] [default:
+                                                                         "text"]
+      --api-key  API key (takes priority over profile and environment)  [string]
+  -v, --verbose  Enable verbose output                [boolean] [default: false]
+      --help     Show help                                             [boolean]
+      --version  Show version number                                   [boolean]
+
+Examples:
+  bunny apps deploy ghcr.io/me/api:v1.2     Deploy a pre-built image
+  bunny apps deploy --dockerfile            Build ./Dockerfile and deploy,
+                                            generating it when there is none
+  bunny apps deploy --dockerfile --region   First deploy without prompts
+  de --output json                          (agents)
+  bunny apps deploy --dockerfile            Build with explicit context
+  apps/api/Dockerfile --context apps/api
+  bunny apps deploy --dry-run               Preview the would-be config without
+                                            writing
+  bunny apps deploy                         Re-deploy using config from
+                                            bunny.jsonc

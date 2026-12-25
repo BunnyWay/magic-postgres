@@ -1,0 +1,57 @@
+# Local work on the image: docker compose up --build
+services:
+  db:
+    build: .
+    environment:
+      POSTGRES_PASSWORD: local-password
+      # A real address of Bunny S3. Here, it leads to the stand-in.
+      S3_ENDPOINT: de-s3.storage.bunnycdn.com:9000
+      S3_BUCKET: local-zone
+      S3_SECRET_KEY: local-secret-key
+      BACKUP_NAME: local
+      # OpenSSL trusts the certificate of the stand-in because of this.
+      SSL_CERT_FILE: /certificate/ca.pem
+    volumes:
+      - db:/var/lib/postgresql
+      - certificate:/certificate:ro
+    depends_on:
+      local:
+        condition: service_healthy
+
+  # A second container of the same app: docker compose run --rm app
+  app:
+    image: postgres:19-trixie
+    network_mode: service:db
+    entrypoint: ["psql", "postgres://postgres:local-password@localhost:5432/postgres"]
+    profiles: [app]
+
+  # The S3 stand-in, which keeps the backups in memory, and the webhook viewer.
+  # The image cannot use the viewer: it calls only public addresses with HTTPS.
+  local:
+    image: golang:1.27.5-trixie
+    working_dir: /src
+    command: go run ./tools/local
+    environment:
+      CA_FILE: /certificate/ca.pem
+    volumes:
+      - .:/src:ro
+      - go:/go
+      - build:/root/.cache/go-build
+      - certificate:/certificate
+    networks:
+      default:
+        aliases: [de-s3.storage.bunnycdn.com]
+    # The viewer starts last.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/localhost/8080"]
+      interval: 1s
+      retries: 120
+    ports:
+      - 127.0.0.1:9000:9000
+      - 127.0.0.1:8080:8080
+
+volumes:
+  db:
+  certificate:
+  go:
+  build:

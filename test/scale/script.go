@@ -1,0 +1,343 @@
+package scale
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Some databases have no address, for example an app without an endpoint. For
+// them, this file writes the steps of Load, WaitArchived, and Verify as scripts
+// for psql. A script has the same queries, and only prints lines NAME=VALUE.
+// ParseScan reads them.
+
+// scriptHead stops at the first error. psql then shows only the code of the error,
+// because its text can have data.
+const scriptHead = `\set ON_ERROR_STOP on
+\set QUIET on
+\set VERBOSITY sqlstate
+\pset pager off
+\pset format unaligned
+\pset fieldsep '='
+\pset tuples_only on
+set client_min_messages = error;
+`
+
+const scriptClock = `to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+
+func scriptTime(name string) string { return "select '" + name + "', " + scriptClock + ";\n" }
+
+const (
+	// scriptWaiting is how many change files wait for the archive.
+	scriptWaiting = `(select count(*) from pg_ls_archive_statusdir() where name like '%.ready')`
+	scriptWAL     = "select pg_current_wal_insert_lsn() as before \\gset\n"
+	scriptWritten = "select 'wal_written', pg_wal_lsn_diff(pg_current_wal_insert_lsn(), :'before')::bigint;\n"
+)
+
+// waitWaiting waits until at most this many change files wait.
+func waitWaiting(files int) string {
+	return fmt.Sprintf(`do $$begin while %s > %d loop perform pg_sleep(0.2); end loop; end$$`, scriptWaiting, files)
+}
+
+func quoted(text string) string { return "'" + strings.ReplaceAll(text, "'", "''") + "'" }
+
+// LoadScript writes the chunks from first to before last, and one chunk at a time.
+// The first script also makes the tables, so it fails if they exist. After each
+// chunk, it waits until at most waiting change files wait for the archive. So a slow
+// archive makes the load slow, and does not fill the volume.
+//
+// With the last chunk, it also prints the manifest. The sums there are from the new
+// rows, and not from a later read.
+func LoadScript(l Layout, first, last, waiting int) (string, error) {
+	if l.Version != LayoutVersion || first < 0 || last <= first || last > l.Chunks || waiting < 1 {
+		return "", errors.New("the script needs some of the chunks of the layout, and a limit for the change files")
+	}
+	layout, err := json.Marshal(l)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(scriptHead + scriptWAL + scriptTime("began"))
+	if first == 0 {
+		// The two parts are one transaction, like in prepare.
+		fmt.Fprintf(&b, "begin;%s;\ninsert into magic_scale.layout values (%s::jsonb);\ncommit;\n", schema, quoted(string(layout)))
+	}
+	columns := []string{"'begin'"}
+	for _, t := range tables {
+		fmt.Fprintf(&b, "prepare chunk_%s (bytea, bigint, bigint, int, text) as %s;\n", t.name, t.insertChunk())
+		columns = append(columns, fmt.Sprintf(`format('execute chunk_%s (''\x%s'', %%s, %%s, %%s, ''%[1]s'')', chunk * %[3]d + 1, (chunk + 1) * %[3]d, chunk)`,
+			t.name, hex.EncodeToString([]byte(l.Seed)), t.rows))
+	}
+	columns = append(columns, "'commit'")
+	for _, t := range tables {
+		columns = append(columns, "'vacuum (freeze) magic_scale."+t.name+"'")
+	}
+	columns = append(columns, quoted(waitWaiting(waiting)))
+	// psql runs each column as its own command, and stops at the first error.
+	fmt.Fprintf(&b, "select %s\n  from generate_series(%d::bigint, %d) chunk order by chunk \\gexec\n", strings.Join(columns, ",\n  "), first, last-1)
+	for _, t := range tables {
+		fmt.Fprintf(&b, "vacuum (freeze, analyze) magic_scale.%s;\n", t.name)
+	}
+	b.WriteString(scriptTime("ended") + scriptWritten)
+	if last == l.Chunks {
+		var sums []string
+		for _, t := range tables {
+			sums = append(sums, "max(rows || ':' || sum) filter (where tbl = '"+t.name+"')")
+		}
+		b.WriteString(scriptServer + "select 'chunk', concat_ws(' ', chunk, " + strings.Join(sums, ", ") + ") from magic_scale.chunks group by chunk order by chunk;\n")
+	}
+	b.WriteString("select 'complete', 'yes';\n")
+	return b.String(), nil
+}
+
+// scriptServer prints what describe and measure read.
+var scriptServer = "select 'server', concat_ws('|', timeline, id, version) from (" + serverQuery + ") s (version, id, timeline);\n" +
+	"select 'setting', name || '=' || value from (" + settingsQuery + ") s (name, value) order by name;\n" +
+	"select 'usage', concat_ws(' ', size, data, wal) from (" + usageQuery + ") s (size, data, wal);\n"
+
+// ArchivedScript waits until all changes until now are in the archive.
+func ArchivedScript() string {
+	return scriptHead + scriptTime("began") + `select 'waiting', ` + scriptWaiting + `;
+select set_config('magic_scale.last', pg_walfile_name(pg_switch_wal() - 1), false) \g /dev/null
+do $$begin
+  loop
+    perform pg_stat_clear_snapshot();
+    exit when ` + scriptWaiting + ` = 0
+      and ` + archived("current_setting('magic_scale.last')") + `;
+    perform pg_sleep(0.2);
+  end loop;
+end$$;
+` + scriptTime("ended") + `select 'failures', failed_count from pg_stat_archiver;
+select 'complete', 'yes';
+`
+}
+
+// CheckScript reads all rows through the primary keys, checks all indexes, and
+// lists the orders. It changes nothing.
+func CheckScript(l Layout) (string, error) {
+	if l.Version != LayoutVersion || l.Chunks < 1 {
+		return "", errors.New("the script needs a layout")
+	}
+	var b strings.Builder
+	b.WriteString(scriptHead + scriptTime("began") + scriptServer + "set enable_seqscan = off;\n")
+	var sums, outside []string
+	for _, t := range tables {
+		sums = append(sums, fmt.Sprintf("(select concat_ws(':', %s) from magic_scale.%s t where id between chunk * %d + 1 and (chunk + 1) * %[3]d)", chunkDigest, t.name, t.rows))
+		outside = append(outside, fmt.Sprintf("(select count(*) from magic_scale.%s where id < 1 or id > %d)", t.name, int64(l.Chunks)*t.rows))
+	}
+	fmt.Fprintf(&b, "select 'chunk', concat_ws(' ', chunk, %s)\n  from generate_series(0::bigint, %d) chunk order by chunk;\n", strings.Join(sums, ",\n  "), l.Chunks-1)
+	fmt.Fprintf(&b, "select 'outside', %s;\n", strings.Join(outside, " + "))
+	b.WriteString(`reset enable_seqscan;
+begin;
+create extension if not exists amcheck;
+create temp view all_indexes as select indexrelid, indisprimary, indisvalid and indisready as good
+  from pg_index join pg_class c on c.oid = indrelid where relnamespace = 'magic_scale'::regnamespace;
+select 'indexes', concat_ws(' ', count(*), count(*) filter (where not good)) from all_indexes;
+select bt_index_check(indexrelid, not indisprimary) from all_indexes where good \g /dev/null
+rollback;
+select 'orders', coalesce(string_agg(n::text, ' ' order by n), '') from magic_scale.orders;
+select 'wrong', (select count(*) from magic_scale.orders where not ` + orderIsCorrect + `) || ' ' || (` + wrongAccounts + `);
+` + scriptTime("ended") + "select 'complete', 'yes';\n")
+	return b.String(), nil
+}
+
+// OrderScript writes one order. The variable n of psql has its number. The last line
+// comes only after the commit.
+func OrderScript() string {
+	return scriptHead + strings.ReplaceAll(addOrder, "$1", ":n") + ";\nselect 'confirmed', :n;\n"
+}
+
+// Scan is the output of a script. A part that the script does not print is empty.
+type Scan struct {
+	Began, Ended time.Time
+	// WAL is how many bytes of changes the script wrote.
+	WAL Bytes
+	// Waiting and Failures are about the archive.
+	Waiting, Failures int
+
+	server         Server
+	usage          Usage
+	digests        []Digest
+	checked        bool // The output is from CheckScript.
+	outside        int
+	indexes, wrong [2]int // all and not valid ones; orders and accounts
+	orders         map[int64]bool
+}
+
+var chunkLine = regexp.MustCompile(`^([0-9]{1,6}) ([0-9]{1,9}):(-?[0-9]{1,40}) ([0-9]{1,9}):(-?[0-9]{1,40}) ([0-9]{1,9}):(-?[0-9]{1,40})\z`)
+
+// ParseScan reads the complete output of a script. Each unknown line is an error,
+// and the error never shows it.
+func ParseScan(text string) (s Scan, _ error) {
+	numbers := func(value string, into ...*int) bool {
+		parts := strings.Fields(value)
+		for i, part := range parts {
+			n, err := strconv.Atoi(part)
+			if err != nil || n < 0 || i >= len(into) {
+				return false
+			}
+			*into[i] = n
+		}
+		return len(parts) == len(into)
+	}
+	seen, number := map[string]bool{}, 0
+	for l := range strings.Lines(text) {
+		number++
+		name, value, ok := strings.Cut(strings.TrimSuffix(l, "\n"), "=")
+		ok = ok && !seen["complete"] && (!seen[name] || name == "chunk" || name == "setting")
+		seen[name] = true
+		var err error
+		switch name {
+		case "began":
+			s.Began, err = time.Parse(time.RFC3339, value)
+		case "ended":
+			s.Ended, err = time.Parse(time.RFC3339, value)
+		case "wal_written":
+			var n int
+			ok = ok && numbers(value, &n)
+			s.WAL = Bytes(n)
+		case "waiting":
+			ok = ok && numbers(value, &s.Waiting)
+		case "failures":
+			ok = ok && numbers(value, &s.Failures)
+		case "server":
+			parts := strings.SplitN(value, "|", 3)
+			if len(parts) != 3 || parts[1] == "" {
+				ok = false
+				break
+			}
+			s.server.Timeline, err = strconv.Atoi(parts[0])
+			s.server.SystemID, s.server.Version = parts[1], parts[2]
+		case "setting":
+			setting, value, found := strings.Cut(value, "=")
+			if s.server.Settings == nil {
+				s.server.Settings = map[string]string{}
+			}
+			s.server.Settings[setting], ok = value, ok && found
+		case "usage":
+			var size, data, wal int
+			ok = ok && numbers(value, &size, &data, &wal)
+			s.usage = Usage{Size: Bytes(size), Data: Bytes(data), WAL: Bytes(wal)}
+		case "chunk":
+			m := chunkLine.FindStringSubmatch(value)
+			if m == nil {
+				ok = false
+				break
+			}
+			chunk, _ := strconv.Atoi(m[1])
+			for i, t := range tables {
+				rows, _ := strconv.ParseInt(m[2+2*i], 10, 64)
+				s.digests = append(s.digests, Digest{Chunk: chunk, Table: t.name, Rows: rows, Sum: m[3+2*i]})
+			}
+		case "outside":
+			s.checked = true
+			ok = ok && numbers(value, &s.outside)
+		case "indexes":
+			ok = ok && numbers(value, &s.indexes[0], &s.indexes[1])
+		case "wrong":
+			ok = ok && numbers(value, &s.wrong[0], &s.wrong[1])
+		case "orders":
+			s.orders = map[int64]bool{}
+			for _, part := range strings.Fields(value) {
+				n, bad := strconv.ParseInt(part, 10, 64)
+				s.orders[n], err = true, errors.Join(err, bad)
+			}
+		case "complete":
+			ok = ok && value == "yes"
+		default:
+			ok = false
+		}
+		if !ok || err != nil {
+			return Scan{}, fmt.Errorf("line %d of the output does not have the known form", number)
+		}
+	}
+	if !seen["complete"] || !seen["began"] || !seen["ended"] || s.Ended.Before(s.Began) {
+		return Scan{}, errors.New("the output is not complete")
+	}
+	if s.checked && (!seen["indexes"] || !seen["orders"] || !seen["wrong"] || !seen["server"] || !seen["usage"]) {
+		return Scan{}, errors.New("the output of the check is not complete")
+	}
+	return s, nil
+}
+
+// Manifest returns the manifest from the script of the last chunk.
+func (s Scan) Manifest(run string, l Layout) (Manifest, error) {
+	m := Manifest{Run: run, Layout: l, Server: s.server, Data: s.usage.Data, Digests: s.digests}
+	if s.checked {
+		return m, errors.New("a check gives no manifest, because it reads the rows again")
+	}
+	return m, m.complete()
+}
+
+// Result compares the output of CheckScript with the manifest, like Verify.
+func (s Scan) Result(m Manifest, source *Result) (r Result, _ error) {
+	if err := m.complete(); err != nil {
+		return r, err
+	}
+	if !s.checked {
+		return r, errors.New("the output is not from a check")
+	}
+	r = Result{Server: s.server, Size: s.usage.Size, Data: s.usage.Data, Manifest: m.Sum()}
+	if s.server.SystemID != m.Server.SystemID {
+		r.Problems = append(r.Problems, "this is a different database, and not the source or a copy of it")
+	}
+	if source != nil {
+		r.Problems = append(r.Problems, notRestored(source.Server, s.server)...)
+	}
+	for i, want := range m.Digests {
+		got := Digest{Chunk: want.Chunk, Table: want.Table}
+		if i < len(s.digests) {
+			got = s.digests[i]
+		}
+		r.Problems = append(r.Problems, got.differs(want)...)
+	}
+	if len(s.digests) != len(m.Digests) {
+		r.Problems = append(r.Problems, "the check has a different number of chunks")
+	}
+	if s.outside > 0 {
+		r.Problems = append(r.Problems, fmt.Sprintf("the tables have %d unknown rows", s.outside))
+	}
+	// Each table has a primary key, and "events" has one more index.
+	if want := strings.Count(schema, "primary key") + strings.Count(schema, "create index"); s.indexes != [2]int{want, 0} {
+		r.Problems = append(r.Problems, fmt.Sprintf("%d of %d indexes are not valid, and %d are necessary", s.indexes[1], s.indexes[0], want))
+	}
+	return r, nil
+}
+
+// Orders compares the orders in the output of CheckScript with the journal. If the
+// journal has no volume loss, then each missing order is a problem.
+func (s Scan) Orders(j Journal, backup time.Time) Loss {
+	return j.compareAll(s.orders, s.wrong[0], s.wrong[1], backup)
+}
+
+var acceptsWrites = regexp.MustCompile(`(?m)^(\S+ \S+) (?:UTC|GMT) .*LOG:  database system is ready to accept connections`)
+
+// PhasesFromCopy is PhasesFromLog for a restore that a person started, and not the
+// image. The log does not show the start of the copy, so copied is its measured
+// time. The copy ended directly before Postgres started. The phase "ready" starts at
+// the given moment.
+func PhasesFromCopy(log string, copied time.Duration, since time.Time) ([]Phase, error) {
+	first, _, _ := strings.Cut(log, " UTC ")
+	started, err := time.Parse("2006-01-02 15:04:05.999", first)
+	if err != nil {
+		return nil, errors.New("the log does not begin with a time in UTC")
+	}
+	list, err := PhasesFromLog(log, started)
+	if err != nil {
+		return nil, err
+	}
+	list[0].Start, list[0].Source = started.Add(-copied), "seconds of the copy, and log of Postgres"
+	for _, m := range acceptsWrites.FindAllStringSubmatch(log, -1) {
+		at, err := time.Parse("2006-01-02 15:04:05.999", m[1])
+		if err == nil && !at.Before(list[1].End) {
+			return slices.Concat(list, []Phase{{Name: PhaseReady, Start: since, End: at, Source: "log of Postgres"}}), nil
+		}
+	}
+	return nil, errors.New("the log has no moment when the copy accepted writes")
+}

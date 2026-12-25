@@ -98,7 +98,7 @@ func (v Values) combinations() (problems []string) {
 		problems = append(problems, Backups+" is `on`, so the S3 settings are necessary: "+strings.Join(missing, ", ")+".")
 	}
 	if len(missing) == 3 {
-		for _, name := range []string{RestoreFrom, RestoreTo} {
+		for _, name := range []string{RestoreFrom, RestoreTo, RestoreApproval} {
 			if v.IsSet(name) {
 				problems = append(problems, name+" needs the S3 settings: "+strings.Join(missing, ", ")+".")
 			}
@@ -110,21 +110,33 @@ func (v Values) combinations() (problems []string) {
 	if v.IsSet(TLSCertificate) && v.IsSet(TLSDomain) {
 		problems = append(problems, TLSDomain+" and "+TLSCertificate+" must not be set together. Select one.")
 	}
-	return problems
+	return append(problems, v.acme()...)
 }
 
-// unknown warns about names that are probably typing errors: an unknown name in
-// one of our groups, or a name that is almost the same as a setting.
+// known tells if a name is a setting, or the "_FILE" name of one.
+func known(name string) bool {
+	_, ok := find(strings.TrimSuffix(name, "_FILE"))
+	return ok
+}
+
+// misspelled finds names that are probably typing errors: an unknown name in
+// one of our groups, or a name that is almost the same as a setting. "near" is
+// this setting, or empty.
+func misspelled(name string) (near string, ok bool) {
+	if known(name) {
+		return "", false
+	}
+	name = strings.ToUpper(name)
+	near = nearest(strings.TrimSuffix(name, "_FILE"))
+	return near, near != "" || slices.ContainsFunc(groups, func(g string) bool { return strings.HasPrefix(name, g) })
+}
+
+// unknown warns about each misspelled name.
 func unknown(environ []string) (warnings []string) {
 	for _, line := range environ {
 		name, _, _ := strings.Cut(line, "=")
-		base := strings.TrimSuffix(name, "_FILE")
-		if _, ok := find(base); ok {
-			continue
-		}
-		ours := slices.ContainsFunc(groups, func(g string) bool { return strings.HasPrefix(name, g) })
-		near := nearest(base)
-		if !ours && near == "" {
+		near, wrong := misspelled(name)
+		if !wrong {
 			continue
 		}
 		warning := name + " is not a known setting."

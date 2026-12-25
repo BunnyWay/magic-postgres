@@ -1,0 +1,8 @@
+{
+  "id": "app1",
+  "name": "run-db",
+  "status": "active",
+  "containerTemplates": [
+    {"name": "db", "environmentVariables": [{"name": "POSTGRES_PASSWORD", "value": "hunter2"}]}
+  ]
+}

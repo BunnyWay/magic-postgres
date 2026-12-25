@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -8,6 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/BunnyWay/magic-postgres/internal/alerts"
+	"github.com/BunnyWay/magic-postgres/internal/restore"
+	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 )
 
 // Each check returns the end of the sentence "<NAME> ...", or an empty string.
@@ -29,6 +35,24 @@ func identifier(v string) string {
 	}
 	if strings.ContainsAny(v, "\x00\r\n") {
 		return "must be one line"
+	}
+	return ""
+}
+
+// userName also refuses the characters that Postgres does not permit for the
+// owner of an extension.
+func userName(v string) string {
+	if strings.ContainsAny(v, `"$'\`) {
+		return "must not contain a quote, `$`, or `\\`"
+	}
+	return identifier(v)
+}
+
+// oneLine is for a value in the file of the backup tool. This tool removes
+// spaces at the ends.
+func oneLine(v string) string {
+	if strings.ContainsFunc(v, unicode.IsControl) || strings.TrimSpace(v) != v {
+		return "must be one line, without a space at the start or the end"
 	}
 	return ""
 }
@@ -100,28 +124,24 @@ func moment(v string) string {
 	return ""
 }
 
-func addresses(v string) string {
-	if _, err := parseAddresses(v); err != nil {
-		return "must be IP addresses or ranges, for example `203.0.113.7, 2001:db8::/32`"
+// approved checks only the form. The volume has the facts.
+func approved(v string) string {
+	if _, err := restore.ParseApproval(v); err != nil {
+		return "must be the complete text `APP/NAME/ID` from the message MP416"
 	}
 	return ""
 }
 
-func parseAddresses(v string) ([]netip.Prefix, error) {
-	var out []netip.Prefix
-	for _, part := range strings.Split(v, ",") {
-		part = strings.TrimSpace(part)
-		if a, err := netip.ParseAddr(part); err == nil && a.Zone() == "" {
-			out = append(out, netip.PrefixFrom(a, a.BitLen()))
-			continue
-		}
-		p, err := netip.ParsePrefix(part)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p.Masked())
+func addresses(v string) string {
+	_, err := tlsconfig.ParseNetworks(v)
+	if err == nil {
+		return ""
 	}
-	return out, nil
+	wrong := "must be IP addresses or ranges, for example `203.0.113.7, 2001:db8::/32`"
+	if p, ok := errors.AsType[*tlsconfig.Problem](err); ok && p.Detail != "" {
+		wrong += ": " + p.Detail
+	}
+	return wrong
 }
 
 func domain(v string) string {
@@ -141,10 +161,10 @@ func pemBlock(v string) string {
 	return ""
 }
 
-func webURL(v string) string {
-	u, err := url.Parse(v)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return "must be a web address that starts with `https://` or `http://`"
+// webhook has the same rules as the webhook itself. It connects to nobody.
+func webhook(v string) string {
+	if _, err := alerts.New(alerts.Config{URL: v}); err != nil {
+		return "cannot work: " + err.Error()
 	}
 	return ""
 }

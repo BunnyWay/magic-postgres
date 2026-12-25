@@ -1,0 +1,311 @@
+package reliability
+
+import (
+	"context"
+	"encoding/json/v2"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform"
+)
+
+var foreign = []string{"production-app", "production-zone"}
+
+func config(t Track) Config {
+	usd := 60.0
+	return Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2, Outside: &usd,
+		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
+}
+
+func root(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "root")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func driver(f *fake) *Driver {
+	fast := host.Normal
+	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
+	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: host.Recorded, Log: func(string) {}}
+}
+
+// safe proves that no secret left the private folder, and that no command changed a
+// foreign resource.
+func safe(t *testing.T, f *fake, d *Driver) {
+	t.Helper()
+	secrets := append([]string{fakeKey, hunter}, d.secrets...)
+	all := strings.Join(f.calls, "\n")
+	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			text, _ := os.ReadFile(path)
+			all += string(text)
+		}
+		return nil
+	})
+	for _, s := range secrets {
+		if strings.Contains(all, s) {
+			t.Error("a secret is in a command or in the folder")
+		}
+	}
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|exec|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
+		t.Errorf("a foreign resource is in %q", m)
+	}
+}
+
+func clean(t *testing.T, f *fake, d *Driver) {
+	t.Helper()
+	if left := f.left(); !slices.Equal(left, foreign) {
+		t.Errorf("left: %q", left)
+	}
+	if l, err := loadLedger(d.dir); err != nil || !l.Closed {
+		t.Errorf("the ledger is open: %v", err)
+	}
+	safe(t, f, d)
+}
+
+func TestTracks(t *testing.T) {
+	for _, track := range Tracks {
+		t.Run(string(track), func(t *testing.T) {
+			f := newFake()
+			d := driver(f)
+			s, err := d.Run(t.Context(), root(t), config(track))
+			if err != nil || s.Result != "pass" || s.Cleanup != "complete" || s.Class != "simulated" {
+				t.Fatalf("%+v %v", s, err)
+			}
+			clean(t, f, d)
+			text, _ := os.ReadFile(filepath.Join(d.dir, evidenceDir, "summary.json"))
+			var back Summary
+			if json.Unmarshal(text, &back) != nil || back.Fencing != "not-claimed" || !strings.HasPrefix(back.Takeover, "not-implemented") ||
+				strings.HasPrefix(back.Refusal, "MP208") != (track == Persistence) {
+				t.Errorf("%s", text)
+			}
+		})
+	}
+}
+
+// TestFaults breaks one fact at a time. Each one must fail the run, and leave nothing.
+func TestFaults(t *testing.T) {
+	for _, x := range []struct {
+		track       Track
+		fault, want string
+	}{
+		{Persistence, "public", "no endpoint"},
+		{Persistence, "no restart", "no new start"},
+		{Persistence, "attached", "still attached"},
+		{Persistence, "no link", "BLOCKED"},
+		{Persistence, "second app", "second app"},
+		{Persistence, "lost rows", "ROWS ARE LOST"},
+		{Persistence, "no refusal", "MP208"},
+		{S3Outage, "pull zone", "pull zone"},
+		{S3Outage, "hosts", "S3 is open"},
+		{S3Outage, "no archive", "in S3"},
+		{S3Outage, "gap", "normal status"},
+		{Sidecar, "open login", "not denied"},
+		{Sidecar, "open address", "address of the pod"},
+	} {
+		t.Run(x.fault, func(t *testing.T) {
+			t.Parallel()
+			f := newFake()
+			f.fault = x.fault
+			d := driver(f)
+			s, err := d.Run(t.Context(), root(t), config(x.track))
+			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || strings.Contains(err.Error(), hunter) {
+				t.Fatalf("%s %v", s.Result, err)
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestNotProvenCleanup shows that a resource that perhaps exists keeps the run open.
+func TestNotProvenCleanup(t *testing.T) {
+	for fault, track := range map[string]Track{"app stays": Persistence, "other 404": Sidecar, "zone stays": S3Outage, "new volume": Persistence} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			f := newFake()
+			f.fault = fault
+			d := driver(f)
+			s, err := d.Run(t.Context(), root(t), config(track))
+			if err == nil || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), "NOT REMOVED") {
+				t.Fatalf("%s %v", s.Cleanup, err)
+			}
+			if l, err := loadLedger(d.dir); err != nil || l.Closed {
+				t.Errorf("the ledger is closed: %v", err)
+			}
+			safe(t, f, d)
+		})
+	}
+}
+
+// TestLostAnswers has changes that work, but whose answer is lost. No creation and no
+// restart may repeat.
+func TestLostAnswers(t *testing.T) {
+	for lose, track := range map[string]Track{"storage zones create": S3Outage, "storage zones delete": S3Outage, "apps deploy": Persistence,
+		"apps undeploy": Persistence, "apps delete": Sidecar, "generate_series(501": Persistence} {
+		t.Run(lose, func(t *testing.T) {
+			t.Parallel()
+			f := newFake()
+			f.lose = lose
+			d := driver(f)
+			_, err := d.Run(t.Context(), root(t), config(track))
+			if passes := lose == "generate_series(501" || strings.HasSuffix(lose, "delete"); passes != (err == nil) {
+				t.Errorf("%v", err)
+			}
+			clean(t, f, d)
+			for _, once := range []string{"storage zones create", "kill -TERM 1"} {
+				if n := strings.Count(strings.Join(f.calls, "\n"), once); n > 1 {
+					t.Errorf("%s: %d times", once, n)
+				}
+			}
+		})
+	}
+}
+
+// TestInterrupted stops the run at each command. The cleanup still removes everything.
+func TestInterrupted(t *testing.T) {
+	for _, track := range Tracks {
+		f := newFake()
+		if _, err := driver(f).Run(t.Context(), root(t), config(track)); err != nil {
+			t.Fatal(err)
+		}
+		for i := range f.calls {
+			f := newFake()
+			ctx, cancel := context.WithCancel(t.Context())
+			n := 0
+			f.hook = func(string) {
+				if n++; n == i+1 {
+					cancel()
+				}
+			}
+			d := driver(f)
+			d.Run(ctx, root(t), config(track))
+			clean(t, f, d)
+			cancel()
+		}
+	}
+}
+
+// TestKilled leaves a run in the middle, like SIGKILL, and uses only its folder.
+func TestKilled(t *testing.T) {
+	for at, track := range map[string]Track{"apps deploy": S3Outage, "apps undeploy": Persistence, "apps exec": Sidecar} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			f := newFake()
+			saved := filepath.Join(t.TempDir(), "saved")
+			d := driver(f)
+			f.hook = func(call string) {
+				if strings.HasPrefix(call, at) && !strings.Contains(call, "SECOND") {
+					if _, err := os.Stat(saved); err != nil {
+						os.CopyFS(saved, os.DirFS(d.dir))
+					}
+					panic("killed")
+				}
+			}
+			func() {
+				defer func() { recover() }()
+				// The deferred cleanup of Run cannot happen after SIGKILL, so call the test alone.
+				var err error
+				if d.dir, d.book, err = reserve(root(t), config(track), d.Class); err != nil {
+					t.Error(err)
+				}
+				d.test(t.Context())
+			}()
+			f.hook = nil
+			again := driver(f)
+			if err := again.Cleanup(t.Context(), saved); err != nil {
+				t.Fatal(err)
+			}
+			clean(t, f, again)
+			if _, err := os.Stat(filepath.Join(saved, privateDir)); !os.IsNotExist(err) {
+				t.Error("the folder with the secrets still exists")
+			}
+			again.Class = ClassPlatform
+			if again.Cleanup(t.Context(), saved) == nil {
+				t.Error("a simulation used the real CLI")
+			}
+		})
+	}
+}
+
+func TestBudget(t *testing.T) {
+	dir := root(t)
+	for range maxOpen {
+		if _, _, err := reserve(dir, config(Persistence), "simulated"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := reserve(dir, config(Sidecar), "simulated"); err == nil || !strings.Contains(err.Error(), "open") {
+		t.Errorf("a run too many: %v", err)
+	}
+	// A closed run still counts with its allowance.
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if l, err := loadLedger(filepath.Join(dir, e.Name())); err == nil {
+			l.Closed = true
+			l.save(filepath.Join(dir, e.Name()))
+		}
+	}
+	c, usd := config(Sidecar), 493.0
+	c.Outside = &usd
+	if _, _, err := reserve(dir, c, "simulated"); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
+		t.Errorf("above the limit: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, entries[0].Name(), ledgerFile), []byte("{}"), 0o600)
+	if _, _, err := reserve(dir, config(Sidecar), "simulated"); err == nil {
+		t.Error("an unknown cost")
+	}
+}
+
+func TestRefusedConfig(t *testing.T) {
+	for name, change := range map[string]func(*Config){
+		"track":     func(c *Config) { c.Track = "failover" },
+		"minutes":   func(c *Config) { c.Minutes = 61 },
+		"allowance": func(c *Config) { c.Allowance = 0 },
+		"outside":   func(c *Config) { c.Outside = nil },
+		"tag only":  func(c *Config) { c.Image = platform.Repository + ":latest" },
+		"image":     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
+		"profile":   func(c *Config) { c.Profile = "--api-key" },
+	} {
+		c := config(Persistence)
+		if change(&c); c.Check() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	dir := root(t)
+	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
+	if safeRoot(dir, ClassPlatform) == nil {
+		t.Error("a folder below .env")
+	}
+	if safeRoot(".", "simulated") == nil {
+		t.Error("a relative folder")
+	}
+}
+
+// TestPermitted has commands that the driver never sends.
+func TestPermitted(t *testing.T) {
+	f := newFake()
+	d := driver(f)
+	d.dir, d.book = t.TempDir(), newLedger(config(S3Outage), "0123abcd", "simulated")
+	d.book.App.State, d.book.App.ID, d.book.App.Pod = Owned, "SIM1", "pod-1"
+	d.book.Zone.State, d.book.Zone.ID = Owned, "5001"
+	for _, call := range []string{"apps undeploy --id foreign1 --force", "apps delete --id SIM1 --force", "storage zones delete 5001 --force",
+		"storage zones delete 11 --force", "apps deploy --container db", "apps endpoints add --id SIM1", "apps env list --id SIM1", "api DELETE /mc/apps/SIM1"} {
+		if d.permitted(emptyDir, append(strings.Fields(call), "--profile", "SIMULATED", "--output", "json")) {
+			t.Errorf("permitted: %s", call)
+		}
+	}
+	d.closed = true
+	if d.permitted(emptyDir, append(d.head(database), "true")) || d.permitted(emptyDir, []string{"apps", "delete", "--id", "foreign1", "--force", "--profile", "SIMULATED", "--output", "json"}) {
+		t.Error("the cleanup can do too much")
+	}
+}

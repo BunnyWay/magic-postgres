@@ -1,0 +1,36 @@
+// Postgres alone, without a public endpoint. Guide: docs/magic-containers.md
+//
+// The CLI refuses this file until "size" is a number.
+// Put no secret here. A value SECRET_... is a name in the file .env.
+{
+  "version": "2026-05-11",
+  "app": {
+    "name": "REPLACE_APP_NAME",
+    // One region and one instance. Each other instance gets its own empty volume.
+    "regions": ["REPLACE_REGION"],
+    "scaling": { "min": 1, "max": 1 },
+    "containers": {
+      "db": {
+        // The digest from the summary of "Verify". A tag alone can move.
+        "image": "ghcr.io/bunnyway/magic-postgres-candidate:REPLACE_TAG@sha256:REPLACE_DIGEST",
+        // The number of the registry in your account. The token stays there.
+        "registry": "REPLACE_GHCR_REGISTRY_ID",
+        "env": {
+          "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
+          "BACKUPS": "on",
+          // The ID of the backups. Do not invent it: echo "db-$(openssl rand -hex 6)"
+          // Never change it, and use it for one database only. Guide: docs/backup-identity.md
+          "BACKUP_NAME": "REPLACE_BACKUP_NAME",
+          "BACKUP_PASSPHRASE": "SECRET_BACKUP_PASSPHRASE",
+          "S3_ENDPOINT": "REPLACE_S3_ENDPOINT",
+          "S3_BUCKET": "REPLACE_STORAGE_ZONE",
+          "S3_SECRET_KEY": "SECRET_S3_SECRET_KEY"
+        },
+        // Whole GB, from 1 to 100. You can make it larger later, but not smaller.
+        "volumes": [
+          { "name": "postgres-data", "mount": "/var/lib/postgresql", "size": "REPLACE_SIZE_GB" }
+        ]
+      }
+    }
+  }
+}

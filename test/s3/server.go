@@ -77,11 +77,16 @@ type upload struct {
 
 // Start opens the stand-in on a free port, with TLS.
 func Start(zone, key, readOnlyKey string) (*Server, error) {
+	return StartAt(":0", zone, key, readOnlyKey)
+}
+
+// StartAt starts the stand-in at a fixed address, for example ":9000".
+func StartAt(address, zone, key, readOnlyKey string) (*Server, error) {
 	cert, ca, err := certificate()
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.Listen("tcp", ":0")
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
 	}
@@ -546,8 +551,10 @@ func reply(w http.ResponseWriter, status int, body any) {
 	w.Write(text)
 }
 
-// certificate creates a self-signed certificate for this computer, also under
-// the name that containers use for it.
+// certificate creates a self-signed certificate for this computer, for the name
+// that containers use for it, and for the addresses of Bunny S3. A test sends one
+// of these addresses here, so that the image has the same settings as on the
+// platform.
 func certificate() (tls.Certificate, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -555,8 +562,8 @@ func certificate() (tls.Certificate, []byte, error) {
 	}
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "S3 stand-in"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		DNSNames: []string{"localhost", "host.docker.internal"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(1, 0, 0),
+		DNSNames: []string{"localhost", "host.docker.internal", "*.storage.bunnycdn.com"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)

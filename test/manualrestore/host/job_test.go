@@ -1,0 +1,352 @@
+package host
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// pod is a folder that looks like the container for job.sh.
+type pod struct {
+	*testing.T
+	dir string
+	// floor is empty in the runs without a floor.
+	floor string
+	// bounded is DRILL_BOUNDED.
+	bounded string
+}
+
+// newPod has the real job.sh. The text is the program that it starts: psql, and also
+// recover.sh.
+func newPod(t *testing.T, program string) pod {
+	t.Helper()
+	p := pod{T: t, dir: t.TempDir()}
+	program = "#!/bin/bash\ncd " + p.dir + "; echo x >>count\n" + program + "\n"
+	for name, text := range map[string]string{"job.sh": string(jobFile), "recover.sh": program, "psql": program} {
+		if err := os.WriteFile(filepath.Join(p.dir, name), []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+// run is one short connection. After its end, everything in its group gets SIGKILL,
+// like after a closed connection.
+func (p pod) run(args string) (string, int) {
+	p.Helper()
+	cmd := exec.Command("/bin/bash", append([]string{filepath.Join(p.dir, "job.sh")}, strings.Fields(args)...)...)
+	cmd.Env = []string{"PATH=" + p.dir + ":/usr/bin:/bin", "DRILL_JOBS=" + filepath.Join(p.dir, "jobs"), "DRILL_S3_READ_KEY=hunter2"}
+	if p.floor != "" {
+		cmd.Env = append(cmd.Env, "DRILL_FLOOR="+p.floor)
+	}
+	if p.bounded != "" {
+		cmd.Env = append(cmd.Env, "DRILL_BOUNDED="+p.bounded)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	begin := time.Now()
+	out, err := cmd.Output()
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if _, ok := errors.AsType[*exec.ExitError](err); err != nil && !ok {
+		p.Fatal(err)
+	}
+	if time.Since(begin) > 5*time.Second {
+		p.Errorf("%s was not short", args)
+	}
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+func (p pod) good(args, want string) {
+	p.Helper()
+	if out, code := p.run(args); code != 0 || !regexp.MustCompile(`^(?:`+want+`)\z`).MatchString(out) {
+		p.Fatalf("%s: %d %q", args, code, out)
+	}
+}
+
+func (p pod) bad(args string) {
+	p.Helper()
+	if out, code := p.run(args); code == 0 || out != "" {
+		p.Errorf("%s: %d %q", args, code, out)
+	}
+}
+
+// end waits for the end of a job.
+func (p pod) end(name string) string {
+	p.Helper()
+	for limit := time.Now().Add(25 * time.Second); time.Now().Before(limit); time.Sleep(20 * time.Millisecond) {
+		if out, _ := p.run("status " + name); out != "state=running\n" {
+			return out
+		}
+	}
+	p.Fatal("the job does not end")
+	return ""
+}
+
+func (p pod) read(name string) string {
+	text, _ := os.ReadFile(filepath.Join(p.dir, name))
+	return string(text)
+}
+
+func (p pod) wait(name string) {
+	p.Helper()
+	for end := time.Now().Add(5 * time.Second); p.read(name) == ""; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			p.Fatal("no " + name)
+		}
+	}
+}
+
+// gone proves that the process in this file ended.
+func (p pod) gone(name string) {
+	p.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(p.read(name)))
+	if err != nil || !dead(pid) {
+		p.Errorf("%s: a process still runs: %v", name, err)
+	}
+}
+
+func TestJobEnd(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, `sleep 1; echo "args=$*"; echo hunter2 >&2`)
+	p.good("status after-backup", "state=absent\n")
+	p.bad("output after-backup")
+	p.good("start after-backup 60", "state=started\n")
+	p.good("status after-backup", "state=running\n")
+	p.bad("output after-backup") // Not before the end.
+	p.bad("start after-backup 60")
+	want := "args=-X -P pager=off -U postgres -d postgres -f " + p.dir + "/after-backup.sql\n"
+	if got := p.end("after-backup"); got != fmt.Sprintf("state=ended\nend=exit\ncode=0\nbytes=%d\nsum=%x\n", len(want), sha256.Sum256([]byte(want))) {
+		t.Error(got)
+	}
+	p.good("output after-backup", regexp.QuoteMeta(want))
+	before := p.end("after-backup")
+	p.good("stop after-backup", "state=stopping\n")
+	if got := p.end("after-backup"); got != before {
+		t.Errorf("a late stop changed the result: %q", got)
+	}
+	p.bad("start after-backup 60")
+	if p.read("count") != "x\n" {
+		t.Errorf("starts: %q", p.read("count"))
+	}
+}
+
+func TestJobRestore(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, `echo "$*"; env | grep ^DRILL_ | sort; echo reason=x >&2; exit 7`)
+	p.good("start pitr 60 de-s3.storage.bunnycdn.com zone-1", "state=started\n")
+	if got := p.end("pitr"); !strings.HasPrefix(got, "state=ended\nend=exit\ncode=7\n") {
+		t.Error(got)
+	}
+	// The reason of a failure is in the output too.
+	p.good("output pitr", regexp.QuoteMeta(fmt.Sprintf("pitr %s/manifest\nDRILL_BACKUP_NAME=drill\nDRILL_JOBS=%[1]s/jobs\nDRILL_LIMIT=600\n"+
+		"DRILL_S3_BUCKET=zone-1\nDRILL_S3_ENDPOINT=de-s3.storage.bunnycdn.com\nDRILL_S3_READ_KEY=hunter2\nDRILL_SOURCE_STOPPED=yes\nreason=x\n", p.dir)))
+	p.good("status latest", "state=absent\n")
+	// The large run has more time.
+	p.good("start latest 12000 de-s3.storage.bunnycdn.com zone-1", "state=started\n")
+	p.end("latest")
+	p.good("output latest", `(?s).*\nDRILL_LIMIT=4200\n.*`)
+	p = newPod(t, `env | grep LIMIT`)
+	p.good("start latest 36000 de-s3.storage.bunnycdn.com zone-1", "state=started\n")
+	p.end("latest")
+	p.good("output latest", "DRILL_LIMIT=14400\n")
+	p.bad("start watch 136801")
+	p.bad("start load 50401")
+	p.bad("peak watch")
+	p.bad("peak load")
+}
+
+// The program starts a child in its own process group, like recover.sh does.
+const stuck = `timeout 60 sleep 60 & echo $! >child; echo $$ >parent; wait`
+
+func TestJobStop(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, stuck)
+	p.good("start latest 60 de-s3.storage.bunnycdn.com z", "state=started\n")
+	p.wait("parent")
+	p.good("stop latest", "state=stopping\n")
+	if got := p.end("latest"); !strings.HasPrefix(got, "state=ended\nend=stopped\n") {
+		t.Error(got)
+	}
+	p.gone("child")
+	p.gone("parent")
+	p.bad("start latest 60 de-s3.storage.bunnycdn.com z")
+}
+
+func TestJobDeadline(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, stuck)
+	p.good("start after-backup 1", "state=started\n")
+	if got := p.end("after-backup"); !strings.HasPrefix(got, "state=ended\nend=deadline\n") {
+		t.Error(got)
+	}
+	p.gone("child")
+	p.gone("parent")
+}
+
+// TestJobIgnores has a program that ignores SIGTERM. Each look of job.sh is slow, like
+// on a host with many processes. This must not make the 15 seconds longer.
+func TestJobIgnores(t *testing.T) {
+	if testing.Short() {
+		t.Skip("15 seconds")
+	}
+	t.Parallel()
+	p := newPod(t, "trap '' TERM; echo $$ >parent; while :; do sleep 1; done")
+	slow := "#!/bin/bash\n[[ $1 != 0.2 ]] || set -- 1\nexec /usr/bin/sleep \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(p.dir, "sleep"), []byte(slow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	p.good("start after-backup 1", "state=started\n")
+	if got := p.end("after-backup"); !strings.HasPrefix(got, "state=ended\nend=deadline\ncode=137\n") {
+		t.Error(got)
+	}
+	if took := time.Since(begin); took < 15*time.Second {
+		t.Errorf("SIGKILL came too early: %s", took)
+	}
+	p.gone("parent")
+}
+
+// TestJobStopFirst is a start that arrives after its stop.
+func TestJobStopFirst(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, "")
+	p.good("stop pitr", "state=stopping\n")
+	p.bad("start pitr 60 de-s3.storage.bunnycdn.com z")
+	p.good("status pitr", "state=lost\n")
+	if p.read("count") != "" {
+		t.Error("the job started")
+	}
+}
+
+// TestJobKilled ends all processes of a job, like a restart of the container.
+func TestJobKilled(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, `echo "$PPID" >supervisor; echo $$ >parent; exec sleep 60`)
+	p.good("start after-backup 60", "state=started\n")
+	p.wait("parent")
+	for _, name := range []string{"supervisor", "parent"} {
+		p.good("status after-backup", "state=running\n")
+		pid, _ := strconv.Atoi(strings.TrimSpace(p.read(name)))
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if got := p.end("after-backup"); got != "state=lost\n" {
+		t.Error(got)
+	}
+	p.bad("output after-backup")
+	p.bad("start after-backup 60")
+}
+
+func TestJobOnce(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, "sleep 0.3")
+	var group sync.WaitGroup
+	var started atomic.Int32
+	for range 8 {
+		group.Go(func() {
+			if _, code := p.run("start after-backup 60"); code == 0 {
+				started.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	p.end("after-backup")
+	if started.Load() != 1 || p.read("count") != "x\n" {
+		t.Errorf("%d starts, %q", started.Load(), p.read("count"))
+	}
+}
+
+func TestJobArguments(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, "")
+	const s3 = " de-s3.storage.bunnycdn.com "
+	for _, args := range []string{"", "start", "status", "status id", "status ../x", "status pitr x", "other pitr", "start after-backup", "start after-backup 0",
+		"start after-backup 99999", "start after-backup 60 x", "start pitr 60", "start pitr 60" + s3, "start pitr 60 evil.example z", "start pitr 60" + s3 + "z x",
+		"start pitr 60" + s3 + "--x", "start pitr 60" + s3 + "$(id)", "start other 60", "run after-backup 60"} {
+		p.bad(args)
+	}
+	if p.read("count") != "" || p.read("jobs") != "" {
+		t.Error("something started")
+	}
+	if _, err := os.Stat(filepath.Join(p.dir, "jobs")); !os.IsNotExist(err) {
+		t.Error("a refused command made a folder")
+	}
+}
+
+// TestJobFloor has more and fewer free bytes than the floor.
+func TestJobFloor(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, stuck)
+	p.floor = "999999999999999"
+	p.good("start load 60", "state=started\n")
+	if got := p.end("load"); !strings.HasPrefix(got, "state=ended\nend=space\n") {
+		t.Error(got)
+	}
+	if p.read("child") != "" {
+		p.gone("child")
+		p.gone("parent")
+	}
+	p = newPod(t, "echo good")
+	p.floor = "1"
+	p.good("start load 60", "state=started\n")
+	if got := p.end("load"); !strings.HasPrefix(got, "state=ended\nend=exit\ncode=0\n") {
+		t.Error(got)
+	}
+	for _, floor := range []string{"x", "-1", "1 ", "01", "9999999999999999"} {
+		p.floor = floor
+		p.bad("start tail 60")
+	}
+}
+
+// TestJobBounded permits the bounded copy only for latest, and only with a floor.
+func TestJobBounded(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, `echo "bounded=$DRILL_BOUNDED floor=$DRILL_FLOOR"`)
+	const s3 = " 60 de-s3.storage.bunnycdn.com zone-1"
+	p.bounded = "90156495456"
+	p.bad("start latest" + s3)
+	p.floor = "0"
+	p.bad("start latest" + s3)
+	p.floor = "1"
+	p.bad("start pitr" + s3)
+	p.bad("start load 60")
+	p.good("start latest"+s3, "state=started\n")
+	p.end("latest")
+	p.good("output latest", "bounded=90156495456 floor=1\n")
+}
+
+// TestJobParts reads an output with 600 lines.
+func TestJobParts(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, "seq 600")
+	p.bad("part tail 0")
+	p.good("start tail 60", "state=started\n")
+	p.end("tail")
+	var all string
+	for n := range 3 {
+		out, code := p.run(fmt.Sprintf("part tail %d", n))
+		if code != 0 {
+			t.Fatal(code)
+		}
+		all += out
+	}
+	whole, _ := p.run("output tail")
+	if all != whole || strings.Count(all, "\n") != 600 {
+		t.Errorf("%d and %d bytes", len(all), len(whole))
+	}
+	p.good("part tail 09", "")
+	for _, args := range []string{"part tail", "part tail 100", "part tail x", "part load 0", "part tail 0 0"} {
+		p.bad(args)
+	}
+	p.good("room watch", `volume_bytes=[0-9]+\nused_bytes=[0-9]+\nfree_bytes=[0-9]+\n`)
+	p.bad("room load")
+}

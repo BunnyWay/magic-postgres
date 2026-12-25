@@ -1,0 +1,100 @@
+package supervisor
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/BunnyWay/magic-postgres/internal/server"
+	"github.com/BunnyWay/magic-postgres/internal/settings"
+)
+
+const folder = "PGDATA=/var/lib/postgresql/19/docker"
+
+// check reads settings, and returns the log and the problems.
+func check(environ, args []string) (log, problems string) {
+	var b bytes.Buffer
+	err := (&supervisor{log: &b}).settings(environ, args)
+	var p *problem
+	if errors.As(err, &p) {
+		problems = strings.Join(p.details, "\n")
+	}
+	return b.String(), problems
+}
+
+func TestIgnoredConfigurationFile(t *testing.T) {
+	log, problems := check([]string{folder}, []string{"-c", "config_file=/etc/postgresql/my.conf"})
+	if problems != "" || !strings.Contains(log, "WARNING MP104") || !strings.Contains(log, "- config_file") {
+		t.Errorf("problems %q, log:\n%s", problems, log)
+	}
+	if log, _ := check([]string{folder}, []string{"-c", "work_mem=9MB"}); log != "" {
+		t.Errorf("a good command gives:\n%s", log)
+	}
+}
+
+func TestDataFolder(t *testing.T) {
+	for data, good := range map[string]bool{
+		"/var/lib/postgresql/19/docker":          true,
+		"/var/lib/postgresql/data":               true,
+		"/var/lib/postgresql":                    false,
+		"/var/lib/postgresql/":                   false,
+		"/tmp/data":                              false,
+		"/var/lib/postgresql/19/docker.creating": false,
+		"/var/lib/postgresql/a.creating/data":    false,
+	} {
+		if _, problems := check([]string{"PGDATA=" + data}, nil); good != (problems == "") {
+			t.Errorf("%s: %q", data, problems)
+		}
+	}
+}
+
+func TestMisspelledSecretIsNotInTheLog(t *testing.T) {
+	log, _ := check([]string{folder, "WEBHOK_URL=do-not-print"}, nil)
+	if !strings.Contains(log, "WARNING MP102") || strings.Contains(log, "do-not-print") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// TestConnection shows that the log has a connection text only if it works.
+func TestConnection(t *testing.T) {
+	all := []string{"MP603", "MP604", "MP219"}
+	for name, c := range map[string]struct {
+		user  bool
+		found server.Databases
+		works bool
+		codes string
+	}{
+		"normal":                  {true, server.Databases{Selected: true, Jobs: true}, true, ""},
+		"database missing":        {true, server.Databases{}, false, "MP604 MP219"},
+		"other database for jobs": {true, server.Databases{Jobs: true}, false, "MP604"},
+		"only jobs have none":     {true, server.Databases{Selected: true}, true, "MP219"},
+		"user missing":            {false, server.Databases{}, false, "MP603 MP219"},
+	} {
+		var log bytes.Buffer
+		values, _, _ := settings.Load([]string{"POSTGRES_USER=shop", "POSTGRES_DB=orders"})
+		s := &supervisor{log: &log, values: values, server: &server.Server{Port: "5432"}}
+		line := s.connection(c.user, c.found)
+		if works := strings.Contains(line, "postgres://shop:PASSWORD@localhost:5432/orders"); works != c.works || line == "" {
+			t.Errorf("%s: %q", name, line)
+		}
+		for _, code := range all {
+			if strings.Contains(log.String(), " "+code+": ") != strings.Contains(c.codes, code) {
+				t.Errorf("%s: want only %q in:\n%s", name, c.codes, log.String())
+			}
+		}
+		// Each warning names what the customer must correct.
+		want := "orders"
+		switch {
+		case c.codes == "":
+			want = ""
+		case !c.user:
+			want = "shop"
+		case c.found.Selected:
+			want = "cron.database_name"
+		}
+		if !strings.Contains(log.String(), want) || want == "orders" && strings.Contains(log.String(), "cron.database_name") {
+			t.Errorf("%s: no %q in:\n%s", name, want, log.String())
+		}
+	}
+}

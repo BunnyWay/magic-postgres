@@ -6,7 +6,7 @@ package settings
 
 // groups are the starts of names that only this image uses. An unknown name in
 // a group is probably a typing error, or a setting of a different tool.
-var groups = []string{"S3_", "BACKUP_", "RESTORE_", "TLS_"}
+var groups = []string{"S3_", "BACKUP_", "RESTORE_", "TLS_", "ACME_"}
 
 // Setting describes one environment variable.
 type Setting struct {
@@ -40,6 +40,7 @@ const (
 	AutoRestore      = "AUTO_RESTORE"
 	RestoreFrom      = "RESTORE_FROM"
 	RestoreTo        = "RESTORE_TO"
+	RestoreApproval  = "RESTORE_APPROVAL"
 	AllowedIPs       = "ALLOWED_IPS"
 	TLSDomain        = "TLS_DOMAIN"
 	TLSCertificate   = "TLS_CERTIFICATE"
@@ -51,7 +52,7 @@ const (
 
 // All lists every setting, in the order of the README.
 var All = []Setting{
-	{Name: User, Default: "postgres", check: identifier,
+	{Name: User, Default: "postgres", check: userName,
 		Help: "The user that your app connects with."},
 	{Name: Password, DefaultText: "Generated", Secret: true,
 		Help: "The password of the user. A generated password appears in the logs one time."},
@@ -62,7 +63,7 @@ var All = []Setting{
 		Help: "The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`."},
 	{Name: S3Bucket, check: zone,
 		Help: "The name of the storage zone. This is also the access key."},
-	{Name: S3SecretKey, Secret: true,
+	{Name: S3SecretKey, Secret: true, check: oneLine,
 		Help: "The password of the storage zone."},
 
 	{Name: Backups, Default: "auto", check: oneOf("auto", "on", "off"),
@@ -73,27 +74,39 @@ var All = []Setting{
 		Help: "The longest time before a change goes to S3, from `5s` to `1h`."},
 	{Name: BackupName, DefaultText: "From the app", check: backupName,
 		Help: "The name of this database in the storage zone. Set it for two databases in one app."},
-	{Name: BackupPassphrase, Secret: true,
+	{Name: BackupPassphrase, Secret: true, check: oneLine,
 		Help: "Encrypts the backups. If you lose it, nobody can read them."},
 
 	{Name: AutoRestore, Default: "on", check: oneOf("on", "off"),
-		Help: "Restores the newest backup when the volume is empty."},
+		Help: "Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`."},
 	{Name: RestoreFrom, DefaultText: "Own backup", check: backupName,
 		Help: "The backup name of a different database to copy."},
 	{Name: RestoreTo, DefaultText: "Newest data", check: moment,
 		Help: "The moment to restore, for example `2026-12-24T10:00:00Z`."},
+	{Name: RestoreApproval, check: approved,
+		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. This version only checks it."},
 
-	{Name: AllowedIPs, DefaultText: "All", check: addresses,
-		Help: "IP addresses or ranges that can connect from outside, separated by commas."},
+	{Name: AllowedIPs, DefaultText: "Nobody", check: addresses,
+		Help: "IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody."},
 	{Name: TLSDomain, check: domain,
 		Help: "The domain name for the TLS certificate."},
 	{Name: TLSCertificate, check: pemBlock,
-		Help: "Your own TLS certificate, in PEM format."},
+		Help: "Your own TLS certificate for connections from outside, in PEM format."},
 	{Name: TLSKey, Secret: true, check: pemBlock,
 		Help: "The private key of your certificate, in PEM format."},
+	{Name: ACMEDirectory, check: directory,
+		Help: "Gets the TLS certificate from this ACME authority. It is the `https://` address of its directory. It needs the next two settings, and a name."},
+	{Name: ACMEAcceptTerms, check: accepted,
+		Help: "`yes` accepts the terms of the authority. Read them first."},
+	{Name: ACMEListen, check: listen,
+		Help: "Where the container answers the checks of the authority, for example `0.0.0.0:80`. Port 80 of the public address must lead to it."},
+	{Name: ACMEPublicIPs, check: publicIPs,
+		Help: "The public IP addresses for the certificate, separated by commas. Use `TLS_DOMAIN` instead if you have a domain."},
+	{Name: ACMEProfile, check: profile,
+		Help: "The type of the certificate, for example `shortlived`. Some authorities need it for an IP address."},
 
-	{Name: WebhookURL, Secret: true, check: webURL,
-		Help: "Receives the alerts."},
+	{Name: WebhookURL, Secret: true, check: webhook,
+		Help: "Receives the alerts. It must be a public address with `https://`."},
 	{Name: SortOrder, Default: "builtin", check: sortOrder,
 		Help: "The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database."},
 	{Name: PostgresConfig,

@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/internal/control"
+)
+
+var at = control.Moment{Time: time.Date(2026, 12, 24, 15, 0, 0, 0, time.UTC)}
+
+// run gives one answer to a command, and returns the output and the exit code.
+func run(t *testing.T, line string, a control.Answer, err error) (string, int) {
+	t.Helper()
+	var out bytes.Buffer
+	c := console{out: &out, ask: func(_ context.Context, _ string, c control.Command) (control.Answer, error) {
+		if string(c) != line {
+			t.Errorf("%q asks for %q", line, c)
+		}
+		return a, err
+	}}
+	code, ok := c.run(t.Context(), strings.Fields(line))
+	if !ok {
+		t.Fatalf("%q is not a command", line)
+	}
+	return out.String(), code
+}
+
+// TestOtherArguments go to Postgres, as before.
+func TestOtherArguments(t *testing.T) {
+	for _, line := range []string{"", "postgres", "bash", "-c work_mem=9MB", "backup", "status now", "backup cancel", "backup now please", "postgres status"} {
+		if _, ok := (console{}).run(t.Context(), strings.Fields(line)); ok {
+			t.Errorf("%q is a command", line)
+		}
+	}
+}
+
+func TestBackupNow(t *testing.T) {
+	for b, want := range map[control.Backup]struct {
+		code int
+		text string
+	}{
+		control.BackupAccepted: {0, "MP706"}, control.BackupWaiting: {0, "MP707"}, control.BackupRunning: {0, "MP707"},
+		control.BackupOff: {1, "MP708"}, control.BackupTooSoon: {1, "MP708"}, control.BackupNotReady: {1, "MP708"},
+	} {
+		out, code := run(t, "backup now", control.Answer{Backup: b}, nil)
+		if code != want.code || !strings.Contains(out, want.text) {
+			t.Errorf("%s: code %d, output:\n%s", b, code, out)
+		}
+		// Nobody made a backup yet.
+		if strings.Contains(out, "is complete") {
+			t.Errorf("%s: the output claims a result:\n%s", b, out)
+		}
+	}
+}
+
+func TestTestWebhook(t *testing.T) {
+	for _, c := range []struct {
+		w    control.Webhook
+		code int
+		text []string
+	}{
+		{control.Webhook{State: control.WebhookDelivered, Status: 204}, 0, []string{"MP709", "204"}},
+		{control.Webhook{State: control.WebhookOff}, 1, []string{"MP710", "WEBHOOK_URL"}},
+		{control.Webhook{State: control.WebhookFailed, Cause: control.CauseRefused, Status: 403}, 1, []string{"MP711", "403", "refuses"}},
+		{control.Webhook{State: control.WebhookFailed, Cause: control.CausePrivate}, 1, []string{"MP711", "public"}},
+		{control.Webhook{State: control.WebhookFailed, Cause: control.CauseOther}, 1, []string{"MP711"}},
+	} {
+		out, code := run(t, "test webhook", control.Answer{Webhook: &c.w}, nil)
+		if code != c.code {
+			t.Errorf("%+v: code %d", c.w, code)
+		}
+		for _, text := range c.text {
+			if !strings.Contains(out, text) {
+				t.Errorf("%+v: %q is not in:\n%s", c.w, text, out)
+			}
+		}
+		if strings.Contains(out, "answer was 0") {
+			t.Errorf("%+v:\n%s", c.w, out)
+		}
+	}
+}
+
+func TestNoAnswer(t *testing.T) {
+	for _, err := range []error{control.ErrNotRunning, control.ErrNotAllowed, control.ErrNoAnswer, control.ProblemBusy, control.ProblemTimeout, control.ProblemStopping, control.ProblemFailed, fmt.Errorf("other")} {
+		out, code := run(t, "status", control.Answer{}, err)
+		if code != 1 || !strings.Contains(out, "MP705") {
+			t.Errorf("%v: code %d, output:\n%s", err, code, out)
+		}
+	}
+}
+
+// protected has evidence for everything.
+func protected() control.Status {
+	return control.Status{
+		Taken: at, Database: control.DatabaseRunning, Postgres: "19.0", Extensions: []string{"vector 0.8.1"}, Backups: control.BackupsOn,
+		Storage: control.Storage{State: control.StorageVerified, Looked: at},
+		Last:    control.Last{State: control.LastGood, Backup: "20261224-030000F", Ended: at},
+		Job:     control.Job{State: control.JobIdle, Next: at}, Request: control.Request{State: control.RequestNone},
+		Changes: control.Changes{State: control.ChangesCurrent}, Gaps: control.Gaps{State: control.GapsNone},
+		Oldest: control.Oldest{State: control.OldestKnown, Backup: "20261220-030000F", At: at},
+		Owner:  control.OwnerUnknown, Certificate: control.Certificate{State: control.CertificateNone},
+		Gates: control.Gates{Restore: control.GateOff, Deletion: control.GateOff},
+	}
+}
+
+func TestStatus(t *testing.T) {
+	const good = "Protected."
+	for name, c := range map[string]struct {
+		change func(*control.Status)
+		want   []string
+		not    []string
+	}{
+		"protected": {func(*control.Status) {}, []string{good, "2026-12-24T15:00:00Z", "running", "19.0", "vector 0.8.1", "20261224-030000F",
+			"This version cannot restore", "This version does not delete"}, []string{"AT RISK"}},
+		"gates open": {func(s *control.Status) { s.Gates = control.Gates{Restore: control.GateOn, Deletion: control.GateOn} }, []string{good},
+			[]string{"cannot restore", "does not delete"}},
+		"a gap": {func(s *control.Status) {
+			s.Gaps = control.Gaps{State: control.GapsOpen, List: []control.Gap{{From: "000000010000000000000010", To: "000000010000000000000012", Since: at, Found: at, Open: true}}}
+		}, []string{"AT RISK", "000000010000000000000010"}, []string{good}},
+		"off":     {func(s *control.Status) { *s = control.Status{Taken: at, Backups: control.BackupsOff} }, []string{"Backups are off", "MP302"}, []string{good, "AT RISK"}},
+		"nothing": {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
+		"old look": {func(s *control.Status) { s.Storage.State = control.StorageStale }, []string{"not known", "too old"},
+			[]string{good}},
+		"approval stays": {func(s *control.Status) { s.Approval = control.ApprovalUnused }, []string{good, "Remove RESTORE_APPROVAL"}, nil},
+		"approval used":  {func(s *control.Status) { s.Approval = control.ApprovalUsed }, []string{good, "Remove RESTORE_APPROVAL", "no proof"}, nil},
+		"no approval":    {func(s *control.Status) { s.Approval = control.ApprovalNone }, []string{good}, []string{"RESTORE_APPROVAL"}},
+		"refused request": {func(s *control.Status) {
+			s.Request = control.Request{State: control.RequestRefused, Asked: at, Ended: at}
+		}, []string{"refused", "log"}, nil},
+	} {
+		s := protected()
+		c.change(&s)
+		out, code := run(t, "status", control.Answer{Status: &s}, nil)
+		if code != 0 {
+			t.Errorf("%s: code %d", name, code)
+		}
+		for _, text := range c.want {
+			if !strings.Contains(out, text) {
+				t.Errorf("%s: %q is not in:\n%s", name, text, out)
+			}
+		}
+		for _, text := range c.not {
+			if strings.Contains(out, text) {
+				t.Errorf("%s: %q is in:\n%s", name, text, out)
+			}
+		}
+	}
+}

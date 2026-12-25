@@ -1,0 +1,4 @@
+# Filled copies do not belong in Git.
+.env
+.bunny/
+bunny.jsonc

@@ -1,0 +1,12 @@
+[
+  {
+    "name": "postgres-data",
+    "id": "volume1",
+    "size": 1,
+    "totalUsage": 0.1,
+    "attachedInstancesCount": 1,
+    "volumeInstances": [
+      {"id": "foreign-instance", "region": "DE", "status": "attached"}
+    ]
+  }
+]

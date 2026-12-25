@@ -1,0 +1,22 @@
+{
+  "profile": "",
+  "cli_version": "0.22.0",
+  "template": "sidecar",
+  "disposable": false,
+  "region": "DE",
+  "storage_region": "DE",
+  "storage_tier": "ssd",
+  "image": "ghcr.io/bunnyway/magic-postgres-candidate:<tag>@sha256:<digest>",
+  "data": "1GB",
+  "allow_large": false,
+  "volume": "5GB",
+  "volume_speed": "10MB",
+  "seed": "magic",
+  "work_hours": 4,
+  "cleanup_hours": 2,
+  "limit_usd": 10,
+  "allowance": {
+    "usd": 0,
+    "source": ""
+  }
+}

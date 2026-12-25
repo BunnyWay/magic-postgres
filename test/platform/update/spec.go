@@ -1,0 +1,237 @@
+// Package update tests one update and one rollback on Magic Containers, with the
+// same app, the same volume, and the same major version of Postgres. Its ledger has
+// the form of the package reliability, which does the complete cleanup. README.md
+// has the commands, and what a pass does not prove.
+package update
+
+import (
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+)
+
+const (
+	region     = "DE"
+	database   = "db"
+	volumeName = "postgres-data"
+	volumeGB   = 1
+	// privacyAge is how old the proof can be that the package is private.
+	privacyAge = 24 * time.Hour
+	maxFile    = 4 << 20
+)
+
+// Spec is what the operator selects. It has no field for a secret.
+type Spec struct {
+	Profile   string   `json:"profile"`
+	Registry  string   `json:"registry"`
+	Minutes   int      `json:"minutes"`
+	Allowance float64  `json:"allowance_usd"`
+	Outside   *float64 `json:"outside_usd"`
+	Initial   Image    `json:"initial"`
+	Target    Image    `json:"target"`
+	// Rollback must be the complete name of the initial image. It has no default.
+	Rollback string `json:"rollback"`
+}
+
+// Image is one image with its own proofs.
+type Image struct {
+	// Name is NAME:TAG@sha256:DIGEST.
+	Name string `json:"image"`
+	// Manifest is a file with the exact bytes that the registry has for the digest.
+	Manifest string `json:"manifest"`
+	// Anonymous is the HTTP status for a reader without a login, at the time Checked.
+	Anonymous int       `json:"anonymous_status"`
+	Checked   time.Time `json:"checked_at"`
+	// Canary is evidence/summary.json of a passed persistence run with this image.
+	Canary string `json:"canary"`
+}
+
+func (i Image) digest() string {
+	_, digest, _ := strings.Cut(i.Name, "@")
+	return digest
+}
+
+var registryID = regexp.MustCompile(`^[0-9]{1,18}\z`)
+
+// Load reads a specification. An unknown field is an error.
+func Load(path string) (s Spec, err error) {
+	text, err := readFile(path)
+	if err == nil && json.Unmarshal(text, &s, json.RejectUnknownMembers(true)) != nil {
+		err = errors.New("no known form")
+	}
+	if err != nil {
+		return Spec{}, platform.Plain("the specification is not readable, or does not have the known form")
+	}
+	return s, nil
+}
+
+func readFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	text, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err == nil && len(text) > maxFile {
+		err = errors.New("too large")
+	}
+	return text, err
+}
+
+// config is the part that the package reliability knows. Its track gives the name of
+// the app, so its cleanup accepts the ledger.
+func (s Spec) config(i Image) reliability.Config {
+	return reliability.Config{Track: reliability.Persistence, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
+		Minutes: s.Minutes, Allowance: s.Allowance, Outside: s.Outside}
+}
+
+// Check proves both images apart from each other, and returns all problems. A
+// simulation is no proof for a run on the platform.
+func (s Spec) Check(class string, now time.Time) error {
+	var problems []error
+	add := func(text string) { problems = append(problems, platform.Plain(text)) }
+	if !registryID.MatchString(s.Registry) {
+		add("the registry needs its number from the account")
+	}
+	if s.Rollback == "" || s.Rollback != s.Initial.Name {
+		add("rollback: give the complete name of the initial image again")
+	}
+	if s.Initial.digest() == s.Target.digest() {
+		add("the initial image and the target have the same digest, so there is no update")
+	}
+	var content, runs [2]string
+	var parts [2][]string
+	for n, i := range []Image{s.Initial, s.Target} {
+		name := []string{"initial", "target"}[n]
+		if err := s.config(i).Check(); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", name, err))
+			continue
+		}
+		var err error
+		if parts[n], err = i.manifest(); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", name, err))
+		}
+		if i.Anonymous != 401 && i.Anonymous != 403 {
+			add(name + ": there is no proof that the package is private")
+		}
+		if age := now.Sub(i.Checked); age < 0 || age > privacyAge {
+			add(name + ": the proof that the package is private is older than 24 hours, or has no correct time")
+		}
+		if runs[n], err = s.canary(i, class); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", name, err))
+		}
+		content[n] = i.digest()
+	}
+	if runs[0] != "" && runs[0] == runs[1] {
+		add("both images have the same persistence run")
+	}
+	// An index and its only image have two digests, but the same content.
+	if slices.ContainsFunc(append(parts[0], content[0]), func(d string) bool {
+		return d != "" && slices.Contains(append(parts[1], content[1]), d)
+	}) && content[0] != content[1] {
+		add("the two digests lead to the same image, so there is no update")
+	}
+	return errors.Join(problems...)
+}
+
+// manifest compares the bytes with the digest. It returns the digests inside: the
+// configuration of an image, or the images of an index.
+func (i Image) manifest() (parts []string, err error) {
+	text, err := readFile(i.Manifest)
+	if err != nil {
+		return nil, platform.Plain("the manifest is missing or too large")
+	}
+	if fmt.Sprintf("sha256:%x", sha256.Sum256(text)) != i.digest() {
+		return nil, platform.Plain("the manifest does not have this digest. Save the exact bytes of the registry")
+	}
+	var m struct {
+		Config struct {
+			Digest string `json:"digest"`
+		} `json:"config"`
+		Layers    []jsontext.Value `json:"layers"`
+		Manifests []struct {
+			Digest   string `json:"digest"`
+			Platform struct {
+				OS           string `json:"os"`
+				Architecture string `json:"architecture"`
+			} `json:"platform"`
+		} `json:"manifests"`
+	}
+	if json.Unmarshal(text, &m) != nil {
+		return nil, platform.Plain("the manifest is not JSON")
+	}
+	if len(m.Layers) > 0 && m.Config.Digest != "" {
+		return []string{m.Config.Digest}, nil
+	}
+	for _, x := range m.Manifests {
+		if x.Digest != "" && x.Platform.OS == "linux" && x.Platform.Architecture == "amd64" {
+			parts = append(parts, x.Digest)
+		}
+	}
+	if len(parts) != 1 {
+		return nil, platform.Plain("the manifest does not have exactly one image for linux/amd64")
+	}
+	return parts, nil
+}
+
+// canary accepts only a passed persistence run with exactly this image and this
+// registry, whose cleanup was complete. It returns the name of the run.
+func (s Spec) canary(i Image, class string) (string, error) {
+	var c reliability.Summary
+	text, err := readFile(i.Canary)
+	if err != nil || json.Unmarshal(text, &c, json.RejectUnknownMembers(true)) != nil || c.Ledger == nil || c.Ledger.App == nil {
+		return "", platform.Plain("there is no result of a persistence run")
+	}
+	l := c.Ledger
+	switch {
+	case c.Class != class || l.Class != class:
+		return "", platform.Plain("the persistence run has the class " + c.Class + ", and not " + class)
+	case c.Track != reliability.Persistence || l.Config.Track != reliability.Persistence:
+		return "", platform.Plain("the result is not from a persistence run")
+	case c.Result != "pass" || len(c.Passed) == 0 || c.Problems != "":
+		return "", platform.Plain("the persistence run did not pass")
+	case c.Cleanup != "complete" || !l.Closed || l.App.State != reliability.Gone || l.App.ID == "" || l.App.Volume == "":
+		return "", platform.Plain("the persistence run has no complete cleanup")
+	case l.Config.Image != i.Name || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
+		return "", platform.Plain("the persistence run had a different image, registry, or profile")
+	}
+	return l.Run, nil
+}
+
+// settings returns bunny.jsonc. The password is only the name of a line in .env.
+func (s Spec) settings(app, image string) ([]byte, error) {
+	type object = map[string]any
+	return json.Marshal(object{"version": "2026-05-11", "app": object{"name": app, "regions": []string{region},
+		"scaling": object{"min": 1, "max": 1}, "containers": object{database: object{
+			"image": image, "registry": s.Registry, "endpoints": []string{},
+			"env":     object{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"},
+			"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}},
+		}}}}, jsontext.WithIndent("  "), json.Deterministic(true))
+}
+
+// Plan returns the dry run as text. It starts nothing, and writes nothing.
+func (s Spec) Plan(now time.Time) (string, error) {
+	if err := s.Check(reliability.ClassPlatform, now); err != nil {
+		return "", err
+	}
+	text, err := s.settings(appName("RUN"), s.Initial.Name)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
+		"Limits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
+		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, *s.Outside, text, strings.Join(NotProven, "\n- ")), nil
+}
+
+func appName(run string) string { return "mpg-rel-" + run + "-" + string(reliability.Persistence) }
