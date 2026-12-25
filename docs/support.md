@@ -66,6 +66,7 @@ This page is for the next private test image. The old test image `e8159a0` can d
 | Volumes above 100 GB. This is a limit of the platform. | Keep the database smaller, with free space for the changes. |
 | Templates in the dashboard | Use the [templates](magic-containers.md) for the Bunny CLI. |
 | Warning about an almost full volume with `BACKUPS=off`. `MP316` needs the backups. | Turn the backups on, or watch the free space yourself. |
+| Short write times at each moment. A volume writes about 10 MB each second. In normal operation, a write can wait up to 4 seconds. During a large load, and until the automatic cleanup after it ends, it can wait up to 16 seconds. Measured with the old image. | Load data outside of busy hours. In your app, set a timeout of 30 seconds or more for writes. |
 | Settings that follow the memory and the CPU | Set the values in `POSTGRES_CONFIG`. |
 | Health checks of the platform. They can stop a long restore. | Use no health check. Use the webhook, and a query from your app. |
 | Connection pool in the image | Use the pool of your app. |

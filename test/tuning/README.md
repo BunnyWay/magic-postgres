@@ -186,7 +186,7 @@ The rows "Almost full volume" are a separate step: the test filled the volume an
 
 - **The platform needs most of the time after a kill.** It started the container again after 12 to 62 seconds. With this wait, one start with 64 MB and one with 128 MB took more than 60 seconds. The limit does not change this wait.
 - **Seconds until the gap are not the rule.** With a larger limit, the same test writes faster, so it fills the volume 2 to 19 seconds earlier than with 64 MB.
-- **During the blocked storage, 256 MB had the best p95 and p99.** The updates of the rule start directly after the load. The long stalls can come from the end of the load. Nobody proved this.
+- **During the blocked storage, 256 MB had the best p95 and p99.** The updates of the rule start directly after the load. The [cause of the long stalls](#cause-of-the-long-write-stalls-25-december-2026) is autovacuum after the load.
 
 ### What this does not show
 
@@ -206,3 +206,56 @@ The driver is not in the repository. A copy is in the evidence of the runs `886f
 5. Close the name of S3 in `/etc/hosts` during `compare workload -part 2`. Open it, and wait with `compare drain`.
 6. Send SIGTERM during `compare workload -part 3`.
 7. Fill the volume to 1 GB above the limit of the guard, close S3 again, and write until the journal has a gap.
+
+## Cause of the long write stalls, 25 December 2026
+
+**The kernel writes the data files late and in large parts, and the commits wait behind them. No setting of Postgres prevents this in gVisor. So no default changed.**
+
+Image `e8159a0`, gVisor, region SE, new 10 GB volumes, `max_wal_size` 128 MB, 900,000 rows, then 15,000 updates at 50 each second. 12 databases, at most 4 at the same time. Runs `96376ce5` and `2fe8305a`.
+
+| Median (smallest to largest) | Databases | p50, ms | p95, ms | p99, ms | Longest, ms |
+|---|---|---|---|---|---|
+| Directly after the load, backups on | 2 | 1.7 (1.6 to 1.8) | 4453 (3486 to 5420) | 8011 (7844 to 8177) | 9864 (9447 to 10282) |
+| Directly after the load, backups off | 2 | 1.8 (1.7 to 1.9) | 5945 (5193 to 6697) | 9164 (8274 to 10053) | 10762 (9430 to 12093) |
+| After a pause of 10 minutes, backups on | 4 | 1.5 (1.2 to 1.5) | 2.9 (2.2 to 3.2) | 1377 (1285 to 1499) | 2762 (2483 to 3167) |
+| After a pause of 10 minutes, backups off | 4 | 1.5 | 4.4 (2.7 to 7.5) | 1450 (1294 to 1535) | 2668 (2521 to 3408) |
+
+In 2 of the 4 databases of each pause row, the first updates already ran directly after the load.
+
+### The archive is not the cause
+
+With backups, the stalls are not longer than without them. The difference between two databases is up to 0.9 s, so this comparison alone cannot show 100 ms. But no stalled update waited for the archive: in 14,800 samples of updates above 100 ms, no wait event belongs to it.
+
+### The cause
+
+- **The updates wait for the fsync of the change files.** 94% of these samples are `LWLock:WALWrite` or `IO:WalSync`: one session waits for the disk, and all others wait for this session. A separate program, which writes 8 KB and calls fsync each second, stalls at the same time. So the volume is busy, and not Postgres.
+- **After a pause:** the stalls start only when Postgres begins to write data files, about 100 seconds after the start, for the next checkpoint. Then they come about each 30 seconds. Before that, there is none. 30 seconds is the age at which Linux normally writes changed pages. Nobody can read the setting of the host. The checkpoint gives about 0.7 MB each second to the kernel, so about 20 MB come together. A volume needs 2 seconds for them.
+- **`checkpoint_flush_after` has no effect in gVisor.** It must start this write early, with `sync_file_range`. A test wrote 40 MB, waited 8 seconds, and measured the fsync: 4.1 s without the call, and 4.1 s with it, in 4 of 4 apps. The [source of gVisor](https://github.com/google/gvisor/blob/master/pkg/sentry/syscalls/linux/sys_sync.go) ignores the call too.
+- **Directly after a load:** autovacuum reads and changes the complete new table. The change files then grow by up to 8 MB each second, so checkpoints follow each other. Autovacuum ended 32 to 117 seconds after the load. Until then, 32 to 42% of the samples had a stalled update, and 4 to 6% after it.
+
+### The settings
+
+Two databases, each with all four cases one after the other, in opposite order. Each case starts directly after a checkpoint.
+
+| Case | p95, ms | p99, ms | Longest, ms |
+|---|---|---|---|
+| Defaults | 2.8 and 2.2 | 1571 and 667 | 2621 and 1401 |
+| `checkpoint_flush_after = 0` | 2.7 and 3.0 | 1535 and 1270 | 3295 and 2520 |
+| `checkpoint_completion_target = 0.5` | 2.9 and 2.6 | 1856 and 2070 | 4404 and 4173 |
+| Defaults, and **one fsync of the table and its indexes each second** | 2.0 and 2.2 | **3 and 28** | **108 and 191** |
+
+The last case is not a setting. A loop with `sync -d` ran beside Postgres. It proves the cause: if the kernel gets no time to collect pages, there is no stall above 0.2 s.
+
+Two more databases had `autovacuum_vacuum_cost_delay = 20ms` directly after the load: p95 3.8 and 5.2 s, longest 10.0 and 11.3 s. This is not better.
+
+Not compared, because they do not fit the cause: `wal_buffers`, `io_method`, and the number of upload processes. They do not change when the kernel writes the data files.
+
+**Decision:** this release accepts the stalls as a [documented limit](../../docs/support.md#operation). The image does not call fsync itself, because this can hide a disk error from Postgres. It is on the list for the next release.
+
+### What this does not show
+
+- One region, one day, one load, and the old image. All databases of the second run were on one computer.
+- The loop did not run during or directly after a load.
+- The settings that show the times of the I/O were on, and the recorder asked Postgres 5 times each second.
+
+The driver `driver.py`, the records and the analysis are in the `evidence` folders of the two runs, in `~/.local/state/magic-postgres-tuning/runs`.
