@@ -182,8 +182,10 @@ func (a *planned) Replay(ctx context.Context, p restore.Plan, folder string, rep
 	if err != nil {
 		return restore.Evidence{}, err
 	}
+	log := &quiet{log: os.Stderr}
+	defer log.Close()
 	private := restore.Private{Tool: tool, Own: a.s.server.Own, User: a.s.values.Get(settings.User), Run: server.Folder,
-		Patience: backup.RestoreTime, Log: os.Stderr, OnFile: func(name string) { a.last = name }}
+		Patience: backup.RestoreTime, Log: log, OnFile: func(name string) { a.last = name }}
 	return private.Replay(ctx, p, folder, report)
 }
 

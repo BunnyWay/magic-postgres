@@ -101,6 +101,8 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP317` | INFO | The image deleted backups that are older than `BACKUP_DAYS`. | Nothing. |
 | `MP318` | WARNING | Old backups stay, and the storage grows. The log has the reason. | See [When old backups stay](backups.md#when-old-backups-stay-mp318). |
 | `MP319` | WARNING | After a deletion, S3 is not as expected. The image deletes nothing more until its next start. | Do not delete the volume. Copy your data with `pg_dump`. |
+| `MP321` | WARNING | The image creates an empty database, but the storage zone has other backups. The log has up to 10 backup IDs. | A new database: nothing. A lost app: set `BACKUP_NAME` to its backup ID. A copy: set `RESTORE_FROM`. Both need a new, empty volume. |
+| `MP322` | WARNING | The image could not look for other backups. It creates the empty database. | If the app replaces a lost one, look below `/magic-postgres` in the storage zone. |
 | `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. If it is lost, follow `MP416`. |
 | `MP404` | REFUSED | The settings ask for a restore, but backups are off. | Set `BACKUPS` to `auto` or `on`. |
 | `MP405` | REFUSED | An earlier restore on this volume did not end, and its backup is not in S3. | Correct the S3 settings, `BACKUP_NAME`, and `RESTORE_FROM`. |

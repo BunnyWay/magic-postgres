@@ -311,6 +311,9 @@ func (s *supervisor) archive(ctx context.Context) error {
 }
 
 func (s *supervisor) create(ctx context.Context) error {
+	if s.backup != nil {
+		s.others(ctx)
+	}
 	s.say(message.Creating)
 	n := start.New{
 		User:     s.values.Get(settings.User),

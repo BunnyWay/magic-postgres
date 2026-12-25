@@ -101,6 +101,9 @@ func (s *Service) Use(srv *server.Server, major string, report func(message.Mess
 // Place is the folder of the backups in the storage zone.
 func (s *Service) Place() string { return s.config.Root() }
 
+// Names returns the storage zone and the backup ID. Both are no secret.
+func (s *Service) Names() (zone, id string) { return s.config.Bucket, s.config.Name }
+
 // Look reads the backups in S3, and changes nothing there or on the volume. If
 // S3 does not answer, it waits. The identity is empty for an empty volume.
 func (s *Service) Look(ctx context.Context, id server.Identity) (Repository, error) {

@@ -243,11 +243,13 @@ func (s *supervisor) listen(folder string) {
 	o := &s.operations
 	// The schedule of the backups always deletes old ones.
 	gates := control.Gates{Restore: control.GateOn, Deletion: control.GateOff}
+	var place control.Place
 	if s.backup != nil {
 		gates.Deletion = control.GateOn
+		place.Zone, place.BackupID = s.backup.Names()
 	}
 	o.lock.Lock()
-	o.known.Gates = gates
+	o.known.Gates, o.known.Place = gates, place
 	o.lock.Unlock()
 	o.approval(control.ApprovalNone)
 	if s.values.IsSet(settings.RestoreApproval) {

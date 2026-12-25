@@ -21,6 +21,8 @@ Read the line `Protection`:
 
 The status does not look at S3. The line `S3` shows the time of the last look.
 
+**Write down the lines `Storage zone` and `Backup ID`.** You need both if you lose the app.
+
 ### Make a backup now
 
 ```sh
