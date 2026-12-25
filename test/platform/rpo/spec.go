@@ -4,6 +4,7 @@
 package rpo
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"time"
@@ -34,6 +35,10 @@ const (
 	maxMinutes   = 60
 	maxCleanup   = 60
 	maxAllowance = 5
+	// The pause between two orders. With more than maxPause, the checker of the package
+	// scale cannot tell a slow writer from a pause.
+	minPause = 200
+	maxPause = 3000
 	// looks is how many times a resource must be absent.
 	looks = 3
 	// markLimit is the longest time from the answer of the crash to the mark in the
@@ -53,6 +58,8 @@ type Spec struct {
 	// Minutes limits the test, and Cleanup the time after it.
 	Minutes int `json:"minutes"`
 	Cleanup int `json:"cleanup_minutes"`
+	// PauseMS is the time between two orders in milliseconds. 0 means minPause.
+	PauseMS int `json:"pause_ms,omitzero"`
 	// Allowance is a careful guess for this run, and never a measured cost.
 	Allowance float64 `json:"allowance_usd"`
 	// Outside is the sum for all other runs, also the open ones. Nil refuses.
@@ -69,6 +76,11 @@ var (
 func (s Spec) SourceName() string { return "mpg-rpo-" + s.Run + "-source" }
 func (s Spec) CopyName() string   { return "mpg-rpo-" + s.Run + "-copy" }
 func (s Spec) ZoneName() string   { return "mpg-rpo-" + s.Run + "-s3" }
+
+// Pause is the time between two orders.
+func (s Spec) Pause() time.Duration {
+	return time.Duration(cmp.Or(s.PauseMS, minPause)) * time.Millisecond
+}
 
 // target is the only accepted form of an app of this run.
 func (s Spec) target(name, id, pod, volume string) platform.Target {
@@ -89,6 +101,7 @@ func (s Spec) Check() (problems []string) {
 	need(number.MatchString(s.Registry), "registry: use its number from the account")
 	need(s.Minutes >= 1 && s.Minutes <= maxMinutes, "minutes: use 1 to %d", maxMinutes)
 	need(s.Cleanup >= 1 && s.Cleanup <= maxCleanup, "cleanup_minutes: use 1 to %d", maxCleanup)
+	need(s.PauseMS == 0 || s.PauseMS >= minPause && s.PauseMS <= maxPause, "pause_ms: use %d to %d", minPause, maxPause)
 	need(s.Allowance > 0 && s.Allowance <= maxAllowance, "allowance_usd: use more than 0, and %d at most", maxAllowance)
 	if s.Outside == nil {
 		need(false, "outside_usd: the cost of all other runs is unknown")

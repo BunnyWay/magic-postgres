@@ -400,7 +400,7 @@ func TestGateLoss(t *testing.T) {
 	}
 	files := func(r *Resource) {
 		t.Helper()
-		list, err := lossFiles(r == source)
+		list, err := b.book.Config.lossFiles(r == source)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -410,6 +410,18 @@ func TestGateLoss(t *testing.T) {
 		}
 	}
 	files(source)
+	// The writer of a slow run has its own exact file.
+	slow := *b.book.Config.Loss
+	slow.PauseMS = 3000
+	list, err := Config{Loss: &slow}.lossFiles(true)
+	if err != nil || string(list[streamName]) != scale.StreamScript(200, 3*time.Second) {
+		t.Fatal(err, string(list[streamName]))
+	}
+	stream := sumScript(streamName, fmt.Sprintf("%x", sha256.Sum256(list[streamName])))
+	run(false, source, stream)
+	b.book.Config.Loss.PauseMS = slow.PauseMS
+	b.save()
+	run(true, source, stream)
 	end, err := rpo.CrashScript("7500000000000000001")
 	other, err2 := rpo.CrashScript("7500000000000000002")
 	if err != nil || err2 != nil {
