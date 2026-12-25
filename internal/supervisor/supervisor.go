@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/access"
@@ -27,8 +26,6 @@ const (
 	root = "/var/lib/postgresql"
 	// scripts is where the official image looks for the first SQL files.
 	scripts = "/docker-entrypoint-initdb.d"
-	// largest is the size of the largest volume on Magic Containers.
-	largest = 100 << 30
 )
 
 type supervisor struct {
@@ -179,14 +176,9 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	if err != nil {
 		return because(message.VolumeUnreadable, err)
 	}
-	folder, wrong := start.Mounts(string(mounts), root, s.data)
-	s.volume = folder
-	if folder != "" {
-		if err := start.Lock(folder); errors.Is(err, start.ErrInUse) {
-			return &problem{message: message.VolumeInUse}
-		} else if err != nil {
-			return because(message.VolumeUnreadable, err)
-		}
+	wrong, err := s.attach(string(mounts), root, start.Size)
+	if err != nil {
+		return err
 	}
 	volume, detail, err := start.Inspect(root, s.data, major)
 	if err != nil {
@@ -266,9 +258,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 			return because(message.BackupsImpossible, err)
 		}
 	}
-	if folder == "" {
-		s.say(message.NoVolume)
-	}
+	s.warnNoVolume()
 	return nil
 }
 
@@ -335,20 +325,14 @@ func (s *supervisor) create(ctx context.Context) error {
 
 // limits returns the options of initdb for the change files. Without a volume,
 // or if the administrator can have other limits, initdb uses its own.
-//
-// gVisor hides that a volume is missing, and shows the disk of the host. Such a
-// disk is larger than each volume.
+// They also stay for a disk that is larger than each volume of the platform.
 func limits(volume, config string, args []string) []string {
 	names, err := tuning.Assigned(config)
 	if volume == "" || err != nil {
 		return nil
 	}
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(volume, &stat); err != nil {
-		return nil
-	}
-	size := int64(stat.Blocks) * int64(stat.Bsize)
-	if size > largest {
+	size, err := start.Size(volume)
+	if err != nil || size > start.Largest {
 		return nil
 	}
 	return tuning.InitArgs(tuning.Fresh(size, server.ChangeFile, append(names, tuning.AssignedArgs(args)...)))
@@ -378,22 +362,23 @@ func (s *supervisor) serve(ctx context.Context) error {
 	return nil
 }
 
-// startBackups makes backups next to the database. The answer stops them, and
-// returns when no backup runs.
+// startBackups makes backups next to the database. Without backups, it only
+// watches the free space. The answer stops this, and returns when no backup runs.
 func (s *supervisor) startBackups(r *server.Running) (stop func()) {
-	if s.backup == nil {
-		return func() {}
+	work, stopping := func(ctx context.Context) { backup.WatchSpace(ctx, s.data, s.say, s.alert) }, func() {}
+	if s.backup != nil {
+		s.backup.Checkpoint = func(ctx context.Context) error { return r.Checkpoint(ctx, s.values.Get(settings.User)) }
+		s.backup.Alert = s.alert
+		work, stopping = func(ctx context.Context) { s.backup.RunWith(ctx, &s.operations.backups) }, s.backup.Stopping
 	}
-	s.backup.Checkpoint = func(ctx context.Context) error { return r.Checkpoint(ctx, s.values.Get(settings.User)) }
-	s.backup.Alert = s.alert
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.backup.RunWith(ctx, &s.operations.backups)
+		work(ctx)
 	}()
 	return func() {
-		s.backup.Stopping()
+		stopping()
 		cancel()
 		<-done
 	}

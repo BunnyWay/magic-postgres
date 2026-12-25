@@ -264,3 +264,43 @@ func TestFullVolumeWithoutQueue(t *testing.T) {
 	root(t, d, "rm "+Root+"/filler")
 	StandardCheck(t, d, nil)
 }
+
+// TestFullVolumeWithoutBackups has only the check of the free space.
+func TestFullVolumeWithoutBackups(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	image, _ := build(t)
+	n := docker.NewPublicNetwork(t)
+	r := receive(t, n)
+	d := Start(t, Options{Volume: docker.SmallVolume(t, image, smallVolume),
+		Env:   with(normal, "BACKUPS", "off", "WEBHOOK_URL", r.url, "SSL_CERT_FILE", "/trust.pem"),
+		Files: map[string][]byte{"/trust.pem": r.ca}})
+	n.Join(d.Container, 2)
+	const almostFull = "WARNING MP316"
+	fillTo(t, d, guarded/2)
+	waitFor(t, d, almostFull, 1, 20*time.Second)
+	r.wait(t, "volume_almost_full", 20*time.Second)
+	time.Sleep(5 * time.Second)
+	if n := strings.Count(d.Logs(), almostFull); n != 1 {
+		t.Errorf("%d messages for one full volume", n)
+	}
+	if facts := factsOf(t, d.Logs(), "volume_almost_full"); facts["waiting"] != "0" || facts["free"] == "" || facts["total"] != strconv.Itoa(smallVolume<<20) {
+		t.Errorf("the facts are %v", facts)
+	}
+
+	// With free space, the message ends. So a volume that fills again is new.
+	root(t, d, "rm "+Root+"/filler")
+	time.Sleep(5 * time.Second)
+	if n := strings.Count(d.Logs(), almostFull); n != 1 {
+		t.Errorf("%d messages after the space is free", n)
+	}
+	fillTo(t, d, guarded/2)
+	waitFor(t, d, almostFull, 2, 20*time.Second)
+	root(t, d, "rm "+Root+"/filler; test ! -e "+stateFolder)
+	for _, code := range []string{"MP308", "MP309", "MP311", "MP313", "MP314"} {
+		if strings.Contains(d.Logs(), code) {
+			t.Errorf("a part of the backups runs: %s", code)
+		}
+	}
+	StandardCheck(t, d, nil)
+}

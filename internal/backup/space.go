@@ -15,17 +15,25 @@ type Space struct {
 
 // ReadSpace looks at the volume of a folder pg_wal.
 func ReadSpace(wal string, segmentSize int64) (Space, error) {
+	s, err := readSize(wal)
+	if err != nil {
+		return Space{}, err
+	}
+	s.Queue, err = ReadQueue(wal, segmentSize)
+	return s, err
+}
+
+// readSize is ReadSpace without the queue.
+func readSize(folder string) (Space, error) {
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs(wal, &stat); err != nil {
+	if err := syscall.Statfs(folder, &stat); err != nil {
 		return Space{}, err
 	}
 	s := Space{Total: int64(stat.Blocks) * int64(stat.Bsize), Free: int64(stat.Bavail) * int64(stat.Bsize)}
 	if s.Total <= 0 || s.Free < 0 {
 		return Space{}, errors.New("the size of the volume is not known")
 	}
-	var err error
-	s.Queue, err = ReadQueue(wal, segmentSize)
-	return s, err
+	return s, nil
 }
 
 // floor is the free space that the image protects: a tenth of the volume. A
