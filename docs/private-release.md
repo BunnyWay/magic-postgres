@@ -10,6 +10,7 @@ A person can push an image of a tested commit to a private package on GitHub. No
 |---|---|---|
 | CI | Each pull request and push to `main`, once `CI_CHECK=enabled` | No |
 | Private candidate | A person, from `main` | Only with `publish`, and only when publication is on |
+| Private release tag | A person, from `main` | No image. It gives [a tag](#give-a-release-tag) to an existing digest, and only when its switch is on |
 | Weekly check | Each Tuesday, but [off by default](#weekly-check) | No |
 
 CI and the weekly check run the gates: the workflow tests, `go vet`, all tests of the repository, and the build of a candidate. "Private candidate" runs no gates: the full suite runs before it, on the test host. Only the fast Go tests in the Dockerfile run again.
@@ -73,6 +74,37 @@ A missing value is a failure. The job "Build" reads the same values before the p
 
 Each attempt has its own tag: `candidate-COMMIT-RUN-ATTEMPT`. The workflow never moves a tag, and never writes `latest` or a version tag. GitHub does not lock tags, so a person can still move one. A digest cannot change.
 
+## Give a release tag
+
+**A tag is not a public release.** The image stays in the private package. The workflow only gives the tested digest its fixed name from [Image versioning](versioning.md).
+
+The owner decides on a release, after all [release gates](release-gates.md) have evidence for this digest. The workflow cannot check the live tests.
+
+Take the values from the summary of "Verify" of the candidate:
+
+```sh
+gh workflow run release.yml --ref main \
+  -f commit=FULL_SHA -f digest=sha256:DIGEST -f tag=19.0-20261225T1114Z
+```
+
+The tag is the PostgreSQL version and the build time in UTC, without the seconds. Use the seconds (`19.0-20261225T111405Z`) only if a different build has the same minute.
+
+| Job | Rights | Work |
+|---|---|---|
+| Check | Read | Checks the conditions below, downloads the digest, and compares the commit, the PostgreSQL version and the build time with the image |
+| Tag | Write packages | Checks the conditions again, writes the tag, reads its digest from the registry, and checks the privacy again |
+
+The conditions:
+
+- The variable `PRIVATE_RELEASE_TAG` is `enabled`. This is not the switch of the candidates.
+- The repository and the package are private, with the same checks as for a [candidate](#privacy).
+- The package has the digest, and no version has the tag.
+- The commit is in the history of `main`, and its newest status `factory/full-suite` is `success`.
+
+An error or an unclear answer is a refusal. The workflow builds nothing, runs no tests, and writes no `latest` and no major tag.
+
+**Use the tag only if the job "Tag" is green**, and always together with its digest. If this job fails, look at the package before a new run: the tag can exist already. A new run then refuses it. GitHub does not lock tags, so a person can still move one.
+
 ## Privacy
 
 A push happens only if all of these are true:
@@ -127,6 +159,16 @@ An organization owner does steps 1 and 2. A repository administrator does the re
 
 To turn publication off, delete the variable. This also stops a new attempt of an old run.
 
+For a [release tag](#give-a-release-tag), the owner does two more steps:
+
+1. **Environment `private-release`:** create it as in step 5.
+2. Turn the switch on for the release, and delete it after the run:
+
+   ```sh
+   gh variable set PRIVATE_RELEASE_TAG --body enabled
+   gh variable delete PRIVATE_RELEASE_TAG
+   ```
+
 ## Weekly check
 
 It builds the image with the newest base image and packages, and runs the gates. So it finds a bad update before a release.
@@ -151,7 +193,8 @@ Before you turn it on, look at the time of some CI runs, and set the budget in s
 
 - CI uses up to 60 minutes for each change. A newer change stops the older run.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 15 for "Build", 10 for "Publish", and 10 for "Verify". The build, push and download of the first canary took 3 minutes. With `publish`, the image stays for one day as a private artifact.
-- Old candidates stay in the package. Delete them by hand.
+- A release tag uses up to 15 minutes: 10 for "Check" and 5 for "Tag".
+- Old candidates stay in the package. Delete them by hand, but never a version with a release tag.
 
 ## Change the workflows
 
