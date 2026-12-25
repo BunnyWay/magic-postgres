@@ -57,7 +57,7 @@ var (
 		Code: "MP710", Level: Warning,
 		What: "There is no webhook.",
 		Data: "The events are only in the log.",
-		Next: "Set WEBHOOK_URL, then deploy again.",
+		Next: "Set WEBHOOK_URL, then start the container again.",
 	})
 	WebhookFails = add(Message{
 		Code: "MP711", Level: Warning,

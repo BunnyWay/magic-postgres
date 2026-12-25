@@ -7,8 +7,10 @@ The image makes the backups with pgBackRest. It restores them only [with your ap
 ## Is my data safe now?
 
 ```sh
-docker exec db magic-postgres status
+bunny apps exec --container db -- magic-postgres status
 ```
+
+Run the `bunny` commands in the folder of `bunny.jsonc`. With local Docker, use `docker exec db magic-postgres status`.
 
 Read the line `Protection`:
 
@@ -26,7 +28,7 @@ The status does not look at S3. The line `S3` shows the time of the last look.
 ### Make a backup now
 
 ```sh
-docker exec db magic-postgres backup now
+bunny apps exec --container db -- magic-postgres backup now
 ```
 
 `MP706` means that the image accepted the request, and not that a backup exists. Run `status` until the line `Your request` says `done`.
@@ -34,6 +36,8 @@ docker exec db magic-postgres backup now
 A request uses the normal schedule, so two backups never run at the same time. After a backup, the next request must wait 10 minutes. After a failure, it must wait 1 minute. The status can stay `AT RISK` until a new backup is complete, so ask again.
 
 ### The same in the log
+
+On Magic Containers, open the [log](https://bunny.net/docs/magic-containers/logs) in the dashboard. With local Docker:
 
 ```sh
 docker logs db 2>&1 | grep -F '[magic]'

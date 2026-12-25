@@ -6,12 +6,12 @@ var (
 	RestoreNeedsBackups = add(Message{
 		Code: "MP404", Level: Refusal,
 		What: "The settings ask for a restore, but backups are off.",
-		Next: "Set BACKUPS to auto or on, then deploy again.",
+		Next: "Set BACKUPS to auto or on, then start the container again.",
 	})
 	RestoreInterrupted = add(Message{
 		Code: "MP405", Level: Refusal,
 		What: "An earlier restore on this volume did not end, and the image does not find its backup.",
-		Next: "Correct the S3 settings, BACKUP_NAME, and RESTORE_FROM, then deploy again.",
+		Next: "Correct the S3 settings, BACKUP_NAME, and RESTORE_FROM, then start the container again.",
 	})
 	Restoring = add(Message{
 		Code: "MP406", Level: Info,
@@ -29,13 +29,13 @@ var (
 		Code: "MP408", Level: Error,
 		What: "The image did not restore the database, so nobody can connect.",
 		Data: "The volume has no database. The backups in S3 did not change.",
-		Next: "Do not delete the backups. Correct the problem above, remove RESTORE_APPROVAL, and deploy again. The log then shows the approval for a new restore.",
+		Next: "Do not delete the backups. Correct the problem above, remove RESTORE_APPROVAL, and start the container again. The log then shows the approval for a new restore.",
 	})
 	RestoreUnsettled = add(Message{
 		Code: "MP409", Level: Error,
 		What: "The database is on the volume, but the record of its restore is not clear. So nobody can connect.",
 		Data: "The data stays on the volume.",
-		Next: "Do not delete the volume or the backups. Correct the problem above, then deploy again.",
+		Next: "Do not delete the volume or the backups. Correct the problem above, then start the container again.",
 	})
 	RestoreContinues = add(Message{
 		Code: "MP410", Level: Info,

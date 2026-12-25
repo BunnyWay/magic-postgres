@@ -23,6 +23,8 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `ERROR` | The container stops with exit code 1. |
 | `REFUSED` | The database does not start, and the existing data did not change. Exit code 1. |
 
+**To change a setting on Magic Containers,** use `bunny apps env set` or `bunny apps env push`. This also starts the container again. `bunny apps deploy` ignores a changed setting. See [Change something later](magic-containers.md#change-something-later).
+
 ## Settings
 
 | Code | Level | Meaning | What to do |

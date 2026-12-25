@@ -5,11 +5,13 @@ The image sends its alerts to your address. **Nobody tested this on Magic Contai
 ## Set it up
 
 1. Set `WEBHOOK_URL`, or `WEBHOOK_URL_FILE` for a file. For an existing app, [send the change with a file](magic-containers.md#a-secret). `bunny apps deploy` ignores it.
-2. Send a test call from the console of the container:
+2. Send a test call:
 
    ```sh
-   docker exec db magic-postgres test webhook
+   bunny apps exec --container db -- magic-postgres test webhook
    ```
+
+   With local Docker, use `docker exec db magic-postgres test webhook`.
 
 3. `MP709` shows that the webhook accepted the call. Look for the event `webhook_test` there.
 
