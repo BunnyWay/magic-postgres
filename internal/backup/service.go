@@ -110,14 +110,15 @@ func (s *Service) Names() (zone, id string) { return s.config.Bucket, s.config.N
 
 // Look reads the backups in S3, and changes nothing there or on the volume. If
 // S3 does not answer, it waits. For a zone that does not exist, it waits only
-// for a short time. The identity is empty for an empty volume.
+// for a short time. The identity is empty for an empty volume. With an identity,
+// the result can be without the backups: see identify.
 func (s *Service) Look(ctx context.Context, id server.Identity) (Repository, error) {
 	if err := s.config.Write(s.tool.Config, s.server.Group()); err != nil {
 		return Repository{}, err
 	}
 	var missing time.Time
 	for waits := false; ; {
-		r := s.tool.inspect(ctx, s.want(id))
+		r := s.tool.identify(ctx, s.want(id))
 		if ctx.Err() != nil {
 			return Repository{}, ctx.Err()
 		}
