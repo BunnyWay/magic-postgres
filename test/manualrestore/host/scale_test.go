@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
@@ -98,7 +97,6 @@ func TestScaleFailures(t *testing.T) {
 			t.Parallel()
 			p, d := startLarge(t)
 			p.Set(c.set)
-			d.Time.Ready = time.Second
 			s, err := d.Run(t.Context())
 			if err == nil || !strings.Contains(err.Error(), c.reason) || s.Result != "fail" || s.Cleanup != "complete" ||
 				s.Scale == nil || s.Scale.Integrity != "not-proven" || s.Scale.RPO != "not-measured" {

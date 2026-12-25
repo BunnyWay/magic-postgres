@@ -42,17 +42,24 @@ func TestProcess(t *testing.T) {
 		t.Error("a relative folder")
 	}
 
-	// The time limit also ends a child of the program.
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	// The end of the context also ends a child of the program. It ends only when the
+	// child runs.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	pid := 0
+	go func() {
+		defer cancel()
+		for end := time.Now().Add(20 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			text, _ := os.ReadFile(filepath.Join(dir, "pid"))
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(text)))
+		}
+	}()
 	begin := time.Now()
-	_, err = sh(ctx, "sleep 60 & echo $! >pid; wait")
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) > 10*time.Second {
+	_, err = sh(ctx, "sleep 60 & echo $! >pid.new; mv pid.new pid; wait")
+	if !errors.Is(err, context.Canceled) || time.Since(begin) > 40*time.Second {
 		t.Errorf("%v after %v", err, time.Since(begin))
 	}
-	text, _ := os.ReadFile(filepath.Join(dir, "pid"))
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(text)))
-	for end := time.Now().Add(5 * time.Second); pid > 0 && !dead(pid); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); pid > 0 && !dead(pid); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the child still runs")
 		}

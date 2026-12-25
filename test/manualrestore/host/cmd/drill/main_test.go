@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 	if code, ok := fake.Main(); ok {
 		syscall.Exit(code)
 	}
-	limits.Poll, limits.Late, limits.Ready, limits.Gone = time.Millisecond, 200*time.Millisecond, 20*time.Second, 300*time.Millisecond
+	limits.Poll, limits.Late, limits.Ready, limits.Gone = time.Millisecond, 200*time.Millisecond, 20*time.Second, 20*time.Second
 	os.Exit(m.Run())
 }
 

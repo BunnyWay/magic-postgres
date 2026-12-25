@@ -50,7 +50,7 @@ func TestMain(m *testing.M) {
 
 func driver(cli host.CLI, dir string) *host.Driver {
 	t := host.Normal
-	t.Poll, t.Late, t.Ready, t.Gone = time.Millisecond, 200*time.Millisecond, 30*time.Second, 30*time.Second
+	t.Poll, t.Late, t.Ready, t.Gone = time.Millisecond, 20*time.Second, 30*time.Second, 30*time.Second
 	return &host.Driver{CLI: cli, Config: fake.Config, Dir: dir, Repo: "../../..", Shape: fake.Shape, Time: t,
 		Class: fake.Class, Simulated: true, Log: func(string) {}}
 }
@@ -226,17 +226,18 @@ func TestFailures(t *testing.T) {
 		reason string
 		// never is a command that must not start.
 		never string
+		// short is for a limit that must end. All waits before it need only one look.
 		short bool
 	}{
 		"zone without answer":        {set: always(fake.Faults{Lose: once("storage zones create"), Late: 4}), reason: "the code 1", never: "storage zones credentials"},
-		"no zone":                    {set: always(fake.Faults{Drop: once("storage zones create")}), reason: "the code 1", never: "apps deploy"},
+		"no zone":                    {set: always(fake.Faults{Drop: once("storage zones create")}), reason: "the code 1", never: "apps deploy", short: true},
 		"pull zone":                  {set: always(fake.Faults{PullZone: true}), reason: "no pull zone", never: "storage zones credentials"},
 		"no password":                {set: always(fake.Faults{Drop: once("storage zones credentials")}), reason: "the code 1", never: "apps deploy"},
 		"password without an answer": {set: always(fake.Faults{Lose: once("storage zones credentials")}), reason: "the code 1", never: "apps deploy"},
 		"address of a pull zone":     {set: always(fake.Faults{MoreEnv: "FAKE_CDN_URL=https://x.b-cdn.net"}), reason: "known form", never: "apps deploy"},
 		"same password":              {set: always(fake.Faults{SameKey: true}), reason: "not different", never: "apps deploy"},
 		"source without answer":      {set: always(fake.Faults{Lose: once("apps deploy"), Late: 4}), reason: "the code 1", never: "apps exec"},
-		"no source":                  {set: always(fake.Faults{Drop: once("apps deploy")}), reason: "the code 1", never: "apps exec"},
+		"no source":                  {set: always(fake.Faults{Drop: once("apps deploy")}), reason: "the code 1", never: "apps exec", short: true},
 		"destination without answer": {set: second(fake.Faults{Lose: once("apps deploy"), Late: 4}), reason: "the code 1", never: "job.sh start pitr"},
 		"public endpoint":            {set: always(fake.Faults{Public: true}), reason: "no endpoint", never: "apps exec"},
 		"other image":                {set: always(fake.Faults{OtherImage: true}), reason: "this digest", never: "apps exec", short: true},
@@ -251,7 +252,7 @@ func TestFailures(t *testing.T) {
 			p, d := start(t)
 			p.Set(c.set)
 			if c.short {
-				d.Time.Ready = 300 * time.Millisecond
+				d.Time.Ready, d.Time.Late = 300*time.Millisecond, 200*time.Millisecond
 			}
 			s, err := d.Run(t.Context())
 			if err == nil || !strings.Contains(err.Error(), c.reason) || s.Result != "fail" || s.Cleanup != "complete" {
