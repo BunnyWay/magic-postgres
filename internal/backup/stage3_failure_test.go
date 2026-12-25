@@ -26,6 +26,8 @@ func TestClassify(t *testing.T) {
 		"timeout connecting to 'host:443'":                                                                                 FailureTemporary,
 		"unable to get address for 'host': [-3] Temporary failure in name resolution":                                      FailureTemporary,
 		"unable to get address for 'host': [-2] Name or service not known":                                                 FailureAddress,
+		"HTTP request failed with 404 (Not Found):\n*** Response Content ***:\n<Error><Code>NoSuchBucket</Code></Error>":   FailureZone,
+		"HTTP request failed with 404 (Not Found):\n*** Path/Query ***:\nGET /zone/?prefix=NoSuchBucket":                   FailureUnknown,
 		"ERROR: [082]: unable to push WAL file '000000010000000000000108' to the archive asynchronously after 5 second(s)": FailureTemporary,
 
 		"CryptoError: cipher header invalid\nHINT: is or was the repo encrypted?":                      FailurePassphrase,
@@ -46,7 +48,7 @@ func TestClassify(t *testing.T) {
 
 func TestOnlyTemporaryFailuresRetry(t *testing.T) {
 	for f, want := range map[Failure]bool{
-		FailureUnknown: false, FailureDenied: false, FailurePassphrase: false, FailureCertificate: false, FailureAddress: false,
+		FailureUnknown: false, FailureDenied: false, FailurePassphrase: false, FailureCertificate: false, FailureAddress: false, FailureZone: false,
 		FailureTemporary: true, Failure(99): false,
 	} {
 		if f.Retry() != want {

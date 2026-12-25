@@ -25,6 +25,7 @@ const (
 
 func TestNoBackupNeedsProof(t *testing.T) {
 	missing := info(1, "missing stanza path", "", "", "")
+	const noZone = "HTTP request failed with 404 (Not Found):\n<Error><Code>NoSuchBucket</Code></Error>"
 	for name, c := range map[string]struct {
 		info    Output
 		base    string
@@ -43,6 +44,9 @@ func TestNoBackupNeedsProof(t *testing.T) {
 
 		"listing is only a part": {missing, "backup", ok(`{}`), Unknown, 0},
 		"listing denied":         {missing, "", Output{Exit: 41, Stderr: []byte("HTTP request failed with 403")}, Unknown, FailureDenied},
+		"listing without zone":   {missing, "", Output{Exit: 39, Stderr: []byte(noZone)}, Unknown, FailureZone},
+		"no zone":                {info(99, "[ProtocolError] HTTP request failed with 404 (Not Found):<Code>NoSuchBucket</Code>", "", "", ""), "", Output{Exit: 39, Stderr: []byte(noZone)}, Unknown, FailureZone},
+		"zone appears":           {info(99, "[ProtocolError] HTTP request failed with 404 (Not Found):<Code>NoSuchBucket</Code>", "", "", ""), "", ok(`{}`), Unknown, FailureZone},
 		"listing slow":           {missing, "", Output{Exit: 41, Stderr: []byte("ERROR: [101]: [503] Service Unavailable")}, Unknown, FailureTemporary},
 		"listing without text":   {missing, "", Output{}, Unknown, 0},
 		"both slow": {Output{Exit: 49, Stderr: []byte("timeout connecting to 'a'")}, "",

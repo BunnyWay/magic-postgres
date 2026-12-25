@@ -24,6 +24,10 @@ const (
 
 	// waitPause is the time between two looks when S3 does not answer.
 	waitPause = 5 * time.Second
+	// zoneLimit is how long the image waits for a storage zone that does not exist.
+	// Bunny needed 18 seconds for a new one. A longer wait hides a wrong name. With
+	// the last pause and the last look, the limit stays below 60 seconds.
+	zoneLimit = 45 * time.Second
 )
 
 // Service makes the backups of the database on the volume.
@@ -105,20 +109,27 @@ func (s *Service) Place() string { return s.config.Root() }
 func (s *Service) Names() (zone, id string) { return s.config.Bucket, s.config.Name }
 
 // Look reads the backups in S3, and changes nothing there or on the volume. If
-// S3 does not answer, it waits. The identity is empty for an empty volume.
+// S3 does not answer, it waits. For a zone that does not exist, it waits only
+// for a short time. The identity is empty for an empty volume.
 func (s *Service) Look(ctx context.Context, id server.Identity) (Repository, error) {
 	if err := s.config.Write(s.tool.Config, s.server.Group()); err != nil {
 		return Repository{}, err
 	}
+	var missing time.Time
 	for waits := false; ; {
 		r := s.tool.inspect(ctx, s.want(id))
 		if ctx.Err() != nil {
 			return Repository{}, ctx.Err()
 		}
-		if r.State != Unknown || !r.Failure.Retry() {
+		noZone := r.State == Unknown && r.Failure == FailureZone
+		switch {
+		case noZone && missing.IsZero():
+			missing = time.Now()
+			s.report(message.ZoneWaiting)
+		case noZone && time.Since(missing) < zoneLimit:
+		case r.State != Unknown || !r.Failure.Retry():
 			return r, nil
-		}
-		if !waits {
+		case !waits:
 			waits = true
 			s.report(message.BackupWaiting)
 		}
