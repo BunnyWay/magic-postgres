@@ -1,12 +1,15 @@
 package reliability
 
 import (
+	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,12 +80,10 @@ type fake struct {
 	started, stopped func(a *fakeApp)
 	log              func(a *fakeApp) []object
 	host             string // the public name of the receiver
-	stored           func() (bytes, files int)
 }
 
 func newFake() *fake {
-	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, endpoint: s3Host, host: "mc-simulated.bunny.example",
-		stored: func() (int, int) { return 4096, 3 }}
+	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, endpoint: s3Host, host: "mc-simulated.bunny.example"}
 }
 
 func (f *fake) left() (names []string) {
@@ -156,8 +157,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		for id, name := range f.zones {
 			n, _ := strconv.Atoi(id)
-			bytes, files := f.stored()
-			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": pull, "Password": hunter, "StorageUsed": bytes, "FilesStored": files})
+			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": pull, "Password": hunter})
 		}
 		return text(list)
 	case is("storage zones create"):
@@ -244,6 +244,9 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			return hunter, 1
 		}
 		container, script, run := args[slices.Index(args, "--container")+1], args[i+3], f.inside
+		if len(script)+3*strings.Count(script, "'") >= 4096 { // One line of the terminal.
+			return "", 1
+		}
 		if f.exec != nil { // It can need minutes, and other commands run beside it.
 			run = func(a *fakeApp, container, script string) (string, int) {
 				f.mu.Unlock()
@@ -336,7 +339,7 @@ func (f *fake) search(path string) (string, int) {
 	for _, l := range log {
 		at, line := l["time"].(time.Time).Format(logTime), l["log"].(string)
 		if strings.Contains(line, q.Get("search")) && at >= q.Get("from") && at < q.Get("to") {
-			items = append(items, l)
+			items = append(items, object{"timestamp": l["time"], "message": l})
 		}
 	}
 	return text(object{"items": items})
@@ -354,7 +357,7 @@ func (f *fake) event(name, code string) {
 }
 
 var (
-	encoded = regexp.MustCompile(`^.*echo ([A-Za-z0-9+/=]+) \| base64 -d`)
+	encoded = regexp.MustCompile(`^.*echo ([A-Za-z0-9+/=]+) \| base64 -d \| gzip -d`)
 	batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) n order`)
 )
 
@@ -391,6 +394,11 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 	is := func(s string) bool { return strings.Contains(script, s) }
 	if m := encoded.FindStringSubmatch(script); m != nil {
 		b, _ := base64.StdEncoding.DecodeString(m[1])
+		z, err := gzip.NewReader(bytes.NewReader(b))
+		if err != nil {
+			return hunter, 1
+		}
+		b, _ = io.ReadAll(z)
 		return fmt.Sprintf("%s\n%s@reliability exit=0\n", begin, f.scripts(a, string(b))), 0
 	}
 	switch m := wrote.FindStringSubmatch(script); {
@@ -402,6 +410,8 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		}
 	case is(sampleScript):
 		out = "waiting=1\noldest_waiting_seconds=7\nmemory_bytes=1000\n"
+	case is(storedScript):
+		out = "s3_bytes=4096\ns3_files=3\n"
 	case m != nil:
 		a.run = m[1]
 		if from, _ := strconv.Atoi(m[2]); from == a.rows+1 {

@@ -144,16 +144,6 @@ func TestRealImage(t *testing.T) {
 				}
 				return list
 			}
-			f.stored = func() (bytes, files int) {
-				if store == nil {
-					return 0, 0
-				}
-				for key := range store.Objects() {
-					data, _ := store.Read(key)
-					bytes, files = bytes+len(data), files+1
-				}
-				return bytes, files
-			}
 			f.exec = func(_ *fakeApp, container, script string) (string, int) {
 				cmd := exec.Command("docker", "exec", "-t", containers[container].ID, "bash", "-c", script)
 				out, _ := cmd.CombinedOutput()
@@ -167,6 +157,9 @@ func TestRealImage(t *testing.T) {
 			for _, step := range s.Passed {
 				if n := step.Facts["log_"+starts]; n != "" && n != "1" {
 					t.Errorf("the log has %s starts before the clean stop", n)
+				}
+				if n, ok := step.Facts["last_s3_bytes"]; ok != (step.Facts["samples"] != "") || n == "0" {
+					t.Errorf("the size of S3 is %q", n)
 				}
 				t.Logf("%5.1fs %s %v", step.Seconds, step.Name, step.Facts)
 			}
