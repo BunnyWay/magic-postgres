@@ -94,16 +94,27 @@ need_full_suite() {
 
 # A push can create a package, and nobody can prove its visibility before that.
 # So the package must exist.
+# GitHub shows the field "repository" to a person, but not to the token of a
+# workflow (run 51846418786). Without the field, the link is not proven. Proven is:
+# the token of this private repository can read this private package of the owner.
 need_private_package() {
-  local answer code
+  local answer field code
   need_private_repository
   answer=$(gh api "orgs/$OWNER/packages/container/$PACKAGE") \
     || refuse "GitHub does not show the package. Do the bootstrap in docs/private-release.md."
-  jq -e --arg name "$PACKAGE" --arg repository "$REPOSITORY" --arg owner "$OWNER" \
-    '.name == $name and .package_type == "container" and .visibility == "private"
-      and .owner.login == $owner
-      and .repository.full_name == $repository and .repository.private == true' <<<"$answer" >/dev/null \
-    || refuse "The package is not private, or it has no link to this repository."
+  # It prints the name of the first wrong field, and never a value.
+  field=$(jq -ser --arg name "$PACKAGE" --arg repository "$REPOSITORY" --arg owner "$OWNER" '
+    if length == 1 and (.[0] | type == "object") then .[0] else error("not clear") end
+    | if .name != $name then "name"
+      elif .package_type != "container" then "package_type"
+      elif .visibility != "private" then "visibility"
+      elif .owner.login != $owner then "owner.login"
+      elif has("repository") | not then "none"
+      elif .repository.full_name != $repository then "repository.full_name"
+      elif .repository.private != true then "repository.private"
+      else "none" end' <<<"$answer" 2>/dev/null) \
+    || refuse "The answer about the package is not clear."
+  [[ $field == none ]] || refuse "This is not the private package of this repository. Wrong field: $field."
   # The second source: the registry itself, without a login.
   code=$(curl -q -sS --max-time 20 --retry 3 -o /dev/null -w '%{http_code}' \
     "https://ghcr.io/token?service=ghcr.io&scope=repository:${REMOTE#ghcr.io/}:pull") \
