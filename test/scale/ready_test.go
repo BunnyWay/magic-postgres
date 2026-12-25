@@ -79,6 +79,71 @@ func TestArchive(t *testing.T) {
 	}
 }
 
+// TestArchiveAfterBackup shows that the wait ends when the archive is complete,
+// also if its newest entry has an older name. A backup has a history file with the
+// name of its first change file. If the backup needs a second change file, Postgres
+// archives that one first, and the history file after it.
+func TestArchiveAfterBackup(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	s := reference.NewS3(t)
+	d := reference.Start(t, s)
+	c := connect(t, d.DSN())
+	run := func(sql string) {
+		t.Helper()
+		if _, err := c.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, err := WaitArchived(ctx, d.DSN())
+		return err
+	}
+	// The script has no limit of its own.
+	limited := "set statement_timeout = '5s';\n" + ArchivedScript()
+	// older tells if the newest entry has an older name than the last change file.
+	older := func() (is bool) {
+		t.Helper()
+		if err := c.QueryRow(t.Context(), `select last_archived_wal collate "C" < pg_walfile_name(pg_switch_wal() - 1) from pg_stat_archiver`).Scan(&is); err != nil {
+			t.Fatal(err)
+		}
+		return is
+	}
+	// Postgres can write a change at any time, and this ends the state. So the state
+	// must exist before and after the waits.
+	proven := false
+	for try := 0; try < 5 && !proven; try++ {
+		run("select pg_backup_start('test', true)")
+		run("create table if not exists magic_x ()")
+		run("select pg_switch_wal()")
+		run("select pg_sleep(0.5)")
+		run("select pg_backup_stop(true)")
+		before := older()
+		if err := wait(); err != nil {
+			t.Fatalf("a complete archive: %v", err)
+		}
+		if out, err := script(t, d, limited); err != nil {
+			t.Fatalf("a complete archive, with the script: %v\n%s", err, out)
+		}
+		proven = before && older()
+	}
+	if !proven {
+		t.Fatal("the newest entry never had an older name, so this test proves nothing")
+	}
+
+	s.SetFaults(s3.Outage())
+	run("create table magic_y ()")
+	if err := wait(); err == nil || !strings.Contains(err.Error(), "still wait") {
+		t.Errorf("a broken archive: %v", err)
+	}
+	// 57014 is the time limit.
+	if out, err := script(t, d, limited); err == nil || !strings.Contains(out, "57014") {
+		t.Errorf("a broken archive, with the script: %v\n%s", err, out)
+	}
+}
+
 // TestSilentServer shows that one query without an answer does not block the
 // wait.
 func TestSilentServer(t *testing.T) {

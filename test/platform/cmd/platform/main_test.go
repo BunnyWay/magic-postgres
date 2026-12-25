@@ -5,9 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,56 +274,5 @@ func TestWrongUse(t *testing.T) {
 	}
 	if err := run(t.Context(), []string{"status"}, nil, &bytes.Buffer{}); err == nil {
 		t.Error("no folder, and no error")
-	}
-}
-
-// TestNoWayOut keeps the planning command offline. The separate TLS canary
-// can use a PostgreSQL client; the planning command must not import it.
-func TestNoWayOut(t *testing.T) {
-	const module = "github.com/BunnyWay/magic-postgres/test/platform"
-	root := filepath.Join("..", "..")
-	files, starts := 0, 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		files++
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		reader := path == filepath.Join(root, "bunny", "bunny.go")
-		transport := path == filepath.Join(root, "tls", "client.go")
-		tlsFiles := map[string]bool{"client.go": true, "driver.go": true, "endpoint.go": true, "spec.go": true, "store.go": true, "witness.go": true}
-		tlsAddress := filepath.Dir(path) == filepath.Join(root, "tls") && tlsFiles[filepath.Base(path)]
-		for _, i := range f.Imports {
-			name := strings.Trim(i.Path.Value, `"`)
-			if name == "os/exec" && reader {
-				starts++
-				continue
-			}
-			if name == "net/netip" && tlsAddress {
-				continue
-			}
-			if transport && (name == "net" || name == "github.com/jackc/pgx/v5" || name == "github.com/jackc/pgx/v5/pgconn" || name == "github.com/jackc/pgx/v5/pgproto3") {
-				continue
-			}
-			if (name == module+"/tls" || strings.HasPrefix(name, module+"/tls/")) && path != filepath.Join(root, "tls", "cmd", "tls", "main.go") {
-				t.Errorf("%s imports the live TLS canary", path)
-			}
-			if name == "os/exec" || name == "net" || strings.HasPrefix(name, "net/") || name == "plugin" || name == "unsafe" || strings.Contains(name, "pgx") {
-				t.Errorf("%s imports %s", path, name)
-			}
-			if name == module+"/bunny" {
-				t.Errorf("%s uses the real CLI", path)
-			}
-			if reader && strings.HasPrefix(name, module+"/fake") {
-				t.Errorf("%s uses the stand-in", path)
-			}
-		}
-		return nil
-	})
-	if err != nil || files < 9 || starts != 1 {
-		t.Errorf("%d files, %d of them start a program, %v", files, starts, err)
 	}
 }

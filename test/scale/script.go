@@ -109,7 +109,7 @@ do $$begin
   loop
     perform pg_stat_clear_snapshot();
     exit when ` + scriptWaiting + ` = 0
-      and (select last_archived_wal collate "C" >= current_setting('magic_scale.last') from pg_stat_archiver);
+      and ` + archived("current_setting('magic_scale.last')") + `;
     perform pg_sleep(0.2);
   end loop;
 end$$;

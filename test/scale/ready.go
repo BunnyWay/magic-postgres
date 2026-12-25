@@ -64,6 +64,15 @@ func waitReady(ctx context.Context, dsn string, source Server, limit time.Durati
 	}
 }
 
+// archived is the condition that this change file is in the archive. The newest entry
+// alone does not show it: after a backup with more than one change file, this is the
+// history file, and its name is older than the last change file. The status shows it,
+// until a checkpoint removes both files.
+func archived(file string) string {
+	return `(exists (select from pg_ls_archive_statusdir() where name = ` + file + ` || '.done')
+        or coalesce((select last_archived_wal collate "C" >= ` + file + ` from pg_stat_archiver), false))`
+}
+
 // WaitArchived returns when all changes until now are in the archive. It
 // returns false if the database has no archive.
 func WaitArchived(ctx context.Context, dsn string) (bool, error) {
@@ -83,19 +92,18 @@ func WaitArchived(ctx context.Context, dsn string) (bool, error) {
 	}
 	var waiting, failed int
 	for {
-		var last string
+		var complete bool
 		err := s.do(ctx, func(c *pgx.Conn) error {
 			ctx, cancel := context.WithTimeout(ctx, archiveLimit)
 			defer cancel()
-			return c.QueryRow(ctx, `select coalesce(last_archived_wal, ''), failed_count,
-				(select count(*) from pg_ls_archive_statusdir() where name like '%.ready') from pg_stat_archiver`).Scan(&last, &failed, &waiting)
+			return c.QueryRow(ctx, "select "+archived("$1::text")+", failed_count, "+scriptWaiting+" from pg_stat_archiver", file).Scan(&complete, &failed, &waiting)
 		})
 		switch {
 		case ctx.Err() != nil:
 			return true, fmt.Errorf("%d change files still wait for the archive, after %d failures", waiting, failed)
 		case err != nil:
 			return true, err
-		case waiting == 0 && last >= file:
+		case waiting == 0 && complete:
 			return true, nil
 		}
 		time.Sleep(200 * time.Millisecond)
