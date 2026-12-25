@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Downloads the candidate by its digest on a new computer, and compares it with
-# the tested image. Only this script reports a candidate as usable.
-# Input: TAG, DIGEST, IMAGE_ID, GH_TOKEN.
+# the built image. Only this script reports a candidate as usable.
+# Input: COMMIT, TAG, DIGEST, IMAGE_ID, GH_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_run
-need_format "${TAG:-}" "candidate-$GITHUB_SHA-[0-9]+-[0-9]+" "The tag"
+need_format "${TAG:-}" "candidate-$COMMIT-[0-9]+-[0-9]+" "The tag"
 need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
 need_format "${IMAGE_ID:-}" 'sha256:[0-9a-f]{64}' "The image ID"
 
@@ -33,7 +33,7 @@ facts=$(image_facts "$REMOTE@$DIGEST") || exit 1
   echo
   echo "\`$REMOTE@$DIGEST\`"
   echo
-  echo "Commit \`$GITHUB_SHA\`, tag \`$TAG\`."
+  echo "Commit \`$COMMIT\`, tag \`$TAG\`."
   echo
   echo "| Evidence | Value in the image |"
   echo "|---|---|"

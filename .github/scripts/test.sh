@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests the release scripts and the rules of the workflows. It replaces gh,
-# docker, curl, and go with local stand-ins, so it needs no network and no token.
+# docker, curl, git, and go with local stand-ins, so it needs no network and no token.
 # The bodies of the stand-ins expand later, on purpose:
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -11,43 +11,46 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 stand_in() { printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n%s\n' "$1" "$2" >"$work/bin/$1" && chmod +x "$work/bin/$1"; }
 
-# Main lives in a file, so it can move between two scripts, or during one.
+# Main and the statuses live in files, so they can change during a script.
 stand_in gh '
 case "$*" in
   "api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/main") cat "$MAIN"; [[ $MAIN_FAILS == no ]] ;;
-  "api --method GET repos/BunnyWay/magic-postgres/compare/$GITHUB_SHA...$NEXT") printf "%s" "$COMPARE_ANSWER"; [[ $COMPARE_FAILS == no ]] ;;
-  *"/git/"* | *"/compare/"*) exit 9 ;;
+  "api --method GET repos/BunnyWay/magic-postgres/compare/$COMMIT...$NEXT") printf "%s" "$COMPARE_ANSWER"; [[ $COMPARE_FAILS == no ]] ;;
+  "api --method GET repos/BunnyWay/magic-postgres/commits/$COMMIT/statuses?per_page=100") cat "$STATUSES"; [[ $STATUSES_FAIL == no ]] ;;
+  *"/git/"* | *"/compare/"* | *"/commits/"*) exit 9 ;;
   *"/versions?per_page=100"*) printf "%s" "$VERSIONS" ;;
   *"orgs/BunnyWay/packages/container/magic-postgres-candidate"*) [[ $PACKAGE_ANSWER != none ]] && printf "%s" "$PACKAGE_ANSWER" ;;
   *"repos/BunnyWay/magic-postgres"*) [[ $REPOSITORY_ANSWER != none ]] && printf "%s" "$REPOSITORY_ANSWER" ;;
   *) exit 9 ;;
 esac'
 stand_in curl 'printf "%s" "$ANONYMOUS"; [[ $ANONYMOUS != 000 ]]'
+stand_in git '[[ "$*" == "-C source rev-parse HEAD" ]] && echo "$SOURCE_COMMIT"'
 stand_in go '[[ "$*" != "$GO_FAILS" ]] || { echo "go failed"; exit 1; }'
 stand_in docker '
 [[ $1 != "$MAIN_MOVES_AT" ]] || cp "$MOVED" "$MAIN"
+[[ $1 != "$SUITE_FAILS_AT" ]] || cp "$RED" "$STATUSES"
 case "$1" in
   login) [[ $(cat) == "$GH_TOKEN" ]] ;;
   build)
-    if [[ "$*" == *magic-postgres-test* ]]; then
-      echo build >>"$CALLS.tested"
-      [[ $3 == --metadata-file ]] && printf "%s" "$METADATA" >"$4"
-      [[ $(wc -l <"$CALLS.tested") == 1 ]] && echo sha256:one || echo "$SECOND_BUILD"
-    fi ;;
+    echo build >>"$CALLS.builds"
+    [[ $3 == --metadata-file ]] && printf "%s" "$METADATA" >"$4"
+    [[ $(wc -l <"$CALLS.builds") == 1 || -z $SECOND_METADATA ]] || printf "%s" "$SECOND_METADATA" >"$4"
+    [[ $BUILD_FAILS == no ]] ;;
   save) echo image >"$3" ;;
   run) printf "%s" "$VERSION_ROWS"; [[ $RUN_FAILS == no ]] ;;
   image)
     case "$*" in
       *.Id*) echo "$LOCAL_ID" ;;
       *revision*) echo "$LOCAL_REVISION" ;;
-      *sha256:one) echo "[{\"RootFS\":{\"Layers\":[\"a\"]},\"Config\":{\"Labels\":{\"x\":\"y\"}}}]" ;;
       *ghcr.io*) echo "[{\"Created\":\"$CREATED\",\"Config\":{\"Labels\":$LABELS},\"RepoDigests\":[\"other@sha256:1\",\"ghcr.io/bunnyway/magic-postgres-candidate@$DIGEST\"]}]" ;;
-      *) echo "[{\"Created\":\"$CREATED\",\"RootFS\":{\"Layers\":[\"$CANDIDATE_LAYER\"]},\"Config\":{\"Labels\":$LABELS}}]" ;;
+      *) echo "[{\"Created\":\"$CREATED\",\"Config\":{\"Labels\":$LABELS}}]" ;;
     esac ;;
 esac'
 
 repeat() { printf "%0.s$1" $(seq "$2"); }
 sha=$(repeat a 40)
+# The commit of the scripts. Each use of it for the image fails a case.
+scripts_sha=$(repeat 9 40)
 echo image >"$work/archive"
 archive_sum=$(sha256sum "$work/archive")
 next=$(repeat b 40)
@@ -59,25 +62,36 @@ compare() { # status, ahead, behind, merge base
     "$sha" "$next" "$1" "$2" "$3" "$sha" "$4"
 }
 ahead=$(compare ahead 2 0 "$sha")
+status() { # ID, state, context, commit
+  printf '{"id":%s,"state":"%s","context":"%s","url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
+    "$1" "$2" "${3:-factory/full-suite}" "${4:-$sha}"
+}
+green=$(status 5 success)
+echo "[$(status 6 failure),$green]" >"$work/red"
 rows='| PostgreSQL | postgres (PostgreSQL) 19.0 (Debian 19.0-2.pgdg13+1) |
 | Debian | Debian GNU/Linux 13 (trixie), 13.8 |
 | Extension packages | postgresql-19-cron 1.6.8-2.pgdg13+1, postgresql-19-pgvector 1.0.0-1.pgdg13+1 |
 | pgBackRest | pgBackRest 2.60.2 |'
 
+metadata() { # digest of the base image
+  printf '{"buildx.build.provenance":{"materials":[{"uri":"pkg:docker/golang@1","digest":{"sha256":"%s"}},{"uri":"pkg:docker/postgres@19-trixie?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' "$(repeat f 64)" "$1"
+}
+
 # The good state. Each case changes one thing.
 good=(
   "PATH=$work/bin:$PATH" "CALLS=$work/calls" "HOME=$work" "TMPDIR=$work"
   GITHUB_REPOSITORY=BunnyWay/magic-postgres GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
-  "GITHUB_SHA=$sha" GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1 GITHUB_ACTOR=person GH_TOKEN=token-for-tests
+  "GITHUB_SHA=$scripts_sha" GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1 GITHUB_ACTOR=person GH_TOKEN=token-for-tests
   "GITHUB_OUTPUT=$work/output" "GITHUB_STEP_SUMMARY=$work/summary"
   "COMMIT=$sha" PUBLISH=true PUBLISH_SWITCH=enabled
   'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":true,"visibility":"private"}'
   'PACKAGE_ANSWER={"name":"magic-postgres-candidate","package_type":"container","visibility":"private","owner":{"login":"BunnyWay"},"repository":{"full_name":"BunnyWay/magic-postgres","private":true}}'
   "MAIN=$work/main" "MOVED=$work/moved" "NEXT=$next" MAIN_MOVES_AT=never MAIN_FAILS=no "COMPARE_ANSWER=$ahead" COMPARE_FAILS=no
+  "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" SOURCE=source
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
-  "METADATA={\"buildx.build.provenance\":{\"materials\":[{\"uri\":\"pkg:docker/golang@1\",\"digest\":{\"sha256\":\"$(repeat f 64)\"}},{\"uri\":\"pkg:docker/postgres@19-trixie?platform=linux%2Famd64\",\"digest\":{\"sha256\":\"${base#*:}\"}}]}}"
-  ANONYMOUS=403 VERSIONS= GO_FAILS= SECOND_BUILD=sha256:one CANDIDATE_LAYER=a
+  "METADATA=$(metadata "${base#*:}")"
+  ANONYMOUS=403 VERSIONS= GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
   "ARCHIVE_SHA256=${archive_sum%% *}" "IMAGE_ID=sha256:$(repeat b 64)" "LOCAL_ID=sha256:$(repeat b 64)" "LOCAL_REVISION=$sha"
   "DIGEST=sha256:$(repeat c 64)" "TAG=candidate-$sha-7-1" VERIFY_PAUSE=0
 )
@@ -86,12 +100,13 @@ listed='VERSIONS={"digest":"sha256:'$(repeat c 64)'","tags":["candidate-'$sha'-7
 failures=0
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
 
-run() { # script, changes. MAIN_NOW is the answer about main.
+run() { # script, changes. MAIN_NOW and SUITE_NOW are the answers about main and the full suite.
+  printf '%s' "${SUITE_NOW-[$green]}" >"$work/statuses"
   printf '%s' "${MAIN_NOW-$(main_is "$sha")}" >"$work/main"
   local script=$1 archive=$work/archive
   shift
-  [[ $script != gates ]] || archive=$work/exported
-  rm -f "$work/calls" "$work/calls.tested" "$work/output" "$work/summary" "$work/exported"
+  [[ $script != build ]] || archive=$work/exported
+  rm -f "$work/calls" "$work/calls.builds" "$work/output" "$work/summary" "$work/exported"
   : >"$work/calls"
   env -i "${good[@]}" "ARCHIVE=$archive" "$@" bash "./$script.sh" >"$work/log" 2>&1
 }
@@ -136,24 +151,27 @@ for script in authorize publish verify; do
 done
 
 # Authorization.
-accepts "tests only, before the bootstrap" authorize PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
+accepts "build only, before the bootstrap" authorize PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
 refuses "switch off" "Publication is off" authorize PUBLISH_SWITCH=
 refuses "unknown publish input" "wrong format" authorize PUBLISH=yes
-refuses "different commit" "not the newest commit" authorize "COMMIT=$(repeat b 40)"
 refuses "short commit" "wrong format" authorize COMMIT=aaaaaaa
 # shellcheck disable=SC2016
 refuses "code in the commit" "wrong format" authorize 'COMMIT=$(touch '"$work"'/owned)'
 [[ ! -e $work/owned ]] || fail "an input ran as code"
 
-# The live state of main. A new attempt of an old run keeps its old commit.
-stale="Main has a different commit now"
+# The live state of main and of the full suite, at the authorization and before the push.
 moved=$(main_is "$next")
 good_main=$(main_is "$sha")
-MAIN_NOW=$moved refuses "authorize: old commit" "$stale" authorize X=
-MAIN_NOW=$moved refuses "authorize: new attempt of an old run" "$stale" authorize GITHUB_RUN_ATTEMPT=2
-MAIN_NOW=$moved refuses "tests only: old commit" "$stale" authorize PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
+other=$(repeat d 40)
+none="no proof of the full suite"
+red="full suite is not green"
 for script in authorize publish; do
-  accepts "$script: new attempt, same main" "$script" GITHUB_RUN_ATTEMPT=2
+  for attempt in 1 2 10; do
+    accepts "$script: newest commit, attempt $attempt" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
+    MAIN_NOW=$moved accepts "$script: older commit, attempt $attempt" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
+    MAIN_NOW=$moved SUITE_NOW='[]' refuses "$script: older commit without a status, attempt $attempt" "$none" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
+    MAIN_NOW=$moved refuses "$script: other history, attempt $attempt" "not in the history" "$script" "GITHUB_RUN_ATTEMPT=$attempt" "COMPARE_ANSWER=$(compare diverged 3 1 "$other")"
+  done
   refuses "$script: GitHub fails" "does not show main" "$script" MAIN_FAILS=yes
   # shellcheck disable=SC2016
   for answer in "" "{" null "[]" "[$good_main]" "$good_main$good_main" '{"message":"Not Found"}' \
@@ -163,51 +181,63 @@ for script in authorize publish; do
     MAIN_NOW=$answer refuses "$script: main answer '$answer'" "about main is not clear" "$script" X=
     if grep -qF '::notice::' "$work/log"; then fail "$script: printed an answer"; fi
   done
-done
+  MAIN_NOW=$moved refuses "$script: main went back" "not in the history" "$script" "COMPARE_ANSWER=$(compare behind 0 2 "$next")"
+  MAIN_NOW=$moved refuses "$script: comparison fails" "does not compare" "$script" COMPARE_FAILS=yes
+  for answer in "" "{" null "[$ahead]" "$ahead$ahead" '{"message":"Not Found"}' "$(compare identical 0 0 "$sha")" "$(compare unknown 2 0 "$sha")" \
+    "$(compare ahead 0 0 "$sha")" "$(compare ahead '"2"' 0 "$sha")" "$(compare ahead 2 1 "$sha")" "$(compare ahead 2 0 "$other")" \
+    "$(compare diverged 2 1 "$sha")" "${ahead/\"base_commit\":\{\"sha\":\"$sha/\"base_commit\":\{\"sha\":\"$other}" "${ahead/...$next/...$other}"; do
+    MAIN_NOW=$moved refuses "$script: comparison '$answer'" "comparison with main is not clear" "$script" "COMPARE_ANSWER=$answer"
+  done
 
-# Main moves after the authorization, and during each step of the publication.
-MAIN_NOW=$moved accepts "first attempt after main moved forward" publish X=
-for attempt in 2 10 01; do
-  MAIN_NOW=$moved refuses "publish: new attempt $attempt after main moved" "$stale" publish "GITHUB_RUN_ATTEMPT=$attempt" "TAG=candidate-$sha-7-$attempt"
+  SUITE_NOW="[$(status 7 failure other/check),$green,$(status 4 failure)]" accepts "$script: green after a failure" "$script" X=
+  SUITE_NOW='[]' refuses "$script: no status" "$none" "$script" X=
+  SUITE_NOW="[$(status 5 success factory/full-suite-2)]" refuses "$script: only a different check" "$none" "$script" X=
+  for state in failure error pending; do
+    SUITE_NOW="[$(status 5 "$state")]" refuses "$script: full suite $state" "$red" "$script" X=
+    SUITE_NOW="[$(status 6 "$state"),$green]" refuses "$script: $state after green" "$red" "$script" X=
+  done
+  refuses "$script: the statuses fail" "does not show the statuses" "$script" STATUSES_FAIL=yes
+  for answer in "" "[" null "{}" "$green" "[$green][$green]" '{"message":"Not Found"}' "[null]" "[$green,$green]" "[$green,$(status 6 failure)]" \
+    "[$(status 5 SUCCESS)]" "[$(status 5 '')]" "[$(status '"5"' success)]" "[$(status 5 success '' "$other")]" "[${green/success/::notice::}]" \
+    "[${green/\"context\"/\"name\"}]" "[${green/\"state\"/\"name\"}]"; do
+    SUITE_NOW=$answer refuses "$script: status answer '$answer'" "about the full suite is not clear" "$script" X=
+    if grep -qF '::notice::' "$work/log"; then fail "$script: printed an answer"; fi
+  done
 done
-other=$(repeat d 40)
-MAIN_NOW=$moved refuses "main went back" "not in the history" publish "COMPARE_ANSWER=$(compare behind 0 2 "$next")"
-MAIN_NOW=$moved refuses "commit not in the history" "not in the history" publish "COMPARE_ANSWER=$(compare diverged 3 1 "$other")"
-MAIN_NOW=$moved refuses "comparison fails" "does not compare" publish COMPARE_FAILS=yes
-for answer in "" "{" null "[$ahead]" "$ahead$ahead" '{"message":"Not Found"}' "$(compare identical 0 0 "$sha")" "$(compare unknown 2 0 "$sha")" \
-  "$(compare ahead 0 0 "$sha")" "$(compare ahead '"2"' 0 "$sha")" "$(compare ahead 2 1 "$sha")" "$(compare ahead 2 0 "$other")" \
-  "$(compare diverged 2 1 "$sha")" "${ahead/\"base_commit\":\{\"sha\":\"$sha/\"base_commit\":\{\"sha\":\"$other}" "${ahead/...$next/...$other}"; do
-  MAIN_NOW=$moved refuses "comparison '$answer'" "comparison with main is not clear" publish "COMPARE_ANSWER=$answer"
-done
+MAIN_NOW=$moved SUITE_NOW='[]' refuses "build only: no status" "$none" authorize PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
 [[ ! -e $work/owned ]] || fail "an answer ran as code"
 for step in load image login tag; do
   accepts "main moved forward at docker $step" publish "MAIN_MOVES_AT=$step"
-  refuses "new attempt, main moved at docker $step" "$stale" publish "MAIN_MOVES_AT=$step" GITHUB_RUN_ATTEMPT=2
+  refuses "main lost the commit at docker $step" "not in the history" publish "MAIN_MOVES_AT=$step" "COMPARE_ANSWER=$(compare diverged 3 1 "$other")"
+  refuses "the suite failed at docker $step" "$red" publish "SUITE_FAILS_AT=$step"
 done
 
 # Publication.
 refuses "switch off before a second attempt" "Publication is off" publish PUBLISH_SWITCH=
 refuses "changed archive" "archive changed" publish "ARCHIVE_SHA256=$(repeat 0 64)"
-refuses "different image" "passed the gates" publish "LOCAL_ID=sha256:$(repeat d 64)"
-refuses "image of a different commit" "different commit" publish "LOCAL_REVISION=$(repeat b 40)"
+refuses "different image" "not the image of the build" publish "LOCAL_ID=sha256:$(repeat d 64)"
+refuses "image of a different commit" "different commit" publish "LOCAL_REVISION=$scripts_sha"
 refuses "existing tag" "exists already" publish "$listed"
 run publish X= || fail "publish"
 [[ $(grep -c '^docker push' "$work/calls") == 1 ]] || fail "not exactly one push"
 grep -qx "docker push --quiet ghcr.io/bunnyway/magic-postgres-candidate:candidate-$sha-7-1" "$work/calls" || fail "wrong push"
 last_check=$(grep -n '^curl' "$work/calls" | tail -1 | cut -d: -f1)
 [[ $last_check -lt $(grep -n '^docker push' "$work/calls" | cut -d: -f1) ]] || fail "no privacy check before the push"
-before_push=$(grep -B1 '^docker push' "$work/calls" | head -1)
-[[ $before_push == "gh api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/main" ]] || fail "main is not the last check before the push"
+before_push=$(grep -B2 '^docker push' "$work/calls" | head -2)
+[[ $before_push == "gh api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/main
+gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page=100" ]] || fail "main and the full suite are not the last checks before the push"
 if grep -q token-for-tests "$work/calls" "$work/log" "$work/output"; then fail "the token leaked"; fi
 [[ -z $(find "$work" -mindepth 1 -name 'tmp.*') ]] || fail "the login stays on the disk"
 
 # Verification.
+refuses "tag of a different commit" "wrong format" verify "TAG=candidate-$scripts_sha-7-1"
 refuses "digest is not in the list" "do not belong together" verify
 refuses "tag moved" "do not belong together" verify "${listed/cccc/dddd}"
 refuses "second tag on the digest" "do not belong together" verify "${listed/\"]/\",\"latest\"]}"
-refuses "downloaded image is different" "passed the gates" verify "$listed" "LOCAL_ID=sha256:$(repeat d 64)"
+refuses "downloaded image is different" "not the image of the build" verify "$listed" "LOCAL_ID=sha256:$(repeat d 64)"
 run verify "$listed" || fail "verify"
 grep -q "magic-postgres-candidate@sha256:$(repeat c 64)" "$work/summary" || fail "no digest in the summary"
+grep -qF "Commit \`$sha\`, tag \`candidate-$sha-7-1\`." "$work/summary" || fail "wrong commit in the summary"
 for row in "Build time (UTC) | 2026-12-25T11:14:05Z" "Base image | postgres@$base" "Git revision | $sha" "Debian | Debian GNU"; do
   grep -qF "| $row" "$work/summary" || fail "no row in the summary: $row"
 done
@@ -220,22 +250,28 @@ bad_facts() { # script, changes
   refuses "$1: a version is empty" "are not clear" "$@" "VERSION_ROWS=${rows/pgBackRest 2.60.2/}"
 }
 bad_facts verify "$listed"
-bad_facts gates
+bad_facts build
+
+# Build. It uses the source of the input commit, and runs no tests.
+run build X= || { fail "build"; cat "$work/log"; }
+grep -q '^image-id=sha256:' "$work/output" || fail "build: no image ID"
+[[ -s $work/exported ]] || fail "build: no archive"
+if grep -qE '^docker (push|login)|^gh|^go' "$work/calls"; then fail "build: used the registry, or ran tests"; fi
+[[ $(grep -c '^docker build .* source$' "$work/calls") == 2 && $(grep -c '^docker build' "$work/calls") == 2 ]] || fail "build: not from the source"
+grep -q "^docker build .*image.revision=$sha .*image.base.digest=$base -t magic-postgres-candidate:$sha source$" "$work/calls" || fail "build: wrong labels or tag"
+grep -q "^docker save .* magic-postgres-candidate:$sha$" "$work/calls" || fail "build: exported a different image"
+run build ARCHIVE= || fail "build without an archive"
+if grep -q '^docker save' "$work/calls"; then fail "build: exported without a request"; fi
+refuses "source of a different commit" "source is from a different commit" build "SOURCE_COMMIT=$scripts_sha"
+refuses "no commit" "wrong format" build COMMIT=
+refuses "the build fails" "build failed" build BUILD_FAILS=yes
+refuses "no base image" "show its base image" build 'METADATA={}'
+refuses "base image changed" "changed during the build" build "SECOND_METADATA=$(metadata "$(repeat 0 64)")"
 
 # Gates.
-run gates X= || { fail "gates"; cat "$work/log"; }
-grep -q '^image-id=sha256:' "$work/output" || fail "gates: no image ID"
-[[ -s $work/exported ]] || fail "gates: no archive"
-if grep -qE '^docker (push|login)|^gh' "$work/calls"; then fail "gates: used the registry"; fi
-run gates ARCHIVE= || fail "gates without an archive"
-if grep -q '^docker save' "$work/calls"; then fail "gates: exported without a request"; fi
-grep -q "^docker build .*image.base.digest=$base " "$work/calls" || fail "gates: no base image in the candidate"
-refuses "no base image" "show its base image" gates 'METADATA={}'
-refuses "image changed" "changed during the tests" gates SECOND_BUILD=sha256:two
-refuses "candidate is different" "different from the tested image" gates CANDIDATE_LAYER=b
+accepts "gates" gates X=
 for command in "mod verify" "vet ./..." "test -short -count=1 ./..." "test -count=1 -timeout=45m ./..."; do
   refuses "go $command fails" "go failed" gates "GO_FAILS=$command"
-  [[ ! -e $work/exported ]] || fail "go $command fails: exported"
 done
 
 # Rules of the workflows.
@@ -250,6 +286,12 @@ if grep -hE '^ *(- )?uses:' ./*.yml | grep -vE 'uses: (\./\.github/workflows/[a-
 if grep -hE '^ *(- )?run:.*\$\{\{|^ {10,}[^ :#]+ .*\$\{\{' ./*.yml | grep -vE '^ *[A-Za-z0-9_-]+: \$\{\{'; then fail "a script contains an expression"; fi
 [[ $(cat ./*.yml | grep -cE ': *write') == 1 ]] || fail "not exactly one write right"
 grep -q '^      packages: write' candidate.yml || fail "the write right is in a different workflow"
+[[ $(cat ./*.yml | grep -cE '^      statuses: read( |$)') == 2 && $(grep -c 'statuses:' candidate.yml) == 2 ]] || fail "not exactly two rights to read statuses"
+# GITHUB_SHA is the commit of the scripts, and not the commit of the image.
+if grep -niE 'github[._]sha' candidate.yml ../scripts/{lib,authorize,build,publish,verify}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
+[[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 1 && $(grep -c ' ref:' candidate.yml) == 1 ]] || fail "the source is not the input commit"
+[[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
+if grep -nE 'gates|setup-go|go (test|run|vet)' candidate.yml; then fail "a candidate runs the tests again"; fi
 for file in ./*.yml; do
   grep -qx 'permissions: {}' "$file" || fail "$file: rights by default"
   [[ $(grep -c 'uses: actions/checkout@' "$file") == $(grep -c 'persist-credentials: false' "$file") ]] || fail "$file: checkout keeps the token"

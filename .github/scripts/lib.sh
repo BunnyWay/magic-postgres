@@ -9,6 +9,7 @@ readonly PACKAGE=magic-postgres-candidate
 readonly REPOSITORY=BunnyWay/magic-postgres
 readonly OWNER=${REPOSITORY%%/*}
 readonly REMOTE=ghcr.io/${OWNER,,}/$PACKAGE
+readonly SUITE=factory/full-suite
 
 # The messages are fixed texts. They never contain an input.
 refuse() {
@@ -20,11 +21,16 @@ need_format() { # value, pattern, name
   [[ $1 =~ ^$2$ ]] || refuse "$3 has a wrong format."
 }
 
+# The commit of the image. GITHUB_SHA is a different one: the commit of the scripts.
+need_commit() {
+  need_format "${COMMIT:-}" '[0-9a-f]{40}' "The commit input"
+}
+
 need_run() {
   [[ ${GITHUB_REPOSITORY:-} == "$REPOSITORY" ]] || refuse "This is a different repository."
   [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]] || refuse "Only a person can start this."
   [[ ${GITHUB_REF:-} == refs/heads/main ]] || refuse "Only main can become a candidate."
-  need_format "${GITHUB_SHA:-}" '[0-9a-f]{40}' "The commit"
+  need_commit
 }
 
 need_switch() {
@@ -39,8 +45,7 @@ need_private_repository() {
     || refuse "The repository is not private."
 }
 
-# A new attempt of an old run keeps its old GITHUB_SHA. So only GitHub can say
-# what main is now.
+# Only GitHub can say what main is now: GITHUB_SHA is main at the start of the run.
 newest_main() {
   local answer
   answer=$(gh api --method GET "repos/$REPOSITORY/git/ref/heads/main") || refuse "GitHub does not show main."
@@ -49,24 +54,16 @@ newest_main() {
     || refuse "The answer about main is not clear."
 }
 
-need_newest_main() {
-  local newest
-  newest=$(newest_main) || exit 1
-  [[ $newest == "$GITHUB_SHA" ]] || refuse "Main has a different commit now. Start a new run."
-}
-
-# Main can move forward during the gates. So the first attempt also accepts a
-# commit in the history of main. GitHub can repeat only the publish job, a long
-# time after the authorization. So a new attempt needs the newest commit.
-need_main_before_push() {
+# Merges continue during the full suite. So the commit can be behind main, but
+# it must be in the history of main.
+need_main_history() {
   local newest answer
-  [[ ${GITHUB_RUN_ATTEMPT:-} == 1 ]] || { need_newest_main; return; }
   newest=$(newest_main) || exit 1
-  [[ $newest != "$GITHUB_SHA" ]] || return 0
-  answer=$(gh api --method GET "repos/$REPOSITORY/compare/$GITHUB_SHA...$newest") \
+  [[ $newest != "$COMMIT" ]] || return 0
+  answer=$(gh api --method GET "repos/$REPOSITORY/compare/$COMMIT...$newest") \
     || refuse "GitHub does not compare the commit with main."
   # The URL and the base prove that this is the answer to our question.
-  answer=$(jq -ser --arg sha "$GITHUB_SHA" --arg path "/repos/$REPOSITORY/compare/$GITHUB_SHA...$newest" '
+  answer=$(jq -ser --arg sha "$COMMIT" --arg path "/repos/$REPOSITORY/compare/$COMMIT...$newest" '
     if length != 1 then error("not clear") else .[0] end
     | if (.url | endswith($path) | not) or .base_commit.sha != $sha then error("not clear")
       elif .status == "ahead" and .behind_by == 0 and .merge_base_commit.sha == $sha
@@ -75,6 +72,24 @@ need_main_before_push() {
       else error("not clear") end' <<<"$answer" 2>/dev/null) \
     || refuse "The comparison with main is not clear."
   [[ $answer == history ]] || refuse "The commit is not in the history of main."
+}
+
+# The proof of the full suite is a commit status. GitHub keeps all statuses, and
+# gives the newest first. A new status gets a higher ID, so the ID proves the order.
+need_full_suite() {
+  local answer
+  answer=$(gh api --method GET "repos/$REPOSITORY/commits/$COMMIT/statuses?per_page=100") \
+    || refuse "GitHub does not show the statuses of the commit."
+  answer=$(jq -ser --arg context "$SUITE" --arg path "/repos/$REPOSITORY/statuses/$COMMIT" '
+    if length == 1 and (.[0] | type == "array") then .[0] else error("not clear") end
+    | if all(.[]; (.url | endswith($path)) and (.context | type == "string")) then . else error("not clear") end
+    | map(select(.context == $context))
+    | if all(.[]; (.id | type == "number") and (.state | IN("success", "failure", "error", "pending")))
+        and map(.id) == (map(.id) | unique | reverse) then . else error("not clear") end
+    | if length == 0 then "none" else .[0].state end' <<<"$answer" 2>/dev/null) \
+    || refuse "The answer about the full suite is not clear."
+  [[ $answer != none ]] || refuse "The commit has no proof of the full suite."
+  [[ $answer == success ]] || refuse "The full suite is not green for this commit."
 }
 
 # A push can create a package, and nobody can prove its visibility before that.
@@ -113,8 +128,8 @@ login() {
 
 need_image() { # image
   [[ $(docker image inspect --format '{{.Id}}' "$1") == "$IMAGE_ID" ]] \
-    || refuse "This is not the image that passed the gates."
-  [[ $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1") == "$GITHUB_SHA" ]] \
+    || refuse "This is not the image of the build."
+  [[ $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1") == "$COMMIT" ]] \
     || refuse "The image is from a different commit."
 }
 
