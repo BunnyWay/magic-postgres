@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -90,22 +91,38 @@ func text(v any) (string, int) {
 	return string(b), 0
 }
 
-// The names inside this endpoint are invented.
-var testForm = Form{ID: "/key", Type: "/kind", Anycast: "ANY", Address: "/reach/0/ip", Ports: "/open", Public: "/out", Container: "/in"}
-
+// endpoint has the fields that the CLI 0.22.0 gave on the platform. The value of type and
+// the form of host are assumptions: nobody recorded them.
 func (f *fake) endpoint(id string) object {
-	kind, out, address := "ANY", 5432, public
-	switch f.fault {
-	case "cdn":
-		kind = "CDN"
-	case "other port":
-		out = 5433
-	case "private address":
-		address = "10.0.0.1"
-	case "no address":
-		address = ""
+	e := object{"id": id, "container": database, "name": anycast, "type": anycast, "host": public, "ssl": nil, "ports": "5432\u21925432"}
+	change := map[string]object{
+		"cdn":               {"type": "cdn"},
+		"type case":         {"type": "Anycast"},
+		"tls of platform":   {"ssl": true},
+		"ssl is false":      {"ssl": false},
+		"other container":   {"container": "sidecar"},
+		"other port":        {"ports": "5433\u21925432"},
+		"two ports":         {"ports": "5432\u21925432, 22\u219222"},
+		"no public port":    {"ports": "5432"},
+		"ports are a list":  {"ports": []string{"5432\u21925432"}},
+		"new field":         {"note": hunter},
+		"private address":   {"host": "10.0.0.1"},
+		"no address":        {"host": ""},
+		"null address":      {"host": nil},
+		"host is a name":    {"host": "app.example.com"},
+		"host with port":    {"host": public + ":5432"},
+		"host is IPv6":      {"host": "2606:4700::1"},
+		"unknown type+host": {"type": "Anycast", "host": "app.example.com"},
 	}
-	return object{"key": id, "kind": kind, "reach": []object{{"ip": address}}, "open": []object{{"out": out, "in": 5432}}, "note": hunter}
+	maps.Copy(e, change[f.fault])
+	switch f.fault {
+	case "no ssl field":
+		delete(e, "ssl")
+	case "old simulated form":
+		// SIMULATED: this form was invented before the preflight. The CLI never gave it.
+		return object{"key": id, "kind": "ANY", "reach": []object{{"ip": public}}, "open": []object{{"out": 5432, "in": 5432}}}
+	}
+	return e
 }
 
 func (f *fake) answer(dir string, args []string, call string) (string, int) {
@@ -134,7 +151,11 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 	case is("apps volumes list") && a == nil:
 		return "[]", 0
 	case is("api GET") && a == nil:
-		out, _ := text(object{"error": object{"title": "Not Found", "status": 404, "instance": "/v3/apps/" + id}, "status": 404})
+		instance := "/v3/apps/" + id
+		if f.fault == "app vanishes, other 404" {
+			instance = "/v3/apps/other"
+		}
+		out, _ := text(object{"error": object{"title": "Not Found", "status": 404, "instance": instance}, "status": 404})
 		return out, 1
 	case a == nil || a.name == "production-app":
 		return hunter, 1
@@ -167,8 +188,13 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		if f.fault == "other volume" {
 			a.volume += "x"
 		}
-		return hunter, 0
+		// The recorded answer. It has no ID and no address.
+		return text(object{"type": anycast, "containerPort": 5432, "publicPort": 5432})
 	case is("apps endpoints remove"):
+		if strings.HasPrefix(f.fault, "app vanishes") {
+			f.apps = slices.DeleteFunc(f.apps, func(x *fakeApp) bool { return x == a })
+			return hunter, 1
+		}
 		if f.fault == "endpoint stays" {
 			return hunter, 1
 		}

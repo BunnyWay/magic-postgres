@@ -36,8 +36,7 @@ const (
 
 // state is what the cleanup needs after a sudden end. It has no secret.
 type state struct {
-	Run  string `json:"run"`
-	Form Form   `json:"form"`
+	Run string `json:"run"`
 	// Name and CA are how a client checks the server.
 	Name     string   `json:"server_name"`
 	CA       string   `json:"ca,omitempty"`
@@ -66,7 +65,7 @@ func loadState(dir string) (state, error) {
 	var s state
 	text, err := readFile(filepath.Join(dir, stateFile))
 	if err != nil || json.Unmarshal(text, &s, json.RejectUnknownMembers(true)) != nil || s.Run != filepath.Base(dir) ||
-		s.Name != serverName(s.Run) || s.Form.check() != nil ||
+		s.Name != serverName(s.Run) ||
 		!slices.Contains([]reliability.State{reliability.Planned, reliability.Creating, reliability.Owned, reliability.Gone}, s.Endpoint.State) ||
 		s.Endpoint.ID != "" && !identity.MatchString(s.Endpoint.ID) {
 		return state{}, platform.Plain("the file state.json is missing or damaged")
@@ -124,7 +123,7 @@ func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledg
 	run := randomHex(4)
 	l = &reliability.Ledger{Run: run, Class: class, Config: s.config(), Began: time.Now().UTC(),
 		App: &reliability.Resource{Kind: platform.App, Name: appName(run), State: reliability.Planned}}
-	st = state{Run: run, Form: s.Form, Name: serverName(run), Endpoint: endpoint{State: reliability.Planned}}
+	st = state{Run: run, Name: serverName(run), Endpoint: endpoint{State: reliability.Planned}}
 	dir = filepath.Join(root, run)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", nil, st, err

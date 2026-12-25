@@ -62,7 +62,6 @@ type Spec struct {
 	// result is "partial" at most.
 	Witness int  `json:"witness_minutes"`
 	Help    Help `json:"help"`
-	Form    Form `json:"form"`
 }
 
 // Help has files with the help of the installed CLI for the two commands that the
@@ -70,32 +69,6 @@ type Spec struct {
 type Help struct {
 	Add    string `json:"add"`
 	Remove string `json:"remove"`
-}
-
-// Form tells where an endpoint in the answer of "apps endpoints list" has its values.
-// Nobody recorded it, so the operator gives it, and the tool guesses nothing. Public
-// and Container start at one entry of Ports, and the others at the endpoint.
-type Form struct {
-	ID   jsontext.Pointer `json:"id"`
-	Type jsontext.Pointer `json:"type"`
-	// Anycast is the exact value of Type for an Anycast endpoint.
-	Anycast   string           `json:"anycast"`
-	Address   jsontext.Pointer `json:"address"`
-	Ports     jsontext.Pointer `json:"ports"`
-	Public    jsontext.Pointer `json:"public"`
-	Container jsontext.Pointer `json:"container"`
-}
-
-func (f Form) check() error {
-	for _, p := range []jsontext.Pointer{f.ID, f.Type, f.Address, f.Ports, f.Public, f.Container} {
-		if p == "" || !p.IsValid() {
-			return platform.Plain("form: the form of an Anycast endpoint is not complete")
-		}
-	}
-	if f.Anycast == "" {
-		return platform.Plain("form: the value for the type Anycast is missing")
-	}
-	return nil
 }
 
 // Load reads a specification. An unknown field is an error.
@@ -137,7 +110,7 @@ func (s Spec) config() reliability.Config {
 
 // Check returns all problems. A simulation is no proof for a run on the platform.
 func (s Spec) Check(class string) error {
-	problems := []error{s.config().Check(), s.canary(class), s.Help.check(), s.Form.check()}
+	problems := []error{s.config().Check(), s.canary(class), s.Help.check()}
 	add := func(text string) { problems = append(problems, platform.Plain(text)) }
 	if !numberText.MatchString(s.Registry) {
 		add("the registry needs its number from the account")
@@ -169,7 +142,7 @@ func (h Help) check() error {
 		path, command string
 		words         []string
 	}{
-		{h.Add, "apps endpoints add", []string{"--id", "--container", "--type", "--public-port", "--container-port", anycast}},
+		{h.Add, "apps endpoints add", []string{"--id", "--container", "--type", "--public-port", "--container-port", "--ssl", anycast}},
 		{h.Remove, "apps endpoints remove", []string{"--id", "--force"}},
 	} {
 		text, err := readFile(x.path)
