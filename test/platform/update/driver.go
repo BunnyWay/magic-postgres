@@ -21,14 +21,25 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-// NotProven is in each plan and each result.
-var NotProven = []string{
-	"An update to a different major version, or a changed catalog: the run refuses both.",
-	"A rollback after ALTER EXTENSION UPDATE, or after a change of the settings.",
-	"Backups, load, public access, and a second container during the update.",
-	"The exact downtime. proven_seconds is only an upper limit.",
-	"A clean stop. The counts from the log are only a hint.",
-	"Automatic takeover and fencing.",
+// maxDowntime is the limit of the release gate for one change of the image.
+const maxDowntime = 2 * time.Minute
+
+// notProven is in each plan and each result.
+func (s Spec) notProven() []string {
+	list := []string{
+		"An update to a different major version, or a changed catalog: the run refuses both.",
+		"A rollback after ALTER EXTENSION UPDATE, or after a change of the settings.",
+		"A clean stop. The counts from the log are only a hint.",
+		"Automatic takeover and fencing.",
+	}
+	if !s.Backups {
+		return append(list, "Backups, load, public access, and a second container during the update.",
+			"The exact downtime. proven_seconds is only an upper limit.")
+	}
+	return append(list, "Load, and public access. The app in the same pod writes only two rows each second.",
+		"The app of a customer. A loop in the initial image stands in for it, and its own image never changes.",
+		"A restore from these backups, and a rollback after a restore.",
+		"An update during a backup, during an outage of S3, or after a crash.")
 }
 
 // Driver does one run. All fields are necessary.
@@ -45,6 +56,8 @@ type Driver struct {
 	book    *reliability.Ledger
 	secrets []string
 	result  *Summary
+	// endpoint and key are for the zone of the run.
+	endpoint, key string
 }
 
 // Change is one update or rollback.
@@ -53,16 +66,20 @@ type Change struct {
 	Asked time.Time `json:"asked_at"`
 	// Command is the time of the command, and Proven the time until all proofs of the
 	// new revision. Poll is the time between two looks.
-	Command float64  `json:"command_seconds"`
-	Proven  float64  `json:"proven_seconds"`
-	Poll    float64  `json:"poll_seconds"`
-	Before  Revision `json:"before"`
-	After   Revision `json:"after"`
+	Command float64 `json:"command_seconds"`
+	Proven  float64 `json:"proven_seconds"`
+	Poll    float64 `json:"poll_seconds"`
+	// Downtime is from the last row of the app in the same pod to its first row after
+	// the change. Only the case with backups has it.
+	Downtime float64  `json:"downtime_seconds,omitzero"`
+	Before   Revision `json:"before"`
+	After    Revision `json:"after"`
 }
 
 // Summary is the result of a run. It has no secret and no raw output.
 type Summary struct {
 	Result    string              `json:"result"`
+	Case      string              `json:"case"`
 	Class     string              `json:"class"`
 	Initial   string              `json:"initial"`
 	Target    string              `json:"target"`
@@ -99,7 +116,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		return s, err
 	}
 	d.spec, d.result = spec, &s
-	s = Summary{Class: d.Class, Initial: spec.Initial.Name, Target: spec.Target.Name, Rollback: spec.Rollback, NotProven: NotProven}
+	s = Summary{Case: spec.name(), Class: d.Class, Initial: spec.Initial.Name, Target: spec.Target.Name, Rollback: spec.Rollback, NotProven: spec.notProven()}
 	defer func() {
 		// Also after a panic.
 		unlock() // The cleanup takes this lock.
@@ -136,10 +153,28 @@ func (d *Driver) test(ctx context.Context) error {
 		return err
 	}
 	var first, second, third Revision
-	for _, step := range []struct {
+	var facts map[string]string
+	type step struct {
 		name string
 		do   func() error
-	}{
+	}
+	// protected proves that the app writes, that the backups work, and that all rows stay.
+	protected := func(name string, rows int, now *Revision) step {
+		return step{"Prove the app and the backups with the " + name, func() (err error) {
+			if err = d.alive(ctx); err != nil {
+				return err
+			}
+			if facts, err = d.zoneDriver().Protected(ctx, d.dir, d.book); err != nil {
+				return err
+			}
+			after, err := d.look(ctx, rows)
+			if err == nil && after.Started != now.Started {
+				err = stop("the database started again without a request")
+			}
+			return err
+		}}
+	}
+	steps := []step{
 		{"Deploy the initial image with an empty volume", func() error { return d.deploy(ctx) }},
 		{"Write rows, and use extensions", func() (err error) {
 			// Only the facts decide, so a lost answer does not repeat a change.
@@ -171,13 +206,38 @@ func (d *Driver) test(ctx context.Context) error {
 			}
 			return err
 		}},
-	} {
+	}
+	if d.spec.Backups {
+		steps = []step{
+			{"Create one zone without a pull zone", func() (err error) {
+				d.endpoint, d.key, err = d.zoneDriver().Zone(ctx, d.dir, d.book)
+				if err == nil {
+					d.secrets = append(d.secrets, d.key)
+				}
+				return err
+			}},
+			steps[0], steps[1], protected("initial image", rowsEach, &first),
+			steps[2], steps[3], protected("target", 2*rowsEach, &second),
+			steps[4], steps[5], protected("initial image after the rollback", 3*rowsEach, &third),
+			{"Compare the downtime with the limit", func() error {
+				facts = map[string]string{"limit_seconds": fmt.Sprint(maxDowntime.Seconds())}
+				for _, c := range d.result.Changes {
+					if c.Downtime > maxDowntime.Seconds() {
+						return stop(fmt.Sprintf("%s: the downtime is %.1f seconds, and the limit is %.0f", c.Name, c.Downtime, maxDowntime.Seconds()))
+					}
+				}
+				return nil
+			}},
+		}
+	}
+	for _, step := range steps {
 		d.Log("# " + step.name)
 		at := time.Now()
+		facts = nil
 		if err := step.do(); err != nil {
 			return fmt.Errorf("%s: %w", step.name, err)
 		}
-		d.result.Passed = append(d.result.Passed, reliability.Step{Name: step.name, Ended: time.Now().UTC(), Seconds: time.Since(at).Seconds()})
+		d.result.Passed = append(d.result.Passed, reliability.Step{Name: step.name, Ended: time.Now().UTC(), Seconds: time.Since(at).Seconds(), Facts: facts})
 	}
 	return nil
 }
@@ -384,7 +444,7 @@ func (d *Driver) live(ctx context.Context) error {
 		}
 	}
 	found, err := platform.Target{Profile: d.spec.Profile, App: a.ID, Name: a.Name, Region: region,
-		Containers: []platform.TargetContainer{{Name: database, Image: d.image.Name, Registry: d.spec.Registry}},
+		Containers: d.spec.containers(d.image),
 		Volume:     platform.TargetVolume{ID: a.Volume, Name: volumeName, GB: volumeGB}}.Compare(got)
 	if err != nil {
 		return err
@@ -395,21 +455,28 @@ func (d *Driver) live(ctx context.Context) error {
 
 func (d *Driver) configure(i Image) error {
 	d.image = i
-	text, err := d.spec.settings(d.book.App.Name, i.Name)
+	text, err := d.spec.settings(d.book, i.Name, d.endpoint)
 	if err != nil {
 		return err
+	}
+	if d.leaks(string(text)) {
+		return stop("a secret must not be in bunny.jsonc")
 	}
 	return os.WriteFile(filepath.Join(d.dir, appDir, "bunny.jsonc"), text, 0o600)
 }
 
-// deploy creates the app. The secret is only in .env, and never an argument.
+// deploy creates the app. The secrets are only in .env, and never an argument.
 func (d *Driver) deploy(ctx context.Context) error {
 	if err := d.configure(d.spec.Initial); err != nil {
 		return err
 	}
-	password := randomHex(24)
-	d.secrets = append(d.secrets, password)
-	if err := os.WriteFile(filepath.Join(d.dir, appDir, ".env"), []byte("SECRET_POSTGRES_PASSWORD="+password+"\n"), 0o600); err != nil {
+	password, passphrase := randomHex(24), randomHex(24)
+	d.secrets = append(d.secrets, password, passphrase)
+	env := secretPassword + "=" + password + "\n"
+	if d.spec.Backups {
+		env += secretPassphrase + "=" + passphrase + "\n" + secretKey + "=" + d.key + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(d.dir, appDir, ".env"), []byte(env), 0o600); err != nil {
 		return err
 	}
 	if there, err := d.find(ctx); err != nil || there {
@@ -472,7 +539,10 @@ func (d *Driver) change(ctx context.Context, name string, to Image, before Revis
 		if c.After, err = d.look(ctx, before.Rows); err != nil {
 			return err
 		}
-		return follows(before, c.After, build)
+		if err = follows(before, c.After, build); err == nil && d.spec.Backups {
+			c.Downtime, err = d.downtime(ctx, before, c.After)
+		}
+		return err
 	})
 	if err != nil {
 		return Revision{}, err
@@ -517,14 +587,18 @@ func (d *Driver) linked() bool {
 	return found
 }
 
+// zoneDriver has the zone, the checks of the backups, and the cleanup.
+func (d *Driver) zoneDriver() *reliability.Driver {
+	return &reliability.Driver{CLI: d.CLI, Class: d.Class, Time: d.Time, Shape: host.Recorded, Log: d.Log}
+}
+
 // cleanup lets the package reliability remove everything, and reads its proof.
 func (d *Driver) cleanup(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx)
 	err := os.RemoveAll(filepath.Join(d.dir, "private"))
 	// Its cleanup asks for the version only one time.
 	err = errors.Join(err, d.until(ctx, d.Time.Gone, "answer of the CLI", func() error { return d.version(ctx) }))
-	cleaner := reliability.Driver{CLI: d.CLI, Class: d.Class, Time: d.Time, Shape: host.Recorded, Log: d.Log}
-	err = errors.Join(err, cleaner.Cleanup(ctx, d.dir))
+	err = errors.Join(err, d.zoneDriver().Cleanup(ctx, d.dir))
 	book, bad := loadLedger(d.dir)
 	if bad != nil {
 		return errors.Join(err, bad)

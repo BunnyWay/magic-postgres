@@ -544,7 +544,7 @@ func (p *Platform) deploy(dir string) (*App, bool) {
 	secrets, err2 := os.ReadFile(filepath.Join(dir, ".env"))
 	p.number++
 	a := &App{ID: fmt.Sprintf("SIM%d", p.number), Env: map[string]string{}, hidden: p.Faults.Late}
-	if err != nil || err2 != nil || json.Unmarshal(text, &a.config) != nil {
+	if err != nil || err2 != nil || json.Unmarshal(text, &a.config) != nil || !platform.NameFirst(text) {
 		return nil, false
 	}
 	c, ok := a.config.App.Containers["db"]

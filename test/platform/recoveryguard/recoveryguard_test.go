@@ -290,6 +290,9 @@ func TestSettings(t *testing.T) {
 	c := config()
 	one, _ := c.settings("x", s3Host, "z", named("p"), false)
 	two, _ := c.settings("x", s3Host, "z", named("p"), true)
+	if !platform.NameFirst(one) || !platform.NameFirst(two) {
+		t.Error("the guard of the test host refuses the order of the fields")
+	}
 	var a, b map[string]any
 	if json.Unmarshal(one, &a) != nil || json.Unmarshal(two, &b) != nil {
 		t.Fatal("no JSON")

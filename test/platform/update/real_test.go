@@ -2,6 +2,7 @@ package update
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
 func dockerDo(t *testing.T, args ...string) string {
@@ -51,23 +53,39 @@ func inContainer(c *docker.Container, script string) (string, int) {
 	return string(out), cmd.ProcessState.ExitCode()
 }
 
-// TestRealImages does the complete run with two local images on one volume. Only the
-// platform is a stand-in, so it is no evidence for bunny.net.
-func TestRealImages(t *testing.T) {
-	initial, target := localImages(t)
-	t.Logf("%s -> %s", initial, target)
-	c := spec(t)
-	images := map[string]string{c.Initial.Name: initial, c.Target.Name: target}
-	volume := docker.Volume(t)
-	var all []*docker.Container
+const caFile = "/etc/s3-ca.pem"
 
-	f := newFake()
-	f.started = func(dir string, a *fakeApp) {
+// realPlatform gives the app of the fake real containers on one volume, and its zone an
+// S3 stand-in.
+type realPlatform struct {
+	*fake
+	all   []*docker.Container // The databases, the running one is the last.
+	store *s3.Server
+}
+
+func (p *realPlatform) db() *docker.Container { return p.all[len(p.all)-1] }
+
+func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
+	p := &realPlatform{fake: newFake()}
+	volume, app := docker.Volume(t), ""
+	p.hook = func(call string) {
+		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
+			var err error
+			if p.store, err = s3.Start(words[3], fakeKey, "read-only-password"); err != nil {
+				t.Error(err)
+				return
+			}
+			t.Cleanup(p.store.Close)
+			p.endpoint = fmt.Sprintf("%s:%d", p.endpoint, p.store.Port)
+		}
+	}
+	p.started = func(dir string, a *fakeApp) {
 		a.old = 0
 		var file struct {
 			App struct {
 				Containers map[string]struct {
-					Env map[string]string `json:"env"`
+					Env     map[string]string `json:"env"`
+					Command []string          `json:"command"`
 				} `json:"containers"`
 			} `json:"app"`
 		}
@@ -75,47 +93,136 @@ func TestRealImages(t *testing.T) {
 		if err := json.Unmarshal(settings, &file); err != nil {
 			t.Error(err)
 		}
-		secret, _ := os.ReadFile(filepath.Join(dir, ".env"))
-		name, value, _ := strings.Cut(strings.TrimSpace(string(secret)), "=")
-		env := file.App.Containers[database].Env
-		for k, v := range env {
-			if v == name {
-				env[k] = value
+		secrets, _ := os.ReadFile(filepath.Join(dir, ".env"))
+		for line := range strings.Lines(string(secrets)) {
+			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+			for _, c := range file.App.Containers {
+				for k, v := range c.Env {
+					if v == name {
+						c.Env[k] = value
+					}
+				}
 			}
 		}
-		if len(all) > 0 {
-			all[len(all)-1].Stop()
+		// The platform replaces the complete pod.
+		if len(p.all) > 0 {
+			p.db().Stop()
 		}
-		all = append(all, docker.Start(t, docker.Options{Image: images[a.image], Env: env, Ports: []string{},
-			Volumes: map[string]string{volume: "/var/lib/postgresql"}}))
+		if app != "" {
+			dockerDo(t, "rm", "-f", app)
+		}
+		o := docker.Options{Image: images[a.image], Env: file.App.Containers[database].Env, Ports: []string{},
+			Volumes: map[string]string{volume: "/var/lib/postgresql"}}
+		if p.store != nil {
+			o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.id
+			o.Hosts, o.Files = []string{"de-s3.storage.bunnycdn.com"}, map[string][]byte{caFile: p.store.CA}
+		}
+		p.all = append(p.all, docker.Start(t, o))
+		if side, ok := file.App.Containers[client]; ok {
+			args := []string{"run", "-d", "--network", "container:" + p.db().ID, "--entrypoint", side.Command[0]}
+			for k, v := range side.Env {
+				args = append(args, "-e", k+"="+v)
+			}
+			app = dockerDo(t, append(append(args, images[a.app]), side.Command[1:]...)...)
+			id := app
+			t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", id).Run() })
+		}
 	}
-	f.exec = func(script string) (string, int) { return inContainer(all[len(all)-1], script) }
-	f.log = func() (text string) {
-		for _, c := range all {
+	p.exec = func(script string) (string, int) { return inContainer(p.db(), script) }
+	p.log = func() (text string) {
+		for _, c := range p.all {
 			text += c.Logs() + "\n"
 		}
 		return text
 	}
+	return p
+}
 
-	d := driver(f)
+func (p *realPlatform) driver(t *testing.T) *Driver {
+	d := driver(p.fake)
 	d.Log = func(s string) {
 		if strings.HasPrefix(s, "#") {
 			t.Log(s)
 		}
 	}
-	d.Time.Poll, d.Time.Ready, d.Time.Gone = 200*time.Millisecond, time.Minute, 20*time.Second
-	s, err := d.Run(t.Context(), root(t), c)
-	if err != nil || s.Result != "pass" || len(s.Changes) != 2 {
-		t.Fatalf("%s %v", s.Result, err)
-	}
-	clean(t, f, d)
-	for i, want := range []LogCount{{"initial", "counted", 1, 1, 0, 0}, {"update", "counted", 2, 2, 1, 0}, {"rollback", "counted", 3, 3, 2, 0}} {
-		if s.Logs[i] != want {
-			t.Errorf("log: %+v", s.Logs[i])
+	d.Time.Poll, d.Time.Ready, d.Time.Gone = 200*time.Millisecond, 3*time.Minute, 20*time.Second
+	return d
+}
+
+// TestRealImages does the complete run of both cases at the same time, each one with two
+// local images on its own volume. Only the platform and S3 are stand-ins, so it is no
+// evidence for bunny.net.
+func TestRealImages(t *testing.T) {
+	initial, target := localImages(t)
+	t.Logf("%s -> %s", initial, target)
+	cases(t, func(t *testing.T, c Spec) {
+		t.Parallel()
+		p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
+		d := p.driver(t)
+		s, err := d.Run(t.Context(), root(t), c)
+		if err != nil || s.Result != "pass" || len(s.Changes) != 2 {
+			t.Fatalf("%s %v", s.Result, err)
 		}
-	}
-	for _, x := range s.Changes {
-		t.Logf("%s: %.1fs\n%+v\n%+v", x.Name, x.Proven, x.Before, x.After)
+		clean(t, p.fake, d)
+		for i, want := range []LogCount{{"initial", "counted", 1, 1, 0, 0}, {"update", "counted", 2, 2, 1, 0}, {"rollback", "counted", 3, 3, 2, 0}} {
+			if s.Logs[i] != want {
+				t.Errorf("log: %+v", s.Logs[i])
+			}
+		}
+		for _, x := range s.Changes {
+			if c.Backups != (x.Downtime > 0) || x.Downtime > x.Proven+1 { // The last row can be older than the command.
+				t.Errorf("%s: %.1fs without the app", x.Name, x.Downtime)
+			}
+			t.Logf("%s: %.1fs, downtime %.1fs\n%+v\n%+v", x.Name, x.Proven, x.Downtime, x.Before, x.After)
+		}
+		for _, step := range s.Passed {
+			if step.Facts != nil {
+				t.Logf("%s %v", step.Name, step.Facts)
+			}
+		}
+	})
+}
+
+// TestRealFaults breaks a real database after the update. The run must fail, and leave
+// nothing.
+func TestRealFaults(t *testing.T) {
+	initial, target := localImages(t)
+	for name, x := range map[string]struct {
+		call string // The fault comes before the command number nth with this text.
+		nth  int
+		do   func(p *realPlatform, d *Driver)
+		want string
+	}{
+		"backups stop": {fmt.Sprintf("generate_series(%d", rowsEach+1), 1, func(p *realPlatform, d *Driver) {
+			p.store.SetFaults(s3.Outage())
+			d.Time.Ready = 15 * time.Second
+		}, "in S3"},
+		"lost row": {"apps deploy", 2, func(p *realPlatform, d *Driver) {
+			if out, err := p.db().Exec("psql", "-Xqc", "delete from update_rows where n = 7"); err != nil {
+				t.Errorf("%v %s", err, out)
+			}
+		}, "ROWS ARE LOST"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := spec(t)
+			c.Backups = true
+			p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
+			d := p.driver(t)
+			zone, n := p.hook, 0
+			p.hook = func(call string) {
+				if zone(call); strings.Contains(call, x.call) {
+					if n++; n == x.nth {
+						x.do(p, d)
+					}
+				}
+			}
+			s, err := d.Run(t.Context(), root(t), c)
+			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || n != x.nth {
+				t.Fatalf("%s %d %v", s.Result, n, err)
+			}
+			clean(t, p.fake, d)
+		})
 	}
 }
 

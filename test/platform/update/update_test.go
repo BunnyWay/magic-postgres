@@ -73,6 +73,15 @@ func spec(t *testing.T) Spec {
 	return s
 }
 
+// cases runs a test for both cases.
+func cases(t *testing.T, do func(t *testing.T, c Spec)) {
+	for _, backups := range []bool{false, true} {
+		c := spec(t)
+		c.Backups = backups
+		t.Run(c.name(), func(t *testing.T) { do(t, c) })
+	}
+}
+
 func root(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "root")
@@ -84,7 +93,8 @@ func root(t *testing.T) string {
 
 func driver(f *fake) *Driver {
 	fast := host.Normal
-	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
+	// Ready and Gone are long enough for a busy computer. Only a fault waits for them.
+	fast.Poll, fast.Late, fast.Ready, fast.Gone = 5*time.Millisecond, 100*time.Millisecond, 3*time.Second, 3*time.Second
 	return &Driver{CLI: f, Class: simulated, Time: fast, Log: func(string) {}}
 }
 
@@ -100,12 +110,12 @@ func safe(t *testing.T, f *fake, dir string, secrets []string) {
 		}
 		return nil
 	})
-	for _, s := range append([]string{hunter}, secrets...) {
+	for _, s := range append([]string{hunter, fakeKey}, secrets...) {
 		if strings.Contains(all, s) {
 			t.Error("a secret is in a command or in the folder")
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^apps (undeploy|delete|exec).*foreign1.*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|exec|credentials).*(foreign1| 11 ).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign app is in %q", m)
 	}
 }
@@ -115,40 +125,59 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	if len(f.apps) != 1 || f.apps[0].id != "foreign1" {
 		t.Errorf("left: %d apps", len(f.apps))
 	}
+	if len(f.zones) != 1 || f.zones["11"] == "" {
+		t.Errorf("left: zones %v", f.zones)
+	}
 	if l, err := loadLedger(d.dir); err != nil || !l.Closed || l.App.State != reliability.Gone && l.App.State != reliability.Planned {
 		t.Errorf("the ledger is open: %v", err)
 	}
 	safe(t, f, d.dir, d.secrets)
 }
 
-func TestUpdateAndRollback(t *testing.T) {
+func TestUpdateAndRollback(t *testing.T) { cases(t, updateAndRollback) }
+
+func updateAndRollback(t *testing.T, c Spec) {
 	f := newFake()
 	d := driver(f)
-	c := spec(t)
 	if _, err := d.Run(t.Context(), root(t), c); err != nil {
 		t.Fatal(err)
 	}
 	clean(t, f, d)
 	text, _ := os.ReadFile(filepath.Join(d.dir, ResultFile))
 	var s Summary
-	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Cleanup != "complete" || s.Class != simulated || len(s.Changes) != 2 || len(s.Passed) != 6 {
+	steps, downtime := 6, 0.0
+	if c.Backups {
+		steps, downtime = 11, 29
+	}
+	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.name() || s.Cleanup != "complete" || s.Class != simulated || len(s.Changes) != 2 || len(s.Passed) != steps {
 		t.Fatalf("%s", text)
 	}
 	update, rollback := s.Changes[0], s.Changes[1]
 	if update.Before.Digest != c.Initial.digest() || update.After.Digest != c.Target.digest() || rollback.After.Digest != c.Initial.digest() ||
 		update.After.Build == update.Before.Build || rollback.After.Build != update.Before.Build || rollback.After.Volume != update.Before.Volume ||
-		rollback.After.Rows != 1000 || update.Asked.IsZero() || !(update.Proven >= update.Command) || !(rollback.Proven > 0) {
+		rollback.After.Rows != 1000 || update.Downtime != downtime || rollback.Downtime != downtime || update.Asked.IsZero() || !(update.Proven >= update.Command) || !(rollback.Proven > 0) {
 		t.Errorf("%+v\n%+v", update, rollback)
 	}
 	want := []LogCount{{"initial", "counted", 1, 1, 0, 0}, {"update", "counted", 2, 2, 1, 0}, {"rollback", "counted", 3, 3, 2, 0}}
 	if !slices.Equal(s.Logs, want) {
 		t.Errorf("%+v", s.Logs)
 	}
+	backups := map[string]bool{}
+	for _, step := range s.Passed {
+		if name := step.Facts["backup"]; name != "" {
+			backups[name] = true
+		}
+	}
+	if c.Backups != (len(backups) == 3) {
+		t.Errorf("new backups: %v", backups)
+	}
 }
 
 // TestFaults breaks one fact at the update (2) or at the rollback (3). Each one must
 // fail the run, and leave nothing.
-func TestFaults(t *testing.T) {
+func TestFaults(t *testing.T) { cases(t, faults) }
+
+func faults(t *testing.T, c Spec) {
 	for _, x := range []struct {
 		fault string
 		at    int
@@ -170,13 +199,26 @@ func TestFaults(t *testing.T) {
 		{"no link", 1, "BLOCKED"},
 		{"second app", 2, "more than one app"},
 		{"second app", 3, "more than one app"},
+		{"backups stop", 1, "in S3"},
+		{"backups stop", 2, "in S3"},
+		{"backups stop", 3, "in S3"},
+		{"backup fails", 2, "requested backup failed"},
+		{"old backup", 3, "not a new one"},
+		{"at risk", 2, "status Protected"},
+		{"gap", 3, "status Protected"},
+		{"silent app", 1, "app in the same pod"},
+		{"no app after the change", 2, "before and after the change"},
+		{"long downtime", 3, "the downtime is 120.1 seconds"},
 	} {
+		if !c.Backups && slices.Contains(onlyBackups, x.fault) {
+			continue
+		}
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
 			f.fault, f.at = x.fault, x.at
 			d := driver(f)
-			s, err := d.Run(t.Context(), root(t), spec(t))
+			s, err := d.Run(t.Context(), root(t), c)
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || strings.Contains(err.Error(), hunter) {
 				t.Fatalf("%s %v", s.Result, err)
 			}
@@ -184,6 +226,9 @@ func TestFaults(t *testing.T) {
 		})
 	}
 }
+
+// onlyBackups are the faults that the case without backups cannot see.
+var onlyBackups = []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change", "long downtime"}
 
 // TestNotProvenCleanup shows that an unknown volume or a remaining app keeps the run
 // open.
@@ -197,13 +242,16 @@ func TestNotProvenCleanup(t *testing.T) {
 		{"new volume", 2, "different volume"},
 		{"second volume", 1, "second or a different volume"},
 		{"second volume", 2, "second or a different volume"},
+		{"zone stays", 1, "NOT REMOVED"},
 	} {
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
 			f.fault, f.at = x.fault, x.at
 			d := driver(f)
-			s, err := d.Run(t.Context(), root(t), spec(t))
+			c := spec(t)
+			c.Backups = true
+			s, err := d.Run(t.Context(), root(t), c)
 			if err == nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), x.want) {
 				t.Fatalf("%s %v", s.Cleanup, err)
 			}
@@ -253,9 +301,11 @@ func TestLostAnswers(t *testing.T) {
 }
 
 // TestInterrupted stops the run at each command. The cleanup still removes everything.
-func TestInterrupted(t *testing.T) {
+func TestInterrupted(t *testing.T) { cases(t, interrupted) }
+
+func interrupted(t *testing.T, c Spec) {
 	f := newFake()
-	if _, err := driver(f).Run(t.Context(), root(t), spec(t)); err != nil {
+	if _, err := driver(f).Run(t.Context(), root(t), c); err != nil {
 		t.Fatal(err)
 	}
 	for i := range f.calls {
@@ -271,32 +321,42 @@ func TestInterrupted(t *testing.T) {
 				}
 			}
 			d := driver(f)
-			d.Run(ctx, root(t), spec(t))
+			d.Run(ctx, root(t), c)
 			clean(t, f, d)
 		})
 	}
 }
 
-// TestKilled leaves a run at each deployment, like SIGKILL. The package reliability
-// cleans up with only the folder.
-func TestKilled(t *testing.T) {
-	for at := range 3 {
+// TestKilled leaves a run directly before and after each change, like SIGKILL. The
+// package reliability cleans up with only the folder, also the zone.
+func TestKilled(t *testing.T) { cases(t, killed) }
+
+func killed(t *testing.T, c Spec) {
+	f := newFake()
+	if _, err := driver(f).Run(t.Context(), root(t), c); err != nil {
+		t.Fatal(err)
+	}
+	changes := func(call string) bool {
+		return strings.HasPrefix(call, "apps deploy") || strings.HasPrefix(call, "storage zones cre")
+	}
+	for at, call := range f.calls {
+		if !changes(call) && (at == 0 || !changes(f.calls[at-1])) {
+			continue
+		}
 		t.Run(fmt.Sprint(at+1), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
 			d := driver(f)
 			n := 0
 			f.hook = func(call string) {
-				if strings.HasPrefix(call, "apps deploy") {
-					if n++; n == at+1 {
-						panic("killed")
-					}
+				if n++; n == at+1 {
+					panic("killed")
 				}
 			}
 			func() {
 				defer func() { recover() }()
 				// The cleanup of Run cannot happen after SIGKILL, so call the test alone.
-				d.spec, d.result = spec(t), &Summary{}
+				d.spec, d.result = c, &Summary{}
 				var err error
 				if d.dir, d.book, err = reserve(root(t), d.spec, d.Class); err != nil {
 					t.Error(err)
@@ -318,6 +378,11 @@ func TestRefusedProofs(t *testing.T) {
 	good := spec(t)
 	if err := good.Check(simulated, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+	short := good
+	short.Initial.Manifest, short.Target.Manifest = "", ""
+	if err := short.Check(simulated, time.Now()); err != nil {
+		t.Errorf("without the manifests: %v", err)
 	}
 	with := func(change func(*reliability.Summary)) func(*Spec) {
 		return func(s *Spec) {
@@ -449,6 +514,7 @@ func TestScripts(t *testing.T) {
 	}
 	for name, x := range map[string]struct{ script, want string }{
 		"ready":      {readyScript, "select 'ready=' || 42 where current_setting('data_directory') not like '%.creating'"},
+		"alive":      {aliveScript, "select 'alive=' || (count(*) > 0) from update_beats where at > clock_timestamp() - interval '10 seconds'"},
 		"write":      {WriteScript("0123abcd", 1, 5), "insert into update_rows select n, md5('0123abcd:' || n) from generate_series(1, 5) n"},
 		"facts":      {FactsScript, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
 		"extensions": {ExtensionScript, "create index on update_trgm using gin (w gin_trgm_ops)"},

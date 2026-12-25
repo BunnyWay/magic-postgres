@@ -1,5 +1,6 @@
 // Package update tests one update and one rollback on Magic Containers, with the
-// same app, the same volume, and the same major version of Postgres. Its ledger has
+// same app, the same volume, and the same major version of Postgres. One case has no
+// backups, and the other one has backups and an app in the same pod. The ledger has
 // the form of the package reliability, which does the complete cleanup. README.md
 // has the commands, and what a pass does not prove.
 package update
@@ -24,6 +25,7 @@ import (
 const (
 	region     = "DE"
 	database   = "db"
+	client     = "app"
 	volumeName = "postgres-data"
 	volumeGB   = 1
 	// privacyAge is how old the proof can be that the package is private.
@@ -42,13 +44,25 @@ type Spec struct {
 	Target    Image    `json:"target"`
 	// Rollback must be the complete name of the initial image. It has no default.
 	Rollback string `json:"rollback"`
+	// Backups selects the case with backups in an own zone, and with an app in the same
+	// pod. It is an option of the command, so both cases can use one file.
+	Backups bool `json:"-"`
+}
+
+func (s Spec) name() string {
+	if s.Backups {
+		return "backups"
+	}
+	return "plain"
 }
 
 // Image is one image with its own proofs.
 type Image struct {
 	// Name is NAME:TAG@sha256:DIGEST.
 	Name string `json:"image"`
-	// Manifest is a file with the exact bytes that the registry has for the digest.
+	// Manifest is a file with the exact bytes that the registry has for the digest. It
+	// can be empty: the persistence run proves the digest, and Build in Revision proves
+	// that the two images are different. The file only shows a mistake before the start.
 	Manifest string `json:"manifest"`
 	// Anonymous is the HTTP status for a reader without a login, at the time Checked.
 	Anonymous int       `json:"anonymous_status"`
@@ -92,7 +106,11 @@ func readFile(path string) ([]byte, error) {
 // config is the part that the package reliability knows. Its track gives the name of
 // the app, so its cleanup accepts the ledger.
 func (s Spec) config(i Image) reliability.Config {
-	return reliability.Config{Track: reliability.Persistence, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
+	track := reliability.Persistence
+	if s.Backups {
+		track = reliability.S3Outage // The one with a zone.
+	}
+	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
 		Minutes: s.Minutes, Allowance: s.Allowance, Outside: s.Outside}
 }
 
@@ -148,6 +166,9 @@ func (s Spec) Check(class string, now time.Time) error {
 // manifest compares the bytes with the digest. It returns the digests inside: the
 // configuration of an image, or the images of an index.
 func (i Image) manifest() (parts []string, err error) {
+	if i.Manifest == "" {
+		return nil, nil
+	}
 	text, err := readFile(i.Manifest)
 	if err != nil {
 		return nil, platform.Plain("the manifest is missing or too large")
@@ -209,15 +230,38 @@ func (s Spec) canary(i Image, class string) (string, error) {
 	return l.Run, nil
 }
 
-// settings returns bunny.jsonc. The password is only the name of a line in .env.
-func (s Spec) settings(app, image string) ([]byte, error) {
+// The lines in .env. bunny.jsonc has only these names.
+const (
+	secretPassword   = "SECRET_POSTGRES_PASSWORD"
+	secretPassphrase = "SECRET_BACKUP_PASSPHRASE"
+	secretKey        = "SECRET_S3_SECRET_KEY"
+)
+
+// settings returns bunny.jsonc. The app in the same pod is a loop in the initial image,
+// because its digest is proven. An update never changes it.
+func (s Spec) settings(l *reliability.Ledger, image, endpoint string) ([]byte, error) {
 	type object = map[string]any
-	return json.Marshal(object{"version": "2026-05-11", "app": object{"name": app, "regions": []string{region},
-		"scaling": object{"min": 1, "max": 1}, "containers": object{database: object{
-			"image": image, "registry": s.Registry, "endpoints": []string{},
-			"env":     object{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"},
-			"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}},
-		}}}}, jsontext.WithIndent("  "), json.Deterministic(true))
+	env := object{"POSTGRES_PASSWORD": secretPassword, "BACKUPS": "off"}
+	containers := object{database: object{"image": image, "registry": s.Registry, "endpoints": []string{}, "env": env,
+		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}}}}
+	if s.Backups {
+		// Like a customer, the run gives no BACKUP_NAME.
+		env["BACKUPS"], env["BACKUP_PASSPHRASE"] = "on", secretPassphrase
+		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, secretKey
+		containers[client] = object{"image": s.Initial.Name, "registry": s.Registry, "endpoints": []string{},
+			"command": []string{"tini", "--", "bash", "-c", beatScript},
+			"env":     object{"PGHOST": "localhost", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
+	}
+	return reliability.File(l.App.Name, containers)
+}
+
+// containers are the exact containers that must run with this image of the database.
+func (s Spec) containers(i Image) []platform.TargetContainer {
+	list := []platform.TargetContainer{{Name: database, Image: i.Name, Registry: s.Registry}}
+	if s.Backups {
+		list = append(list, platform.TargetContainer{Name: client, Image: s.Initial.Name, Registry: s.Registry})
+	}
+	return list
 }
 
 // Plan returns the dry run as text. It starts nothing, and writes nothing.
@@ -225,13 +269,23 @@ func (s Spec) Plan(now time.Time) (string, error) {
 	if err := s.Check(reliability.ClassPlatform, now); err != nil {
 		return "", err
 	}
-	text, err := s.settings(appName("RUN"), s.Initial.Name)
+	l := s.ledger("RUN", reliability.ClassPlatform)
+	text, err := s.settings(l, s.Initial.Name, "S3_ENDPOINT_OF_THE_ZONE")
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
+	return fmt.Sprintf("Dry run of the case "+s.name()+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
-		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, *s.Outside, text, strings.Join(NotProven, "\n- ")), nil
+		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, *s.Outside, text, strings.Join(s.notProven(), "\n- ")), nil
 }
 
-func appName(run string) string { return "mpg-rel-" + run + "-" + string(reliability.Persistence) }
+// ledger uses the exact names of the package reliability: its cleanup accepts no others.
+func (s Spec) ledger(run, class string) *reliability.Ledger {
+	c := s.config(s.Initial)
+	l := &reliability.Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
+		App: &reliability.Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: reliability.Planned}}
+	if s.Backups {
+		l.Zone = &reliability.Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: reliability.Planned}
+	}
+	return l
+}
