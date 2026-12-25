@@ -39,9 +39,7 @@ Use standalone only if the database must be apart from your app. Clients then ne
 
 ## Quick start
 
-The target is five minutes, after you have the items below. Nobody measured it yet.
-
-> **Nobody ran these exact steps on Magic Containers yet.** Our live tests used generated files with the same image. Not verified: the filled template, the short `apps exec` commands, and the login of the user `app`.
+The target is five minutes, after you have the items below. In four tests in Frankfurt, the first query worked less than 40 seconds after step 1. The first backup was complete in less than one minute. A script filled in the values, so add your own time for step 2.
 
 You need:
 
@@ -50,7 +48,7 @@ You need:
 - a copy of this repository;
 - the tag and digest of the private test image, from the run in the [test evidence](docs/release-gates.md#evidence-ledger);
 - [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
-- an empty storage zone with S3, only for this database.
+- an [empty storage zone with S3](docs/magic-containers.md#storage-zone), only for this database.
 
 1. In this repository, copy the template to a folder outside Git:
 
@@ -60,7 +58,7 @@ You need:
    install -m 600 templates/sidecar/env.template ~/my-db/.env
    ```
 
-2. Replace each `REPLACE_…` in both files. For the size, also remove the quotes.
+2. Replace each `REPLACE_…` in both files. [This table](docs/magic-containers.md#the-values) shows where you find each value. For the size, also remove the quotes.
 
    Make the two passwords and the passphrase in your password manager. Use only letters and numbers, 32 or more. **Without the passphrase, nobody can read the backups.**
 
@@ -80,13 +78,15 @@ You need:
    bunny apps deploy --container db
    ```
 
+   The CLI warns that `registry` is deprecated. This is normal.
+
 You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, or a second database in one app, needs [`BACKUP_NAME`](docs/backup-identity.md#when-you-need-backup_name).
 
 The [deployment guide](docs/magic-containers.md#deploy) explains each step, and the standalone templates.
 
 ## Check that it works
 
-Run these commands in `~/my-db`:
+Wait for about 30 seconds, and then run these commands in `~/my-db`. If one fails, for example with `Container db not found`, the database is not ready. Try again:
 
 ```sh
 bunny apps exec --container db -- magic-postgres status
@@ -101,7 +101,7 @@ The query must show PostgreSQL 19. The status must show these three lines:
 | `Protection` | `Protected` |
 | `Last backup` | A name and a time |
 
-The first backup starts automatically. Run `status` again until all three are good. `AT RISK` and `not known` are [not good](docs/backups.md#is-my-data-safe-now).
+The first backup starts automatically. Until it is complete, the status shows `AT RISK`. Run `status` again until all three lines are good. If `AT RISK` or `not known` stays for more than some minutes, it is [not good](docs/backups.md#is-my-data-safe-now).
 
 **Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app.
 

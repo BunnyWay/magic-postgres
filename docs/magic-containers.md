@@ -2,7 +2,7 @@
 
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
 
-**Nobody deployed these exact files yet.** The CLI accepts their format in a dry run. The image itself passed tests on the platform, with generated files: see [What is not proven](#what-is-not-proven). Use no customer data.
+The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven). Use no customer data.
 
 | Template | Use it for | Public endpoint |
 |---|---|---|
@@ -18,7 +18,7 @@ You need:
 
 - **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](versioning.md). There is no release yet, only test images with a tag `candidate-…`. The [test evidence](release-gates.md#evidence-ledger) has the digest and the run of the private test image. For a newer one, use the digest from the summary of "Verify". See [Private release](private-release.md).
 - **Pull access,** see the next section.
-- **An empty storage zone** with S3, only for this database. The key can read and delete all files in the zone.
+- **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
 - **Bunny CLI 0.22.0.** The `apps` commands are a preview, and a different version can behave differently.
 - **Approval for the cost** of the app, the volume, and the storage.
 
@@ -39,6 +39,17 @@ The token stays in your bunny.net account, and never in a file.
 
 Never make the package public to correct a failed pull.
 
+### Storage zone
+
+The first command creates the zone, and it costs money. `--force` skips the questions of the CLI. The second command shows the key on your screen.
+
+```sh
+bunny storage zones create my-db-backups --region DE --tier hdd --s3 --force
+bunny storage zones credentials my-db-backups --connection s3 --show-secret
+```
+
+Choose your own name. `bunny storage regions` lists the regions. The key can read and delete all files in the zone.
+
 ## Deploy
 
 1. Make a folder outside Git, and copy the two files of one template:
@@ -55,7 +66,7 @@ Never make the package public to correct a failed pull.
    | Standalone | `standalone/app.template.jsonc` | `standalone/env.template` |
    | Standalone, open | `standalone/external.template.jsonc` | `standalone/external.env.template` |
 
-2. Replace each `REPLACE_…`. For the size, also remove the quotes. Make each password with `openssl rand -hex 24`.
+2. Replace each `REPLACE_…`, see [The values](#the-values). For the size, also remove the quotes.
 3. Keep a copy of the secrets in your password manager. **Without `BACKUP_PASSPHRASE`, nobody can read the backups.**
 4. Check the files. Both commands create nothing:
 
@@ -72,9 +83,11 @@ Never make the package public to correct a failed pull.
    bunny apps deploy --container db
    ```
 
+   The CLI warns that `registry` is deprecated. This is normal.
+
    Always use `--container db`. If a file has two containers, the CLI otherwise ignores your registry IDs. It then selects a registry by its host name.
 
-6. Wait for `MP201` in the [log](https://bunny.net/docs/magic-containers/logs), and for `MP308` after the first backup. Then look at the status:
+6. Wait for `MP201` in the [log](https://bunny.net/docs/magic-containers/logs), and for `MP308` after the first backup. In the dashboard, open your app, then **Logging**, **Logs**, **Application**. Then look at the status:
 
    ```sh
    bunny apps exec --container db -- magic-postgres status
@@ -84,6 +97,22 @@ Never make the package public to correct a failed pull.
 8. Delete `.env`. An update of the image does not need it. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app.
 
 **Do not skip `check.sh`.** If a secret is not in `.env`, the CLI does not stop. It sends the name, for example `SECRET_POSTGRES_PASSWORD`, as the password.
+
+### The values
+
+| Value | Where you find it |
+|---|---|
+| `REPLACE_APP_NAME` | Your choice |
+| `REPLACE_REGION` | An ID from `bunny apps regions list`, for example `DE` |
+| `REPLACE_TAG`, `REPLACE_DIGEST` | The [verified image](#before-you-start). The digest is the part after `sha256:`. |
+| `REPLACE_GHCR_REGISTRY_ID` | [Pull access](#pull-access) |
+| `REPLACE_S3_ENDPOINT` | `Endpoint` of the [storage zone](#storage-zone) |
+| `REPLACE_STORAGE_ZONE` | `Access Key ID`. This is the name of the zone. |
+| `REPLACE_S3_SECRET_KEY` | `Secret Access Key` |
+| `REPLACE_SIZE_GB` | A number from 1 to 100, without quotes |
+| `REPLACE_POSTGRES_PASSWORD`, `REPLACE_BACKUP_PASSPHRASE`, `REPLACE_APP_PASSWORD` | Make each one with `openssl rand -hex 24` |
+| `REPLACE_APP_IMAGE`, `REPLACE_APP_TAG`, `REPLACE_APP_DIGEST` | Your app. `docker buildx imagetools inspect IMAGE:TAG` shows the digest. |
+| `REPLACE_APP_REGISTRY_ID` | The registry of your app in `bunny apps registries list`. For a public image, use the ID of `DockerHub Public` or `GitHub Public`. |
 
 ## Connect your app (sidecar)
 
@@ -101,6 +130,8 @@ create database app owner app;
 ```
 
 Enter the password from `SECRET_DATABASE_URL`. `\password` keeps it out of the log. Your app must also not write `DATABASE_URL` to its log.
+
+If your app stops because it cannot connect, the platform starts it again. In a test, this took up to one minute, also after each change of a setting. An app that tries again itself is faster.
 
 Your app has no public endpoint. To add one, use the port of your app, and **never 5432**:
 
@@ -216,8 +247,6 @@ Use a file, because the shell keeps each command in its history.
 
 **Never change `BACKUP_PASSPHRASE` or `BACKUP_NAME` of an existing database.**
 
-`env push` sends the same request as `env set`. Only `env set` had a test on the platform.
-
 ### Dangerous commands
 
 These commands are dangerous here:
@@ -253,14 +282,14 @@ More: [Backups](backups.md).
 
 ## What is not proven
 
-These parts passed on Magic Containers with the private test image: the private pull, a restart on the same volume, the login from a second container, backups, and [an update and the way back](#the-image). See the [test evidence](release-gates.md#evidence-ledger).
+These parts passed on Magic Containers with the private test image: the steps for the first two templates, changed settings with `env set` and `env push`, the private pull, a restart on the same volume, the login from a second container, backups, and [an update and the way back](#the-image). See the [test evidence](release-gates.md#evidence-ledger).
 
 Each point below still needs a test there with your approval:
 
-- These templates and commands work exactly as written.
+- The template with a public endpoint, and the command that adds an endpoint for your app.
+- The steps to add a registry. The tests used one that existed.
 - The image restores a large database after an approval. On Magic Containers, the test had some MB.
 - The image deletes old backups. It passed only local tests. Above 100 GB of backups, it deletes nothing.
-- `env push` changes the settings, and the new container has the same volume.
 - The lock of the volume stops a second container. The test had two starts in one container. During an update, the platform itself did not start the second container.
 - An update during a load, a backup, or an outage of S3. It passed only local tests.
 - Postgres stops cleanly under load in the 30 seconds that the platform gives. The file has no field for this time. Without load, each update had a clean stop.
