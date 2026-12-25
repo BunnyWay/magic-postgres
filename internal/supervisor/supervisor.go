@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/access"
@@ -18,6 +19,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
 	"github.com/BunnyWay/magic-postgres/internal/start"
+	"github.com/BunnyWay/magic-postgres/internal/tuning"
 )
 
 const (
@@ -25,6 +27,8 @@ const (
 	root = "/var/lib/postgresql"
 	// scripts is where the official image looks for the first SQL files.
 	scripts = "/docker-entrypoint-initdb.d"
+	// largest is the size of the largest volume on Magic Containers.
+	largest = 100 << 30
 )
 
 type supervisor struct {
@@ -312,6 +316,7 @@ func (s *supervisor) create(ctx context.Context) error {
 		User:     s.values.Get(settings.User),
 		Password: s.values.Get(settings.Password),
 		Database: s.values.Get(settings.Database),
+		Options:  limits(s.volume, s.server.Extra, s.server.Args),
 	}
 	generated := n.Password == ""
 	if generated {
@@ -323,6 +328,27 @@ func (s *supervisor) create(ctx context.Context) error {
 			s.say(message.PasswordGenerated, access.ConnectionText(n.User, n.Password, s.server.Port, n.Database, s.values.IsSet(settings.AllowedIPs)))
 		}
 	})
+}
+
+// limits returns the options of initdb for the change files. Without a volume,
+// or if the administrator can have other limits, initdb uses its own.
+//
+// gVisor hides that a volume is missing, and shows the disk of the host. Such a
+// disk is larger than each volume.
+func limits(volume, config string, args []string) []string {
+	names, err := tuning.Assigned(config)
+	if volume == "" || err != nil {
+		return nil
+	}
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(volume, &stat); err != nil {
+		return nil
+	}
+	size := int64(stat.Blocks) * int64(stat.Bsize)
+	if size > largest {
+		return nil
+	}
+	return tuning.InitArgs(tuning.Fresh(size, server.ChangeFile, append(names, tuning.AssignedArgs(args)...)))
 }
 
 // serve runs the database until the container must stop.

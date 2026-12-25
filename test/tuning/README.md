@@ -36,7 +36,7 @@ Postgres starts a checkpoint at `max_wal_size / 1.9`. It writes the hint if two 
 | 256 MB | 134 MB | 4.5 MB/s |
 | 1 GB | 539 MB | 18 MB/s, more than a volume can write |
 
-So 256 MB does not hide the hint: a fast load still shows it. `checkpoint_warning` stays at 30 seconds.
+So 256 MB does not prevent the hint: a fast load still writes it. The image has `checkpoint_warning = 0`, so its log has no hint. This tool uses the official image, with 30 seconds.
 
 ## Local result, 25 December 2026
 
@@ -119,7 +119,7 @@ The database `y6wZtnUnXhlOpT3` had 326 requested and 0 timed checkpoints in one 
 
 **State: not run.** The budget, the names, and the cleanup follow [test/platform](../platform/README.md). Do not use an app that does other work.
 
-1. Make one app for each limit, one after the other: the same image digest, region, CPU, memory, and volume size, and a new empty volume. Without the integration, set the limit in `POSTGRES_CONFIG`: nothing, then `max_wal_size = 256MB` and `min_wal_size = 64MB`, then `1GB` and `256MB`.
+1. Make one app for each limit, one after the other: the same image digest, region, CPU, memory, and volume size, and a new empty volume. Set both limits in `POSTGRES_CONFIG`: `max_wal_size = 64MB` and `min_wal_size = 5MB`, then `256MB` and `64MB`, then `1GB` and `256MB`. Add `checkpoint_warning = 30s`, because the image writes no hints without it.
 2. Turn the backups on, with a separate place for each app.
 3. Run `compare workload` from a second container in the same app, and save its output. It refuses a server that is not new.
 4. Save the counts from the log, and the counters of `pg_stat_checkpointer`.

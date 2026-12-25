@@ -19,6 +19,8 @@ import (
 // New describes a new database.
 type New struct {
 	User, Password, Database string
+	// Options are more options for initdb.
+	Options []string
 }
 
 // CreateDatabase makes a new database. It works in a second folder, and the last step
@@ -38,7 +40,7 @@ func CreateDatabase(ctx context.Context, s *server.Server, data string, n New, r
 	if err := s.Own(temporary); err != nil {
 		return err
 	}
-	if err := s.Init(ctx, temporary, n.User); err != nil {
+	if err := s.Init(ctx, temporary, n.User, n.Options...); err != nil {
 		return err
 	}
 	if err := fill(ctx, s, temporary, n); err != nil {

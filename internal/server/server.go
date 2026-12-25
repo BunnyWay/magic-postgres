@@ -30,6 +30,8 @@ const (
 	Folder = "/run/magic-postgres"
 	// Sockets is where a local program connects.
 	Sockets = "/run/postgresql"
+	// ChangeFile is the size of a change file in a new database, in bytes.
+	ChangeFile = 1 << 20
 )
 
 // Archive turns the archive of the change files on.
@@ -132,10 +134,12 @@ func (s *Server) Version(ctx context.Context) (string, error) {
 // Text has the sort order that is built into Postgres, so it does not depend
 // on the Linux distribution. Change files have 1 MB, because larger files
 // block writes during an upload. Nobody can change both later.
-func (s *Server) Init(ctx context.Context, data, admin string) error {
-	out, err := s.Command(ctx, "initdb", "--pgdata="+data, "--username="+admin, "--no-instructions",
+//
+// More options are for initdb too.
+func (s *Server) Init(ctx context.Context, data, admin string, more ...string) error {
+	out, err := s.Command(ctx, "initdb", append([]string{"--pgdata=" + data, "--username=" + admin, "--no-instructions",
 		"--encoding=UTF8", "--locale=C.UTF-8", "--locale-provider=builtin", "--builtin-locale=C.UTF-8",
-		"--wal-segsize=1", "--auth-local=peer", "--auth-host=reject").CombinedOutput()
+		"--wal-segsize=" + strconv.Itoa(ChangeFile>>20), "--auth-local=peer", "--auth-host=reject"}, more...)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("initdb: %w\n%s", err, bytes.TrimSpace(out))
 	}
@@ -308,11 +312,15 @@ func (s *Server) options(data string) []string {
 //
 // pg_cron runs its jobs inside Postgres, because a connection needs a password.
 //
+// Postgres advises a larger max_wal_size when a load is fast. The image selects
+// this limit for the volume, so checkpoint_warning is off.
+//
 // It repeats the fixed options, because Postgres reports an error at each
 // reload if a file and the command have different values.
 func (s *Server) configuration(data string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "cron.database_name = %s\ncron.use_background_workers = on\n", quote(s.Database))
+	b.WriteString("checkpoint_warning = 0\n")
 	fmt.Fprintf(&b, "include_if_exists %s\n%s\n", quote(filepath.Join(data, "postgresql.conf")), s.Extra)
 	for _, option := range s.fixed() {
 		fmt.Fprintf(&b, "%s = %s\n", option[0], quote(option[1]))

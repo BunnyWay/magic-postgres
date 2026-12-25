@@ -34,6 +34,8 @@ The image shows warning `MP104` for these, and starts without them:
 | The `--user` option | Refused with `MP210`. |
 | Sort order of a new database | Built into Postgres, by character code. |
 | Change files (WAL) of a new database | 1 MB, not 16 MB. |
+| `max_wal_size` and `min_wal_size` of a new database | From the size of the volume, up to 100 GB. Your values win. |
+| `checkpoint_warning` | `0`, so a fast load writes no advice about `max_wal_size`. Your value wins. |
 
 ## Use a volume of the official image
 
