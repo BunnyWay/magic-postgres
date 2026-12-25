@@ -85,8 +85,25 @@ func TestScripts(t *testing.T) {
 	if err := WriteEach(t.Context(), journal, 3, send); err != nil {
 		t.Fatal(err)
 	}
+	// One command writes the orders 4 to 6, and the answer for order 5 is lost.
+	b, err := OpenBatches(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.Write(3, func(first, last int64) map[int64]bool {
+		out, err := script(t, d, BatchScript(first, last, time.Millisecond))
+		if err != nil || out != "confirmed=4\nconfirmed=5\nconfirmed=6\n" {
+			t.Fatalf("%v %q", err, out)
+		}
+		return map[int64]bool{4: true, 6: true}
+	}); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
 	j, err := ReadJournal(journal)
-	if err != nil || len(j.Orders) != 3 || !j.Orders[1].Confirmed.IsZero() || j.Orders[2].Confirmed.IsZero() {
+	if err != nil || len(j.Orders) != 6 || !j.Orders[1].Confirmed.IsZero() || j.Orders[2].Confirmed.IsZero() {
 		t.Fatalf("%+v %v", j, err)
 	}
 
@@ -104,7 +121,7 @@ func TestScripts(t *testing.T) {
 	if a, b := r.Size-want.Size, r.Data-want.Data; a.abs() > 1e6 || b.abs() > 1e6 {
 		t.Errorf("the sizes are different: %d and %d bytes", a, b)
 	}
-	if loss := s.Orders(j, time.Time{}); len(loss.Problems) > 0 || loss.Confirmed != 2 || loss.Uncertain != 1 || loss.Missing != 0 {
+	if loss := s.Orders(j, time.Time{}); len(loss.Problems) > 0 || loss.Confirmed != 4 || loss.Uncertain != 2 || loss.Missing != 0 {
 		t.Errorf("%+v", loss)
 	}
 	if r, _ := s.Result(m, &r); len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "not a restored copy") {
@@ -157,7 +174,12 @@ func TestParseScan(t *testing.T) {
 	if s, err := ParseScan(check); err != nil || !s.checked {
 		t.Fatalf("%+v %v", s, err)
 	}
+	if s, err := ParseScan(strings.Replace(check, "orders=", "orders=1-3 7", 1)); err != nil || !reflect.DeepEqual(s.orders, map[int64]bool{1: true, 2: true, 3: true, 7: true}) {
+		t.Fatalf("%v %v", s.orders, err)
+	}
 	for name, text := range map[string]string{
+		"wrong range":      strings.Replace(check, "orders=", "orders=3-1", 1),
+		"endless range":    strings.Replace(check, "orders=", "orders=1-900000000000000000", 1),
 		"empty":            "",
 		"no end":           strings.Replace(good, "complete=yes\n", "", 1),
 		"more":             good + "waiting=1\n",

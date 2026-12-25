@@ -204,3 +204,48 @@ func WriteEach(ctx context.Context, journal string, count int, send func(context
 	}
 	return err
 }
+
+// Batches records orders like WriteEach, but one command writes many of them. It is
+// for a channel that needs seconds for each command.
+type Batches struct{ f *journalFile }
+
+// OpenBatches continues the numbers of the journal.
+func OpenBatches(journal string) (*Batches, error) {
+	f, err := openJournal(journal)
+	if err != nil {
+		return nil, err
+	}
+	return &Batches{f}, nil
+}
+
+// Close ends the writes.
+func (b *Batches) Close() error { return b.f.Close() }
+
+// Write puts the intents of count orders on the disk, and then calls send one time.
+// send returns the orders that Postgres confirmed. All others are unknown. A number
+// never goes out a second time. An error means that the journal is broken.
+func (b *Batches) Write(count int, send func(first, last int64) map[int64]bool) (confirmed int, err error) {
+	first, last := b.f.last+1, b.f.last+int64(count)
+	sent := time.Now()
+	add := func(kind func(int64) lineType) error {
+		at, number := sent.Add(time.Since(sent)), int64(0) // The time cannot go back.
+		for n := first; n <= last; n++ {
+			if number, err = b.f.add(line{Type: kind(n), N: n, At: at}); err != nil {
+				return err
+			}
+		}
+		return b.f.flush(number)
+	}
+	if err := add(func(int64) lineType { return Intent }); err != nil {
+		return 0, err
+	}
+	b.f.last = last
+	good := send(first, last)
+	return confirmed, add(func(n int64) lineType {
+		if !good[n] {
+			return Unknown
+		}
+		confirmed++
+		return Confirmed
+	})
+}

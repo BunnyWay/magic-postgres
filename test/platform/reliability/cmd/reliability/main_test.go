@@ -19,6 +19,9 @@ func TestCommand(t *testing.T) {
 		{[]string{"failover"}, 2, "reliability plan"},
 		{append([]string{"plan"}, good...), 0, `"endpoints": []`},
 		{append([]string{"plan"}, good[:10]...), 1, "cost of all other runs is unknown"},
+		{append([]string{"plan", "-load-minutes", "5"}, good...), 1, "only the soak"},
+		{append(append([]string{"plan"}, good...), "-track", "soak", "-load-minutes", "1440", "-minutes", "1560"), 0, "mpg-rel-RUN-hook"},
+		{append([]string{"run", "-cleanup-minutes", "0"}, good...), 2, "from 1 to 600"},
 		{append([]string{"run"}, good...), 1, "root folder"},
 		{[]string{"cleanup", "-dir", t.TempDir(), "-cli", "/nowhere/bunny", "-home", "/nowhere"}, 1, "ledger"},
 	} {

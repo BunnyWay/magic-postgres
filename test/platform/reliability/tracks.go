@@ -32,6 +32,11 @@ func notProven(t Track) []string {
 	case S3Outage:
 		return append(list, "A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own app.",
 			"A restore of the data from the outage.", "The webhook, and a volume that becomes full.")
+	case Soak:
+		return append(list[:3:3], "The clean stop: the result has the count of MP215 in the log, but the count does not decide.",
+			"A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own app.",
+			"A restore of the data.", "The load of a customer. The writes are small, and come from one connection.",
+			"An event that the receiver got directly before its own restart: its list is in its memory.")
 	default:
 		return append(list, "The app of a customer. The same image stands in for it.", "Access from other apps, and TLS.")
 	}
@@ -80,20 +85,31 @@ func framed(script string) string {
 // inside runs a fixed script in a container, and returns its output. The marks prove
 // that the output is complete. The error never has the output.
 func (d *Driver) inside(ctx context.Context, container, label, script string) (string, error) {
+	text, err := d.long(ctx, d.Time.Call, container, label, script)
+	if err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+// long is inside with a different time limit. After a command that did not end
+// normally, it returns the output until there together with the error.
+func (d *Driver) long(ctx context.Context, limit time.Duration, container, label, script string) (string, error) {
 	args := append(d.head(container), framed(script))
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
+	reply, err := d.call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", label, err)
 	}
 	_, text, ok := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), begin+"\n")
+	all := text
 	text = strings.TrimRight(text, "\n")
 	last := strings.LastIndex(text, "\n") + 1
 	code := ended.FindStringSubmatch(text[last:])
 	if !ok || code == nil || code[1] == "0" && reply.Code != 0 {
-		return "", platform.Plain(label + ": the command did not end normally")
+		return all, platform.Plain(label + ": the command did not end normally")
 	}
 	if code[1] != "0" {
-		return "", platform.Plain(label + ": the command failed with the code " + code[1])
+		return all, platform.Plain(label + ": the command failed with the code " + code[1])
 	}
 	return text[:last], nil
 }
@@ -190,7 +206,7 @@ func (d *Driver) persistence(ctx context.Context) error {
 	var volume string
 	return d.parts(
 		part{"Deploy one private app with an empty volume", func() (map[string]string, error) {
-			if err := d.deploy(ctx, "", ""); err != nil {
+			if err := d.deploy(ctx, "", nil); err != nil {
 				return nil, err
 			}
 			volume = d.book.App.Volume
@@ -307,26 +323,13 @@ func (d *Driver) outage(ctx context.Context) error {
 		return err
 	}
 	return d.parts(
-		part{"Create one zone without a pull zone", func() (map[string]string, error) {
-			args, err := d.command(platform.CreateZone, d.book.Zone)
-			if err != nil {
-				return nil, err
-			}
-			if err := d.create(ctx, d.book.Zone, emptyDir, args); err != nil {
-				return nil, err
-			}
-			if err := d.isolated(ctx); err != nil {
-				return nil, err
-			}
-			endpoint, key, err = d.credentials(ctx)
-			name, port, _ = strings.Cut(endpoint, ":")
-			if port == "" {
-				port = "443"
-			}
+		part{"Create one zone without a pull zone", func() (_ map[string]string, err error) {
+			endpoint, key, err = d.zone(ctx)
+			name, port = address(endpoint)
 			return facts("zone", d.book.Zone.ID), err
 		}},
 		part{"Deploy one private app with backups", func() (map[string]string, error) {
-			err := d.deploy(ctx, endpoint, key)
+			err := d.deploy(ctx, endpoint, map[string]string{"SECRET_S3_SECRET_KEY": key})
 			os.RemoveAll(filepath.Join(d.dir, appDir))
 			if err == nil {
 				err = d.ready(ctx, database)
@@ -413,6 +416,29 @@ func (d *Driver) outage(ctx context.Context) error {
 			return d.check(ctx, 3*rowsEach)
 		}},
 	)
+}
+
+// zone creates the zone of the run, and returns its credentials.
+func (d *Driver) zone(ctx context.Context) (endpoint, key string, err error) {
+	args, err := d.command(platform.CreateZone, d.book.Zone)
+	if err != nil {
+		return "", "", err
+	}
+	if err := d.create(ctx, d.book.Zone, emptyDir, args); err != nil {
+		return "", "", err
+	}
+	if err := d.isolated(ctx); err != nil {
+		return "", "", err
+	}
+	return d.credentials(ctx)
+}
+
+func address(endpoint string) (name, port string) {
+	name, port, _ = strings.Cut(endpoint, ":")
+	if port == "" {
+		port = "443"
+	}
+	return name, port
 }
 
 // isolated proves the region of the zone, and that it has no pull zone.
@@ -515,7 +541,7 @@ func (d *Driver) sidecar(ctx context.Context) error {
 	var id string
 	return d.parts(
 		part{"Deploy one private app with two containers", func() (map[string]string, error) {
-			err := d.deploy(ctx, "", "")
+			err := d.deploy(ctx, "", nil)
 			os.RemoveAll(filepath.Join(d.dir, appDir))
 			for _, c := range []string{database, client} {
 				if err == nil {

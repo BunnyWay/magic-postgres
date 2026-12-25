@@ -37,6 +37,7 @@ type Driver struct {
 	secrets []string
 	closed  bool
 	steps   []Step
+	pace    pace
 }
 
 // Step is one part of a test that passed.
@@ -130,6 +131,8 @@ func (d *Driver) test(ctx context.Context) error {
 		return d.persistence(ctx)
 	case S3Outage:
 		return d.outage(ctx)
+	case Soak:
+		return d.soak(ctx)
 	default:
 		return d.sidecar(ctx)
 	}
@@ -183,16 +186,22 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	if is(appDir, "apps deploy --container "+database) {
 		return l.App.State == Creating || l.App.State == Owned && !l.StartAsked.IsZero() && !l.Started
 	}
-	for _, c := range l.Config.target(*l.App).Containers {
-		if head := d.head(c.Name); dir == emptyDir && l.App.State == Owned && l.App.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head) {
-			return true
-		}
+	inside := func(r *Resource, container string) bool {
+		head := d.head(container)
+		return dir == emptyDir && r.State == Owned && r.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head)
 	}
-	return false
+	if l.Hook != nil && (l.Hook.State == Creating && is(hookDir, "apps deploy --container "+receiver) || inside(l.Hook, receiver) ||
+		l.App.State == Owned && len(args) > 2 && logPath.MatchString(args[2]) && strings.HasPrefix(args[2], "/mc/apps/"+l.App.ID+"/logs?") && is(emptyDir, "api GET", args[2])) {
+		return true
+	}
+	return slices.ContainsFunc(l.Config.target(*l.App).Containers, func(c platform.TargetContainer) bool { return inside(l.App, c.Name) })
 }
 
 func (d *Driver) head(container string) []string {
 	a := d.book.App
+	if container == receiver {
+		a = d.book.Hook
+	}
 	return []string{"apps", "exec", "--id", a.ID, "--pod", a.Pod, "--container", container, "--profile", d.book.Config.Profile, "--", "bash", "-c"}
 }
 
@@ -327,7 +336,7 @@ func (d *Driver) find(ctx context.Context, r *Resource) (bool, error) {
 		case r.ID == "":
 			return true, nil // The name is not free.
 		case slices.ContainsFunc(d.book.all(), func(o *Resource) bool { return o.ID == x.ID }):
-		case r.Kind == platform.App && !d.book.StartAsked.IsZero():
+		case r.Name == d.book.App.Name && !d.book.StartAsked.IsZero():
 			d.book.Extra = append(d.book.Extra, &Resource{Kind: platform.App, Name: r.Name, State: Owned, ID: x.ID, Began: d.book.StartAsked})
 			if err := d.save(); err != nil {
 				return false, err
@@ -360,26 +369,37 @@ func (d *Driver) create(ctx context.Context, r *Resource, dir string, args []str
 	return d.until(ctx, d.Time.Ready, "sign of "+r.Name, func() (bool, error) { return d.find(ctx, r) })
 }
 
-func (d *Driver) deployArgs() []string {
-	return []string{"apps", "deploy", "--container", database, "--profile", d.book.Config.Profile, "--output", "json"}
+func (d *Driver) deployArgs(container string) []string {
+	return []string{"apps", "deploy", "--container", container, "--profile", d.book.Config.Profile, "--output", "json"}
 }
 
 // deploy writes the settings and the secrets into a private folder, and starts the
 // CLI there. So no secret is an argument. The folder stays for start.
-func (d *Driver) deploy(ctx context.Context, endpoint, key string) error {
-	path := filepath.Join(d.dir, appDir)
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
-	}
+func (d *Driver) deploy(ctx context.Context, endpoint string, known map[string]string) error {
 	settings, names, err := d.book.settings(endpoint)
 	if err != nil {
 		return err
 	}
+	if err := d.private(appDir, settings, names, known); err != nil {
+		return err
+	}
+	if err := d.create(ctx, d.book.App, appDir, d.deployArgs(database)); err != nil {
+		return err
+	}
+	return d.until(ctx, d.Time.Ready, "ready app", func() (bool, error) { return true, d.live(ctx) })
+}
+
+// private writes bunny.jsonc and .env. A secret that is not known gets a random value.
+func (d *Driver) private(dir string, settings []byte, names []string, known map[string]string) error {
+	path := filepath.Join(d.dir, dir)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return err
+	}
 	var env strings.Builder
 	for _, name := range names {
-		value := randomHex(24)
-		if name == "SECRET_S3_SECRET_KEY" {
-			value = key
+		value := known[name]
+		if value == "" {
+			value = randomHex(24)
 		}
 		d.secrets = append(d.secrets, value)
 		fmt.Fprintf(&env, "%s=%s\n", name, value)
@@ -387,14 +407,8 @@ func (d *Driver) deploy(ctx context.Context, endpoint, key string) error {
 	if d.leaks(string(settings)) {
 		return stop("a secret must not be in bunny.jsonc")
 	}
-	if err := errors.Join(os.WriteFile(filepath.Join(path, "bunny.jsonc"), settings, 0o600),
-		os.WriteFile(filepath.Join(path, ".env"), []byte(env.String()), 0o600)); err != nil {
-		return err
-	}
-	if err := d.create(ctx, d.book.App, appDir, d.deployArgs()); err != nil {
-		return err
-	}
-	return d.until(ctx, d.Time.Ready, "ready app", func() (bool, error) { return true, d.live(ctx) })
+	return errors.Join(os.WriteFile(filepath.Join(path, "bunny.jsonc"), settings, 0o600),
+		os.WriteFile(filepath.Join(path, ".env"), []byte(env.String()), 0o600))
 }
 
 // live proves the exact app: ID, name, digests, registry, one pod, one attached
@@ -452,7 +466,7 @@ func (d *Driver) volumes(ctx context.Context, r *Resource) (list []volume, text 
 		return nil, nil, platform.Plain("the list of the volumes does not have the known form")
 	}
 	for _, v := range list {
-		if !identity.MatchString(v.ID) || v.Name != volumeName || len(list) > 1 || r.Volume != "" && v.ID != r.Volume {
+		if r == d.book.Hook || !identity.MatchString(v.ID) || v.Name != volumeName || len(list) > 1 || r.Volume != "" && v.ID != r.Volume {
 			return nil, nil, stop(r.Name + ": the app has a volume that is not planned, so nothing is changed")
 		}
 	}
@@ -463,25 +477,34 @@ func (d *Driver) volumes(ctx context.Context, r *Resource) (list []volume, text 
 // its volume is still there but not attached. This is no proof for a takeover.
 func (d *Driver) stopApp(ctx context.Context) error {
 	r := d.book.App
-	if err := d.live(ctx); err != nil {
+	if err := d.until(ctx, d.Time.Ready, "ready app", func() (bool, error) { return true, d.live(ctx) }); err != nil {
 		return err
 	}
 	args, err := d.command(platform.UndeployApp, r)
 	if err != nil {
 		return err
 	}
-	if err := d.change(ctx, emptyDir, args); err != nil {
-		return err
+	// A stop can repeat. After a lost answer, only the looks decide.
+	var sent error
+	for range 3 {
+		if sent = d.change(ctx, emptyDir, args); sent == nil {
+			break
+		} else if _, ok := errors.AsType[fatal](sent); ok {
+			return sent
+		}
 	}
 	looks := 0
-	return d.until(ctx, d.Time.Ready, "complete stop", func() (bool, error) {
+	if err := d.until(ctx, d.Time.Ready, "complete stop", func() (bool, error) {
 		looks++
 		if err := d.stopped(ctx, r); err != nil {
 			looks = 0
 			return false, err
 		}
 		return looks >= d.Time.Looks, nil
-	})
+	}); err != nil {
+		return errors.Join(sent, err)
+	}
+	return nil
 }
 
 func (d *Driver) stopped(ctx context.Context, r *Resource) error {
@@ -517,8 +540,14 @@ func (d *Driver) stopped(ctx context.Context, r *Resource) error {
 // startApp deploys again in the folder of the first deployment. The CLI must know
 // the app there: without its ID in the folder, a deployment could create a new app.
 func (d *Driver) startApp(ctx context.Context) error {
-	if there, err := d.find(ctx, d.book.App); err != nil || !there {
-		return errors.Join(err, stop("the stopped app does not exist"))
+	if err := d.until(ctx, d.Time.Ready, "answer about the stopped app", func() (bool, error) {
+		there, err := d.find(ctx, d.book.App)
+		if err == nil && !there {
+			err = stop("the stopped app does not exist")
+		}
+		return true, err
+	}); err != nil {
+		return err
 	}
 	if !d.linked() {
 		return stop("BLOCKED: the CLI did not save the ID of the app in its folder, so a start could create a second app")
@@ -527,14 +556,24 @@ func (d *Driver) startApp(ctx context.Context) error {
 	if err := d.save(); err != nil {
 		return err
 	}
-	if err := d.change(ctx, appDir, d.deployArgs()); err != nil {
-		return err
+	// Nobody sends the start a second time. After a lost answer, the exact app decides.
+	sent := d.change(ctx, appDir, d.deployArgs(database))
+	if _, ok := errors.AsType[fatal](sent); ok {
+		return sent
+	}
+	if d.book.Started = sent == nil; d.book.Started {
+		if err := d.save(); err != nil {
+			return err
+		}
+	}
+	if err := d.until(ctx, d.Time.Ready, "ready app after the start", func() (bool, error) { return true, d.live(ctx) }); err != nil {
+		return errors.Join(sent, err)
+	}
+	if d.book.Started {
+		return nil
 	}
 	d.book.Started = true
-	if err := d.save(); err != nil {
-		return err
-	}
-	return d.until(ctx, d.Time.Ready, "ready app after the start", func() (bool, error) { return true, d.live(ctx) })
+	return d.save()
 }
 
 // linked looks for the exact ID in the files that the CLI saves.

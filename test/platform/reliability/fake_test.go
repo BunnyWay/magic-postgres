@@ -3,9 +3,11 @@ package reliability
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -33,12 +36,21 @@ type fakeApp struct {
 	rows, late, looks int
 	run               string
 	closed, backup    bool
+
+	orders int64
+	events []string // the list of the receiver
+	log    []object
+}
+
+func (a *fakeApp) say(text string) {
+	a.log = append(a.log, object{"time": time.Now().UTC(), "stream": "stdout", "log": "[magic] " + text + ": " + hunter})
 }
 
 type fakeContainer struct {
 	Image, Registry string
 	Env             map[string]string
-	Endpoints       []string
+	Command         []string
+	Endpoints       []object
 	Volumes         []struct {
 		Name string
 		Size int
@@ -58,13 +70,19 @@ type fake struct {
 	// answer, one time. hook gets each command before it has an effect.
 	fault, lose string
 	hook        func(string)
+	// drop is like lose, but for each command.
+	drop func(string) bool
 	// These replace the containers for the test with the real image.
 	exec             func(a *fakeApp, container, script string) (string, int)
 	started, stopped func(a *fakeApp)
+	log              func(a *fakeApp) []object
+	host             string // the public name of the receiver
+	stored           func() (bytes, files int)
 }
 
 func newFake() *fake {
-	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, endpoint: s3Host}
+	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, endpoint: s3Host, host: "mc-simulated.bunny.example",
+		stored: func() (int, int) { return 4096, 3 }}
 }
 
 func (f *fake) left() (names []string) {
@@ -99,10 +117,11 @@ func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, 
 		f.lose = ""
 		return host.Reply{}, errors.New("no answer")
 	}
+	if f.drop != nil && f.drop(call) {
+		return host.Reply{}, errors.New("no answer")
+	}
 	return host.Reply{Out: []byte(out), Code: code}, nil
 }
-
-type object = map[string]any
 
 func text(v any) (string, int) {
 	b, _ := json.Marshal(v)
@@ -137,7 +156,8 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		for id, name := range f.zones {
 			n, _ := strconv.Atoi(id)
-			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": pull, "Password": hunter})
+			bytes, files := f.stored()
+			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": pull, "Password": hunter, "StorageUsed": bytes, "FilesStored": files})
 		}
 		return text(list)
 	case is("storage zones create"):
@@ -156,6 +176,8 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return "", 0
 	case is("apps deploy"):
 		return f.deploy(dir)
+	case is("api GET") && strings.Contains(args[2], "/logs?"):
+		return f.search(args[2])
 	case is("api GET"):
 		id := strings.TrimPrefix(args[2], "/mc/apps/")
 		for _, a := range f.apps {
@@ -170,19 +192,22 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		out, _ := text(object{"error": object{"title": title, "status": 404, "detail": "Application not found", "instance": "/v3/apps/" + id}, "status": 404})
 		return out, 1
 	case is("apps volumes list"):
-		if a == nil {
+		if a == nil || a.volume == "" {
 			return "[]", 0
 		}
 		attached, instances := 1, []object{{"region": region, "status": "attached"}}
 		if a.stopped && f.fault != "attached" {
 			attached, instances = 0, []object{}
 		}
-		return text([]object{{"id": a.volume, "name": volumeName, "size": volumeGB, "attachedInstancesCount": attached, "volumeInstances": instances}})
+		return text([]object{{"id": a.volume, "name": volumeName, "size": a.containers[database].Volumes[0].Size, "attachedInstancesCount": attached, "volumeInstances": instances}})
 	case a == nil || a.name == "production-app":
 		return hunter, 1
 	case is("apps endpoints list"):
 		if f.fault == "public" {
 			return `[{"id":"e1"}]`, 0
+		}
+		if c, ok := a.containers[receiver]; ok {
+			return text([]object{{"id": "e1", "container": receiver, "type": c.Endpoints[0]["type"], "host": f.host, "ssl": false, "ports": "443→8080"}})
 		}
 		return "[]", 0
 	case is("apps show"):
@@ -200,6 +225,9 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances, "containerTemplates": containers})
 	case is("apps undeploy"):
+		if !a.stopped {
+			a.say("INFO MP215")
+		}
 		a.stopped = true
 		if f.stopped != nil {
 			f.stopped(a)
@@ -215,11 +243,15 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		if a.stopped || args[slices.Index(args, "--pod")+1] != a.pod() || i < 0 || len(args) != i+4 {
 			return hunter, 1
 		}
-		run := f.exec
-		if run == nil {
-			run = f.inside
+		container, script, run := args[slices.Index(args, "--container")+1], args[i+3], f.inside
+		if f.exec != nil { // It can need minutes, and other commands run beside it.
+			run = func(a *fakeApp, container, script string) (string, int) {
+				f.mu.Unlock()
+				defer f.mu.Lock()
+				return f.exec(a, container, script)
+			}
 		}
-		out, code := run(a, args[slices.Index(args, "--container")+1], args[i+3])
+		out, code := run(a, container, script)
 		return strings.ReplaceAll(strings.ReplaceAll(out, "\r", ""), "\n", "\r\n"), code
 	}
 	return hunter, 1
@@ -234,6 +266,7 @@ func (f *fake) deploy(dir string) (string, int) {
 			if strings.Contains(string(id), `"`+a.id+`"`) {
 				a.stopped = false
 				a.starts++
+				a.say("INFO MP201")
 				if f.fault == "new volume" {
 					a.volume += "x"
 				}
@@ -260,7 +293,10 @@ func (f *fake) deploy(dir string) (string, int) {
 	}
 	f.number++
 	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, containers: file.App.Containers, secrets: map[string]string{}, starts: 1}
-	a.volume = "volume-" + a.id
+	if _, ok := a.containers[receiver]; !ok {
+		a.volume = "volume-" + a.id
+	}
+	a.say("INFO MP201")
 	for line := range strings.Lines(string(env)) {
 		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
 		a.secrets[name] = value
@@ -284,11 +320,88 @@ func (f *fake) deploy(dir string) (string, int) {
 
 var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+), ([0-9]+)\)`)
 
+// search is the log of an app.
+func (f *fake) search(path string) (string, int) {
+	u, _ := url.Parse(path)
+	q, id := u.Query(), strings.Split(u.Path, "/")[3]
+	i := slices.IndexFunc(f.apps, func(a *fakeApp) bool { return a.id == id })
+	if i < 0 || f.fault == "no log" {
+		return hunter, 1
+	}
+	log := f.apps[i].log
+	if f.log != nil {
+		log = f.log(f.apps[i])
+	}
+	items := []object{}
+	for _, l := range log {
+		at, line := l["time"].(time.Time).Format(logTime), l["log"].(string)
+		if strings.Contains(line, q.Get("search")) && at >= q.Get("from") && at < q.Get("to") {
+			items = append(items, l)
+		}
+	}
+	return text(object{"items": items})
+}
+
+// event reaches the receiver.
+func (f *fake) event(name, code string) {
+	for _, a := range f.apps {
+		if a.containers[receiver].Image != "" {
+			f.number++
+			now := time.Now().UTC().Format(time.RFC3339)
+			a.events = append(a.events, fmt.Sprintf("%s %s SIMULATED%d %s %s\n", name, code, f.number, now, now))
+		}
+	}
+}
+
+var (
+	encoded = regexp.MustCompile(`^.*echo ([A-Za-z0-9+/=]+) \| base64 -d`)
+	batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) n order`)
+)
+
+// scripts knows the scripts of the package scale.
+func (f *fake) scripts(a *fakeApp, script string) string {
+	const at = "2026-12-25T10:00:00.000Z"
+	if strings.Contains(script, "drop schema") {
+		a.orders = 0
+		return "began=" + at + "\nended=" + at + "\ncomplete=yes\n"
+	}
+	if m := batched.FindStringSubmatch(script); m != nil {
+		f.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		f.mu.Lock()
+		first, _ := strconv.ParseInt(m[1], 10, 64)
+		last, _ := strconv.ParseInt(m[2], 10, 64)
+		out := ""
+		for n := first; n <= last; n++ {
+			out += fmt.Sprintf("confirmed=%d\n", n)
+		}
+		a.orders = last
+		return out
+	}
+	first := 1
+	if f.fault == "lost order" {
+		first = 2
+	}
+	return fmt.Sprintf("began=%s\nserver=1|7400|x\nusage=1 2 3\noutside=0\nindexes=7 0\norders=%d-%d\nwrong=0 0\nended=%[1]s\ncomplete=yes\n", at, first, a.orders)
+}
+
 // inside knows only the scripts of the tracks.
 func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 	out, code := "", 0
 	is := func(s string) bool { return strings.Contains(script, s) }
+	if m := encoded.FindStringSubmatch(script); m != nil {
+		b, _ := base64.StdEncoding.DecodeString(m[1])
+		return fmt.Sprintf("%s\n%s@reliability exit=0\n", begin, f.scripts(a, string(b))), 0
+	}
 	switch m := wrote.FindStringSubmatch(script); {
+	case is(eventsScript):
+		out = strings.Join(a.events, "")
+	case is("test webhook"):
+		if f.fault != "no webhook" {
+			f.event("webhook_test", "MP701")
+		}
+	case is(sampleScript):
+		out = "waiting=1\noldest_waiting_seconds=7\nmemory_bytes=1000\n"
 	case m != nil:
 		a.run = m[1]
 		if from, _ := strconv.Atoi(m[2]); from == a.rows+1 {
@@ -299,6 +412,8 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		out = "ready=42\n"
 	case is(factsScript):
 		out = fmt.Sprintf("system_id=7400\nstarted=%d\nrows=%d\nsum=%s\n", 1000+a.starts, a.rows, sum(a.run, a.rows))
+	case is(identityScript): // Also a part of factsScript.
+		out = "system_id=7400\n"
 	case is(restartScript):
 		if f.fault != "no restart" {
 			a.starts++
@@ -313,11 +428,18 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		}
 	case is("hosts=closed"):
 		a.closed, a.looks = f.fault != "hosts", 0
+		a.say("WARNING MP311")
 		out = "hosts=closed\n"
 	case is("hosts=normal"):
+		if a.closed && f.fault != "no arrival" {
+			f.event("changes_arrive", "MP312")
+		}
 		a.closed, out = false, "hosts=normal\n"
 	case is("pg_switch_wal"):
 		out = "wal=000000010000000000000005\nswitched=true\n"
+		if f.fault != "no wait" {
+			f.event("changes_wait", "MP311")
+		}
 	case is("last_archived_wal"):
 		out = "archived=000000010000000000000005\n"
 		if a.closed || f.fault == "no archive" {
