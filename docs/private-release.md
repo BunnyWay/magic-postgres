@@ -110,9 +110,14 @@ An error or an unclear answer is a refusal. The workflow builds nothing, runs no
 A push happens only if all of these are true:
 
 - GitHub says that the repository is private. "Internal" is not enough.
-- The package exists, is private, and has a link to this repository.
+- The package exists, is private, and has the exact name, type and owner.
+- If GitHub shows the repository of the package, it is this repository, and it is private.
 - The registry refuses a reader without a login.
 - The variable `PRIVATE_CANDIDATE_PUBLISH` is `enabled`.
+
+GitHub does not show the repository of the package to a workflow. So a workflow does not prove the link. It proves that its own token can read the package. A person checks the link in [Setup](#setup), step 4.
+
+If a field of the package is wrong, the error gives its name, but not its value.
 
 An error or an unknown answer stops the workflow. No workflow changes a visibility.
 

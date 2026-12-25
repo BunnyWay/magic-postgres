@@ -83,6 +83,10 @@ metadata() { # digest of the base image
   printf '{"buildx.build.provenance":{"materials":[{"uri":"pkg:docker/golang@1","digest":{"sha256":"%s"}},{"uri":"pkg:docker/postgres@19-trixie?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' "$(repeat f 64)" "$1"
 }
 
+# The answer for a person. The token of a workflow gets no "repository" (run 51846418786).
+package='{"name":"magic-postgres-candidate","package_type":"container","visibility":"private","owner":{"login":"BunnyWay"},"repository":{"full_name":"BunnyWay/magic-postgres","private":true}}'
+workflow_package=${package%,\"repository\"*}\}
+
 # The good state. Each case changes one thing.
 good=(
   "PATH=$work/bin:$PATH" "CALLS=$work/calls" "HOME=$work" "TMPDIR=$work"
@@ -91,7 +95,7 @@ good=(
   "GITHUB_OUTPUT=$work/output" "GITHUB_STEP_SUMMARY=$work/summary"
   "COMMIT=$sha" PUBLISH=true PUBLISH_SWITCH=enabled
   'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":true,"visibility":"private"}'
-  'PACKAGE_ANSWER={"name":"magic-postgres-candidate","package_type":"container","visibility":"private","owner":{"login":"BunnyWay"},"repository":{"full_name":"BunnyWay/magic-postgres","private":true}}'
+  "PACKAGE_ANSWER=$package"
   "MAIN=$work/main" "MOVED=$work/moved" "NEXT=$next" MAIN_MOVES_AT=never MAIN_FAILS=no "COMPARE_ANSWER=$ahead" COMPARE_FAILS=no
   "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" SOURCE=source
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
@@ -144,11 +148,21 @@ for script in authorize publish verify release-check release-tag; do
   refuses "$script: empty repository answer" "repository is not private" "$script" 'REPOSITORY_ANSWER='
   refuses "$script: no repository answer" "does not show the repository" "$script" REPOSITORY_ANSWER=none
   refuses "$script: no package" "does not show the package" "$script" PACKAGE_ANSWER=none
-  for change in 's/"visibility":"private"/"visibility":"public"/' 's/"visibility":"private"/"visibility":"internal"/' \
-    's/"visibility":"private",//' 's/magic-postgres-candidate/magic-postgres/' 's/BunnyWay\/magic-postgres/BunnyWay\/other/' \
-    's/"private":true/"private":false/' 's/,"repository":.*/}/' 's/"login":"BunnyWay"/"login":"Other"/' 's/container/npm/'; do
-    answer=$(printf '%s\n' "${good[@]}" | sed -n 's/^PACKAGE_ANSWER=//p' | sed "$change")
-    refuses "$script: package $change" "package is not private" "$script" "PACKAGE_ANSWER=$answer"
+  accepts "$script: answer for the workflow token" "$script" "PACKAGE_ANSWER=$workflow_package" "$([[ $script == verify ]] && echo "$listed" || echo X=)"
+  for answer in "$package" "$workflow_package"; do
+    for change in 'name s/"name":"[^"]*"/"name":"magic-postgres"/' 'name s/"name":"[^"]*",//' \
+      'package_type s/"container"/"npm"/' 'package_type s/"package_type":"container",//' \
+      'visibility s/"visibility":"private"/"visibility":"public"/' 'visibility s/"visibility":"private"/"visibility":"internal"/' \
+      'visibility s/"visibility":"private",//' 'owner.login s/"login":"BunnyWay"/"login":"Other"/' 'owner.login s/"login":"BunnyWay"//'; do
+      refuses "$script: package $change" "Wrong field: ${change%% *}." "$script" "PACKAGE_ANSWER=$(sed "${change#* }" <<<"$answer")"
+    done
+  done
+  for change in 'full_name s/"repository":.*/"repository":null}/' 'full_name s/"repository":.*/"repository":{}}/' \
+    'full_name s/BunnyWay\/magic-postgres/BunnyWay\/other/' 'private s/"private":true/"private":false/' 'private s/,"private":true//'; do
+    refuses "$script: package $change" "Wrong field: repository.${change%% *}." "$script" "PACKAGE_ANSWER=$(sed "${change#* }" <<<"$package")"
+  done
+  for answer in "" "{" null "[$workflow_package]" "$package$package"; do
+    refuses "$script: package answer '$answer'" "about the package is not clear" "$script" "PACKAGE_ANSWER=$answer"
   done
   refuses "$script: anonymous reader" "anonymous reader" "$script" ANONYMOUS=200
   refuses "$script: registry error" "anonymous reader" "$script" ANONYMOUS=500
@@ -330,7 +344,7 @@ bad_tag "does not confirm the tag" TAG_FAILS_AT=create
 bad_tag "does not show the new tag" TAG_FAILS_AT=inspect
 bad_tag "different digest" "TAGGED=sha256:$(repeat d 64)"
 bad_tag "different digest" TAGGED=
-bad_tag "package is not private" OPENS=yes
+bad_tag "Wrong field: visibility." OPENS=yes
 
 # Gates.
 accepts "gates" gates X=
