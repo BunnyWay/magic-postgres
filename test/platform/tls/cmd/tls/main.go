@@ -22,6 +22,9 @@ const usage = `tls plan    -spec FILE
       Checks all inputs, and shows the plan. Starts nothing.
 tls run     -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one app, OPENS ITS PORT 5432 TO THE INTERNET, and removes both.
+tls acme    -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
+      Creates one app, OPENS ITS PORTS 80 AND 5432 TO THE INTERNET, ACCEPTS THE TERMS OF
+      LET'S ENCRYPT for its staging directory, orders one certificate, and removes all.
 tls witness -request FILE -out FILE
       For the second computer: tries the public address without a password.
 tls cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
@@ -66,10 +69,10 @@ func run(args []string, out, problems io.Writer) int {
 	defer stop()
 
 	switch args[0] {
-	case "plan", "run":
+	case "plan", "run", "acme":
 		file := flags.String("spec", "", "JSON file, see the README")
 		var root string
-		if args[0] == "run" {
+		if args[0] != "plan" {
 			program()
 			flags.StringVar(&root, "root", "", "folder for all runs, with an absolute path and the mode 700")
 		}
@@ -91,7 +94,9 @@ func run(args []string, out, problems io.Writer) int {
 		if err := usable(); err != nil {
 			return fail(err)
 		}
-		s, err := driver().Run(ctx, root, spec)
+		d := driver()
+		d.ACME = args[0] == "acme"
+		s, err := d.Run(ctx, root, spec)
 		if err != nil {
 			return fail(err)
 		}

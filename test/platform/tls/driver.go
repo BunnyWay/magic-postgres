@@ -26,6 +26,8 @@ type Driver struct {
 	Class string
 	Time  host.Timing
 	Dial  Dial
+	// ACME selects the case of the public authority, in acme.go.
+	ACME bool
 	// Log gets each step and each command, but never an output or a secret.
 	Log func(string)
 
@@ -40,6 +42,12 @@ type Driver struct {
 	// endpoint that the cleanup can remove now.
 	ending    bool
 	removable string
+	// planned has the other commands that the case of the authority can use now.
+	planned [][]string
+	// roots are the authorities of the test environment. Only a test replaces them.
+	roots []byte
+	// traced is the last state of the app in the log.
+	traced string
 	// oneMinute is shorter in a test.
 	oneMinute time.Duration
 }
@@ -108,7 +116,18 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		return s, err
 	}
 	d.spec, d.result = spec, &s
+	file, test := ResultFile, d.test
+	if d.ACME {
+		file, test = ACMEResultFile, d.testACME
+		d.state.ACME = true
+		if err := d.saveState(); err != nil {
+			return s, err
+		}
+	}
 	s = Summary{Class: d.Class, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
+	if d.ACME {
+		s.Denial, s.NotProven = "not-tested", notProvenACME
+	}
 	defer func() {
 		// Also after a panic.
 		left := d.cleanup(ctx, unlock)
@@ -117,7 +136,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			s.Cleanup = "incomplete"
 		}
 		s.Result = Partial
-		if s.Denial == "proven" {
+		if s.Denial == "proven" || d.ACME {
 			s.Result = Pass
 		}
 		if err = errors.Join(err, left); err != nil {
@@ -128,7 +147,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			bad = platform.Plain("a secret or the address of this computer is in the result, so nothing is saved")
 		}
 		if bad == nil {
-			bad = save(filepath.Join(d.dir, ResultFile), s)
+			bad = save(filepath.Join(d.dir, file), s)
 		}
 		if err = errors.Join(err, bad); err != nil {
 			s.Result = Fail
@@ -137,7 +156,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	work, cancel := context.WithTimeout(ctx, time.Duration(spec.Minutes)*time.Minute)
 	defer cancel()
 	err = errors.New("the test did not end") // For a panic.
-	err = d.test(work)
+	err = test(work)
 	return s, err
 }
 
@@ -146,10 +165,7 @@ func (d *Driver) test(ctx context.Context) error {
 		return err
 	}
 	var password, system string
-	for _, step := range []struct {
-		name string
-		do   func() (map[string]string, error)
-	}{
+	if err := d.follow([]task{
 		{"Deploy the private app", func() (_ map[string]string, err error) {
 			password, err = d.deploy(ctx)
 			return nil, err
@@ -214,7 +230,27 @@ func (d *Driver) test(ctx context.Context) error {
 			facts["pod"] = d.book.App.Pod
 			return facts, err
 		}},
-	} {
+	}); err != nil {
+		return err
+	}
+	d.result.Logs = d.logs(ctx)
+	// One client alone proves nothing: a proxy could show one address for everybody.
+	if d.result.Denial == "proven" && d.Class == reliability.ClassPlatform {
+		d.result.SourceIP = "proven for IPv4: the server saw the exact address of the first computer, and refused a second public address"
+	}
+	return nil
+}
+
+var errNotProven = errors.New("not proven")
+
+// task is one step of a run.
+type task struct {
+	name string
+	do   func() (map[string]string, error)
+}
+
+func (d *Driver) follow(tasks []task) error {
+	for _, step := range tasks {
 		d.Log("# " + step.name)
 		at := time.Now()
 		facts, err := step.do()
@@ -227,15 +263,8 @@ func (d *Driver) test(ctx context.Context) error {
 		}
 		d.result.Passed = append(d.result.Passed, reliability.Step{Name: step.name, Ended: time.Now().UTC(), Seconds: time.Since(at).Seconds(), Facts: facts})
 	}
-	d.result.Logs = d.logs(ctx)
-	// One client alone proves nothing: a proxy could show one address for everybody.
-	if d.result.Denial == "proven" && d.Class == reliability.ClassPlatform {
-		d.result.SourceIP = "proven for IPv4: the server saw the exact address of the first computer, and refused a second public address"
-	}
 	return nil
 }
-
-var errNotProven = errors.New("not proven")
 
 // enter logs in from the computer on the list, and compares the database and the
 // address that the server sees. The run never makes the list wider.
@@ -341,7 +370,8 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	return is("apps", "show", "--id", a.ID) || is("apps", "volumes", "list", "--id", a.ID) || is("api", "GET", "/mc/apps/"+a.ID) ||
 		d.spec.Publish == anycast && e.State == reliability.Creating && !e.Seen && slices.Equal(args, addArgs(a.ID, profile)) ||
 		a.Pod != "" && slices.Equal(args, d.execArgs(factsScript)) ||
-		slices.ContainsFunc(needles[:], func(n [2]string) bool { return slices.Equal(args, d.logArgs(n[0])) })
+		slices.ContainsFunc(needles[:], func(n [2]string) bool { return slices.Equal(args, d.logArgs(n[0])) }) ||
+		slices.ContainsFunc(d.planned, func(p []string) bool { return slices.Equal(args, p) })
 }
 
 func (d *Driver) deployArgs() []string {
@@ -475,12 +505,9 @@ func (d *Driver) find(ctx context.Context) (there bool, err error) {
 // volume with the known ID. If it is not public, the list of the endpoints must be
 // empty. If it is, inspect must know the only one.
 func (d *Driver) live(ctx context.Context, public bool) error {
-	a := d.book.App
 	if there, err := d.find(ctx); err != nil || !there {
 		return errors.Join(err, platform.Plain("the app is not in the list"))
 	}
-	// Compare knows only private apps, so it gets the list after our own check.
-	got := platform.Answers{Endpoints: []byte("[]")}
 	if public {
 		if err := d.inspect(ctx); err != nil {
 			return err
@@ -490,6 +517,14 @@ func (d *Driver) live(ctx context.Context, public bool) error {
 	} else if len(list) > 0 {
 		return stop("the app has an endpoint that is not planned")
 	}
+	return d.exact(ctx)
+}
+
+// exact proves all of live except the list and the endpoints.
+func (d *Driver) exact(ctx context.Context) error {
+	a := d.book.App
+	// Compare knows only private apps, so it gets the list after our own check.
+	got := platform.Answers{Endpoints: []byte("[]")}
 	for _, x := range []struct {
 		op   platform.Op
 		into *[]byte
@@ -514,11 +549,20 @@ func (d *Driver) live(ctx context.Context, public bool) error {
 // deploy creates the private app. The password and the key are only in .env, and never
 // an argument.
 func (d *Driver) deploy(ctx context.Context) (password string, err error) {
+	password = randomHex(24)
+	if d.ACME {
+		settings, err := d.spec.file(d.book.App.Name, bothPorts, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"})
+		if err != nil {
+			return "", err
+		}
+		d.secrets = append(d.secrets, password)
+		d.state.Endpoint.State, d.state.Endpoint.Began = reliability.Creating, time.Now().UTC()
+		return password, d.start(ctx, settings, "SECRET_POSTGRES_PASSWORD="+password+"\n")
+	}
 	p, err := newPair(d.state.Name, time.Now())
 	if err != nil {
 		return "", err
 	}
-	password = randomHex(24)
 	d.secrets = append(d.secrets, password)
 	for line := range strings.Lines(p.key) {
 		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "-----") {
@@ -530,28 +574,35 @@ func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(d.dir, appDir)
 	// The CLI accepts a value with several lines only between quotes.
 	env := fmt.Sprintf("SECRET_POSTGRES_PASSWORD=%s\nSECRET_TLS_CERTIFICATE=\"%s\"\nSECRET_TLS_KEY=\"%s\"\n", password, p.certificate, p.key)
+	return password, d.start(ctx, settings, env)
+}
+
+func (d *Driver) start(ctx context.Context, settings []byte, env string) error {
+	path := filepath.Join(d.dir, appDir)
 	if err := errors.Join(d.saveState(), os.WriteFile(filepath.Join(path, "bunny.jsonc"), settings, 0o600),
 		os.WriteFile(filepath.Join(path, ".env"), []byte(env), 0o600)); err != nil {
-		return "", err
+		return err
 	}
 	if there, err := d.find(ctx); err != nil {
-		return "", err
+		return err
 	} else if there {
-		return "", stop("the name of the app is not free")
+		return stop("the name of the app is not free")
 	}
 	d.book.App.State, d.book.App.Began = reliability.Creating, time.Now().UTC()
 	if err := d.save(); err != nil {
-		return "", err
+		return err
 	}
-	err = d.change(ctx, appDir, d.deployArgs())
+	err := d.change(ctx, appDir, d.deployArgs())
 	os.RemoveAll(path) // It has the secrets, and nothing needs it now.
 	if err != nil {
-		return "", err
+		return err
 	}
-	return password, d.until(ctx, d.Time.Ready, "live private app", func() error { return d.live(ctx, false) })
+	if d.ACME {
+		return d.until(ctx, d.Time.Ready, "live app", func() error { return d.same(ctx) })
+	}
+	return d.until(ctx, d.Time.Ready, "live private app", func() error { return d.live(ctx, false) })
 }
 
 // The cleanup -----------------------------------------------------------------

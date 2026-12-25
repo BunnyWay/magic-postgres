@@ -151,12 +151,72 @@ After a dead run, or an incomplete cleanup:
 
 If the run never read the public address, the cleanup stays incomplete, also without an app. Then look at the endpoints in the dashboard.
 
+## Certificate of an authority
+
+**State: one complete run passed on Magic Containers for the old image `e8159a0`** (run `d6813aad`, DE, CLI 0.22.0, December 25, 2026). A new digest needs its own run.
+
+`tls acme` is a separate case. The image gets a certificate for the Anycast address from the **staging** directory of Let's Encrypt. One app gets the public ports 80 and 5432 for the time of the run.
+
+**The command accepts the terms of Let's Encrypt for staging.** It never contacts the production directory.
+
+| Step | Proof |
+|---|---|
+| Deploy | Exact app, image, and volume. Without the settings, the image does not ask an authority. |
+| Port 80 | A random answer comes from this container. If not, the run stops before an order. Port 5432 does not answer. |
+| Settings | The computer on the list looks all the time. The server refuses it until the certificate of the authority is there. |
+| Login | `verify-full` with the staging roots, the exact certificate, and the password. The server sees exactly the address on the list. |
+| Check of the server | The client refuses a different authority and a different name |
+| Port 80 again | Closed, inside and outside |
+| Restart | The same certificate. The folder of the account did not change for one minute, so there was no request. |
+| End | The same as above: the endpoint goes first |
+
+Use `bash` in the root of the repository. For a different image, change only `image` and `canary`. No second computer is necessary.
+
+```sh
+image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+canary=/ROOT/RUN/evidence/summary.json    # the passed persistence run of this image
+up=$HOME/.local/state/magic-postgres-reliability/acme    # not in a repository, and not below a .env
+umask 077; mkdir -p "$up/runs"
+go build -o "$up/tls" ./test/platform/tls/cmd/tls
+bunny apps endpoints add --help > "$up/add.txt"
+bunny apps endpoints remove --help > "$up/remove.txt"
+cat > "$up/spec.json" <<END
+{
+  "profile": "default", "registry": "1249", "minutes": 45, "allowance_usd": 1, "outside_usd": 400,
+  "image": "$image",
+  "canary": "$canary",
+  "allow": "$(curl -4 -s https://api.ipify.org)",
+  "publish": "anycast",
+  "witness_minutes": 0,
+  "help": {"add": "$up/add.txt", "remove": "$up/remove.txt"}
+}
+END
+
+# The run. It needs 6 minutes, or 25 if the first request of the image fails.
+"$up/tls" acme -spec "$up/spec.json" -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" 2>&1 | tee "$up/run.log"
+
+# Only if it died, or if the cleanup is incomplete. RUN is in the first line of the log.
+"$up/tls" cleanup -dir "$up/runs/RUN" -cli "$(command -v bunny)" -home "$HOME"
+```
+
+The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image.
+
+- **The roots:** the image checks a new certificate with the authorities of the system, and staging is not one of them. The run writes the four staging roots to the volume, and `SSL_CERT_DIR` adds them. The [list of Let's Encrypt](https://letsencrypt.org/docs/staging-environment/) is the source of `staging/roots.pem`.
+- **The profile:** only `shortlived` permits an IP address. The certificate is valid for 160 hours.
+- **A renewal is not proven.** The image renews after half of the life, so after 80 hours. No setting makes this shorter.
+- **After a failure**, do not start a new run at once. Read the reason first.
+
+| Earlier run | Result |
+|---|---|
+| `1d91d8b5` | The first request failed with `it cannot connect to port 80 of the app`: the address did not lead to the new pod yet. The second request, 17 minutes later, worked. The process was paused during the wait, so the run has no pass. In two later runs, the first request worked. |
+| `48a2a90a` | All steps passed until the restart. Then the volume was not attached exactly one time for 10 minutes, and **nobody knows why**. Three later restarts worked in less than 40 seconds. The log of the run now shows the state of the volume. |
+
 ## Rules
 
-- The app starts private. The only command that opens a port has a fixed form, and starts one time.
+- The app starts private, and `tls acme` starts it without `ALLOWED_IPS`. The only command that opens a port has a fixed form, and starts one time.
 - The list has exactly one address, and never changes. A refused correct client ends the run.
 - The client has no weaker mode. Without the exact certificate, it sends no password.
-- The certificate is from an authority that exists only in the run, for one name with `.test`. The run never contacts an ACME authority.
+- The certificate is from an authority that exists only in the run, for one name with `.test`. Only `tls acme` contacts an authority.
 - `permitted` in `driver.go` has every command. All others stop the run.
 - The endpoint goes first, then the app and the volume. If the first part fails, the deletion of the app follows anyway.
 - An app is gone only after the 404 of the API for its exact ID. A failed list proves nothing.
@@ -174,12 +234,14 @@ From the runs `ea555dac` and `7912b9e0` with the old image. The times are from `
 | Does the server see the real address of a client? | Yes, for IPv4 |
 | How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later |
 | How long does it need to close? | 3 to 4 seconds after the start of the removal |
+| Can one app have two Anycast endpoints? | No: `Only one Anycast endpoint is allowed per application.` One endpoint can have several ports, but only from `bunny.jsonc`. `apps endpoints add` knows one port. |
+| Does the address lead to a new pod at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |
 
 Three different apps got the same address, one after the other. So an address does not identify an app.
 
 ## What a pass does not prove
 
-ACME and public authorities, a domain in DNS, IPv6, CDN endpoints, other regions, load, and attacks.
+A production authority, a renewal, a domain in DNS, IPv6, CDN endpoints, other regions, load, and attacks.
 
 ## Tests
 

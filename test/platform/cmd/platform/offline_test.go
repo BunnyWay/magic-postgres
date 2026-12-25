@@ -45,6 +45,7 @@ var liveFiles = map[string][]string{
 	tree + "/retention/gate.go":        {"net", "net/http"},
 	tree + "/retention/inside/main.go": {"os/exec"},
 	tree + "/retention/zone.go":        {"net", "net/http", "net/url"},
+	tree + "/tls/acme.go":              {pgx + "/pgproto3", "net"},
 	tree + "/tls/client.go":            {pgx, pgx + "/pgconn", pgx + "/pgproto3", "net", "net/netip"},
 	tree + "/tls/driver.go":            {"net/netip"},
 	tree + "/tls/endpoint.go":          {"net/netip"},

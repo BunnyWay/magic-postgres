@@ -42,6 +42,10 @@ type state struct {
 	CA       string   `json:"ca,omitempty"`
 	Print    string   `json:"fingerprint,omitempty"`
 	Endpoint endpoint `json:"endpoint"`
+	// ACME marks the case of the public authority. Shown has the fingerprints of all
+	// certificates that its server showed.
+	ACME  bool     `json:"acme,omitempty"`
+	Shown []string `json:"shown,omitempty"`
 }
 
 type endpoint struct {

@@ -51,8 +51,8 @@ func (d *Driver) execArgs(script string) []string {
 
 // facts reads the private proofs in the container. It wants only NAME=VALUE lines, and
 // the marks that prove a complete output. No error has the output.
-func (d *Driver) facts(ctx context.Context) (map[string]string, error) {
-	args := d.execArgs(factsScript)
+func (d *Driver) facts(ctx context.Context, script string) (map[string]string, error) {
+	args := d.execArgs(script)
 	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args[:len(args)-1], " ")+" <facts>")
 	if err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func (d *Driver) facts(ctx context.Context) (map[string]string, error) {
 // canary proves inside the app, before anything is public: the certificate of the run,
 // and exactly the planned rules. It returns the identity of the database.
 func (d *Driver) canary(ctx context.Context) (string, error) {
-	got, err := d.facts(ctx)
+	got, err := d.facts(ctx, factsScript)
 	if err != nil {
 		return "", err
 	}
