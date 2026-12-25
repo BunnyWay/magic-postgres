@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -159,23 +160,43 @@ func (r *Runner) watch() {
 	r.late = late
 }
 
+// roomy reports one time when the volume is almost full. It tells if the volume
+// has enough space.
+func (r *Runner) roomy() bool {
+	if r.Space == nil {
+		return false
+	}
+	s, err := r.Space()
+	if err != nil {
+		return false
+	}
+	if s.Low() {
+		if !r.low {
+			r.low = true
+			r.say("volume_almost_full", message.VolumeLow, facts{"free": strconv.FormatInt(s.Free, 10), "total": strconv.FormatInt(s.Total, 10), "waiting": strconv.FormatInt(s.Queue.Bytes, 10)},
+				fmt.Sprintf("%d MB of %d MB are free.", s.Free>>20, s.Total>>20))
+		}
+		return false
+	}
+	// Only a clear change ends this state.
+	r.low = r.low && s.Free < s.floor()*5/4
+	return true
+}
+
+// WatchSpace only reports when the volume of a database is almost full, until
+// the context ends. It is for a database without backups, so nothing waits.
+func WatchSpace(ctx context.Context, data string, report func(message.Message, ...string), alert func(message.Event)) {
+	r := &Runner{Report: report, Alert: alert, Now: time.Now, Every: time.Second,
+		Space: func() (Space, error) { return readSize(filepath.Join(data, "pg_wal")) }}
+	r.each(ctx, func() { r.roomy() })
+}
+
 // guard watches the volume, and the gaps that the archive command recorded. A
 // gap from before a restart is a new one here, so the log shows it again.
 func (r *Runner) guard(ctx context.Context) {
-	if r.Space != nil {
-		if s, err := r.Space(); err == nil {
-			if s.Low() && !r.low {
-				r.low = true
-				r.say("volume_almost_full", message.VolumeLow, facts{"free": strconv.FormatInt(s.Free, 10), "total": strconv.FormatInt(s.Total, 10), "waiting": strconv.FormatInt(s.Queue.Bytes, 10)},
-					fmt.Sprintf("%d MB of %d MB are free.", s.Free>>20, s.Total>>20))
-			}
-			if !s.Low() {
-				// Only a clear change ends this state.
-				r.low = r.low && s.Free < s.floor()*5/4
-				// Without a reserve, the record of a gap can still work.
-				_ = r.Store.reserve()
-			}
-		}
+	if r.roomy() {
+		// Without a reserve, the record of a gap can still work.
+		_ = r.Store.reserve()
 	}
 	j, err := r.Store.Read()
 	if err != nil {

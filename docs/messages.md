@@ -58,6 +58,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP220` | REFUSED | Nothing proves that indexes on text are correct on this system, for example with a volume from Alpine. | Move the data with `pg_dump`. See [Sort order of an old volume](sort-order.md#move-the-data-mp220). |
 | `MP221` | WARNING | The database has sort orders from a different system. No index uses them. | See [Unused sort orders](sort-order.md#unused-sort-orders-mp221). |
 | `MP222` | REFUSED | The lock file `postmaster.pid` is empty. | See [The lock file is empty](#the-lock-file-is-empty-mp222). |
+| `MP223` | WARNING | The size of the volume is not clear, so the image cannot tell if one is attached. | Make sure that the app has a volume at `/var/lib/postgresql`. |
 
 ### The lock file is empty (MP222)
 
@@ -97,7 +98,7 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP313` | WARNING | The image cannot prove that S3 has all changes. It makes a new full backup. | Wait for `MP308`. |
 | `MP314` | WARNING | S3 did not take the changes, and the volume was almost full. The image gave up changes. | Make sure that S3 works. Do not delete the volume. Wait for `MP315`. |
 | `MP315` | INFO | A checked full backup protects the database again after a gap. | Nothing. |
-| `MP316` | WARNING | The volume is almost full. | Make it larger, or delete data. |
+| `MP316` | WARNING | The volume is almost full. This check also runs with `BACKUPS=off`. | Make it larger, or delete data. |
 | `MP317` | INFO | The image deleted backups that are older than `BACKUP_DAYS`. | Nothing. |
 | `MP318` | WARNING | Old backups stay, and the storage grows. The log has the reason. | See [When old backups stay](backups.md#when-old-backups-stay-mp318). |
 | `MP319` | WARNING | After a deletion, S3 is not as expected. The image deletes nothing more until its next start. | Do not delete the volume. Copy your data with `pg_dump`. |

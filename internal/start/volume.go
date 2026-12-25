@@ -2,11 +2,13 @@ package start
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/BunnyWay/magic-postgres/internal/restore"
 )
@@ -104,11 +106,38 @@ func version(folder string) (string, error) {
 // the container.
 var temporary = regexp.MustCompile(`/[0-9a-f]{64}(/|$)`)
 
+const (
+	// Largest is the size of the largest volume on Magic Containers.
+	Largest = 100 << 30
+	// host is far above it. Only the disk of a host is so large.
+	host = 10 * Largest
+)
+
+// Size returns the size of the file system of a folder.
+func Size(folder string) (int64, error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(folder, &stat); err != nil {
+		return 0, err
+	}
+	return int64(stat.Blocks) * int64(stat.Bsize), nil
+}
+
+// hidden tells if a line of mountinfo has the form of gVisor. It is the same
+// for a volume of the customer and for a temporary one, without a name.
+func hidden(fields []string) bool {
+	n := len(fields)
+	return n >= 9 && fields[3] == "/" && fields[n-4] == "-" && fields[n-3] == "9p" && fields[n-2] == "none"
+}
+
 // Mounts reads the list of mounts from /proc/self/mountinfo. "folder" is where
 // the customer attached the volume of the database, or empty. "wrong" is a volume that the
 // database would not use, or that is the database folder itself. Then a new
 // database is not possible.
-func Mounts(mountinfo, root, data string) (folder, wrong string) {
+//
+// gVisor hides the name of a temporary volume, but "size" then gives the disk
+// of the host. If the size is not clear, the mount counts as a volume, and
+// "unclear" has the reason.
+func Mounts(mountinfo, root, data string, size func(string) (int64, error)) (folder, wrong, unclear string) {
 	for _, line := range strings.Split(mountinfo, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 5 {
@@ -118,14 +147,25 @@ func Mounts(mountinfo, root, data string) (folder, wrong string) {
 		if !within(root, mount) || temporary.MatchString(source) {
 			continue
 		}
+		doubt := ""
+		if hidden(fields) {
+			switch n, err := size(mount); {
+			case err != nil:
+				doubt = "The size of " + mount + " is not known: " + err.Error() + "."
+			case n > host:
+				continue
+			case n <= 0 || n > Largest:
+				doubt = fmt.Sprintf("The size of %s is %d bytes.", mount, n)
+			}
+		}
 		if !within(mount, data) || mount == data {
 			wrong = mount
 		}
 		if within(mount, data) && len(mount) >= len(folder) {
-			folder = mount
+			folder, unclear = mount, doubt
 		}
 	}
-	return folder, wrong
+	return folder, wrong, unclear
 }
 
 // within tells if a path is a folder, or is inside it.

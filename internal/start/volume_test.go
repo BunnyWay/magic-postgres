@@ -1,6 +1,7 @@
 package start
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,11 +104,17 @@ func TestMounts(t *testing.T) {
 	mount := func(folder string) string {
 		return "102 100 259:3 /volumes/shop " + folder + " rw,relatime shared:1 - ext4 /dev/y rw\n"
 	}
+	// The size decides nothing without the form of gVisor.
+	notAsked := func(string) (int64, error) {
+		t.Error("the image looks at the size")
+		return 1 << 50, nil
+	}
 	for name, c := range map[string]struct {
 		mounts string
 		folder string
 		wrong  string
 	}{
+		"memory":          {image + "103 100 0:60 / /var/lib/postgresql rw - tmpfs tmpfs rw,size=200000m\n", "/var/lib/postgresql", ""},
 		"none":            {image, "", ""},
 		"only temporary":  {image + anonymous, "", ""},
 		"volume":          {image + mount("/var/lib/postgresql"), "/var/lib/postgresql", ""},
@@ -118,9 +125,53 @@ func TestMounts(t *testing.T) {
 		"other folder":    {image + mount("/data"), "", ""},
 		"similar name":    {image + mount("/var/lib/postgresql/1"), "", "/var/lib/postgresql/1"},
 	} {
-		folder, wrong := Mounts(c.mounts, "/var/lib/postgresql", data)
-		if folder != c.folder || wrong != c.wrong {
-			t.Errorf("%s: %q %q, want %q %q", name, folder, wrong, c.folder, c.wrong)
+		folder, wrong, unclear := Mounts(c.mounts, "/var/lib/postgresql", data, notAsked)
+		if folder != c.folder || wrong != c.wrong || unclear != "" {
+			t.Errorf("%s: %q %q %q, want %q %q", name, folder, wrong, unclear, c.folder, c.wrong)
+		}
+	}
+}
+
+// TestMountsOnGVisor has the type, the source, and the options that Magic
+// Containers showed on 25 December 2026, and the two sizes from statfs. The
+// line is the same with a volume and without one.
+func TestMountsOnGVisor(t *testing.T) {
+	const (
+		top     = "/var/lib/postgresql"
+		data    = top + "/19/docker"
+		noDisk  = 3936817758208
+		oneGB   = 965046272
+		unknown = -1
+	)
+	line := func(folder string) string {
+		return "20 1 0:20 / " + folder + " rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs\n"
+	}
+	for name, c := range map[string]struct {
+		sizes         map[string]int64
+		folder, wrong string
+		unclear       bool
+	}{
+		"no volume":          {map[string]int64{top: noDisk}, "", "", false},
+		"volume":             {map[string]int64{top: oneGB}, top, "", false},
+		"largest volume":     {map[string]int64{top: Largest}, top, "", false},
+		"a little too large": {map[string]int64{top: 2 * Largest}, top, "", true},
+		"no answer":          {map[string]int64{top: unknown}, top, "", true},
+		"empty answer":       {map[string]int64{top: 0}, top, "", true},
+		"version folder":     {map[string]int64{top: noDisk, top + "/19": oneGB}, top + "/19", "", false},
+		"old place":          {map[string]int64{top: noDisk, top + "/data": oneGB}, "", top + "/data", false},
+	} {
+		mounts := "1 0 0:1 / / rw - overlay none rw\n"
+		for folder := range c.sizes {
+			mounts += line(folder)
+		}
+		folder, wrong, unclear := Mounts(mounts, top, data, func(folder string) (int64, error) {
+			if c.sizes[folder] == unknown {
+				return 0, errors.New("no answer")
+			}
+			return c.sizes[folder], nil
+		})
+		if folder != c.folder || wrong != c.wrong || (unclear != "") != c.unclear {
+			t.Errorf("%s: %q %q %q", name, folder, wrong, unclear)
 		}
 	}
 }
