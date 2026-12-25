@@ -117,6 +117,11 @@ func (s *status) code() int {
 	return *s.Code
 }
 
+// complete tells if the answer is about our stanza, and has one clear status.
+func (a answer) complete() bool {
+	return a.Name == Stanza && a.DB != nil && len(a.Repo) == 1 && a.Status.code() != statusCodeMissing && a.Status.code() == a.Repo[0].Status.code()
+}
+
 type database struct {
 	ID       int
 	SystemID uint64 `json:"system-id"`
@@ -148,7 +153,7 @@ func inspect(info Output, listing Listing, files Output, listingFailed bool, wan
 		return nothing(listing)
 	}
 	a := answers[0]
-	if a.Name != Stanza || a.DB == nil || len(a.Repo) != 1 || a.Status.code() == statusCodeMissing || a.Status.code() != a.Repo[0].Status.code() {
+	if !a.complete() {
 		return Repository{}
 	}
 	databases := len(*a.DB)
@@ -159,6 +164,25 @@ func inspect(info Output, listing Listing, files Output, listingFailed bool, wan
 		return contents(a, listing, want)
 	}
 	return Repository{Failure: classify(a.Status.Message + "\n" + a.Repo[0].Status.Message)}
+}
+
+// own tells if the info alone proves that the repository belongs to the database
+// on the volume, and never had a different one. Nobody looked at the backups, so
+// the state is Incomplete.
+func own(info Output, want Want) (Repository, bool) {
+	var answers []answer
+	if info.failed() || json.Unmarshal(info.Stdout, &answers) != nil || len(answers) != 1 {
+		return Repository{}, false
+	}
+	a := answers[0]
+	if !a.complete() || len(*a.DB) != 1 || a.Status.code() != statusOK && a.Status.code() != statusNoBackups {
+		return Repository{}, false
+	}
+	d := (*a.DB)[0]
+	if d.ID == 0 || want.SystemID == 0 || want.Major == "" || d.SystemID != want.SystemID || d.Version != want.Major {
+		return Repository{}, false
+	}
+	return Repository{State: Incomplete, SystemID: d.SystemID, Major: d.Version}, true
 }
 
 // contents checks a repository that has a database.

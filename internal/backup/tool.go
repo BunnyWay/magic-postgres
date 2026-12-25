@@ -44,9 +44,26 @@ const answerTimeout = "--io-timeout=15"
 
 // inspect asks the tool what the repository has. It changes nothing.
 func (t Tool) inspect(ctx context.Context, want Want) Repository {
-	info := t.Run(ctx, "info", "--output=json", answerTimeout)
-	files := t.Run(ctx, "repo-ls", "--recurse", "--output=json", answerTimeout)
-	return Inspect(info, "", files, want)
+	return t.list(ctx, t.info(ctx), want)
+}
+
+// identify is inspect for the start decision. The complete list grows with each
+// change file, so an existing database must not wait for it. Its place needs no
+// list if the info alone proves the owner. The result then has no backups.
+func (t Tool) identify(ctx context.Context, want Want) Repository {
+	info := t.info(ctx)
+	if r, ok := own(info, want); ok {
+		return r
+	}
+	return t.list(ctx, info, want)
+}
+
+func (t Tool) info(ctx context.Context) Output {
+	return t.Run(ctx, "info", "--output=json", answerTimeout)
+}
+
+func (t Tool) list(ctx context.Context, info Output, want Want) Repository {
+	return Inspect(info, "", t.Run(ctx, "repo-ls", "--recurse", "--output=json", answerTimeout), want)
 }
 
 // verify downloads backups, and compares each file with its checksum. Without a
