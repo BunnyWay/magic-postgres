@@ -300,6 +300,10 @@ var (
 	noGaps     = regexp.MustCompile(`(?m)^Gaps +none$`)
 	request    = regexp.MustCompile(`(?m)^Your request +(waits since|the backup runs now|done at)?`)
 	walFile    = regexp.MustCompile(`^[0-9A-F]{24}\z`)
+	// newest and finished have the name of a backup.
+	newest   = regexp.MustCompile(`(?m)^Last backup +(\S+), from `)
+	finished = regexp.MustCompile(`(?m)^Your request +done at \S+: ([0-9]{8}-[0-9]{6}F(?:_[0-9]{8}-[0-9]{6}[DI])?)$`)
+	safeNow  = regexp.MustCompile(`(?m)^Protection +Protected\.`)
 )
 
 func (d *Driver) status(ctx context.Context, what string, done func(string) (bool, error)) error {
@@ -354,10 +358,7 @@ func (d *Driver) outage(ctx context.Context) error {
 			if err != nil {
 				return nil, err
 			}
-			w, err := d.ask(ctx, database, "end the change file", walScript)
-			if wal = w["wal"]; err == nil && !walFile.MatchString(wal) {
-				err = platform.Plain("the name of the change file is not known")
-			}
+			wal, err = d.endFile(ctx)
 			got["wal"] = wal
 			return got, err
 		}},
@@ -385,12 +386,8 @@ func (d *Driver) outage(ctx context.Context) error {
 			if err := reach("open"); err != nil {
 				return nil, err
 			}
-			archived := ""
-			if err := d.until(ctx, d.Time.Ready, "change file "+wal+" in S3", func() (bool, error) {
-				got, err := d.ask(ctx, database, "archive", archivedScript)
-				archived = got["archived"]
-				return walFile.MatchString(archived) && archived >= wal, err
-			}); err != nil {
+			archived, err := d.arrives(ctx, wal)
+			if err != nil {
 				return nil, err
 			}
 			return facts("archived", archived), d.status(ctx, "normal status", func(s string) (bool, error) {
@@ -398,24 +395,96 @@ func (d *Driver) outage(ctx context.Context) error {
 			})
 		}},
 		part{"Make a new backup after the outage", func() (map[string]string, error) {
-			if _, err := d.inside(ctx, database, "backup now", backupScript); err != nil {
-				return nil, err
-			}
-			if err := d.status(ctx, "requested backup", func(s string) (bool, error) {
-				switch m := request.FindStringSubmatch(s); {
-				case m == nil:
-					return false, platform.Plain("the status has no request")
-				case m[1] == "":
-					return false, stop("the requested backup failed")
-				default:
-					return m[1] == "done at", nil
-				}
-			}); err != nil {
+			if _, err := d.backup(ctx); err != nil {
 				return nil, err
 			}
 			return d.check(ctx, 3*rowsEach)
 		}},
 	)
+}
+
+// endFile ends the current change file, and returns its name.
+func (d *Driver) endFile(ctx context.Context) (string, error) {
+	got, err := d.ask(ctx, database, "end the change file", walScript)
+	if err == nil && !walFile.MatchString(got["wal"]) {
+		err = platform.Plain("the name of the change file is not known")
+	}
+	return got["wal"], err
+}
+
+// arrives waits until the change file is in S3, and returns the last one there.
+func (d *Driver) arrives(ctx context.Context, wal string) (archived string, err error) {
+	return archived, d.until(ctx, d.Time.Ready, "change file "+wal+" in S3", func() (bool, error) {
+		got, err := d.ask(ctx, database, "archive", archivedScript)
+		archived = got["archived"]
+		return walFile.MatchString(archived) && archived >= wal, err
+	})
+}
+
+// backup asks for a backup, waits for its end, and returns its name.
+func (d *Driver) backup(ctx context.Context) (name string, err error) {
+	if _, err := d.inside(ctx, database, "backup now", backupScript); err != nil {
+		return "", err
+	}
+	err = d.status(ctx, "requested backup", func(s string) (bool, error) {
+		switch m := request.FindStringSubmatch(s); {
+		case m == nil:
+			return false, platform.Plain("the status has no request")
+		case m[1] == "":
+			return false, stop("the requested backup failed")
+		case m[1] != "done at":
+			return false, nil
+		}
+		m := finished.FindStringSubmatch(s)
+		if m == nil {
+			return false, stop("the name of the requested backup is not known")
+		}
+		name = m[1]
+		return true, nil
+	})
+	return name, err
+}
+
+// Zone creates the zone in the ledger of a different package, and returns its
+// credentials. The folder dir has the form of this package, so Cleanup works there.
+func (d *Driver) Zone(ctx context.Context, dir string, book *Ledger) (endpoint, key string, err error) {
+	d.dir, d.book = dir, book
+	return d.zone(ctx)
+}
+
+// Protected proves for the app of a different package that the backups work now: a new
+// change file arrives, a new backup is complete, and the status shows "Protected".
+func (d *Driver) Protected(ctx context.Context, dir string, book *Ledger) (map[string]string, error) {
+	d.dir, d.book = dir, book
+	before := ""
+	if err := d.status(ctx, "first backup", func(s string) (bool, error) {
+		m := newest.FindStringSubmatch(s)
+		if m != nil {
+			before = m[1]
+		}
+		return m != nil, nil
+	}); err != nil {
+		return nil, err
+	}
+	wal, err := d.endFile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	archived, err := d.arrives(ctx, wal)
+	if err != nil {
+		return nil, err
+	}
+	name, err := d.backup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if name <= before { // The names have the time.
+		return nil, stop("the requested backup is not a new one")
+	}
+	return map[string]string{"wal": wal, "archived": archived, "backup_before": before, "backup": name},
+		d.status(ctx, "status Protected without a gap", func(s string) (bool, error) {
+			return safeNow.MatchString(s) && calmFiles.MatchString(s) && noGaps.MatchString(s), nil
+		})
 }
 
 // zone creates the zone of the run, and returns its credentials.

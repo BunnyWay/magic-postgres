@@ -353,9 +353,9 @@ func randomHex(n int) string {
 
 type object = map[string]any
 
-// file returns bunny.jsonc. The name comes first, because the guard of the project
+// File returns bunny.jsonc. The name comes first, because the guard of the project
 // factory reads it there.
-func file(name string, containers object) ([]byte, error) {
+func File(name string, containers object) ([]byte, error) {
 	type app struct {
 		Name       string   `json:"name"`
 		Regions    []string `json:"regions"`
@@ -391,7 +391,7 @@ func (l *Ledger) settings(endpoint string) ([]byte, []string, error) {
 			"CLIENT_PASSWORD": "SECRET_POSTGRES_PASSWORD"}}
 		secrets = append(secrets, "SECRET_OWN_PASSWORD")
 	}
-	text, err := file(l.App.Name, containers)
+	text, err := File(l.App.Name, containers)
 	return text, secrets, err
 }
 

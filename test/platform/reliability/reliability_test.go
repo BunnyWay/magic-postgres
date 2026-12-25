@@ -90,6 +90,10 @@ func TestTracks(t *testing.T) {
 				t.Fatalf("%+v %v", s, err)
 			}
 			clean(t, f, d)
+			// The receiver of the soak uses the same function.
+			if settings, _, _ := d.book.settings(s3Host); !platform.NameFirst(settings) {
+				t.Error("the guard of the test host refuses the order of the fields")
+			}
 			text, _ := os.ReadFile(filepath.Join(d.dir, evidenceDir, "summary.json"))
 			var back Summary
 			if json.Unmarshal(text, &back) != nil || back.Fencing != "not-claimed" || !strings.HasPrefix(back.Takeover, "not-implemented") ||

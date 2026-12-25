@@ -18,11 +18,12 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
 )
 
-const usage = `update plan -spec FILE
+const usage = `update plan [-backups] -spec FILE
       Checks the proofs of both images, and shows the plan. Starts nothing.
-update run  -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
+update run  [-backups] -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one private app, updates it, goes back, and removes it.
-After a dead run: reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
+      With -backups, it also has a zone, and an app in the same pod.
+After a dead run, also for its zone: reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
 `
 
 func main() {
@@ -38,6 +39,7 @@ func run(args []string, out, problems io.Writer) int {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(problems)
 	file := flags.String("spec", "", "JSON file, see the README")
+	backups := flags.Bool("backups", false, "the case with backups in an own zone, and with an app in the same pod")
 	var cli host.Process
 	var root string
 	if args[0] == "run" {
@@ -56,6 +58,7 @@ func run(args []string, out, problems io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	spec.Backups = *backups
 	if args[0] == "plan" {
 		text, err := spec.Plan(time.Now())
 		if err != nil {
@@ -75,6 +78,6 @@ func run(args []string, out, problems io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(out, "result=%s class=%s cleanup=%s\n", s.Result, s.Class, s.Cleanup)
+	fmt.Fprintf(out, "result=%s case=%s class=%s cleanup=%s\n", s.Result, s.Case, s.Class, s.Cleanup)
 	return 0
 }

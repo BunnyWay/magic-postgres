@@ -18,7 +18,10 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
-const hunter = "hunter2-SIMULATED"
+const (
+	hunter  = "hunter2-SIMULATED"
+	fakeKey = "SIMULATED-write-password"
+)
 
 type object = map[string]any
 
@@ -29,12 +32,15 @@ type fakeApp struct {
 	stopped                           bool
 	old                               int // This many looks still reach the old container.
 	before                            string
+	app                               string // The image of the app in the same pod.
+	wal, asked                        int
 }
 
 // fake is bunny.net in memory. It proves nothing about the platform.
 type fake struct {
 	mu     sync.Mutex
 	apps   []*fakeApp
+	zones  map[string]string
 	number int
 	calls  []string
 	// fault breaks one thing from the deployment number `at` on. lose is a part of a
@@ -47,10 +53,13 @@ type fake struct {
 	started func(dir string, a *fakeApp)
 	exec    func(script string) (string, int)
 	log     func() string
+	// endpoint is the address of S3.
+	endpoint string
 }
 
 func newFake() *fake {
-	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}}
+	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"},
+		endpoint: "de-s3.storage.bunnycdn.com"}
 }
 
 func (f *fake) broken(fault string) bool { return f.fault == fault && f.deploys >= f.at }
@@ -102,6 +111,27 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			list = append(list, object{"id": a.id, "name": a.name, "status": "active"})
 		}
 		return text(list)
+	case is("storage zones list"):
+		list := []object{}
+		for id, name := range f.zones {
+			n, _ := strconv.Atoi(id)
+			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": []object{}, "Password": hunter})
+		}
+		return text(list)
+	case is("storage zones create"):
+		f.number++
+		f.zones[strconv.Itoa(5000+f.number)] = args[3]
+		return hunter, 0
+	case is("storage zones credentials"):
+		s := host.Recorded
+		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=de\n",
+			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, f.endpoint, s.Region), 0o600)
+		return fakeKey, 0
+	case is("storage zones delete"):
+		if f.fault != "zone stays" {
+			delete(f.zones, args[3])
+		}
+		return "", 0
 	case is("apps deploy"):
 		return f.deploy(dir)
 	case is("apps volumes list") && a == nil:
@@ -129,8 +159,12 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return "[]", 0
 	case is("apps show"):
 		_, digest, _ := strings.Cut(a.image, "@")
+		templates := []object{{"name": database, "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}
+		if _, digest, _ := strings.Cut(a.app, "@"); a.app != "" {
+			templates = append(templates, object{"name": client, "imageDigest": digest, "imageRegistryId": "1249", "env": hunter})
+		}
 		return text(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.pod()}},
-			"containerTemplates": []object{{"name": database, "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}})
+			"containerTemplates": templates})
 	case is("apps undeploy"):
 		a.stopped = true
 		return hunter, 0
@@ -160,6 +194,9 @@ func (f *fake) deploy(dir string) (string, int) {
 		}
 	}
 	settings, _ := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
+	if !platform.NameFirst(settings) {
+		return hunter, platform.GuardCode
+	}
 	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
 		return hunter, 1
 	}
@@ -191,7 +228,7 @@ func (f *fake) deploy(dir string) (string, int) {
 		return hunter, 0
 	}
 	f.number++
-	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, starts: 1}
+	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, starts: 1, app: file.App.Containers[client].Image}
 	a.volume = "volume-" + a.id
 	f.apps = append(f.apps, a)
 	if f.fault != "no link" {
@@ -237,7 +274,43 @@ func (f *fake) logs(a *fakeApp, path string) (string, int) {
 
 var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+), ([0-9]+)\)`)
 
+// backups answers the scripts of the package reliability, which have other marks.
+func (f *fake) backups(a *fakeApp, script string) (string, int) {
+	out, stopped := "", f.broken("backups stop")
+	switch is := func(s string) bool { return strings.Contains(script, s) }; {
+	case is("pg_switch_wal"):
+		a.wal++
+		out = fmt.Sprintf("wal=%024X\nswitched=true\n", a.wal)
+	case is("last_archived_wal"):
+		last := a.wal
+		if stopped {
+			last--
+		}
+		out = fmt.Sprintf("archived=%024X\n", last)
+	case is("backup now"):
+		a.asked++
+	case is("magic-postgres status"):
+		pick := func(fault, bad, good string) string {
+			return map[bool]string{true: bad, false: good}[f.broken(fault)]
+		}
+		out = "Protection    " + pick("at risk", "AT RISK. Read the lines below, and the log.", "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL.") +
+			fmt.Sprintf("\nLast backup   20261225-100000F_20261225-10%02d00I, from 2026-12-25T10:00:00Z\n", a.asked)
+		if a.asked > 0 {
+			name := a.asked - 1 + map[bool]int{false: 1}[f.broken("old backup")]
+			out += "Your request  " + pick("backup fails", "failed at 2026-12-25T10:01:00Z. The log has the reason.",
+				fmt.Sprintf("done at 2026-12-25T10:01:00Z: 20261225-100000F_20261225-10%02d00I", name)) + "\n"
+		}
+		out += "Changes       0 files wait for S3\nGaps          " + pick("gap", "closed. You cannot restore a moment inside a gap.", "none") + "\n"
+	default:
+		return hunter, 1
+	}
+	return fmt.Sprintf("login text\n@reliability begin\n%s@reliability exit=0\n", out), 0
+}
+
 func (f *fake) inside(a *fakeApp, script string) (string, int) {
+	if strings.Contains(script, "@reliability begin") {
+		return f.backups(a, script)
+	}
 	out := ""
 	switch m := wrote.FindStringSubmatch(script); {
 	case strings.Contains(script, ExtensionScript):
@@ -250,6 +323,16 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		out = "written=" + m[3] + "\n"
 	case strings.Contains(script, readyScript):
 		out = "ready=42\n"
+	case strings.Contains(script, aliveScript):
+		out = fmt.Sprintf("alive=%t\n", !f.broken("silent app"))
+	case strings.Contains(script, "downtime_us="):
+		out = "downtime_us=29000000\n"
+		if f.broken("no app after the change") {
+			out = "downtime_us=none\n"
+		}
+		if f.broken("long downtime") {
+			out = "downtime_us=120100000\n"
+		}
 	case strings.Contains(script, FactsScript):
 		running, starts := a.image, a.starts
 		if a.old > 0 {

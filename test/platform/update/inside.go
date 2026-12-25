@@ -52,6 +52,46 @@ const (
 		` where a.amname = 'btree' and c.relpersistence = 'p' and i.indisvalid and i.indisready"`
 )
 
+// beatScript is the app in the same pod. Each half a second it opens a connection with
+// the password, and confirms a row with the time and the start of Postgres. The rows are
+// on the volume, so they stay when the platform replaces the pod.
+const beatScript = `while :; do psql -Xq -c "create table if not exists update_beats (at timestamptz not null, started bigint not null)"` +
+	` -c "insert into update_beats values (clock_timestamp(), (extract(epoch from pg_postmaster_start_time()) * 1000000)::bigint)" >/dev/null 2>&1; sleep 0.5; done`
+
+// aliveScript tells if the app wrote a short time ago.
+const aliveScript = query + ` -c "select 'alive=' || (count(*) > 0) from update_beats where at > clock_timestamp() - interval '10 seconds'"`
+
+// downtimeScript returns the time between the last row of one start of Postgres and the
+// first row of a later one. A start between them counts as downtime.
+func downtimeScript(before, after int64) string {
+	return query + fmt.Sprintf(` -c "select 'downtime_us=' || coalesce(((extract(epoch from (select min(at) from update_beats where started = %d)`+
+		` - (select max(at) from update_beats where started = %d))) * 1000000)::bigint::text, 'none')"`, after, before)
+}
+
+// alive waits until the app in the same pod writes.
+func (d *Driver) alive(ctx context.Context) error {
+	return d.until(ctx, d.Time.Ready, "row from the app in the same pod", func() error {
+		got, err := d.ask(ctx, "app", aliveScript)
+		if err == nil && got["alive"] != "true" {
+			err = platform.Plain("the app wrote nothing for 10 seconds")
+		}
+		return err
+	})
+}
+
+// downtime is the time without a confirmed row of the app, in seconds.
+func (d *Driver) downtime(ctx context.Context, before, after Revision) (float64, error) {
+	got, err := d.ask(ctx, "downtime", downtimeScript(before.Started, after.Started))
+	if err != nil {
+		return 0, err
+	}
+	us, err := strconv.ParseInt(got["downtime_us"], 10, 64)
+	if err != nil || us <= 0 {
+		return 0, platform.Plain("the app has no row from before and after the change")
+	}
+	return float64(us) / 1e6, nil
+}
+
 // answers are the known answers of the extensions.
 var answers = map[string]string{
 	"ask_vector": "500", "ask_postgis": "499-500-501", "ask_hstore": "500",

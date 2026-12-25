@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
-	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
@@ -75,8 +74,7 @@ func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledg
 		return "", nil, platform.Plain(fmt.Sprintf("%d runs are open in this folder", open))
 	}
 	run := randomHex(4)
-	l = &reliability.Ledger{Run: run, Class: class, Config: s.config(s.Initial), Began: time.Now().UTC(),
-		App: &reliability.Resource{Kind: platform.App, Name: appName(run), State: reliability.Planned}}
+	l = s.ledger(run, class)
 	dir = filepath.Join(root, run)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", nil, err

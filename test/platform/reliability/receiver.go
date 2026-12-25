@@ -69,7 +69,7 @@ while (1) {
 // hookSettings returns bunny.jsonc of the receiver. In this file, ssl is about the way
 // from the CDN to the container, and not about the public address.
 func (l *Ledger) hookSettings() ([]byte, []string, error) {
-	text, err := file(l.Hook.Name, object{receiver: object{"image": l.Config.Image, "registry": l.Config.Registry,
+	text, err := File(l.Hook.Name, object{receiver: object{"image": l.Config.Image, "registry": l.Config.Registry,
 		"command":   []string{"tini", "--", "gosu", "postgres", "perl", "-e", listen},
 		"env":       map[string]string{"HOOK_PATH": "SECRET_HOOK_PATH"},
 		"endpoints": []object{{"type": "cdn", "ssl": false, "ports": []object{{"public": 443, "container": hookPort}}}}}})

@@ -19,6 +19,15 @@ const (
 	postgresPort  = 5432
 )
 
+var guarded = regexp.MustCompile(`"app"\s*:\s*\{\s*"name"\s*:\s*"[^"]+"`)
+
+// NameFirst tells if the guard of the test host accepts a bunny.jsonc. It ends
+// `apps deploy` with GuardCode if the name is not the first field of the app.
+func NameFirst(settings []byte) bool { return guarded.Match(settings) }
+
+// GuardCode is the exit code of the guard.
+const GuardCode = 77
+
 // config is a bunny.jsonc with only the fields that the templates use.
 type config struct {
 	Version string `json:"version"`
