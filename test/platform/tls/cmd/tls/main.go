@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
@@ -58,7 +59,7 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	driver := func() *tls.Driver {
 		return &tls.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Dial: tls.Direct,
-			Log: func(s string) { fmt.Fprintln(out, s) }}
+			Log: func(s string) { fmt.Fprintln(out, time.Now().UTC().Format(time.TimeOnly), s) }}
 	}
 	// The signals stay caught during the cleanup.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)

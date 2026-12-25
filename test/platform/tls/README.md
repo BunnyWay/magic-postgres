@@ -2,10 +2,7 @@
 
 One disposable app gets a public Anycast address for a short time. The run proves who can connect, and removes everything.
 
-**State: tested only with stand-ins on a local computer.** Nobody ran it with bunny.net or with the real image.
-A separate preflight with the CLI 0.22.0 created and removed one Anycast endpoint on an unused port. It gave the form below, and tested no client.
-
-**Blocked:** see [Missing inputs](#missing-inputs).
+**State: two complete runs passed on Magic Containers for the old image `e8159a0`** (DE, CLI 0.22.0, December 25, 2026, second computer in UK). A new digest needs its own run.
 
 ## What it proves
 
@@ -34,85 +31,125 @@ A separate preflight with the CLI 0.22.0 created and removed one Anycast endpoin
 
 `apps endpoints list` gives a list of objects with exactly these fields:
 
-| Field | Accepted | Evidence for the form |
-|---|---|---|
-| `id` | A text that stays the same | Preflight |
-| `container` | `db` | Preflight |
-| `name` | Not empty | Preflight |
-| `type` | `anycast` | **The case is not confirmed** |
-| `host` | One plain public IPv4 address. Empty means: wait | **The form is not confirmed** |
-| `ssl` | `null` | Preflight, with `--no-ssl` |
-| `ports` | The text `5432→5432` | Source of the CLI, commit `a3eca21b8e5a`, `packages/cli/src/commands/apps/endpoints/list.ts` |
+| Field | Accepted |
+|---|---|
+| `id` | A text that stays the same |
+| `container` | `db` |
+| `name` | Not empty |
+| `type` | `anycast` |
+| `host` | One public IPv4 address with the public port, for example `192.0.2.1:5432` |
+| `ssl` | `null`, from `--no-ssl` |
+| `ports` | The text `5432→5432` |
 
-- The run refuses all else, then cleans up. One error names each unknown value.
-- **Refused until somebody records it:** a type such as `Anycast`, and a host that is a name, has a port, or is IPv6.
-- After a refused host, the cleanup stays `incomplete`: nobody can test an unknown address.
+- All forms are recorded from the platform. The run refuses all else, then cleans up. One error names each unknown value.
+- **The host can be late.** While it is empty or has a different form, the run looks again, for 10 minutes at most. It never connects to such a value. An early preflight saw a text that was no address.
+- If no address comes, the cleanup stays `incomplete`: nobody can test an unknown address.
+- After the first address, a different host ends the run.
+- The API field `publicIpAddresses` was always null, also while the address answered. Do not use it.
 - `ssl: null` is no proof of raw TCP. The login is: the client sees the exact certificate of the run.
 - `apps endpoints add` returns only `type`, `containerPort`, and `publicPort`. The ID comes from the list.
 
-## Missing inputs
+## Inputs
 
 `plan` and `run` refuse without the first four:
 
-1. **Help of the CLI 0.22.0** for `apps endpoints add` and `apps endpoints remove`, in two files, from `--help`. The run compares its options with them.
-2. **Public IPv4 address of the first computer.** It must stay the same during the run, and no other person should share it. The tool does not look for it.
+1. **Help of the CLI 0.22.0** for `apps endpoints add` and `apps endpoints remove`, in two files. The run compares its options with them.
+2. **Public IPv4 address of the first computer.** It must stay the same during the run, and no other person should share it.
 3. **Result of a passed `persistence` run** with the same image, registry, and profile. See [reliability](../reliability/README.md).
 4. **Your decision to open the port:** `"publish": "anycast"`.
-
-For the second computer:
-
-5. **A different public IPv4 address.** Without it, set `witness_minutes` to 0. The result is then `partial`.
-6. **The program `tls`**, built for its system.
-7. **A way to copy two files** in both directions, inside `witness_minutes` (30 at most).
-8. **A clock** with an error below 5 minutes.
+5. **A second computer** with a different public IPv4 address, and a clock with an error below 5 minutes. Without it, set `witness_minutes` to 0. The result is then `partial`.
 
 Both computers need a direct way out to TCP port 5432, without a proxy. A blocked port gives `unreachable`, and that is no proof.
 
-From the platform, one recorded answer with the exact `type` and the form of `host`.
-
 ## Run
 
-Save this file outside of the repository:
+Use `bash` in the root of the repository, one block after the other, in the same shell. For a different image, change only `image` and `canary`.
 
-```json
+**1. Files.** `outside_usd` is the sum for all runs outside of the root folder.
+
+```sh
+image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+canary=/ROOT/RUN/evidence/summary.json    # the passed persistence run of this image
+up=$HOME/.local/state/magic-postgres-reliability/tls    # not in a repository, and not below a .env
+umask 077; mkdir -p "$up/runs" "$up/witness"
+go build -o "$up/tls" ./test/platform/tls/cmd/tls
+bunny apps endpoints add --help > "$up/add.txt"
+bunny apps endpoints remove --help > "$up/remove.txt"
+cat > "$up/spec.json" <<END
 {
-  "profile": "default", "registry": "1249", "minutes": 45, "allowance_usd": 2, "outside_usd": 60,
-  "image": "ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST",
-  "canary": "/ROOT/RUN/evidence/summary.json",
-  "allow": "ADDRESS_OF_THIS_COMPUTER",
+  "profile": "default", "registry": "1249", "minutes": 45, "allowance_usd": 2, "outside_usd": 400,
+  "image": "$image",
+  "canary": "$canary",
+  "allow": "$(curl -4 -s https://api.ipify.org)",
   "publish": "anycast",
   "witness_minutes": 20,
-  "help": {"add": "/PATH/add.txt", "remove": "/PATH/remove.txt"}
+  "help": {"add": "$up/add.txt", "remove": "$up/remove.txt"}
 }
+END
+"$up/tls" plan -spec "$up/spec.json"    # starts nothing
 ```
 
-`outside_usd` is the sum for all runs outside of the root folder.
+**2. Second computer.** A disposable app in UK without an endpoint. It builds `tls` from the source, because a line of `apps exec` has 4096 characters at most. This takes about 4 minutes, before the port opens.
 
 ```sh
-go build -o "$up/tls" ./test/platform/tls/cmd/tls    # $up is the folder from the guide of reliability
-"$up/tls" plan -spec FILE                            # starts nothing
-"$up/tls" run -spec FILE -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
+cat > "$up/witness/bunny.jsonc" <<'END'
+{"version": "2026-05-11", "app": {"name": "mpg-tls-witness", "regions": ["UK"], "scaling": {"min": 1, "max": 1},
+  "containers": {"go": {"registry": "1155", "command": ["sleep", "infinity"],
+    "image": "docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a"}}}}
+END
+(cd "$up/witness" && bunny apps deploy --container go --profile default --output json)
+app=$(jq -r .id "$up/witness/.bunny/app.json")
+until pod=$(bunny apps show --id "$app" --profile default --output json | jq -er '.containerInstances[0].podId'); do sleep 5; done
+
+inside() {    # A session can close too early, so it tries three times.
+  for try in 1 2 3; do
+    timeout "${limit:-30}" bunny apps exec --id "$app" --pod "$pod" --container go --profile default -- sh -c "$1" </dev/null 2>/dev/null && return
+  done
+  return 1
+}
+send() {    # Shows the two checksums. They must be equal.
+  local n=1000 part
+  inside "rm -rf $2.d; mkdir $2.d" || return 1
+  for part in $(base64 -w 3600 "$1"); do n=$((n+1)); inside "printf %s $part > $2.d/$n" || return 1; done
+  inside "cat $2.d/* | base64 -d > $2; sha256sum < $2"; sha256sum < "$1"
+}
+tar -czf "$up/witness/src.tar.gz" --exclude='*_test.go' --exclude='*.md' --exclude=testdata \
+  go.mod go.sum internal/tlsconfig test/manualrestore/host test/platform test/scale test/writer
+send "$up/witness/src.tar.gz" /root/src.tar.gz
+limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/tls ./test/platform/tls/cmd/tls && ls -l /root/tls'
 ```
 
-The run then waits, and shows the paths of two files. On the second computer:
+**3. Run.** The port is open for about 30 seconds. The commands after the start bring the two files there and back in about 10 seconds. Neither file has a password, a key, or the address of a client.
 
 ```sh
-tls witness -request request.json -out answer.json
+: > "$up/run.log"
+"$up/tls" run -spec "$up/spec.json" -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" > "$up/run.log" 2>&1 & run=$!
+until dir=$(sed -n 's/.*Folder of the run: //p' "$up/run.log") && [ -n "$dir" ]; do sleep 1; done
+until [ -s "$dir/witness/request.json" ] || ! kill -0 $run; do sleep 1; done
+send "$dir/witness/request.json" /root/request.json
+inside 'rm -f /root/answer.json; /root/tls witness -request /root/request.json -out /root/answer.json'
+inside 'base64 -w 0 /root/answer.json' | base64 -d > "$dir/witness/answer.json"
+wait $run; echo "code $?"; tail -3 "$up/run.log"
 ```
 
-Copy `answer.json` back to the path from the log. Neither file has a password, a key, or the address of a client.
+The result is `$dir/evidence/tls.json`.
+
+**4. Remove the second computer.** The last command must show `404`.
+
+```sh
+bunny apps delete --id "$app" --force --profile default --output json; rm -rf "$up/witness"
+bunny api GET "/mc/apps/$app" --profile default --output json
+```
 
 After a dead run, or an incomplete cleanup:
 
 ```sh
-"$up/tls" cleanup -dir "$up/runs/RUN" -cli "$(command -v bunny)" -home "$HOME"
+"$up/tls" cleanup -dir "$dir" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
 **After SIGKILL the port stays open until you do this.** It still needs the list, TLS, and the password.
 
 If the run never read the public address, the cleanup stays incomplete, also without an app. Then look at the endpoints in the dashboard.
-
-The result is `evidence/tls.json` in the folder of the run.
 
 ## Rules
 
@@ -126,18 +163,19 @@ The result is `evidence/tls.json` in the folder of the run.
 - Secrets are only in `private`, with mode 600, until the deployment ends.
 - The result has only numbers from the log, and they never decide. They mean something only if `state` is `counted`.
 
-## Live preflight: no public address returned
+## Facts of the platform
 
-A disposable app in DE with canary `e8159a0` and Bunny CLI 0.22.0 created an `anycast` endpoint with `ssl: null` and `5432→15432`. The target port was not listening; PostgreSQL was never exposed. For app `fMY0fQBfiv7k1YB`, the official endpoint API returned the exact endpoint and TCP mapping but reported `publicIpAddresses: null` and a non-address `publicHost` throughout the bounded sample. The endpoint list was empty after removal; the app then returned 404 and its volume list was empty.
+From the runs `ea555dac` and `7912b9e0` with the old image. The times are from `ea555dac`.
 
-This confirms endpoint creation and cleanup, not external access. The runner requires a public address from the platform for the exact endpoint. Confirm with the Magic Containers team what triggers address assignment on this account before opening another endpoint. Do not relax the runner's address check to accept a placeholder.
+| Question | Answer |
+|---|---|
+| Does a new endpoint start a new pod? | No. The pod was the same before and after. |
+| Does a certificate with many lines arrive unchanged? | Yes, the certificate and its key. A chain of several certificates is not tested. |
+| Does the server see the real address of a client? | Yes, for IPv4 |
+| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later |
+| How long does it need to close? | 3 to 4 seconds after the start of the removal |
 
-## Unknown on the platform
-
-1. If a new endpoint starts a new pod. The run accepts one.
-2. If a certificate with many lines arrives unchanged. The private step finds this.
-3. If the platform hides the address of a client. The run then fails, and says so.
-4. How long an address needs to open and to close. The limits are 10 minutes.
+Three different apps got the same address, one after the other. So an address does not identify an app.
 
 ## What a pass does not prove
 
@@ -150,5 +188,5 @@ go test -race -short ./test/platform/tls/...    # 15 seconds, no Docker, no netw
 ```
 
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
-The stand-in for the list has the confirmed fields, but its `type` and `host` are assumptions.
+The stand-in for the list has the recorded form.
 The test `old simulated form` keeps the form from before the preflight, and the run refuses it.

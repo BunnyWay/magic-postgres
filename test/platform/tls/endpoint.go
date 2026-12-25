@@ -35,8 +35,8 @@ var onlyPorts = fmt.Sprintf("%d\u2192%d", port, port)
 // is from the source of the CLI, commit a3eca21b8e5a64266f5808d468c8d7f74a6fba27,
 // packages/cli/src/commands/apps/endpoints/list.ts.
 //
-// Nobody recorded the exact text of Type and Host for an Anycast endpoint. The run
-// accepts only "anycast" and a plain public IPv4 address, and refuses all else.
+// A later live run recorded Type as "anycast", and Host as an IPv4 address with the public
+// port. The run accepts only this form.
 type listed struct {
 	ID        string `json:"id"`
 	Container string `json:"container"`
@@ -69,23 +69,27 @@ func (x listed) problems() (list []string) {
 	return list
 }
 
-// address accepts only a plain public IPv4 address. The error tells the form of a
-// different host, but not the host.
+// address accepts only a public IPv4 address with the public port. The error tells the
+// form of a different host, but not the host.
 func (x listed) address() (string, error) {
-	a, err := netip.ParseAddr(x.Host)
-	_, withPort := netip.ParseAddrPort(x.Host)
+	to, err := netip.ParseAddrPort(x.Host)
+	_, alone := netip.ParseAddr(x.Host)
 	form := "a name or an unknown text"
 	switch {
-	case err == nil && publicIPv4(a):
-		return a.String(), nil
-	case err == nil && a.Is4():
+	case x.Host == "":
+		return "", platform.Plain("the endpoint has no address yet")
+	case err == nil && to.Port() != port:
+		form = "an address with a different port"
+	case err == nil && publicIPv4(to.Addr()):
+		return to.Addr().String(), nil
+	case err == nil && to.Addr().Is4():
 		form = "an address that is not public"
 	case err == nil:
 		form = "an IPv6 address"
-	case withPort == nil:
-		form = "an address with a port"
+	case alone == nil:
+		form = "an address without a port"
 	}
-	return "", platform.Plain("the host is not one public IPv4 address, but " + form)
+	return "", platform.Plain(fmt.Sprintf("the host is not one public IPv4 address with the port %d, but %s", port, form))
 }
 
 // endpointID needs only the ID, so the cleanup also works with an entry that inspect
@@ -114,8 +118,9 @@ func (d *Driver) endpoints(ctx context.Context) ([]jsontext.Value, error) {
 }
 
 // inspect wants exactly one endpoint: Anycast without TLS of the platform, only port
-// 5432, and one public IPv4 address. It saves the ID and the address at the first look,
-// and wants the same ones at each later look.
+// 5432, and one public IPv4 address. It saves the ID and the address at the first look
+// that has them, and wants the same ones at each later look. Until then, a different
+// host can be a temporary value: the run does not accept it, and looks again.
 func (d *Driver) inspect(ctx context.Context) error {
 	list, err := d.endpoints(ctx)
 	if err != nil {
@@ -142,13 +147,9 @@ func (d *Driver) inspect(ctx context.Context) error {
 		return stop("the endpoint does not have a usable ID, or a different one")
 	}
 	problems := x.problems()
-	address := e.Address
-	if x.Host != "" || e.Address != "" {
-		if address, err = x.address(); err != nil {
-			problems = append(problems, err.Error())
-		} else if e.Address != "" && e.Address != address {
-			problems = append(problems, "the endpoint has a different address than before")
-		}
+	address, waiting := x.address()
+	if e.Address != "" && e.Address != address {
+		problems = append(problems, "the endpoint has a different address than before")
 	}
 	// The cleanup needs the address also for an endpoint that the run refuses.
 	if e.ID == "" || e.Address == "" && address != "" {
@@ -160,12 +161,12 @@ func (d *Driver) inspect(ctx context.Context) error {
 		}
 	}
 	if len(problems) > 0 {
+		if waiting != nil {
+			problems = append(problems, waiting.Error())
+		}
 		return stop(strings.Join(problems, "; "))
 	}
-	if e.Address == "" {
-		return platform.Plain("the endpoint has no address yet")
-	}
-	return nil
+	return waiting
 }
 
 // appMissing is true only for the documented 404 of the API for exactly this app. A
