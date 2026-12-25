@@ -185,6 +185,8 @@ func known(v string) string {
 }
 
 func (c console) backups(s control.Status, line func(name, format string, args ...any)) {
+	line("Storage zone", "%s", known(s.Place.Zone))
+	line("Backup ID", "%s", known(s.Place.BackupID))
 	switch looked := moment(s.Storage.Looked); s.Storage.State {
 	case control.StorageVerified:
 		line("S3", "the image read the backups at %s", looked)
@@ -256,9 +258,7 @@ func (c console) backups(s control.Status, line func(name, format string, args .
 	default:
 		line("Oldest moment", notKnown)
 	}
-	line("Restore", "%s", or(s.Gates.Restore, map[control.Gate]string{
-		control.GateOn: "on", control.GateOff: "off. This version cannot restore.",
-	}))
+	line("Restore", "%s", or(s.Gates.Restore, map[control.Gate]string{control.GateOn: "on"}))
 	line("Deletion", "%s", or(s.Gates.Deletion, map[control.Gate]string{
 		control.GateOn: "on, for backups older than BACKUP_DAYS. MP318 in the log tells if old ones stay.", control.GateOff: "off",
 	}))

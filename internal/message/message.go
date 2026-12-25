@@ -189,6 +189,20 @@ var (
 		Next: "Before you use such an order, run ALTER COLLATION with REFRESH VERSION for it.",
 	})
 
+	// MP320 is from an older version. Do not use it again.
+	OthersFound = add(Message{
+		Code: "MP321", Level: Warning,
+		What: "The storage zone has other backups, but the image creates a new and empty database.",
+		Data: "The other backups do not change. The new database has its own place in S3.",
+		Next: "If you expected an empty database, do nothing. To replace a lost app, set BACKUP_NAME to its backup ID. To copy a database, set RESTORE_FROM to its backup ID. Both need a new and empty volume.",
+	})
+	OthersUnknown = add(Message{
+		Code: "MP322", Level: Warning,
+		What: "The image could not look for other backups in the storage zone. It creates a new and empty database.",
+		Data: "This has no effect on the new database.",
+		Next: "If this app replaces a lost app, look into the storage zone. The names below /magic-postgres are the backup IDs.",
+	})
+
 	// MP301 said that the image cannot make backups. Do not use it again.
 	BackupsOff = add(Message{
 		Code: "MP302", Level: Warning,

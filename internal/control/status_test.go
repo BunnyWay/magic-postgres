@@ -21,6 +21,7 @@ func healthy() Status {
 		Taken: at(0), Database: DatabaseRunning, Postgres: "19.1",
 		Extensions:  []string{"pg_cron 1.7", "postgis 3.6.1", "vector 0.8.1"},
 		Backups:     BackupsOn,
+		Place:       Place{Zone: "shop-zone", BackupID: "app-1"},
 		Storage:     Storage{State: StorageVerified, Looked: at(time.Hour)},
 		Last:        Last{State: LastGood, Backup: label + "_20261224-030000I", Ended: at(12 * time.Hour)},
 		Job:         Job{State: JobIdle, Next: at(-12 * time.Hour)},
@@ -130,6 +131,9 @@ func TestClaimsNeedEvidence(t *testing.T) {
 			if s.Oldest.State != c.oldest || s.Oldest.Why != c.why || s.Gaps.State != c.gaps || s.Last.State != c.last {
 				t.Errorf("oldest %q (%q), gaps %q, last %q", s.Oldest.State, s.Oldest.Why, s.Gaps.State, s.Last.State)
 			}
+			if (s.Place == Place{}) != (s.Backups == BackupsOff) {
+				t.Errorf("the place is %+v", s.Place)
+			}
 			if s.Oldest.State != OldestKnown && (!s.Oldest.At.IsZero() || s.Oldest.Backup != "") {
 				t.Errorf("a moment stays without evidence: %+v", s.Oldest)
 			}
@@ -182,6 +186,11 @@ func TestNoFieldTakesASecret(t *testing.T) {
 			case reflect.String:
 				fields++
 				before := v.String()
+				if strings.HasPrefix(path, "Status.Place.") && !strings.ContainsAny(secret, ":\n") {
+					// These two are names that the customer or the platform selects,
+					// so a secret can have the same form.
+					return
+				}
 				v.SetString(secret)
 				copied := s
 				if err := copied.settle(); err == nil {

@@ -150,6 +150,7 @@ type Status struct {
 	// Extensions are names with versions, for example "vector 0.8.1".
 	Extensions  []string    `json:"extensions,omitempty"`
 	Backups     Backups     `json:"backups"`
+	Place       Place       `json:"place"`
 	Storage     Storage     `json:"storage"`
 	Last        Last        `json:"last"`
 	Job         Job         `json:"job"`
@@ -171,6 +172,13 @@ type Gates struct {
 	Restore Gate `json:"restore"`
 	// Deletion tells if this version deletes old backups.
 	Deletion Gate `json:"deletion"`
+}
+
+// Place is where the backups go. A replacement app needs both names. They come
+// from the settings, so they are no evidence for a backup.
+type Place struct {
+	Zone     string `json:"zone,omitempty"`
+	BackupID string `json:"backup_id,omitempty"`
 }
 
 // Storage is the result of the last look at S3.
@@ -264,6 +272,8 @@ var (
 	versionForm     = regexp.MustCompile(`^(unknown|[0-9]{1,3}(\.[0-9]{1,3}|[a-z]{2,5}[0-9]{1,2})?)$`)
 	extensionForm   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62} [0-9][0-9a-z.]{0,31}$`)
 	backupForm      = regexp.MustCompile(`^([0-9]{8}-[0-9]{6}F(_[0-9]{8}-[0-9]{6}[DI])?)?$`)
+	zoneForm        = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.-]*)?$`)
+	backupIDForm    = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_-]{0,62})?$`)
 	segmentForm     = regexp.MustCompile(`^[0-9A-F]{24}$`)
 	fingerprintForm = regexp.MustCompile(`^(([0-9A-F]{2}:){31}[0-9A-F]{2})?$`)
 )
@@ -301,6 +311,7 @@ func (s *Status) settle() error {
 		known(&s.Approval, ApprovalUnknown, ApprovalNone, ApprovalUnused, ApprovalUsed) &&
 		known(&s.Certificate.State, CertificateUnknown, CertificateNone, CertificateSelfSigned, CertificatePublic, CertificatePrivate) &&
 		versionForm.MatchString(s.Postgres) &&
+		zoneForm.MatchString(s.Place.Zone) && backupIDForm.MatchString(s.Place.BackupID) &&
 		backupForm.MatchString(s.Last.Backup) && backupForm.MatchString(s.Oldest.Backup) && backupForm.MatchString(s.Request.Backup) &&
 		fingerprintForm.MatchString(s.Certificate.Fingerprint) &&
 		len(s.Extensions) <= maxExtensions &&
@@ -316,6 +327,7 @@ func (s *Status) settle() error {
 	}
 
 	if s.Backups == BackupsOff {
+		s.Place = Place{}
 		s.Storage, s.Last, s.Job = Storage{State: StorageUnverified}, Last{State: LastUnknown}, Job{State: JobUnknown}
 		s.Changes, s.Gaps, s.Request = Changes{State: ChangesUnknown}, Gaps{State: GapsUnknown}, Request{State: RequestUnknown}
 	}

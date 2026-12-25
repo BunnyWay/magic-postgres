@@ -108,7 +108,9 @@ func (s *supervisor) evidence(ctx context.Context, private *server.Server) (data
 
 // during runs a function while the private Postgres runs.
 func (s *supervisor) during(ctx context.Context, private *server.Server, f func(*server.Running) error) error {
-	r, err := private.Start(s.data, os.Stderr)
+	log := &quiet{log: os.Stderr}
+	defer log.Close()
+	r, err := private.Start(s.data, log)
 	if err != nil {
 		return because(message.StartFailed, err)
 	}

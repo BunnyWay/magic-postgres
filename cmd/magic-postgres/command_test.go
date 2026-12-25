@@ -98,13 +98,14 @@ func TestNoAnswer(t *testing.T) {
 func protected() control.Status {
 	return control.Status{
 		Taken: at, Database: control.DatabaseRunning, Postgres: "19.0", Extensions: []string{"vector 0.8.1"}, Backups: control.BackupsOn,
+		Place:   control.Place{Zone: "shop-zone", BackupID: "app-1"},
 		Storage: control.Storage{State: control.StorageVerified, Looked: at},
 		Last:    control.Last{State: control.LastGood, Backup: "20261224-030000F", Ended: at},
 		Job:     control.Job{State: control.JobIdle, Next: at}, Request: control.Request{State: control.RequestNone},
 		Changes: control.Changes{State: control.ChangesCurrent}, Gaps: control.Gaps{State: control.GapsNone},
 		Oldest: control.Oldest{State: control.OldestKnown, Backup: "20261220-030000F", At: at},
 		Owner:  control.OwnerUnknown, Certificate: control.Certificate{State: control.CertificateNone},
-		Gates: control.Gates{Restore: control.GateOff, Deletion: control.GateOn},
+		Gates: control.Gates{Restore: control.GateOn, Deletion: control.GateOn},
 	}
 }
 
@@ -116,9 +117,7 @@ func TestStatus(t *testing.T) {
 		not    []string
 	}{
 		"protected": {func(*control.Status) {}, []string{good, "2026-12-24T15:00:00Z", "running", "19.0", "vector 0.8.1", "20261224-030000F",
-			"This version cannot restore", "on, for backups older than BACKUP_DAYS"}, []string{"AT RISK"}},
-		"gates open": {func(s *control.Status) { s.Gates = control.Gates{Restore: control.GateOn, Deletion: control.GateOn} }, []string{good},
-			[]string{"cannot restore"}},
+			"shop-zone", "app-1", "on, for backups older than BACKUP_DAYS"}, []string{"AT RISK"}},
 		"a gap": {func(s *control.Status) {
 			s.Gaps = control.Gaps{State: control.GapsOpen, List: []control.Gap{{From: "000000010000000000000010", To: "000000010000000000000012", Since: at, Found: at, Open: true}}}
 		}, []string{"AT RISK", "000000010000000000000010"}, []string{good}},
