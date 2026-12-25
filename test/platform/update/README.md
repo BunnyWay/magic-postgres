@@ -7,7 +7,7 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 | `plain` | Only the database, without backups |
 | `backups` | The normal setup: encrypted backups in an own zone, and an app in the same pod |
 
-**State: tested only on a local computer**, with real images and stand-ins for the platform and S3. One pair was the canary `e8159a0` and an image of `main`. Nobody ran it with bunny.net.
+**State: both cases passed on Magic Containers**, from the canary `e8159a0` to the candidate `f9a7b161…` and back. This is evidence for this pair only. A new digest needs its own runs.
 
 ## What it proves
 
@@ -26,7 +26,7 @@ The case `backups` also proves this with the first image, after the update, and 
 - A new backup is complete.
 - The status shows `Protected`, no late change files, and no gap.
 
-It has no `BACKUP_NAME`, like a customer. It fails if one downtime is longer than 2 minutes, the limit of the [release gate](../../../docs/release-gates.md#what-must-pass). It never restores: after a restore, `e8159a0` refuses the volume with `MP409`.
+It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It fails if one downtime is longer than 2 minutes, the limit of the [release gate](../../../docs/release-gates.md#what-must-pass). It never restores: after a restore, `e8159a0` refuses the volume with `MP409`.
 
 ## Run
 
@@ -76,11 +76,12 @@ jq -n --arg initial "$initial" --arg target "$target" --argjson code "$code" --a
 
 - `command_seconds`: the command.
 - `proven_seconds`: from the command to all proofs. A look happens each `poll_seconds`.
-- `downtime_seconds`, only with `backups`: from the last row of the app in the same pod to its first row after the change. The app opens a new connection each half a second. Its own start counts too, because the platform replaces the complete pod.
+- `start_seconds`: from the start of the container to `MP201` in the log, with an error of one second. The limit of the gate is 30 seconds. A person must compare it.
+- `downtime_seconds`, only with `backups`: from the last row of the app in the same pod to its first row after the change. The app opens a new connection each half a second. Its own start counts too, because the platform replaces the complete pod. For `plain`, use the time from `MP215` to the next `MP201` in `log_events`.
 
 ## Counts from the log
 
-The run asks only for the log of its own app, and keeps only numbers: starts (`MP201`), clean stops (`MP215`), and unclean stops. They never decide about the result.
+The run asks only for the log of its own app. It keeps the number and the times of starts (`MP201`), clean stops (`MP215`), unclean stops, and refused starts (`MP208`). They never decide about the result.
 
 `state` is `counted` only if the log has exactly the expected starts. With each other state, the numbers mean nothing.
 
@@ -92,11 +93,21 @@ The plan and the result have the complete list for the case. For `backups`, the 
 - Load, and the real app of a customer. A loop in the first image stands in for it.
 - An update during a backup or an outage of S3, or after a crash. Only [local tests](../../image/update_test.go) have them.
 
-## Unknown on the platform
+## Facts of the platform
 
-1. **Update of a running app.** The new container can start before the old one stops. The image must then wait or refuse with `MP208`, and the platform must try again.
-2. **The new image in `bunny.jsonc`.** The guide says that a second deployment changes only the image. No run proved it with a different image, or with two containers.
-3. **The names inside `items[].message` of the log**, and how late a line appears. The count looks at all texts, so a line that is there two times gives `unclear`.
+From two runs of each case, December 25, 2026, from `e8159a0` to the candidate `f9a7b161…` and back:
+
+1. **The new pod starts before the old one stops, but its containers do not.** While the old pod has the volume, the platform cannot create them: `Failed to create container config`. It tries again after the old pod stopped. So the image never saw a second container, and `MP208` did not appear.
+2. **A second deployment with a different image** in `bunny.jsonc` changes only this image, also with two containers. It keeps the volume and all secrets, also without `.env`.
+3. **Times.** The table has the range of all four changes in each case:
+
+   | Case | Start of the container to `MP201` | Without the database |
+   |---|---|---|
+   | `plain` | 1 to 2.3 seconds | 2.6 to 4.5 seconds, from `MP215` to `MP201` |
+   | `backups` | 1.8 to 3.4 seconds | 33.8 to 35.6 seconds, `downtime_seconds` |
+
+   Most of the time in `backups` is the wait until the platform tries again.
+4. **A line of the log** is `{"timestamp", "message": {"log", "stream", "time"}, "labels": {"pod", "container", "source", "region"}}`. It appears up to 3 seconds after `time`. `System` in `source` is a message of the platform.
 
 ## Tests
 

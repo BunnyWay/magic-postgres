@@ -158,9 +158,12 @@ func updateAndRollback(t *testing.T, c Spec) {
 		rollback.After.Rows != 1000 || update.Downtime != downtime || rollback.Downtime != downtime || update.Asked.IsZero() || !(update.Proven >= update.Command) || !(rollback.Proven > 0) {
 		t.Errorf("%+v\n%+v", update, rollback)
 	}
-	want := []LogCount{{"initial", "counted", 1, 1, 0, 0}, {"update", "counted", 2, 2, 1, 0}, {"rollback", "counted", 3, 3, 2, 0}}
+	want := []LogCount{{"initial", "counted", 1, 1, 0, 0, 0}, {"update", "counted", 2, 2, 1, 0, 0}, {"rollback", "counted", 3, 3, 2, 0, 0}}
 	if !slices.Equal(s.Logs, want) {
 		t.Errorf("%+v", s.Logs)
+	}
+	if update.Start != 11 || rollback.Start != 11 || len(s.Events) != 5 || s.Events[4].What != "MP201" || s.Events[4].Late != 1 || s.Events[4].Pod != rollback.After.Pod {
+		t.Errorf("starts after %.0f and %.0f seconds, %+v", update.Start, rollback.Start, s.Events)
 	}
 	backups := map[string]bool{}
 	for _, step := range s.Passed {
@@ -278,6 +281,19 @@ func TestLogsNeverDecide(t *testing.T) {
 			clean(t, f, d)
 		})
 	}
+}
+
+// TestRefusedStart has a new container that starts before the old one stops. The result
+// counts the refusal, and only the end of the change decides.
+func TestRefusedStart(t *testing.T) {
+	f := newFake()
+	f.fault = "refused start"
+	d := driver(f)
+	s, err := d.Run(t.Context(), root(t), spec(t))
+	if err != nil || len(s.Logs) != 3 || s.Logs[1].Refusals != 1 || s.Logs[2].Refusals != 2 || len(s.Events) != 7 {
+		t.Errorf("%+v %+v %v", s.Logs, s.Events, err)
+	}
+	clean(t, f, d)
 }
 
 // TestLostAnswers has commands that work, but whose answer is lost. No deployment may
@@ -516,7 +532,7 @@ func TestScripts(t *testing.T) {
 		"ready":      {readyScript, "select 'ready=' || 42 where current_setting('data_directory') not like '%.creating'"},
 		"alive":      {aliveScript, "select 'alive=' || (count(*) > 0) from update_beats where at > clock_timestamp() - interval '10 seconds'"},
 		"write":      {WriteScript("0123abcd", 1, 5), "insert into update_rows select n, md5('0123abcd:' || n) from generate_series(1, 5) n"},
-		"facts":      {FactsScript, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
+		"facts":      {startScript + FactsScript, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
 		"extensions": {ExtensionScript, "create index on update_trgm using gin (w gin_trgm_ops)"},
 	} {
 		cmd := exec.Command("bash", "-c", framed(x.script))
@@ -526,8 +542,8 @@ func TestScripts(t *testing.T) {
 		if err != nil || !strings.HasPrefix(text, begin+"\n") || !strings.HasSuffix(text, "\n@update exit=0\n") || !strings.Contains(text, "\n"+x.want+"\n") {
 			t.Errorf("%s: %v\n%s", name, err, text)
 		}
-		if name == "facts" && !regexp.MustCompile(`(?m)^build=[0-9a-f]{64}$`).MatchString(text) {
-			t.Errorf("no build:\n%s", text)
+		if name == "facts" && !regexp.MustCompile(`(?m)^container=[0-9]{10}\nbuild=[0-9a-f]{64}$`).MatchString(text) {
+			t.Errorf("no start or no build:\n%s", text)
 		}
 	}
 }

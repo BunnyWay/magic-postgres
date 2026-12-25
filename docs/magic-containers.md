@@ -143,11 +143,41 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 **A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env`, and still reports success.
 
-Each change below starts a new container, and the database is not available during this time. In a test on the platform, the new container was ready after 29 seconds. Do not run `bunny apps restart` too: it can interrupt a restore.
+Each change below starts a new container, and the database is not available during this time. In tests on the platform, this was 3 to 5 seconds without backups, and 34 to 36 seconds with backups and an app in the same pod. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
 
 ### The image
 
-Change the tag and the digest in `bunny.jsonc`, run the dry run, and deploy again with `--container db`. Keep the old digest to go back.
+These steps passed on Magic Containers, from the private test image `e8159a0` to a newer one and back. One test had no backups. The other one had backups and an app in the same pod.
+
+1. Look at the status. With backups, it must show `Protected`:
+
+   ```sh
+   bunny apps exec --container db -- magic-postgres status
+   ```
+
+2. **Write down the complete old name of the image,** with its tag and digest. You need it for the way back.
+3. In `bunny.jsonc`, change only `image` of the container `db`. You do not need `.env`.
+4. Check the file, and deploy:
+
+   ```sh
+   bunny apps deploy --dry-run
+   bunny apps deploy --container db
+   ```
+
+5. Wait for a new `MP201` in the log. The volume and all backups stay. Your app must connect again.
+6. With backups, prove that they continue. Start a backup, wait for `MP308`, and look at the status again:
+
+   ```sh
+   bunny apps exec --container db -- magic-postgres backup now
+   bunny apps exec --container db -- magic-postgres status
+   ```
+
+**During the change,** the platform starts the new pod before the old one stops. The new containers cannot start until the old pod gives the volume back. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
+
+**The way back:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6. It keeps all data, also the rows from the newer image. Two limits:
+
+- **After a restore, there is no way back to `e8159a0`.** After a restore with `RESTORE_APPROVAL`, this old image refuses the volume with `MP409`. The data stays on the volume, and the newer image still opens it. Only local tests showed this.
+- Do not run `ALTER EXTENSION … UPDATE` before you are sure. An older image cannot undo it.
 
 ### A setting that is not a secret
 
@@ -223,7 +253,7 @@ More: [Backups](backups.md).
 
 ## What is not proven
 
-These parts passed on Magic Containers with the private test image: the private pull, a restart on the same volume, the login from a second container, and backups. See the [test evidence](release-gates.md#evidence-ledger).
+These parts passed on Magic Containers with the private test image: the private pull, a restart on the same volume, the login from a second container, backups, and [an update and the way back](#the-image). See the [test evidence](release-gates.md#evidence-ledger).
 
 Each point below still needs a test there with your approval:
 
@@ -231,9 +261,9 @@ Each point below still needs a test there with your approval:
 - The image restores a lost volume after an approval. It passed only local tests.
 - The image deletes old backups. It passed only local tests. Above 100 GB of backups, it deletes nothing.
 - `env push` changes the settings, and the new container has the same volume.
-- The lock of the volume stops a second container. The test had two starts in one container.
-- Data stays after an update to a different image, and after a rollback.
-- Postgres stops cleanly in the 30 seconds that the platform gives. The file has no field for this time.
+- The lock of the volume stops a second container. The test had two starts in one container. During an update, the platform itself did not start the second container.
+- An update during a load, a backup, or an outage of S3. It passed only local tests.
+- Postgres stops cleanly under load in the 30 seconds that the platform gives. The file has no field for this time. Without load, each update had a clean stop.
 - A certificate with many lines arrives unchanged.
 - The image sees the real address of a client, so `ALLOWED_IPS` works.
 
