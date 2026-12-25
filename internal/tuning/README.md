@@ -56,13 +56,12 @@ It never recommends a value for `fsync`, `full_page_writes`, `synchronous_commit
 | Volume | `max_wal_size` | `min_wal_size` |
 |---|---|---|
 | Unknown, or below 4 GB | 64 MB, from `initdb` | 5 MB, from `initdb` |
-| 4 GB to below 8 GB | 128 MB | 32 MB |
-| 8 GB and more | 256 MB | 64 MB |
+| 4 GB and more | 128 MB | 32 MB |
 
 - **Only a new database.** The values go into `initdb --set`, which writes them into the file on the volume. A restore and an existing database never run `initdb`, so their file does not change.
 - **The administrator wins.** `POSTGRES_CONFIG`, the command, and `ALTER SYSTEM` come later than this file. If one of them already has one of the two names, `Fresh` returns nothing.
 - **The reserve stays.** The limit is at most 1/32 of the volume. This is less than half of the free space that the guard for an S3 outage protects. A test compares it with the guard.
-- **256 MB is a careful start, and not an optimum.** `FreshMost` changes only after the comparison on Magic Containers. [test/tuning](../../test/tuning/README.md) has the local results and the next steps.
+- **128 MB comes from a comparison on Magic Containers.** With 256 MB, the p95 and p99 of the updates were clearly worse. [test/tuning](../../test/tuning/README.md) has the results.
 
 ### In the image
 

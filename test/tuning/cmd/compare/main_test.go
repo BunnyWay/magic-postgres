@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	compare "github.com/BunnyWay/magic-postgres/test/tuning"
 )
 
 func try(t *testing.T, dsn, in string, args ...string) (string, error) {
@@ -22,7 +23,7 @@ func try(t *testing.T, dsn, in string, args ...string) (string, error) {
 
 func TestRefusesWrongOptions(t *testing.T) {
 	for _, args := range [][]string{nil, {"other"}, {"local"}, {"local", "-image", "a"}, {"logs"}, {"logs", "-limit", "0"},
-		{"logs", "-rows", "5000"}, {"workload"}, {"summary", "file"}} {
+		{"logs", "-rows", "5000"}, {"workload"}, {"drain"}, {"summary", "file"}} {
 		if _, err := try(t, "", "[]", args...); err == nil {
 			t.Errorf("%v has no error", args)
 		}
@@ -62,6 +63,15 @@ func TestWorkloadNeedsANewServer(t *testing.T) {
 	out, err := try(t, dsn, "", small...)
 	if err != nil || !strings.Contains(out, `"wal_bytes"`) || strings.Contains(out, "postgres://") {
 		t.Fatalf("%s, %v", out, err)
+	}
+	if out, err := try(t, dsn, "", append(small, "-part", "1")...); err != nil || strings.Contains(out, `"load"`) {
+		t.Errorf("only updates: %s, %v", out, err)
+	}
+	if err := (compare.Workload{Rows: 5000}).Verify(t.Context(), dsn, 100); err != nil {
+		t.Error(err)
+	}
+	if out, err := try(t, dsn, "", "drain"); err != nil || !strings.Contains(out, `"drain_seconds"`) {
+		t.Errorf("drain: %s, %v", out, err)
 	}
 	// Now the server has a table. The load must refuse, and change nothing.
 	if _, err := try(t, dsn, "", small...); err == nil || !strings.Contains(err.Error(), "not new") {

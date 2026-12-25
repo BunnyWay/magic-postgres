@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +25,9 @@ type Workload struct {
 	Updates int `json:"updates"`
 	Rate    int `json:"rate"`
 	Clients int `json:"clients"`
+	// Progress gets the number of confirmed updates after each one. It must be
+	// outside of the database, because a kill also ends this program.
+	Progress io.Writer `json:"-"`
 }
 
 // Check refuses a workload that cannot run.
@@ -52,8 +57,10 @@ type Phase struct {
 	Buffers   int64 `json:"checkpoint_buffers"`
 	// PeakWAL is the most that pg_wal had, from samples.
 	PeakWAL int64 `json:"peak_wal_bytes"`
-	// PeakQueue is the most change files that waited for the archive.
-	PeakQueue int64 `json:"peak_queue"`
+	// PeakQueue is the most change files that waited for the archive. PeakAge is
+	// the longest time that one of them waited, in seconds.
+	PeakQueue int64   `json:"peak_queue"`
+	PeakAge   float64 `json:"peak_age_seconds,omitzero"`
 }
 
 type counters struct{ wal, pages, timed, requested, buffers int64 }
@@ -69,7 +76,8 @@ func count(ctx context.Context, c *pgx.Conn) (n counters, err error) {
 }
 
 const walState = `select (select coalesce(sum(size), 0)::bigint from pg_ls_waldir()),
-	(select count(*) from pg_ls_archive_statusdir() where name like '%.ready')`
+	count(*), coalesce(extract(epoch from clock_timestamp() - min(modification)), 0)::float8
+	from pg_ls_archive_statusdir() where name like '%.ready'`
 
 // measure runs one phase, and looks at pg_wal in the meantime.
 func measure(ctx context.Context, dsn, name string, work func(context.Context) ([]float64, error)) (p Phase, err error) {
@@ -88,11 +96,12 @@ func measure(ctx context.Context, dsn, name string, work func(context.Context) (
 	sampled := make(chan error, 1)
 	look := func() error {
 		var size, queue int64
+		var age float64
 		// Not the context of the sampling: its end would close the connection.
-		if err := c.QueryRow(ctx, walState).Scan(&size, &queue); err != nil {
+		if err := c.QueryRow(ctx, walState).Scan(&size, &queue, &age); err != nil {
 			return err
 		}
-		p.PeakWAL, p.PeakQueue = max(p.PeakWAL, size), max(p.PeakQueue, queue)
+		p.PeakWAL, p.PeakQueue, p.PeakAge = max(p.PeakWAL, size), max(p.PeakQueue, queue), max(p.PeakAge, age)
 		return nil
 	}
 	go func() {
@@ -200,6 +209,7 @@ func (w Workload) Update(ctx context.Context, dsn, name string, part int) (Phase
 		waits, errs := make([]float64, w.Updates), make([]error, w.Clients)
 		start := time.Now()
 		var all sync.WaitGroup
+		var confirmed atomic.Int64
 		for n, c := range sessions {
 			all.Go(func() {
 				for i := n; i < w.Updates; i += w.Clients {
@@ -212,6 +222,9 @@ func (w Workload) Update(ctx context.Context, dsn, name string, part int) (Phase
 					if err != nil {
 						errs[n] = err
 						return
+					}
+					if n := confirmed.Add(1); w.Progress != nil {
+						fmt.Fprintf(w.Progress, "confirmed %d\n", n)
 					}
 					waits[i] = float64(time.Since(planned).Microseconds()) / 1000
 				}

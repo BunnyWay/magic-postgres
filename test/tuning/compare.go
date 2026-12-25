@@ -53,6 +53,15 @@ type Run struct {
 	// Settled is the size of pg_wal after the outage and two checkpoints.
 	Settled int64   `json:"settled_wal_bytes"`
 	Stop    float64 `json:"stop_seconds"`
+	// The others are only from a run on the platform. Wait is the time from the
+	// kill to the first query, with the time until the platform starts the
+	// container. Free is the smallest free space of the volume in the outage.
+	Wait float64 `json:"kill_to_query_seconds,omitzero"`
+	Free int64   `json:"free_bytes,omitzero"`
+	// GuardQueue is how much waited when the image gave up changes, and GuardFree
+	// is the free space then.
+	GuardQueue int64 `json:"guard_queue_bytes,omitzero"`
+	GuardFree  int64 `json:"guard_free_bytes,omitzero"`
 	// Busy is the load of the computer (one minute) at the start, after the
 	// updates, and at the end. Compare times only if it is similar.
 	Busy []string `json:"busy"`
@@ -145,7 +154,7 @@ func one(ctx context.Context, m Machine, w Workload, c Candidate) (r Run, err er
 	if err = s.outage(ctx, false); err != nil {
 		return r, err
 	}
-	if r.Drain, r.Settled, err = drain(ctx, dsn); err != nil {
+	if r.Drain, r.Settled, err = Drain(ctx, dsn); err != nil {
 		return r, err
 	}
 	// The stop must write changed buffers, as in real use.
@@ -190,22 +199,24 @@ func inspect(ctx context.Context, dsn string, c Candidate) (map[string]string, e
 	return settings, nil
 }
 
-// drain waits until the archive has all change files.
-func drain(ctx context.Context, dsn string) (seconds float64, settled int64, err error) {
+// Drain waits until the archive has all change files.
+func Drain(ctx context.Context, dsn string) (seconds float64, settled int64, err error) {
 	c, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer c.Close(context.WithoutCancel(ctx))
 	begin := time.Now()
-	for {
+	for i := 0; ; i++ {
 		// After failures, the archive waits for one minute. A new change file
-		// wakes it.
-		if _, err = c.Exec(ctx, "select pg_logical_emit_message(false, 'tuning', ''), pg_switch_wal()"); err != nil {
-			return 0, 0, err
+		// wakes it. Not in each look: S3 can need longer for a file.
+		if i%20 == 0 {
+			if _, err = c.Exec(ctx, "select pg_logical_emit_message(false, 'tuning', ''), pg_switch_wal()"); err != nil {
+				return 0, 0, err
+			}
 		}
 		var size, queue int64
-		if err = c.QueryRow(ctx, walState).Scan(&size, &queue); err != nil {
+		if err = c.QueryRow(ctx, walState).Scan(&size, &queue, nil); err != nil {
 			return 0, 0, err
 		}
 		// The newest file can still wait.
@@ -223,16 +234,16 @@ func drain(ctx context.Context, dsn string) (seconds float64, settled int64, err
 			return 0, 0, err
 		}
 	}
-	var queue int64
-	return seconds, settled, c.QueryRow(ctx, walState).Scan(&settled, &queue)
+	return seconds, settled, c.QueryRow(ctx, walState).Scan(&settled, nil, nil)
 }
 
 // Summary writes the median of each number, and its smallest and largest value.
 func (r Report) Summary() string {
-	rows := []struct {
+	type row struct {
 		name string
 		of   func(Run) float64
-	}{
+	}
+	rows := []row{
 		{"Load: seconds", func(x Run) float64 { return x.Load.Seconds }},
 		{"Load: change files, MB", func(x Run) float64 { return float64(x.Load.WALBytes) / (1 << 20) }},
 		{"Load: complete pages in them", func(x Run) float64 { return float64(x.Load.FullPages) }},
@@ -255,18 +266,31 @@ func (r Report) Summary() string {
 		{"Outage: `pg_wal` after it, MB", func(x Run) float64 { return float64(x.Settled) / (1 << 20) }},
 		{"Clean stop, seconds", func(x Run) float64 { return x.Stop }},
 	}
-	var b strings.Builder
-	b.WriteString("| Median (smallest to largest) |")
-	for _, c := range Candidates {
-		fmt.Fprintf(&b, " %s |", c.Name)
+	if slices.ContainsFunc(r.Runs, func(x Run) bool { return x.Free > 0 }) {
+		rows = append(rows, []row{
+			{"Load: longest wait for the archive, seconds", func(x Run) float64 { return x.Load.PeakAge }},
+			{"Updates: longest wait for the archive, seconds", func(x Run) float64 { return x.Update.PeakAge }},
+			{"Outage: until the archive has all files, seconds", func(x Run) float64 { return x.Drain }},
+			{"Outage: smallest free space, MB", func(x Run) float64 { return float64(x.Free) / (1 << 20) }},
+			{"Kill: with the wait for the platform, seconds", func(x Run) float64 { return x.Wait }},
+			{"Almost full volume: waiting files at the gap, MB", func(x Run) float64 { return float64(x.GuardQueue) / (1 << 20) }},
+			{"Almost full volume: free space at the gap, MB", func(x Run) float64 { return float64(x.GuardFree) / (1 << 20) }},
+		}...)
 	}
-	b.WriteString("\n|---|" + strings.Repeat("---|", len(Candidates)) + "\n")
+	var names []string
+	for _, x := range r.Runs {
+		if !slices.Contains(names, x.Candidate) {
+			names = append(names, x.Candidate)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("| Median (smallest to largest) | " + strings.Join(names, " | ") + " |\n|---|" + strings.Repeat("---|", len(names)) + "\n")
 	for _, row := range rows {
 		fmt.Fprintf(&b, "| %s |", row.name)
-		for _, c := range Candidates {
+		for _, name := range names {
 			var all []float64
 			for _, x := range r.Runs {
-				if x.Candidate == c.Name {
+				if x.Candidate == name {
 					all = append(all, row.of(x))
 				}
 			}
