@@ -16,7 +16,7 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
-- **A verified image.** The [test evidence](release-gates.md#evidence-ledger) has the digest and the run of the private test image. For a newer one, use the digest from the summary of "Verify". See [Private release](private-release.md).
+- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](versioning.md). There is no release yet, only test images with a tag `candidate-…`. The [test evidence](release-gates.md#evidence-ledger) has the digest and the run of the private test image. For a newer one, use the digest from the summary of "Verify". See [Private release](private-release.md).
 - **Pull access,** see the next section.
 - **An empty storage zone** with S3, only for this database. The key can read and delete all files in the zone.
 - **Bunny CLI 0.22.0.** The `apps` commands are a preview, and a different version can behave differently.
@@ -80,7 +80,8 @@ Never make the package public to correct a failed pull.
    bunny apps exec --container db -- magic-postgres status
    ```
 
-7. Delete `.env`. An update of the image does not need it. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app.
+7. **Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app. See [The backup ID](backup-identity.md#write-down-the-backup-id).
+8. Delete `.env`. An update of the image does not need it. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app.
 
 **Do not skip `check.sh`.** If a secret is not in `.env`, the CLI does not stop. It sends the name, for example `SECRET_POSTGRES_PASSWORD`, as the password.
 
@@ -136,22 +137,58 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 `sslmode=require` encrypts, but does not check the server. For daily work, create [a user for your app](extensions.md#a-user-for-your-app).
 
-**Renew the certificate yourself.** Change both values as below. An expired certificate closes the access with `MP606`.
+**Renew the certificate yourself.** Change both values with a file, [as below](#a-secret). Put each value between double quotes. An expired certificate closes the access with `MP606`.
 
 ## Change something later
 
-**A deploy of an existing app changes only the image.** It ignores other changes in the file, for example in `env`.
+**A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env`, and still reports success.
 
-- **Image:** change the tag and the digest, run the dry run, and deploy again with `--container db`. The database is not available during the change. Keep the old digest to go back.
-- **Settings:** write only the changed settings into a file with mode 600, with their real names, for example `POSTGRES_PASSWORD=…`:
+Each change below starts a new container, and the database is not available during this time. In a test on the platform, the new container was ready after 29 seconds. Do not run `bunny apps restart` too: it can interrupt a restore.
 
-  ```sh
-  bunny apps env push changed.env --container db --dry-run
-  bunny apps env push changed.env --container db
-  bunny apps restart
-  ```
+### The image
 
-  Delete the file after this. Do not send the `.env` of the template: its names start with `SECRET_`.
+Change the tag and the digest in `bunny.jsonc`, run the dry run, and deploy again with `--container db`. Keep the old digest to go back.
+
+### A setting that is not a secret
+
+```sh
+bunny apps env set BACKUP_DAYS 30 --container db
+bunny apps env remove BACKUP_DAYS --container db
+```
+
+The approval of a restore is not a secret. Copy its value from `MP416`:
+
+```sh
+bunny apps env set RESTORE_APPROVAL APP/NAME/ID --container db
+```
+
+Write a permanent change into `bunny.jsonc` too. A new app gets its settings from there. Never write `RESTORE_APPROVAL` into this file.
+
+### A secret
+
+Use a file, because the shell keeps each command in its history.
+
+1. Make an empty file that only you can read:
+
+   ```sh
+   install -m 600 /dev/null changed.env
+   ```
+
+2. Open it in an editor. Write only the changed settings, with their real names, for example `POSTGRES_PASSWORD=…`. Do not use the `.env` of the template: its names start with `SECRET_`.
+3. Look at the names of the changes, and then send them:
+
+   ```sh
+   bunny apps env push changed.env --container db --dry-run
+   bunny apps env push changed.env --container db
+   ```
+
+4. Delete the file. Keep the new secret in your password manager.
+
+**Never change `BACKUP_PASSPHRASE` or `BACKUP_NAME` of an existing database.**
+
+`env push` sends the same request as `env set`. Only `env set` had a test on the platform.
+
+### Dangerous commands
 
 These commands are dangerous here:
 
@@ -159,18 +196,20 @@ These commands are dangerous here:
 |---|---|
 | `bunny apps pull` | Writes all secrets into `bunny.jsonc`, and removes the digest |
 | `bunny apps env list` | Shows all secrets |
-| `bunny apps env set` | The secret stays in the history of the shell |
+| `bunny apps env set` with a secret | The secret stays in the history of the shell |
+| `bunny apps env push --replace` | Removes all settings that are not in the file |
 | `--allow-split-volumes` | Gives you more than one database, each with different data |
 
 Each person with access to the app in bunny.net can read its settings, and so its secrets.
 
 ## Backups
 
-The templates have `BACKUPS=on`, so the database does not start without S3. To start without backups, set `BACKUPS` to `off`, and remove the three `S3_…` lines, `BACKUP_NAME`, and `BACKUP_PASSPHRASE`. You then lose all data with the volume.
+The templates have `BACKUPS=on`, so the database does not start without S3. To start without backups, set `BACKUPS` to `off` before the first deploy, and remove the three `S3_…` lines and `BACKUP_PASSPHRASE`. You then lose all data with the volume.
 
-- **`BACKUP_NAME` must be unique.** Keep it for the life of this database, also in a new app.
-- **A volume is on one computer.** If its disk fails, the platform gives you an empty volume. The image then finds the backup, and refuses to start with `MP401`. It does not create an empty database.
-- **Do not delete the volume.** This version cannot restore it. See [What you can do today](restore.md#what-you-can-do-today).
+- **You do not choose a name for the backups.** The image uses the ID of the app. Only [special cases](backup-identity.md#when-you-need-backup_name) need `BACKUP_NAME`, for example a new app for the same database.
+- **A volume is on one computer.** If its disk fails, the platform gives you an empty volume. The image then finds the backup, and refuses to start with `MP420`. It does not create an empty database.
+- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). Nobody tested this restore on Magic Containers yet.
+- **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. See [Old backups](backups.md#old-backups).
 
 More: [Backups](backups.md).
 
@@ -178,11 +217,9 @@ More: [Backups](backups.md).
 
 | Part | Today | Gate |
 |---|---|---|
-| Restore | Refuses. `RESTORE_FROM` and `RESTORE_TO` stop the start with an empty volume. `AUTO_RESTORE` has no effect. The current source only checks `RESTORE_APPROVAL`, and the private test image does not have it. | The proof of a single instance. Each restore then still needs an approval. See [Restore](restore.md#limits). |
-| Proof of a single instance | A lock finds a second container only on the same computer. Run only one app for each `BACKUP_NAME`. | The code exists, but the image does not use it. |
+| Automatic restore | Each restore needs an approval. | The proof of a single instance. See [Restore](restore.md#limits). |
+| Proof of a single instance | A lock finds a second container only on the same volume. Run only one app for each backup ID. | S3 has no safe lock. |
 | Certificate from Let's Encrypt (ACME) | Off without the `ACME_` settings. | No test has a real authority, or port 80 of a public address. See [Connect from outside](outside.md#certificate-from-an-authority). |
-
-The templates do not contain these settings.
 
 ## What is not proven
 
@@ -191,13 +228,17 @@ These parts passed on Magic Containers with the private test image: the private 
 Each point below still needs a test there with your approval:
 
 - These templates and commands work exactly as written.
-- The image deletes old backups. It passed only local tests, and the private test image `e8159a0` never deletes. Above 100 GB, it deletes nothing. See [Old backups](backups.md#old-backups).
+- The image restores a lost volume after an approval. It passed only local tests.
+- The image deletes old backups. It passed only local tests. Above 100 GB of backups, it deletes nothing.
+- `env push` changes the settings, and the new container has the same volume.
 - The lock of the volume stops a second container. The test had two starts in one container.
 - Data stays after an update to a different image, and after a rollback.
 - Postgres stops cleanly in the 30 seconds that the platform gives. The file has no field for this time.
 - A certificate with many lines arrives unchanged.
 - The image sees the real address of a client, so `ALLOWED_IPS` works.
 
-`MP206` in the log means that the image sees no volume: stop, and write no data.
+The private test image `e8159a0` is older than this guide. It cannot restore, and refuses an empty volume with `MP401`. It never deletes backups, and its status has no backup ID.
+
+**Before you write data, make sure that the app has a volume:** `bunny apps volumes list`. Do not wait for the warning `MP206`: the old test image never shows it on Magic Containers. Without a volume, a new container loses all data.
 
 **The templates have no health check.** Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database that repairs itself or waits for S3.

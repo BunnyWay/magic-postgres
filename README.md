@@ -4,25 +4,27 @@ One PostgreSQL 19 database for your app on bunny.net Magic Containers. It has a 
 
 You run it yourself. It is not a managed service, and it has no high availability.
 
-> **Private test only. Do not use customer data.** The image makes backups, but it cannot do a production restore yet. If you lose the volume, no supported command gets the data back.
+> **Private test only. Do not use customer data.** The image makes backups, and restores a lost volume after your approval. Nobody tested this restore on Magic Containers yet.
+
+This page is for the next private test image. The old one, `e8159a0`, cannot restore. It also does not delete old backups, and does not show the backup ID.
 
 [Quick start](#quick-start) · [When something fails](#when-something-fails) · [Limits](#limits) · [Guides](#guides) · [Settings](#settings)
 
 ## What works today
 
-Tested on Magic Containers, with test data:
+Tested on Magic Containers, with test data and the old image:
 
 - Data stays after a restart, or a stop and start, on the same volume.
 - A second container in the same app connects with a password.
 - Backups go to Bunny Storage. Writes continue while the container cannot reach the storage.
 - Restores of up to 10 GB passed. **Our test helper did them, and not the image.**
 
-Not ready:
+Passed only local tests:
 
-- **Restore by the image.** With an empty volume and an existing backup, it refuses to start.
-- **Access from outside.** It passed only local tests.
-- **Deletion of old backups.** It passed only local tests. Above 100 GB of backups, it does not work, and the storage grows.
-- **Update to a different image.** Nobody tested it on Magic Containers.
+- **Restore of a lost volume.** The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval).
+- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. Above 100 GB of backups, it does not work, and the storage grows.
+- **Access from outside.**
+- **Update to a different image.**
 
 The [test evidence](docs/release-gates.md#evidence-ledger) has the exact scope of each result.
 
@@ -55,32 +57,27 @@ You need:
    install -m 600 templates/sidecar/env.template ~/my-db/.env
    ```
 
-2. Make a backup name. Keep it for the life of the database:
-
-   ```sh
-   echo "db-$(openssl rand -hex 6)"
-   ```
-
-3. Replace each `REPLACE_…` in both files. For the size, also remove the quotes.
+2. Replace each `REPLACE_…` in both files. For the size, also remove the quotes.
 
    Make the two passwords and the passphrase in your password manager. Use only letters and numbers, 32 or more. **Without the passphrase, nobody can read the backups.**
 
-4. Check the files. These commands create nothing:
+3. Check the files. These commands create nothing:
 
    ```sh
    sh templates/check.sh ~/my-db
-   sh templates/check-backup-name.sh ~/my-db
    cd ~/my-db
    bunny apps deploy --dry-run
    ```
 
    Correct each `WRONG` line before you continue. If a secret is missing, the CLI sends its name as the password.
 
-5. Deploy. **This step costs money:**
+4. Deploy. **This step costs money:**
 
    ```sh
    bunny apps deploy --container db
    ```
+
+You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, a copy, or a second database in one app needs [`BACKUP_NAME`](docs/backup-identity.md#when-you-need-backup_name).
 
 The [deployment guide](docs/magic-containers.md#deploy) explains each step, and the standalone templates.
 
@@ -103,7 +100,9 @@ The query must show PostgreSQL 19. The status must show these three lines:
 
 The first backup starts automatically. Run `status` again until all three are good. `AT RISK` and `not known` are [not good](docs/backups.md#is-my-data-safe-now).
 
-Then delete `.env`. Keep `bunny.jsonc` and the folder `.bunny`.
+**Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app.
+
+Then delete `.env`. Keep `bunny.jsonc` and the folder `.bunny`. A later deploy changes only the image. For a setting, see [Change something later](docs/magic-containers.md#change-something-later).
 
 ## Connect your app
 
@@ -130,18 +129,18 @@ Enter the password of `app` from your password manager. Do not give your app the
 |---|---|
 | The database does not start | Find the `MP` code in the log, and look it up in [Messages](docs/messages.md). |
 | The log has no `[magic]` line | Look at the **System** tab. If the pull failed, check the [pull access](docs/magic-containers.md#pull-access). |
-| The volume is empty or lost | Look for the old volume, and attach it. See [What you can do today](docs/restore.md#what-you-can-do-today). |
+| The volume is empty or lost | Look for the old volume, and attach it. If it is lost, approve a restore. See [A lost volume](docs/restore.md#a-lost-volume-restore_approval). |
 | The status shows `AT RISK` | Keep the container running. See [Is my data safe now?](docs/backups.md#is-my-data-safe-now) |
 | Your app cannot connect | Make sure that the user `app` exists. See [Connect your app](docs/magic-containers.md#connect-your-app-sidecar). |
 | You lost the password | Set a new one. See [The password](docs/messages.md#the-password). |
-| You must replace the app | Keep the same `BACKUP_NAME`. See [A new app](docs/backup-identity.md#a-new-app-for-the-same-database). |
+| You must replace the app | Find the old backup ID first. Without it, the new app creates an empty database. See [A new app](docs/backup-identity.md#a-new-app-for-the-same-database). |
 
 ## Limits
 
-- **One instance for each volume and each `BACKUP_NAME`.** The image finds a second one only on the same computer and the same volume. There is no failover.
+- **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. There is no failover.
 - **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
 - **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
-- **One major version.** The image refuses a volume from a different one.
+- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](docs/versioning.md).
 - **The container must start as root.** Postgres itself does not run as root.
 - **The volume belongs at `/var/lib/postgresql`.** If it is directly at `PGDATA`, each new container makes a new full backup.
 
@@ -160,8 +159,8 @@ docker exec -it db psql -U postgres
 
 - [Deploy on Magic Containers](docs/magic-containers.md): how do I deploy, connect, and change it?
 - [Backups](docs/backups.md): is my data safe now?
-- [Backup name](docs/backup-identity.md): what do I do with a new app, or a clone?
-- [Restore](docs/restore.md): what can I do after a loss?
+- [Backup ID](docs/backup-identity.md): what do I do with a new app, or a copy?
+- [Restore](docs/restore.md): how do I get a lost volume back?
 - [Messages](docs/messages.md): what does this `MP` code mean?
 - [Connect from outside](docs/outside.md): how do TLS and the allowed addresses work?
 - [Webhook](docs/webhook.md): how do I get alerts?
@@ -186,9 +185,8 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 
 - **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
 - **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
-- **No effect yet:** `AUTO_RESTORE`, and `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start.
-- **No restore yet:** with an empty volume, or without the S3 settings, `RESTORE_FROM` and `RESTORE_TO` stop the start.
-- **Not in the private test image:** `RESTORE_APPROVAL`. The current source only checks it, and nobody tested it on Magic Containers.
+- **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs `RESTORE_APPROVAL`. Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
+- **No effect yet:** `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start.
 
 <details>
 <summary>All settings of the current source</summary>

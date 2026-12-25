@@ -1,7 +1,8 @@
 #!/bin/sh
-# Checks the backup name in a filled template: sh check-backup-name.sh DIRECTORY
+# Checks BACKUP_NAME and RESTORE_FROM: sh check-backup-name.sh DIRECTORY
 #
-# Run it after check.sh. It reads only bunny.jsonc, connects to nobody, and
+# Only a replacement app, a copy, or a second database in one app needs it. Run
+# it after check.sh. Guide: docs/backup-identity.md. It reads only bunny.jsonc, connects to nobody, and
 # changes nothing. It cannot see if a different app uses the same name.
 set -eu
 config=${1:-.}/bunny.jsonc
@@ -23,7 +24,7 @@ done
 backup=$(values BACKUP_NAME)
 from=$(values RESTORE_FROM)
 
-[ "$(count BUNNYNET_MC_APPID)" -eq 0 ] || wrong "Only the platform sets BUNNYNET_MC_APPID. Use BACKUP_NAME."
+[ "$(count BUNNYNET_MC_APPID)" -eq 0 ] || wrong "Only the platform sets BUNNYNET_MC_APPID. Remove it."
 
 # The same rule as in the image.
 for pair in "BACKUP_NAME=$backup" "RESTORE_FROM=$from"; do
@@ -36,13 +37,11 @@ for pair in "BACKUP_NAME=$backup" "RESTORE_FROM=$from"; do
 	esac
 done
 
-if [ -n "$from" ] && [ -z "$backup" ]; then
-	wrong "RESTORE_FROM is the source. Set BACKUP_NAME too, because it is the place for the new backups."
-elif [ -n "$from" ] && [ "$from" = "$backup" ]; then
-	note "The source and the destination are the same. This is not a clone. Stop the old instance first."
+if [ -n "$from" ] && [ "$from" = "$backup" ]; then
+	note "The source and the destination are the same. This is not a copy. Stop the old instance first."
 elif [ -z "$backup" ] && [ "$(values BACKUPS)" != off ]; then
-	note "There is no BACKUP_NAME. The image then needs the app ID from the platform, and nobody proved that. See docs/backup-identity.md."
+	note "There is no BACKUP_NAME, so the backup ID is the ID of this app. This is wrong for a replacement app, and for a second database in one app."
 fi
 
 [ "$failed" = 0 ] || exit 1
-echo "The form of the backup name is correct. This does not prove that the name is unique."
+echo "The form of the backup ID is correct. This does not prove that no other app uses it."

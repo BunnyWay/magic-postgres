@@ -22,7 +22,7 @@ func filled(t *testing.T, path string, r *rig, name string) string {
 		"REPLACE_APP_NAME", name, "REPLACE_REGION", spec.Region,
 		"REPLACE_TAG", "v1", "REPLACE_DIGEST", digest,
 		"REPLACE_GHCR_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
-		"REPLACE_BACKUP_NAME", name, "REPLACE_S3_ENDPOINT", "https://s3.example.com",
+		"REPLACE_S3_ENDPOINT", "https://s3.example.com",
 		"REPLACE_STORAGE_ZONE", r.run().ID+"-backup", `"REPLACE_SIZE_GB"`, "5",
 		"REPLACE_ALLOWED_IPS", "192.0.2.1", "REPLACE_APP_IMAGE", "ghcr.io/example/app",
 		"REPLACE_APP_TAG", "v2", "REPLACE_APP_DIGEST", strings.Repeat("ab", 32),
