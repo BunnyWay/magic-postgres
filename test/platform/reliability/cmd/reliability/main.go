@@ -4,24 +4,27 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 45]
+const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 45] [-load-minutes N]
       Dry run: shows the names and the settings. Starts nothing.
-reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
+reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Creates the resources of one test, and removes them.
-reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
+reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Removes what a dead run left. It creates nothing.
-T is persistence, s3-outage, or sidecar.
+T is persistence, s3-outage, sidecar, or soak. Only the soak needs -load-minutes.
 `
 
 func main() {
@@ -42,11 +45,12 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	var c reliability.Config
 	config := func() {
-		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, or sidecar")
+		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, or soak")
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.IntVar(&c.Minutes, "minutes", 45, "time limit of the test, without the cleanup")
+		flags.IntVar(&c.Load, "load-minutes", 0, "how long the soak writes, as a part of -minutes")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
 		flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
 			var usd float64
@@ -58,13 +62,21 @@ func run(args []string, out, problems io.Writer) int {
 		})
 	}
 	var cli host.Process
+	limits := host.Normal
 	program := func() {
 		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
 		flags.StringVar(&cli.Home, "home", "", "absolute path of the home folder with the login of the CLI")
+		flags.Func("cleanup-minutes", "time limit of the cleanup, from 1 to 600 (default 60)", func(s string) error {
+			minutes, err := strconv.Atoi(s)
+			if limits.Cleanup = time.Duration(minutes) * time.Minute; err != nil || minutes < 1 || minutes > 600 {
+				return errors.New("from 1 to 600 minutes")
+			}
+			return nil
+		})
 	}
 	parsed := func() bool { return flags.Parse(args[1:]) == nil && flags.NArg() == 0 }
 	driver := func() *reliability.Driver {
-		return &reliability.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Shape: host.Recorded,
+		return &reliability.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: limits, Shape: host.Recorded,
 			Log: func(s string) { fmt.Fprintln(out, s) }}
 	}
 	// The signals stay caught during the cleanup.

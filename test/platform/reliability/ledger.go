@@ -1,6 +1,6 @@
 // Package reliability runs small, isolated reliability tests on Magic Containers.
-// Each run creates one private app of its own, and for S3 one zone, and removes
-// them again. README.md has the commands, and what a result does not prove.
+// Each run creates one private app of its own, for S3 one zone, and for the soak one
+// receiver of the webhook, and removes them again. README.md has the commands, and what a result does not prove.
 package reliability
 
 import (
@@ -28,10 +28,11 @@ const (
 	Persistence Track = "persistence"
 	S3Outage    Track = "s3-outage"
 	Sidecar     Track = "sidecar"
+	Soak        Track = "soak"
 )
 
 // Tracks has all tests.
-var Tracks = []Track{Persistence, S3Outage, Sidecar}
+var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak}
 
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
@@ -41,6 +42,9 @@ type Config struct {
 	Registry string `json:"registry"`
 	// Minutes limits the test. The cleanup has its own time.
 	Minutes int `json:"minutes"`
+	// Load is how many minutes the soak writes. It is a part of Minutes, and zero for
+	// all other tracks.
+	Load int `json:"load_minutes,omitzero"`
 	// Allowance is a careful guess for this run, and never a measured cost.
 	Allowance float64 `json:"allowance_usd"`
 	// Outside is the sum for all runs that are not in the same root folder, also
@@ -54,9 +58,13 @@ const (
 	s3Host       = "de-s3.storage.bunnycdn.com"
 	database     = "db"
 	client       = "app"
+	receiver     = "hook"
 	volumeName   = "postgres-data"
 	volumeGB     = 1
+	soakGB       = 10
 	maxMinutes   = 60
+	maxLoad      = 24 * 60
+	maxSoak      = maxLoad + 4*60
 	maxAllowance = 5
 	// maxOpen is for one root folder. Four runs are permitted, and the 10 GB
 	// restore is the fourth one.
@@ -68,7 +76,11 @@ func (c Config) Check() error {
 	switch {
 	case !slices.Contains(Tracks, c.Track):
 		return platform.Plain(fmt.Sprintf("the track must be one of %v", Tracks))
-	case c.Minutes < 1 || c.Minutes > maxMinutes:
+	case c.Track == Soak && (c.Load < 1 || c.Load > maxLoad || c.Minutes <= c.Load || c.Minutes > maxSoak):
+		return platform.Plain(fmt.Sprintf("the soak needs 1 to %d minutes of load, and a longer limit for the test, up to %d minutes", maxLoad, maxSoak))
+	case c.Track != Soak && c.Load != 0:
+		return platform.Plain("only the soak has minutes of load")
+	case c.Track != Soak && (c.Minutes < 1 || c.Minutes > maxMinutes):
 		return platform.Plain(fmt.Sprintf("the test needs a limit from 1 to %d minutes", maxMinutes))
 	case !(c.Allowance > 0 && c.Allowance <= maxAllowance):
 		return platform.Plain(fmt.Sprintf("the allowance must be above 0, and %d USD at most", maxAllowance))
@@ -78,10 +90,19 @@ func (c Config) Check() error {
 	return c.target(Resource{ID: "check", Name: "check"}).Check()
 }
 
+func (c Config) volumeGB() int {
+	if c.Track == Soak {
+		return soakGB
+	}
+	return volumeGB
+}
+
+func (c Config) backups() bool { return c.Track == S3Outage || c.Track == Soak }
+
 func (c Config) target(r Resource) platform.Target {
 	t := platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: region, Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
-		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: volumeGB}}
+		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: c.volumeGB()}}
 	if c.Track == Sidecar {
 		t.Containers = append(t.Containers, platform.TargetContainer{Name: client, Image: c.Image, Registry: c.Registry})
 	}
@@ -117,6 +138,8 @@ type Ledger struct {
 	Began  time.Time `json:"began"`
 	App    *Resource `json:"app"`
 	Zone   *Resource `json:"zone,omitempty"`
+	// Hook is the app that receives the webhook. Only it has a public address.
+	Hook *Resource `json:"hook,omitempty"`
 	// StartAsked is the time of the second deployment. It must start the same app.
 	// If it creates a different one, that app has the same name, and goes to Extra.
 	StartAsked time.Time   `json:"start_asked,omitzero"`
@@ -134,14 +157,18 @@ const (
 	// privateDir has all files with secrets. The cleanup deletes it first.
 	privateDir = "private"
 	appDir     = privateDir + "/app"
+	hookDir    = privateDir + "/hook"
 	keyDir     = privateDir + "/key"
 )
 
 func newLedger(c Config, run, class string) *Ledger {
 	l := &Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
 		App: &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: Planned}}
-	if c.Track == S3Outage {
+	if c.backups() {
 		l.Zone = &Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: Planned}
+	}
+	if c.Track == Soak {
+		l.Hook = &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-hook", State: Planned}
 	}
 	return l
 }
@@ -149,6 +176,9 @@ func newLedger(c Config, run, class string) *Ledger {
 // all returns the resources in the order of the cleanup.
 func (l *Ledger) all() []*Resource {
 	list := append([]*Resource{l.App}, l.Extra...)
+	if l.Hook != nil {
+		list = append(list, l.Hook)
+	}
 	if l.Zone != nil {
 		list = append(list, l.Zone)
 	}
@@ -208,7 +238,7 @@ func loadLedger(dir string) (*Ledger, error) {
 	}
 	// The names come only from the run, so a changed file selects no other resource.
 	want := newLedger(l.Config, l.Run, l.Class)
-	if (want.Zone == nil) != (l.Zone == nil) || len(l.Extra) > 0 && l.StartAsked.IsZero() {
+	if (want.Zone == nil) != (l.Zone == nil) || (want.Hook == nil) != (l.Hook == nil) || len(l.Extra) > 0 && l.StartAsked.IsZero() {
 		return nil, damaged
 	}
 	for _, r := range l.all() {
@@ -216,8 +246,11 @@ func loadLedger(dir string) (*Ledger, error) {
 			return nil, damaged
 		}
 		name := want.App.Name
-		if r == l.Zone {
+		switch r {
+		case l.Zone:
 			name = want.Zone.Name
+		case l.Hook:
+			name = want.Hook.Name
 		}
 		known := slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State)
 		if !known || r.Name != name || (r.Kind == platform.Zone) != (r == l.Zone) || r.ID != "" && !r.usableID(r.ID) ||
@@ -318,20 +351,38 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// settings returns bunny.jsonc. A secret is only the name of a line in .env. The
-// list of the endpoints is always empty.
+type object = map[string]any
+
+// file returns bunny.jsonc. The name comes first, because the guard of the project
+// factory reads it there.
+func file(name string, containers object) ([]byte, error) {
+	type app struct {
+		Name       string   `json:"name"`
+		Regions    []string `json:"regions"`
+		Scaling    object   `json:"scaling"`
+		Containers object   `json:"containers"`
+	}
+	return json.Marshal(object{"version": "2026-05-11", "app": app{name, []string{region}, object{"min": 1, "max": 1}, containers}},
+		jsontext.WithIndent("  "), json.Deterministic(true))
+}
+
+// settings returns bunny.jsonc of the database. A secret is only the name of a line in
+// .env. The list of the endpoints is always empty.
 func (l *Ledger) settings(endpoint string) ([]byte, []string, error) {
-	type object = map[string]any
 	c := l.Config
 	env := map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
 	secrets := []string{"SECRET_POSTGRES_PASSWORD"}
-	if c.Track == S3Outage {
+	if c.backups() {
 		env["BACKUPS"], env["BACKUP_NAME"], env["BACKUP_PASSPHRASE"] = "on", "reliability-"+l.Run, "SECRET_BACKUP_PASSPHRASE"
 		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, "SECRET_S3_SECRET_KEY"
 		secrets = append(secrets, "SECRET_BACKUP_PASSPHRASE", "SECRET_S3_SECRET_KEY")
 	}
+	if c.Track == Soak {
+		env["WEBHOOK_URL"] = "SECRET_WEBHOOK_URL"
+		secrets = append(secrets, "SECRET_WEBHOOK_URL")
+	}
 	containers := object{database: object{"image": c.Image, "registry": c.Registry, "env": env, "endpoints": []string{},
-		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}}}}
+		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": c.volumeGB()}}}}
 	if c.Track == Sidecar {
 		// The same image stands in for the app of a customer, because its digest is
 		// proven. Its own database has a different port, and no volume.
@@ -340,8 +391,7 @@ func (l *Ledger) settings(endpoint string) ([]byte, []string, error) {
 			"CLIENT_PASSWORD": "SECRET_POSTGRES_PASSWORD"}}
 		secrets = append(secrets, "SECRET_OWN_PASSWORD")
 	}
-	text, err := json.Marshal(object{"version": "2026-05-11", "app": object{"name": l.App.Name, "regions": []string{region},
-		"scaling": object{"min": 1, "max": 1}, "containers": containers}}, jsontext.WithIndent("  "), json.Deterministic(true))
+	text, err := file(l.App.Name, containers)
 	return text, secrets, err
 }
 
@@ -354,6 +404,13 @@ func Plan(c Config) (string, error) {
 	text, _, err := l.settings(s3Host)
 	if err != nil {
 		return "", err
+	}
+	if l.Hook != nil {
+		hook, _, err := l.hookSettings()
+		if err != nil {
+			return "", err
+		}
+		text = append(append(text, "\n\nbunny.jsonc of the receiver:\n"...), hook...)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\nOwned by the run:\n")

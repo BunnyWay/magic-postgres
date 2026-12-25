@@ -1,8 +1,22 @@
 package reliability
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +24,31 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
+
+// cdn is the public side of the receiver: HTTPS with a valid certificate, and HTTP to the
+// container. It returns its name and its certificate.
+func cdn(t *testing.T, n *docker.Network, c *docker.Container) (host string, ca []byte) {
+	t.Helper()
+	listener, err := net.Listen("tcp", net.JoinHostPort(n.Six(1), "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.ParseIP(n.Six(1))}, IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &httptest.Server{Listener: listener, TLS: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
+		Config: &http.Server{Handler: &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+			address, _ := c.AddressOf(fmt.Sprint(hookPort))
+			r.Out.URL.Scheme, r.Out.URL.Host = "http", address
+		}}}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return listener.Addr().String(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
 
 // TestRealImage runs the same tracks and scripts in the image of the project, with
 // the local S3 stand-in. Only the platform is a stand-in. It is no evidence for
@@ -28,8 +67,15 @@ func TestRealImage(t *testing.T) {
 			d := driver(f)
 			d.Class, d.Log = "local-image", func(s string) { t.Log(s) }
 			d.Time.Poll, d.Time.Ready, d.Time.Gone = 500*time.Millisecond, 4*time.Minute, 20*time.Second
+			d.pace = pace{minute: time.Minute, batch: 10 * time.Second, sample: 30 * time.Second, event: 5 * time.Minute, settle: time.Second}
+			c := config(track)
+			if track == Soak {
+				c.Minutes = 15
+			}
 
 			var store *s3.Server
+			var public *docker.Network
+			var trust []byte
 			containers := map[string]*docker.Container{}
 			docker1 := func(args ...string) string {
 				out, err := exec.Command("docker", args...).CombinedOutput()
@@ -50,6 +96,13 @@ func TestRealImage(t *testing.T) {
 				}
 			}
 			f.started = func(a *fakeApp) {
+				if hook, ok := a.containers[receiver]; ok {
+					public = docker.NewPublicNetwork(t)
+					containers[receiver] = docker.Start(t, docker.Options{Image: image, Env: hook.Env, Ports: []string{fmt.Sprint(hookPort)},
+						Entrypoint: hook.Command[0], Args: hook.Command[1:]})
+					f.host, trust = cdn(t, public, containers[receiver])
+					return
+				}
 				if db := containers[database]; db != nil {
 					db.Restart()
 					return
@@ -57,9 +110,12 @@ func TestRealImage(t *testing.T) {
 				o := docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env,
 					Volumes: map[string]string{docker.Volume(t): "/var/lib/postgresql"}}
 				if store != nil {
-					o.Env["SSL_CERT_FILE"], o.Hosts, o.Files = ca, []string{s3Host}, map[string][]byte{ca: store.CA}
+					o.Env["SSL_CERT_FILE"], o.Hosts, o.Files = ca, []string{s3Host}, map[string][]byte{ca: append(slices.Clone(store.CA), trust...)}
 				}
 				containers[database] = docker.Start(t, o)
+				if public != nil {
+					public.Join(containers[database], 2)
+				}
 				// The platform starts a container that ended, but not a stopped app.
 				docker1("update", "--restart", "unless-stopped", containers[database].ID)
 				if side, ok := a.containers[client]; ok {
@@ -72,19 +128,52 @@ func TestRealImage(t *testing.T) {
 					containers[client] = &docker.Container{ID: id}
 				}
 			}
-			f.stopped = func(*fakeApp) { containers[database].Stop() }
+			f.stopped = func(a *fakeApp) {
+				for name := range a.containers {
+					if name != client { // It is in the network of the database.
+						containers[name].Stop()
+					}
+				}
+			}
+			f.log = func(*fakeApp) (list []object) {
+				for line := range strings.Lines(docker1("logs", "--timestamps", containers[database].ID)) {
+					at, text, _ := strings.Cut(line, " ")
+					if moment, err := time.Parse(time.RFC3339, at); err == nil {
+						list = append(list, object{"time": moment, "stream": "stdout", "log": text})
+					}
+				}
+				return list
+			}
+			f.stored = func() (bytes, files int) {
+				if store == nil {
+					return 0, 0
+				}
+				for key := range store.Objects() {
+					data, _ := store.Read(key)
+					bytes, files = bytes+len(data), files+1
+				}
+				return bytes, files
+			}
 			f.exec = func(_ *fakeApp, container, script string) (string, int) {
 				cmd := exec.Command("docker", "exec", "-t", containers[container].ID, "bash", "-c", script)
 				out, _ := cmd.CombinedOutput()
 				return string(out), cmd.ProcessState.ExitCode()
 			}
 
-			s, err := d.Run(t.Context(), root(t), config(track))
+			s, err := d.Run(t.Context(), root(t), c)
 			if err != nil || s.Result != "pass" {
 				t.Fatalf("%s %v", s.Result, err)
 			}
 			for _, step := range s.Passed {
+				if n := step.Facts["log_"+starts]; n != "" && n != "1" {
+					t.Errorf("the log has %s starts before the clean stop", n)
+				}
 				t.Logf("%5.1fs %s %v", step.Seconds, step.Name, step.Facts)
+			}
+			for _, name := range []string{eventsFile, samplesFile} {
+				if text, err := os.ReadFile(filepath.Join(d.dir, name)); err == nil {
+					t.Logf("%s\n%s", name, text)
+				}
 			}
 			clean(t, f, d)
 		})

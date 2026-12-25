@@ -141,7 +141,8 @@ create temp view all_indexes as select indexrelid, indisprimary, indisvalid and 
 select 'indexes', concat_ws(' ', count(*), count(*) filter (where not good)) from all_indexes;
 select bt_index_check(indexrelid, not indisprimary) from all_indexes where good \g /dev/null
 rollback;
-select 'orders', coalesce(string_agg(n::text, ' ' order by n), '') from magic_scale.orders;
+select 'orders', coalesce(string_agg(concat_ws('-', first, nullif(last, first)), ' ' order by first), '') from (select min(n) as first, max(n) as last
+  from (select n, n - row_number() over (order by n) as run from magic_scale.orders) o group by run) runs;
 select 'wrong', (select count(*) from magic_scale.orders where not ` + orderIsCorrect + `) || ' ' || (` + wrongAccounts + `);
 ` + scriptTime("ended") + "select 'complete', 'yes';\n")
 	return b.String(), nil
@@ -151,6 +152,15 @@ select 'wrong', (select count(*) from magic_scale.orders where not ` + orderIsCo
 // comes only after the commit.
 func OrderScript() string {
 	return scriptHead + strings.ReplaceAll(addOrder, "$1", ":n") + ";\nselect 'confirmed', :n;\n"
+}
+
+// BatchScript writes the orders from first to last on one connection, with a pause
+// after each one. It prints confirmed=N directly after each commit.
+func BatchScript(first, last int64, pause time.Duration) string {
+	return scriptHead + "prepare next_order (bigint) as " + addOrder + ";\n" +
+		fmt.Sprintf(`select format('execute next_order (%%s)', n), format('select ''confirmed'', %%s', n), 'do $$begin perform pg_sleep(%g); end$$'
+  from generate_series(%d::bigint, %d) n order by n \gexec
+`, pause.Seconds(), first, last)
 }
 
 // Scan is the output of a script. A part that the script does not print is empty.
@@ -169,6 +179,9 @@ type Scan struct {
 	indexes, wrong [2]int // all and not valid ones; orders and accounts
 	orders         map[int64]bool
 }
+
+// maxOrders limits one range in the output, so a damaged one does not fill the memory.
+const maxOrders = 100_000_000
 
 var chunkLine = regexp.MustCompile(`^([0-9]{1,6}) ([0-9]{1,9}):(-?[0-9]{1,40}) ([0-9]{1,9}):(-?[0-9]{1,40}) ([0-9]{1,9}):(-?[0-9]{1,40})\z`)
 
@@ -244,9 +257,21 @@ func ParseScan(text string) (s Scan, _ error) {
 			ok = ok && numbers(value, &s.wrong[0], &s.wrong[1])
 		case "orders":
 			s.orders = map[int64]bool{}
+			// A part is one order, or a range like 1-600.
 			for _, part := range strings.Fields(value) {
-				n, bad := strconv.ParseInt(part, 10, 64)
-				s.orders[n], err = true, errors.Join(err, bad)
+				from, to, ranged := strings.Cut(part, "-")
+				first, bad := strconv.ParseInt(from, 10, 64)
+				last := first
+				if ranged && bad == nil {
+					last, bad = strconv.ParseInt(to, 10, 64)
+				}
+				if bad != nil || last < first || last-first >= maxOrders {
+					ok = false
+					break
+				}
+				for n := first; n <= last; n++ {
+					s.orders[n] = true
+				}
 			}
 		case "complete":
 			ok = ok && value == "yes"

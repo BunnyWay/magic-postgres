@@ -1,14 +1,15 @@
 # Reliability tests on Magic Containers
 
-Three small, isolated tests. Each run creates its own private app with a 1 GB volume, and removes it.
+Three small, isolated tests, and one soak of up to 24 hours. Each run creates its own private app, and removes it.
 
-**State: all three tracks passed on Magic Containers for the `e8159a0` private canary.** See [release gates and evidence](../../../docs/release-gates.md#evidence-ledger) for the run IDs, results, and limits. A new digest still needs its own checks.
+**State: the first three tracks passed on Magic Containers for the `e8159a0` private canary.** See [release gates and evidence](../../../docs/release-gates.md#evidence-ledger) for the run IDs, results, and limits. A new digest still needs its own checks. **The track `soak` ran only on a computer, and never on the platform.**
 
 | Track | What it does | Own resources |
 |---|---|---|
 | `persistence` | Rows stay after a restart, and after a planned stop and start, on the same volume. The image refuses a second start with `MP208`. | App |
 | `s3-outage` | Closes the name of S3 in the container of its own app. Writes continue, the status shows it, and all change files arrive later. | App, zone |
 | `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the pod are refused. No endpoint. | App with two containers |
+| `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. | App with 10 GB, zone, receiver with a public address |
 
 ## Run
 
@@ -33,9 +34,37 @@ track=persistence    # or s3-outage, or sidecar
 - Start each track in its own `tmux` window, some seconds apart. Three runs can be open in one root folder.
 - `-outside-usd` is the sum for all runs outside of the root folder, also the open ones. 60 is 35 for the earlier runs, and 25 for the 10 GB restore. The runs in the root folder count automatically. The limit for all is 500 USD.
 - A run needs up to 45 minutes, and then up to 60 for the cleanup. Ctrl-C starts the cleanup.
+- `-cleanup-minutes` changes the limit of the cleanup, also for `cleanup`.
 - The result is `evidence/summary.json` in the folder of the run.
 
 **Run `persistence` first.** It answers two of the unknown facts below.
+
+### Soak of 24 hours
+
+Set `image` to the candidate, and `outside` to the cost of all other runs. Look at the plan first: use `plan` with the options before `-root`.
+
+```sh
+"$up/reliability" run -track soak -profile default -registry 1249 -image $image -allowance-usd 5 -outside-usd $outside \
+  -load-minutes 1440 -minutes 1620 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" -cleanup-minutes 120
+
+# Only if it died, or ended with NOT REMOVED. You can repeat it.
+"$up/reliability" cleanup -dir "$up/runs/RUN" -cli "$(command -v bunny)" -home "$HOME" -cleanup-minutes 120
+```
+
+It can need 29 hours: 24 for the load, 3 for the start, the end, and slow answers, and 2 for the cleanup. Start it as a job or in `tmux`: the end of its terminal starts the cleanup.
+
+- **Load:** a little less than 5 orders each second, in batches of 2 minutes. Between two batches is a pause of some seconds.
+- **Lost answer:** its orders are unknown, and the load continues. It ends early only if no order is confirmed for 30 minutes, or if the app is not the planned one.
+- **Receiver:** a second app with the same image and a small Perl program. It accepts only a secret path. Its address is in no evidence.
+- **Real event:** after the first sample, the run closes S3 in the container until `changes_wait` arrives. Then it opens S3, and waits for `changes_arrive`. The limit is 1 hour, and then the run opens S3 again. Without the events the load still ends normally, but the run fails.
+
+| File in `evidence` | Content |
+|---|---|
+| `orders.jsonl` | Each order before it goes out, and its answer |
+| `samples.jsonl` | Each 10 minutes: status, waiting changes, sizes of the volume and S3, memory, start times, and line counts of the log |
+| `events.jsonl` | Name, code, ID, and times of each event |
+
+The samples do not decide about pass or fail. **A person must read them**, for example `log_ERROR`, `log_MP201` (starts), and the memory. `memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer. `s3_bytes` comes from the zone, and can be old.
 
 ## Rules
 
@@ -52,7 +81,8 @@ track=persistence    # or s3-outage, or sidecar
 | Refusal with an empty volume and a backup (`MP401`) | Only in local tests: `test/image` |
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
-| Sudden loss, clean stop (`MP215`), and a real outage of Bunny Storage | Not tested |
+| Clean stop (`MP215`) | `soak` counts it in the log, but the count does not decide |
+| Sudden loss, and a real outage of Bunny Storage | Not tested |
 
 ## Unknown on the platform
 
@@ -62,10 +92,13 @@ A different answer fails the run, and then the cleanup starts:
 2. **Restart.** The run sends SIGTERM to process 1 of its container. The platform must start the container again.
 3. **`/etc/hosts`** must be writable in the container.
 4. **Two containers** with `apps deploy --container db`.
+5. **Receiver of `soak`.** The CDN must give its name a valid certificate, and `ssl: false` must mean HTTP only between the CDN and the container. Both are from the documentation and the source of the CLI.
+
+Two unknown facts of `soak` cost only a part of a sample: the fields `StorageUsed` and `FilesStored` in the list of the zones, and `from` and `to` in the request for the log.
 
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/reliability/...           # 15 seconds, no Docker
-go test -run RealImage -v ./test/platform/reliability/         # 3 minutes, real image
+go test -race -short ./test/platform/reliability/...           # 40 seconds, no Docker
+go test -run RealImage -v ./test/platform/reliability/         # 6 minutes, real image
 ```

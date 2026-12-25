@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,8 +21,12 @@ var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
 	usd := 60.0
-	return Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2, Outside: &usd,
+	c := Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2, Outside: &usd,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
+	if t == Soak {
+		c.Load = 1
+	}
+	return c
 }
 
 func root(t *testing.T) string {
@@ -36,7 +41,9 @@ func root(t *testing.T) string {
 func driver(f *fake) *Driver {
 	fast := host.Normal
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
-	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: host.Recorded, Log: func(string) {}}
+	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: host.Recorded, Log: func(string) {},
+		// A batch has 3 orders, and the stand-in needs some milliseconds for it.
+		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 3 * time.Second, settle: time.Millisecond}}
 }
 
 // safe proves that no secret left the private folder, and that no command changed a
@@ -112,6 +119,9 @@ func TestFaults(t *testing.T) {
 		{S3Outage, "gap", "normal status"},
 		{Sidecar, "open login", "not denied"},
 		{Sidecar, "open address", "address of the pod"},
+		{Soak, "no webhook", "test of the webhook"},
+		{Soak, "no arrival", "changes_arrive"},
+		{Soak, "lost order", "ORDERS ARE LOST"},
 	} {
 		t.Run(x.fault, func(t *testing.T) {
 			t.Parallel()
@@ -158,7 +168,7 @@ func TestLostAnswers(t *testing.T) {
 			f.lose = lose
 			d := driver(f)
 			_, err := d.Run(t.Context(), root(t), config(track))
-			if passes := lose == "generate_series(501" || strings.HasSuffix(lose, "delete"); passes != (err == nil) {
+			if passes := lose == "generate_series(501" || lose == "apps undeploy" || strings.HasSuffix(lose, "delete"); passes != (err == nil) {
 				t.Errorf("%v", err)
 			}
 			clean(t, f, d)
@@ -174,30 +184,38 @@ func TestLostAnswers(t *testing.T) {
 // TestInterrupted stops the run at each command. The cleanup still removes everything.
 func TestInterrupted(t *testing.T) {
 	for _, track := range Tracks {
-		f := newFake()
-		if _, err := driver(f).Run(t.Context(), root(t), config(track)); err != nil {
-			t.Fatal(err)
-		}
-		for i := range f.calls {
+		t.Run(string(track), func(t *testing.T) {
+			t.Parallel()
 			f := newFake()
-			ctx, cancel := context.WithCancel(t.Context())
-			n := 0
-			f.hook = func(string) {
-				if n++; n == i+1 {
-					cancel()
-				}
+			if _, err := driver(f).Run(t.Context(), root(t), config(track)); err != nil {
+				t.Fatal(err)
 			}
-			d := driver(f)
-			d.Run(ctx, root(t), config(track))
-			clean(t, f, d)
-			cancel()
-		}
+			for i := range f.calls {
+				t.Run("", func(t *testing.T) {
+					t.Parallel()
+					f := newFake()
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					var n atomic.Int64
+					f.hook = func(string) {
+						if n.Add(1) == int64(i+1) {
+							cancel()
+						}
+					}
+					d := driver(f)
+					d.Run(ctx, root(t), config(track))
+					clean(t, f, d)
+				})
+			}
+		})
 	}
 }
 
 // TestKilled leaves a run in the middle, like SIGKILL, and uses only its folder.
 func TestKilled(t *testing.T) {
-	for at, track := range map[string]Track{"apps deploy": S3Outage, "apps undeploy": Persistence, "apps exec": Sidecar} {
+	for at, track := range map[string]Track{"apps deploy": S3Outage, "apps undeploy": Persistence, "apps exec": Sidecar,
+		// The database of the soak, in the first sample.
+		"api GET /mc/apps/SIM3/logs": Soak} {
 		t.Run(at, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
@@ -220,7 +238,9 @@ func TestKilled(t *testing.T) {
 				}
 				d.test(t.Context())
 			}()
+			f.mu.Lock() // A batch of the soak can still run.
 			f.hook = nil
+			f.mu.Unlock()
 			again := driver(f)
 			if err := again.Cleanup(t.Context(), saved); err != nil {
 				t.Fatal(err)
@@ -270,6 +290,10 @@ func TestRefusedConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"track":     func(c *Config) { c.Track = "failover" },
 		"minutes":   func(c *Config) { c.Minutes = 61 },
+		"load":      func(c *Config) { c.Load = 1 },
+		"no load":   func(c *Config) { c.Track = Soak },
+		"long load": func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
+		"no time":   func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
 		"allowance": func(c *Config) { c.Allowance = 0 },
 		"outside":   func(c *Config) { c.Outside = nil },
 		"tag only":  func(c *Config) { c.Image = platform.Repository + ":latest" },
@@ -303,6 +327,25 @@ func TestPermitted(t *testing.T) {
 		if d.permitted(emptyDir, append(strings.Fields(call), "--profile", "SIMULATED", "--output", "json")) {
 			t.Errorf("permitted: %s", call)
 		}
+	}
+	soak := driver(f)
+	soak.dir, soak.book = t.TempDir(), newLedger(config(Soak), "0123abcd", "simulated")
+	soak.book.App.State, soak.book.App.ID, soak.book.App.Pod = Owned, "SIM1", "pod-1"
+	soak.book.Hook.State, soak.book.Hook.ID, soak.book.Hook.Pod = Owned, "SIM2", "pod-2"
+	const window = "/logs?search=ERROR&limit=1000&from=2026-12-25T10:00:00.000Z&to=2026-12-25T10:10:00.000Z"
+	for call, want := range map[string]bool{"api GET /mc/apps/SIM1" + window: true, "api GET /mc/apps/foreign1" + window: false, "api GET /mc/apps/SIM1" + window + "&x=1": false,
+		"apps deploy --container hook": false, "apps endpoints add --id SIM2": false} {
+		if soak.permitted(emptyDir, append(strings.Fields(call), "--profile", "SIMULATED", "--output", "json")) != want {
+			t.Errorf("%s: not %v", call, want)
+		}
+	}
+	wrong := append(soak.head(receiver), "true")
+	if !soak.permitted(emptyDir, wrong) {
+		t.Error("the receiver is not readable")
+	}
+	wrong[slices.Index(wrong, "SIM2")] = "SIM1"
+	if soak.permitted(emptyDir, wrong) {
+		t.Error("the container of the receiver with the ID of the database")
 	}
 	d.closed = true
 	if d.permitted(emptyDir, append(d.head(database), "true")) || d.permitted(emptyDir, []string{"apps", "delete", "--id", "foreign1", "--force", "--profile", "SIMULATED", "--output", "json"}) {
