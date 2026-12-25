@@ -1,17 +1,15 @@
 # Deletion of old backups on Bunny Storage
 
-Real backups from past days, one isolated place, and a deletion that dies in the middle. The product itself never deletes.
+Real backups from past days, one isolated place, and a deletion that dies in the middle.
 
-**State: tested only with the S3 stand-in on a local computer.** Nobody ran it with bunny.net.
-
-**Blocked:** no command connects to bunny.net. See [Missing](#missing).
+**State: tested with the S3 stand-in, and in a real zone in DE.** The containers run on a local computer. The product deletes old backups always, but some proofs are [missing](#missing).
 
 ## How it works
 
 1. **Fixture.** A local container makes 10 backups with a wrong clock, from 26 days ago until now. The archive and the schedule are those of the product. Two old full backups must go.
 2. **Upload.** Only into a zone without files. All files are read back and compared.
 3. **Deletion.** The code of the product runs in a local container with the correct clock. S3 can refuse requests with a wrong clock, so only step 1 has one.
-4. **Gate.** It is between the backup tool and S3. It permits only the deletion of the selected files. The first other request closes it.
+4. **Gate.** It is between the backup tool and S3. It permits only the deletion of the selected files. The first other request closes it. In a live run, it signs again with the real password, and sends the request to Bunny with TLS. The containers know only an invented zone and password.
 5. **End.** All files of the run go. If there is one other file, nothing goes.
 
 The test selects the old files with the rule of the documentation, and not with the code of the product.
@@ -23,7 +21,8 @@ The test selects the old files with the rule of the documentation, and not with 
 | Death of the container at two points | All kept files have the same content. The oldest and the newest moment restore. |
 | Next deletion, after a death with a new `backup.info` | All old files are gone, and all kept files are the same. Both moments restore. |
 | Next deletion, after a death without it | **The product refuses with `MP318`, and deletes nothing.** Both moments restore. This is not a repair: see [below](#death-before-the-new-backupinfo). |
-| Permission | A wrong phrase deletes nothing. No program of the image turns the deletion on. |
+| Permission | A wrong phrase deletes nothing |
+| Normal program of the image, 14 days, only with the stand-in | `TestProduct`: it deletes the old files, also after a death and the next backup. The kept files stay the same, and three moments restore. |
 | Cleanup | The zone is empty |
 
 ## Death before the new `backup.info`
@@ -32,14 +31,12 @@ The test selects the old files with the rule of the documentation, and not with 
 
 | Last change before the death | Next deletion | Deletion after the next backup |
 |---|---|---|
-| First or second manifest file of I | Refuses, 0 changes | **Refuses again, also after one more full backup.** 0 changes. |
-| First or second manifest file of F | Refuses, 0 changes | Works. All old files are gone. |
+| A manifest file of I or F | Refuses, 0 changes | Works. All old files are gone. |
 | New `backup.info`, old `backup.info.copy` | Works | Not necessary |
 
 - In each state, all kept files have the same content, and both moments restore.
 - The next backup removes each backup without a manifest from `backup.info`. It deletes no old file.
-- In the first line, F then stays in the list alone. The tool writes `expire adhoc backup F`, and the product only knows `expire adhoc backup set F, I`.
-- The death is not necessary: `TestFullBackupAlone` gets the same refusal without it.
+- After the death at a manifest of I, F stays in the list alone. `TestFullBackupAlone` has such a backup without a death.
 - If no other full backup is too old, the rest of F and I stays, and no message tells it. The next deletion of a different backup removes it.
 
 ## Run
@@ -50,13 +47,41 @@ go test -short -race ./test/platform/retention/...    # some seconds, no Docker,
 # With Docker, 1 minute. It needs the network for the package faketime.
 RETENTION_TEST_IMAGE=IMAGE go test -count=1 -run TestRehearsal -v ./test/platform/retention/
 
-# With Docker, 5 minutes
-RETENTION_TEST_IMAGE=IMAGE go test -count=1 -run 'TestNextBackup|TestFullBackupAlone' -v ./test/platform/retention/
+# With Docker, some minutes
+RETENTION_TEST_IMAGE=IMAGE go test -count=1 -run 'TestNextBackup|TestFullBackupAlone|TestProduct' -v ./test/platform/retention/
 ```
 
 - Without `RETENTION_TEST_IMAGE`, it builds the project.
-- `RETENTION_PATCHED=1` is for a product that can delete a full backup alone.
 - `RETENTION_FIXTURE_OUT=/NEW/FOLDER` keeps the fixture. It is usable for 23 hours, because then the product wants a new backup.
+
+## Live run
+
+About 12 minutes, some MB of storage, and no manual step. It needs Docker and the network.
+
+```sh
+go run ./test/platform/retention/cmd/retention run -dir /NEW/FOLDER -cli /PATH/bunny -home /HOME \
+  -profile default -outside-usd 400 -image NAME@sha256:DIGEST
+```
+
+- It creates one zone `mpg-ret-*`. The ID is in `zone.json` before the first file. At the end, three lists must have neither the ID nor the name.
+- The folder must be new, and outside of a repository. The result is in `evidence/summary.json`, without a secret.
+- The deletion is the code of this folder, not of the image. The image has only the backup tool, the archive command, and Postgres. So use the revision of the image.
+- `-outside-usd` is the sum of all other runs. The run stops if the total could be too high.
+- After a signal, the zone goes too, but local containers with the label `magic-postgres-test` can stay.
+- If the process dies: `retention cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile default`.
+
+What a live run does not prove: the TLS connection of the backup tool itself to Bunny, a run on Magic Containers, the normal program of the image with Bunny, and R6 to R9.
+
+What Bunny does differently from the stand-in:
+
+- A new zone does not exist for S3 for some seconds. The run waits for it.
+- The list also has the markers of folders that still have files.
+- The list has no XML namespace, and conditional writes sometimes have one winner: see R4.
+- The check before a deletion is slow: one check of 15 MB took 1 minute 53 seconds with one process. The product now uses two, and no live run of this test has them yet.
+
+**Open:** in one run, the product refused with "did not confirm the backups that stay", and not with the usual reason. It deleted nothing. The cause is not known, and nobody knows how often this occurs. A later run repeated only the check in the same state: up to 17 more checks showed no difference, and only the first one is in the log. `MP318` now also names the cause, so read it if this occurs again.
+
+`trouble` in the evidence has error answers of Bunny, cut answers, and each 404 for an uploaded file that nobody asked to delete. It does not have a wrong list or a wrong content with the status 200. So an empty `trouble` does not exclude Bunny as the cause.
 
 ## Dry run
 
@@ -70,7 +95,6 @@ RETENTION_TEST_IMAGE=IMAGE go test -count=1 -run 'TestNextBackup|TestFullBackupA
 
 ```sh
 go run ./test/platform/retention/cmd/retention plan -spec FILE    # connects to nothing, and writes nothing
-go run ./test/platform/retention/cmd/retention run                # always refuses, and shows the list below
 ```
 
 - The zone must not exist yet. The inventory can be 15 minutes old. The tool cannot check that it is complete.
@@ -80,15 +104,10 @@ go run ./test/platform/retention/cmd/retention run                # always refus
 
 | ID | What |
 |---|---|
-| R1 | A person approves the sandbox, its cost, and one complete download of all backups for each deletion. |
-| R2 | The run creates its own zone, saves its ID before the first write, and proves at the end that this ID is gone. |
-| R3 | The gate sends requests to the real address of Bunny S3 with TLS. Now it knows only the stand-in. |
-| R4 | The behaviour tests of test/s3 pass in this zone: deletion of many files, markers of empty folders, and the list directly after a deletion. |
-| R5 | A passed run with bunny.net: interruption, second deletion, both restores, and the empty zone. |
+| R4 | All behaviour tests of test/s3 pass in a real zone. Three do not: Bunny sends its list without an XML namespace, so TestList and TestEmptyFolderStays cannot read it. TestConditionalWriteIsNoLock sometimes has only one winner. |
 | R6 | The product itself deletes on Magic Containers after BACKUP_DAYS real days, with its real clock. The fixture cannot prove this. |
 | R7 | A deletion while Postgres sends change files, and a restart directly after a deletion. |
 | R8 | Two containers with the same place in S3. Nothing stops the second deletion. |
 | R9 | Encrypted backups, more than 1000 files, more than one timeline, and the size of a real customer. |
-| R10 | Change the product: it never deletes a full backup without incremental ones, and refuses with MP318 each time. A death after the first deleted manifest can make such a backup, and the next backup does not help. TestNextBackup and TestFullBackupAlone show it. |
 
-R1 to R5 are the test with the sandbox. R6 to R10 stay open after it.
+The live run closed R1, R2, R3, and R5. The product closed R10.

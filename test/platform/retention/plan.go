@@ -15,22 +15,17 @@ var zonePattern = regexp.MustCompile(`^mpg-ret-[a-z0-9]{12}\z`)
 // inventoryAge is how old the list of zones can be.
 const inventoryAge = 15 * time.Minute
 
-// Need is one thing that is missing for a run with bunny.net.
+// Need is one proof that is missing for the deletion of old backups in the product.
 type Need struct{ ID, What string }
 
-// Missing blocks each run with bunny.net. Remove an entry only together with the code
-// and the test that prove it.
+// Missing has the open proofs. The product deletes without them. Remove an entry only
+// together with the code and the test that prove it.
 var Missing = []Need{
-	{"R1", "A person approves the sandbox, its cost, and one complete download of all backups for each deletion."},
-	{"R2", "The run creates its own zone, saves its ID before the first write, and proves at the end that this ID is gone."},
-	{"R3", "The gate sends requests to the real address of Bunny S3 with TLS. Now it knows only the stand-in."},
-	{"R4", "The behaviour tests of test/s3 pass in this zone: deletion of many files, markers of empty folders, and the list directly after a deletion."},
-	{"R5", "A passed run with bunny.net: interruption, second deletion, both restores, and the empty zone."},
+	{"R4", "All behaviour tests of test/s3 pass in a real zone. Three do not: Bunny sends its list without an XML namespace, so TestList and TestEmptyFolderStays cannot read it. TestConditionalWriteIsNoLock sometimes has only one winner."},
 	{"R6", "The product itself deletes on Magic Containers after BACKUP_DAYS real days, with its real clock. The fixture cannot prove this."},
 	{"R7", "A deletion while Postgres sends change files, and a restart directly after a deletion."},
 	{"R8", "Two containers with the same place in S3. Nothing stops the second deletion."},
 	{"R9", "Encrypted backups, more than 1000 files, more than one timeline, and the size of a real customer."},
-	{"R10", "Change the product: it never deletes a full backup without incremental ones, and refuses with MP318 each time. A death after the first deleted manifest can make such a backup, and the next backup does not help. TestNextBackup and TestFullBackupAlone show it."},
 }
 
 // Spec is what the operator selects. It has no field for a secret.
@@ -106,7 +101,7 @@ func Plan(path string, now time.Time) (string, error) {
 // Blocked lists what is missing.
 func Blocked() string {
 	var b strings.Builder
-	fmt.Fprintln(&b, "BLOCKED for bunny.net. Missing:")
+	fmt.Fprintln(&b, "BLOCKED as a proof for customers. Missing:")
 	for _, n := range Missing {
 		fmt.Fprintf(&b, "- %s %s\n", n.ID, n.What)
 	}
