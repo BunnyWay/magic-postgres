@@ -40,7 +40,6 @@ func copyAt(t *testing.T, d *Database, moment string) string {
 	if moment != "" {
 		target = " --type=time --target='" + moment + "' --target-action=promote"
 	}
-	image, _ := build(t)
 	const data = "/var/lib/postgresql/19/docker"
 	script := `
 			install -d -o postgres -g postgres -m 700 /var/lib/postgresql/19 ` + data + `
@@ -49,8 +48,28 @@ func copyAt(t *testing.T, d *Database, moment string) string {
 			exec gosu postgres postgres -D ` + data + ` -c listen_addresses='*' -c hba_file=/tmp/hba.conf \
 				-c archive_mode=off -c shared_preload_libraries=pg_cron,pg_stat_statements \
 				-c cron.launch_active_jobs=off`
+	c := docker.Start(t, copyOptions(t, d, script))
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		address, err := c.Address()
+		dsn := fmt.Sprintf("postgres://%s@%s/%s?sslmode=disable", d.User, address, d.Name)
+		if err == nil {
+			err = recovered(dsn)
+		}
+		if err == nil {
+			return dsn
+		}
+		if time.Now().After(deadline) || c.Stopped() {
+			t.Fatalf("the copy does not start: %v\n%s", err, c.Logs())
+		}
+	}
+}
+
+// copyOptions are for a container that can read the backups of a database.
+func copyOptions(t *testing.T, d *Database, script string) docker.Options {
+	t.Helper()
+	image, _ := build(t)
 	o := docker.Options{Image: image, Entrypoint: "bash", Args: []string{"-c", script}, Env: map[string]string{
-		"PGBACKREST_PG1_PATH":            data,
+		"PGBACKREST_PG1_PATH":            "/var/lib/postgresql/19/docker",
 		"PGBACKREST_REPO1_TYPE":          "s3",
 		"PGBACKREST_REPO1_PATH":          "/" + strings.TrimSuffix(place, "/"),
 		"PGBACKREST_REPO1_S3_ENDPOINT":   s3Host,
@@ -67,20 +86,7 @@ func copyAt(t *testing.T, d *Database, moment string) string {
 		o.Env["PGBACKREST_REPO1_CIPHER_PASS"] = d.passphrase
 	}
 	connect(&o, d.s3, false)
-	c := docker.Start(t, o)
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
-		address, err := c.Address()
-		dsn := fmt.Sprintf("postgres://%s@%s/%s?sslmode=disable", d.User, address, d.Name)
-		if err == nil {
-			err = recovered(dsn)
-		}
-		if err == nil {
-			return dsn
-		}
-		if time.Now().After(deadline) || c.Stopped() {
-			t.Fatalf("the copy does not start: %v\n%s", err, c.Logs())
-		}
-	}
+	return o
 }
 
 func recovered(dsn string) error {

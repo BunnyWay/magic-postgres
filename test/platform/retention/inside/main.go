@@ -5,7 +5,7 @@
 //	inside step DATA OFFSET      one step of the schedule, OFFSET from now. Never deletes.
 //	inside expire DATA PHRASE    one step now, WITH the deletion. Needs the exact phrase.
 //
-// It is the only program that turns the deletion on. It is not a part of the image.
+// It is not a part of the image. The image always has the deletion on.
 package main
 
 import (

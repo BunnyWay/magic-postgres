@@ -188,12 +188,8 @@ func (r *rehearsal) expire(days int, permitted bool) (out string, seen []string)
 	return out, c.list()
 }
 
-// known is the result of the product today: it cannot read the answer of the tool for a full
-// backup without incremental ones, so it never deletes it. RETENTION_PATCHED=1 is for a build
-// with the correction. Remove it, and each "alone", when the product has the correction.
-var known = os.Getenv("RETENTION_PATCHED") == ""
-
-func fixture(t *testing.T, offsets []int) (r rehearsal, content map[string][]byte) {
+// fixture makes a fixture. The oldest full backup that stays is from the day "base".
+func fixture(t *testing.T, offsets []int, days, base int) (r rehearsal, content map[string][]byte) {
 	t.Helper()
 	docker.Need(t)
 	image := os.Getenv("RETENTION_TEST_IMAGE")
@@ -201,7 +197,7 @@ func fixture(t *testing.T, offsets []int) (r rehearsal, content map[string][]byt
 		image = docker.Build(t, "../../..")
 	}
 	a, inside, volume := newAuthority(t), program(t), docker.Volume(t)
-	f, content := makeFixture(t, a, image, inside, volume, offsets)
+	f, content := makeHistory(t, a, image, inside, volume, offsets, days, base)
 	s, err := f.Select(time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -229,18 +225,14 @@ func (r *rehearsal) upload(content map[string][]byte) {
 
 // TestFullBackupAlone has no interruption. The oldest full backup has no incremental one.
 func TestFullBackupAlone(t *testing.T) {
-	r, content := fixture(t, append([]int{-34}, offsets...))
+	r, content := fixture(t, append([]int{-34}, offsets...), keepDays, -10)
 	r.upload(content)
 	if strings.Contains(r.selection.Old[1], "_") {
 		t.Fatalf("the oldest full backup is not alone: %v", r.selection.Old)
 	}
 	r.dryRun()
-	if known {
-		r.refuses()
-	} else {
-		out, _ := r.expire(keepDays, true)
-		r.gone(out)
-	}
+	out, _ := r.expire(keepDays, true)
+	r.gone(out)
 	r.restores()
 }
 
@@ -248,39 +240,42 @@ func TestFullBackupAlone(t *testing.T) {
 // complete. It separates two results: the refusal, which changes nothing, and the next
 // backup, which can make the deletion work again. The test repairs nothing itself.
 func TestNextBackup(t *testing.T) {
-	base, content := fixture(t, offsets)
+	base, content := fixture(t, offsets, keepDays, -10)
 	for _, x := range []struct {
 		name string
 		// cut is the first change that never arrives.
 		cut int
 		// later is the time of the schedule for the next backup. Zero needs no backup.
 		later time.Duration
-		// alone tells that the next backup removes only the incremental backup from the
-		// list. The full one then stays there alone.
-		alone bool
 	}{
-		{"one file deleted", 2, day, true},
-		{"one manifest deleted", 3, day, true},
-		{"three files deleted", 4, day, false},
-		{"all manifests deleted", 5, day, false},
-		{"all manifests deleted, next is full", 5, 5 * day, false},
-		{"only backup.info is new", 6, 0, false},
+		{"one file deleted", 2, day},
+		{"one manifest deleted", 3, day},
+		{"three files deleted", 4, day},
+		{"all manifests deleted", 5, day},
+		{"all manifests deleted, next is full", 5, 5 * day},
+		{"only backup.info is new", 6, 0},
 	} {
 		t.Run(x.name, func(t *testing.T) {
-			own := docker.Volume(t)
-			copied := docker.Start(t, docker.Options{Image: base.image, Entrypoint: "cp", Args: []string{"-a", "/from/.", "/to/"}, Volumes: map[string]string{base.volume: "/from", own: "/to"}})
-			if code := copied.Wait(time.Minute); code != 0 {
-				t.Fatal("the copy of the volume fails")
-			}
-			r := base
-			r.t, r.volume = t, own
-			r.upload(content)
-			r.next(x.cut, x.later, x.alone)
+			r := base.copy(t, content)
+			r.next(x.cut, x.later)
 		})
 	}
 }
 
-func (r *rehearsal) next(cut int, later time.Duration, alone bool) {
+// copy has its own volume and its own zone.
+func (r rehearsal) copy(t *testing.T, content map[string][]byte) rehearsal {
+	t.Helper()
+	own := docker.Volume(t)
+	copied := docker.Start(t, docker.Options{Image: r.image, Entrypoint: "cp", Args: []string{"-a", "/from/.", "/to/"}, Volumes: map[string]string{r.volume: "/from", own: "/to"}})
+	if code := copied.Wait(time.Minute); code != 0 {
+		t.Fatal("the copy of the volume fails")
+	}
+	r.t, r.volume = t, own
+	r.upload(content)
+	return r
+}
+
+func (r *rehearsal) next(cut int, later time.Duration) {
 	t := r.t
 	// 1. The death.
 	var c *docker.Container
@@ -317,7 +312,7 @@ func (r *rehearsal) next(cut int, later time.Duration, alone bool) {
 	label := r.back(later)
 	lists := r.lists()
 	t.Logf("new backup %s; list: %v", label, lists[0])
-	if !slices.Equal(lists[0], lists[1]) || slices.Contains(lists[0], old[1]) || slices.Contains(lists[0], old[0]) != alone {
+	if !slices.Equal(lists[0], lists[1]) || slices.Contains(lists[0], old[1]) {
 		t.Fatalf("the lists after the backup are not the known ones: %v", lists)
 	}
 	if len(r.selection.Delete) != left {
@@ -327,15 +322,7 @@ func (r *rehearsal) next(cut int, later time.Duration, alone bool) {
 	r.dryRun()
 
 	// 4. The next deletion.
-	if alone && known {
-		r.refuses()
-		// One more backup, and a full one, does not help.
-		r.back(5 * day)
-		r.refuses()
-		r.restores()
-		return
-	}
-	if !alone {
+	if !slices.Contains(lists[0], old[0]) {
 		// With 12 days, the second old full backup must stay. The rest of the first one
 		// then stays too, and no message tells it.
 		if out, seen := r.expire(12, false); out != "" || len(seen) > 0 {

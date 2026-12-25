@@ -12,10 +12,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
-const (
-	fullDone    = "INFO MP308"
-	deletionOff = "WARNING MP320"
-)
+const fullDone = "INFO MP308"
 
 // waitFor waits until the log has a text a number of times.
 func waitFor(t *testing.T, d *Database, text string, times int, limit time.Duration) {
@@ -77,12 +74,9 @@ func TestFirstBackup(t *testing.T) {
 			t.Errorf("a secret is in: %s", where)
 		}
 	}
-	// This version deletes no old backup, and must say so. A good setup has no
-	// other warning.
-	waitFor(t, d, deletionOff, 1, time.Minute)
-	log := d.Logs()
-	if all, expected := strings.Count(log, "[magic] WARNING"), strings.Count(log, "[magic] "+deletionOff); all != 1 || expected != 1 {
-		t.Errorf("%d warnings, and %d of them are %q:\n%s", all, expected, deletionOff, log)
+	// A good setup has no warning.
+	if log := d.Logs(); strings.Contains(log, "[magic] WARNING") {
+		t.Error("the log has a warning")
 	}
 
 	// A start with a good backup does not make a new one.

@@ -60,6 +60,7 @@ Each call is a `POST` with JSON:
 | `changes_wait`, `changes_arrive` | `MP311`, `MP312` | Changes wait too long for S3, or reach it again. |
 | `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | See [Backups](backups.md#s3-does-not-answer). |
 | `volume_almost_full` | `MP316` | The volume is almost full. |
+| `backups_kept`, `deletion_wrong` | `MP318`, `MP319` | Old backups stay, or S3 is not as expected after a deletion. See [Old backups](backups.md#old-backups). |
 | `certificate_failed`, `outside_closed` | `MP607` or `MP612`, `MP606` | The new certificate is wrong, or nobody outside can connect. |
 | `certificate_new` | `MP608` | The webhook gets it only after one of these two. |
 

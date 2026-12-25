@@ -47,7 +47,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | Is there an `MP309` without a later `MP308` or `MP315`? | The image could not make or confirm a backup. Read the reason in the log. |
 | Is there an `MP308`? | A backup is complete, and its files are in S3. |
 
-`MP316` and `MP320` are about space and cost. They do not answer this question.
+`MP316` to `MP318` are about space and cost. They do not answer this question.
 
 ## S3 does not answer
 
@@ -84,26 +84,37 @@ You can never restore to a moment inside the gap.
 
 ## Old backups
 
-**This version does not delete old backups.** `BACKUP_DAYS` has no effect.
+The image deletes backups that nobody needs for the last `BACKUP_DAYS`, 14 by default. No setting is necessary.
 
-- **The storage grows without a limit**, and its cost too. Each week adds a full backup, and all changes of the week.
-- `MP320` shows the number of backups and their size. It comes after each start, and after each full backup.
+- **More than 14 days stay.** Each restore needs a full backup from before its moment, and there is one each week. So S3 has up to about 3 weeks. The two newest full backups always stay.
+- **The image looks after each backup and each start.** With the normal schedule, it finds an old full backup about one time each week.
+- **It first downloads all backups, and checks each file.** A download can have a cost. Then it deletes one full backup, with its small backups and changes, and looks at S3 again.
+- **During the check, no backup starts**, also not with `backup now`. The changes still go to S3. The check stops after 6 hours, or if changes are missing.
+- `MP317` names the deleted backups. After `MP319`, the image deletes nothing until its next start.
 - **Do not delete single files, and do not run `pgbackrest expire`.** You can lose the last good backup.
-- **The image does not download old backups to check them.** It looks for their files and sizes in S3. Only the new full backup after a gap gets a check of its content.
 
-### When the deletion comes
+### When old backups stay (MP318)
 
-The code exists, and passed tests with the local S3 stand-in. No setting turns it on. It needs its own release gate, separate from the backups:
+If one proof is missing, the image deletes nothing more, and the log shows `MP318` with the reason. The database and the backups continue. **The storage and its cost grow until the reason is gone.**
 
-1. A person approves a test with a real Bunny Storage sandbox, and its cost. The deletion first downloads all backups, about one time each week.
-2. The test deletes old backups there. All kept backups stay, and a restore works from the oldest and the newest moment.
-3. An interrupted deletion there loses no kept backup.
+| Reason | What happens next |
+|---|---|
+| More than 100 GB | **The image never deletes.** It does not check so much. `MP318` comes after each backup and each start. Watch the size of the storage zone. |
+| `wants to delete something different` | This can come after a deletion that did not end. The next backup corrects the list, and the image then tries again. Some old files can stay until it deletes the next full backup. |
+| A gap, or a damaged backup | Old backups stay until a good full backup without a gap after it is older than `BACKUP_DAYS`. |
+| A long time without a backup | The same. The image cannot be sure that its clock is correct. |
 
-4. **Only one container deletes.** No test has two containers that use the same place in S3. Nothing in S3 stops the second one.
-5. **More than one timeline.** The code deletes nothing if the backups have more than one timeline. No test shows which change files the backup tool deletes there.
-6. **A restart after a deletion.** If the image cannot read S3 after a deletion, it checks the result later. A restart forgets this check.
+After a restore from these backups, the database has a new timeline. **All backups from before the restore stay** until a full backup from after it is older than `BACKUP_DAYS`. This needs no action, so there is no message.
 
-Above 100 GB of backups, the code does not check, and so it does not delete. The storage then still grows.
+### What is tested
+
+Only local tests with the S3 stand-in, and nothing with Bunny Storage:
+
+- The normal image with the default settings deletes old backups. The first and the last moment of the 14 days can be restored.
+- The same after the container dies during a deletion, and after the next deletion.
+- The deletion after one restore, and after two.
+
+Not tested: two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
 
 ## The place in S3 is not clear (MP307)
 
@@ -133,6 +144,8 @@ Each message about the backups of a running database is also one line of JSON:
 | `changes_dropped` | `MP314` | `from`, `to`, `since`, `found`. `to` is the last missing file until now. |
 | `gap_closed` | `MP315` | `backup`, `from`, `to`, `since`, `until`. `to` is the last file of the backup. |
 | `volume_almost_full` | `MP316` | `free`, `total`, `waiting` |
-| `deletion_off` | `MP320` | `backups`, `bytes`, `oldest` |
+| `backups_deleted` | `MP317` | `backups`, `base`. `base` is the oldest full backup that stays. |
+| `backups_kept` | `MP318` | `reason` |
+| `deletion_wrong` | `MP319` | `reason` |
 
 A [webhook](webhook.md) can receive the events. Other messages are events too, without facts: see [the list](webhook.md#events).

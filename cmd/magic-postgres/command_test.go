@@ -104,7 +104,7 @@ func protected() control.Status {
 		Changes: control.Changes{State: control.ChangesCurrent}, Gaps: control.Gaps{State: control.GapsNone},
 		Oldest: control.Oldest{State: control.OldestKnown, Backup: "20261220-030000F", At: at},
 		Owner:  control.OwnerUnknown, Certificate: control.Certificate{State: control.CertificateNone},
-		Gates: control.Gates{Restore: control.GateOff, Deletion: control.GateOff},
+		Gates: control.Gates{Restore: control.GateOff, Deletion: control.GateOn},
 	}
 }
 
@@ -116,9 +116,9 @@ func TestStatus(t *testing.T) {
 		not    []string
 	}{
 		"protected": {func(*control.Status) {}, []string{good, "2026-12-24T15:00:00Z", "running", "19.0", "vector 0.8.1", "20261224-030000F",
-			"This version cannot restore", "This version does not delete"}, []string{"AT RISK"}},
+			"This version cannot restore", "on, for backups older than BACKUP_DAYS"}, []string{"AT RISK"}},
 		"gates open": {func(s *control.Status) { s.Gates = control.Gates{Restore: control.GateOn, Deletion: control.GateOn} }, []string{good},
-			[]string{"cannot restore", "does not delete"}},
+			[]string{"cannot restore"}},
 		"a gap": {func(s *control.Status) {
 			s.Gaps = control.Gaps{State: control.GapsOpen, List: []control.Gap{{From: "000000010000000000000010", To: "000000010000000000000012", Since: at, Found: at, Open: true}}}
 		}, []string{"AT RISK", "000000010000000000000010"}, []string{good}},

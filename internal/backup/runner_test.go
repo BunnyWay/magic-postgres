@@ -125,19 +125,19 @@ func TestRunnerStep(t *testing.T) {
 		next        time.Time
 		detail      string
 	}{
-		"nothing to do": {func(f fake) { f.has("", goodRepo()) }, 2, 40, "", "MP320", nextDue, ""},
+		"nothing to do": {func(f fake) { f.has("", goodRepo()) }, 2, 40, "", "", nextDue, ""},
 		"first backup": {func(f fake) { f.has("", empty); f.has("next-", withFull3()) }, 2, 40,
-			"backup --type=full", "MP308 MP320", afterLast.Add(24 * time.Hour), full3},
+			"backup --type=full", "MP308", afterLast.Add(24 * time.Hour), full3},
 		// The changes between two journals are not known.
 		"journal is new": {func(f fake) { f.has("", goodRepo()); f.has("next-", withFull3()) }, 35, 40,
-			"backup --type=full", "MP313 MP308 MP320", afterLast.Add(24 * time.Hour), ""},
+			"backup --type=full", "MP313 MP308", afterLast.Add(24 * time.Hour), ""},
 		"change file is gone in S3": {func(f fake) {
 			r := goodRepo()
 			delete(r.files, wal(33))
 			f.has("", r)
 			f.has("next-", withFull3())
 			f.put("verify", verifyGood)
-		}, 2, 40, "backup --type=full", "MP313 MP308 MP315 MP320", afterLast.Add(24 * time.Hour), ""},
+		}, 2, 40, "backup --type=full", "MP313 MP308 MP315", afterLast.Add(24 * time.Hour), ""},
 
 		"tool fails": {func(f fake) {
 			f.has("", empty)
@@ -224,7 +224,7 @@ func TestRunnerSeesNewGap(t *testing.T) {
 		t.Fatal("the gap is not found")
 	}
 	r.Step(t.Context())
-	if r.newGap() || codes(log.String()) != "MP320 MP313 MP309" {
+	if r.newGap() || codes(log.String()) != "MP313 MP309" {
 		t.Errorf("the same gap starts a backup again and again: %s", codes(log.String()))
 	}
 }
@@ -358,7 +358,7 @@ func TestGapStaysOpenUntilVerified(t *testing.T) {
 	}
 	f.put("verify-error", "ERROR: [042]: unexpected eof while reading line")
 	next := r.Step(t.Context())
-	if f.calls() != "backup --type=full" || !isOpen() || next.Sub(afterLast) > time.Hour || codes(log.String()) != "MP314 MP313 MP308 MP309 MP320" {
+	if f.calls() != "backup --type=full" || !isOpen() || next.Sub(afterLast) > time.Hour || codes(log.String()) != "MP314 MP313 MP308 MP309" {
 		t.Fatalf("calls %q, open %v, next %v, messages %s", f.calls(), isOpen(), next, codes(log.String()))
 	}
 

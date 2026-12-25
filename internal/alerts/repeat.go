@@ -19,7 +19,7 @@ const (
 // forget to add a new failure here.
 var (
 	// quiet are only for the log.
-	quiet = []string{"backups_deleted", "deletion_off"}
+	quiet = []string{"backups_deleted"}
 	// routine go out only if they end a failure.
 	routine = []string{"backup_done", "certificate_new", "database_ready"}
 	// ends has the failures that an event ends.

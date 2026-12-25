@@ -34,6 +34,8 @@ type calendar struct {
 	s    *s3.Server
 	days int
 	keep int
+	// volume is where the database is.
+	volume string
 }
 
 func newCalendar(t *testing.T, s *s3.Server, keep int, passphrase string) *calendar {
@@ -50,13 +52,14 @@ func newCalendar(t *testing.T, s *s3.Server, keep int, passphrase string) *calen
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := Start(t, Options{Image: image, Volume: docker.Volume(t), S3: s, Files: map[string][]byte{"/clock": content},
+	volume := docker.Volume(t)
+	d := Start(t, Options{Image: image, Volume: volume, S3: s, Files: map[string][]byte{"/clock": content},
 		Env: with(normal, "BACKUP_PASSPHRASE", passphrase, "BACKUP_INTERVAL", "5s", "LD_PRELOAD", "/faketime.so", "FAKETIME_TIMESTAMP_FILE", fakeTime,
 			"FAKETIME_NO_CACHE", "1", "FAKETIME_DONT_FAKE_MONOTONIC", "1")})
 	root(t, d, "chmod 755 /clock")
 	waitFor(t, d, fullDone, 1, time.Minute)
 	d.Query("create table days (day int, at timestamptz default now())")
-	return &calendar{Database: d, t: t, s: s, keep: keep}
+	return &calendar{Database: d, t: t, s: s, keep: keep, volume: volume}
 }
 
 // to jumps to a day, and makes one step of the schedule. It returns the codes
@@ -76,6 +79,12 @@ func (c *calendar) to(day int) (codes, text string) {
 	c.t.Logf("day %d: %s", day, strings.ReplaceAll(text, "\n", " | "))
 	if strings.Contains(text, "did not confirm") {
 		o := tool(c.t, c.Database, "verify", "--output=text", "--verbose")
+		c.t.Logf("the tool says:\n%s\nand:\n%s", o.Stdout, o.Stderr)
+	}
+	if strings.Contains(text, "something different") {
+		all := fulls(c.s)
+		o := tool(c.t, c.Database, "expire", "--dry-run", "--set="+all[0], "--repo1-retention-full-type=count", "--repo1-retention-full=9999999",
+			"--repo1-retention-archive-type=full", fmt.Sprintf("--repo1-retention-archive=%d", len(all)-1), "--log-level-console=detail")
 		c.t.Logf("the tool says:\n%s\nand:\n%s", o.Stdout, o.Stderr)
 	}
 	for _, line := range strings.Split(text, "\n") {
@@ -269,5 +278,89 @@ func TestInterruptedDeletion(t *testing.T) {
 	}
 	if got, err := ask(t.Context(), copyOf(t, c.Database), "select count(*)::text from days"); err != nil || got != "12" {
 		t.Errorf("the newest moment has %q rows, %v", got, err)
+	}
+}
+
+// restore replaces the database with a copy of one moment, as an operator does
+// after the loss of a volume. The record of the change files is lost too. The
+// next start is on a new timeline.
+func (c *calendar) restore(moment string) {
+	c.t.Helper()
+	c.Stop()
+	const data = Root + "/19/docker"
+	o := copyOptions(c.t, c.Database, `
+		rm -rf `+data+` `+data+`.backup
+		install -d -o postgres -g postgres -m 700 `+data+`
+		gosu postgres pgbackrest --stanza=main --type=time --target='`+moment+`' --target-action=promote restore || exit 1
+		export PATH=$PATH:/usr/lib/postgresql/19/bin
+		gosu postgres pg_ctl -D `+data+` -w -t 60 -o "-c archive_mode=on -c archive_command=false \
+			-c shared_preload_libraries=pg_cron,pg_stat_statements -c cron.launch_active_jobs=off" start || exit 1
+		until gosu postgres psql -XAtqc 'select pg_is_in_recovery()' postgres | grep -qx f; do sleep 0.2; done
+		gosu postgres pg_ctl -D `+data+` -w -m fast stop`)
+	o.Volumes = map[string]string{c.volume: Root}
+	r := docker.Start(c.t, o)
+	if code := r.Wait(2 * time.Minute); code != 0 {
+		c.t.Fatalf("the restore ends with %d: %s", code, r.Logs())
+	}
+	c.Restart()
+}
+
+// TestDeletionAfterRestore has old timelines that went on after the restored
+// moment. Their files stay until a full backup of the new timeline is old enough.
+func TestDeletionAfterRestore(t *testing.T) {
+	s := S3(t)
+	t.Parallel()
+	c := newCalendar(t, s, 6, "")
+	days := func(want string, days ...int) {
+		t.Helper()
+		for _, day := range days {
+			if codes, text := c.to(day); codes != want {
+				t.Fatalf("day %d: %s", day, text)
+			}
+		}
+	}
+	days("MP308", 2, 4, 6, 8, 10, 12, 14)
+	for _, x := range []struct {
+		timeline     string
+		restored     int
+		full         int // the day of the first full backup after the restore
+		first, newer string
+	}{
+		{"00000002", 10, 15, "2 4 6 8 10 15 17", " 19 21 22"},
+		{"00000003", 21, 23, "2 4 6 8 10 15 17 19 21 23 25", " 27 29 30"},
+	} {
+		at := func(day int) string {
+			return c.Query(fmt.Sprintf("select (at + interval '1 minute')::text from days where day = %d", day))
+		}
+		c.restore(at(x.restored))
+		days("MP313 MP308", x.full)
+		base := fulls(s)[2]
+		days("MP308", x.full+2, x.full+4, x.full+6)
+		before, list := c.files(), c.list()
+		_, line, _ := strings.Cut(list, base+" ")
+		start := line[:24]
+		if start[:8] != x.timeline {
+			t.Fatalf("the restore gives no new timeline:\n%s", list)
+		}
+		// Both full backups from before the restore go now.
+		days("MP308 MP317 MP317", x.full+7)
+		after := c.files()
+		for _, key := range before {
+			old := strings.HasPrefix(key, "backup/main/") && key < "backup/main/"+base
+			if _, name, ok := strings.Cut(key, "archive/main/19-1/"); ok {
+				// The name of a history file has only the timeline.
+				_, file, folder := strings.Cut(name, "/")
+				old = folder && file[:24] < start || !folder && name[:8] < start[:8]
+			}
+			if slices.Contains(after, key) == old {
+				t.Errorf("%s: old %v, but the opposite in S3", key, old)
+			}
+		}
+		const rows = "select string_agg(day::text, ' ' order by day) from days"
+		for want, moment := range map[string]string{x.first: at(x.full + 2), x.first + x.newer: ""} {
+			if got, err := ask(t.Context(), copyAt(t, c.Database, moment), rows); err != nil || got != want {
+				t.Errorf("the moment %q has %q, %v", moment, got, err)
+			}
+		}
 	}
 }

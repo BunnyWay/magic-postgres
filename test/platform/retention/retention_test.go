@@ -5,10 +5,6 @@ import (
 	"encoding/json/v2"
 	"encoding/xml"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -349,41 +345,6 @@ func TestPlan(t *testing.T) {
 		if _, err := Plan(file, now); err == nil {
 			t.Errorf("%s: the plan is possible", text)
 		}
-	}
-}
-
-// TestProductNeverDeletes looks at each use of the switch in the program of the image.
-func TestProductNeverDeletes(t *testing.T) {
-	files, uses := 0, 0
-	for _, folder := range []string{"../../../internal", "../../../cmd"} {
-		err := filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			files++
-			set := token.NewFileSet()
-			file, err := parser.ParseFile(set, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "DeleteOld" {
-					uses++
-					if at := set.Position(id.Pos()); !strings.HasSuffix(at.Filename, "internal/backup/runner.go") && !strings.HasSuffix(at.Filename, "internal/backup/expire.go") {
-						t.Errorf("%s uses DeleteOld", at)
-					}
-				}
-				return true
-			})
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	// The declaration, and one condition.
-	if files == 0 || uses != 2 {
-		t.Errorf("%d uses of DeleteOld in %d files, want 2", uses, files)
 	}
 }
 

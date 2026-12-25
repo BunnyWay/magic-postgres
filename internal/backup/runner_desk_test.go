@@ -168,16 +168,16 @@ func TestRequest(t *testing.T) {
 		reason  string
 		codes   string
 	}{
-		"nothing was due": {good, "backup --type=incr", RequestDone, true, incr3, "", "MP308 MP320"},
+		"nothing was due": {good, "backup --type=incr", RequestDone, true, incr3, "", "MP308"},
 		// The operator corrected the problem, and does not want to wait an hour.
 		"a pause after failures": {func(f fake, r *Runner) { good(f, r); r.failures, r.lastFailure = 7, afterLast },
-			"backup --type=incr", RequestDone, true, incr3, "", "MP308 MP320"},
+			"backup --type=incr", RequestDone, true, incr3, "", "MP308"},
 		"a full one is necessary": {func(f fake, r *Runner) {
 			empty := goodRepo()
 			empty.backups = nil
 			f.has("", empty)
 			f.has("next-", withFull3())
-		}, "backup --type=full", RequestDone, true, full3, "", "MP308 MP320"},
+		}, "backup --type=full", RequestDone, true, full3, "", "MP308"},
 
 		"the tool fails": {func(f fake, r *Runner) { good(f, r); f.put("backup-error", "ERROR: [099]: hidden") },
 			"", RequestFailed, true, "", "error 41", "MP309"},
@@ -202,9 +202,9 @@ func TestRequest(t *testing.T) {
 		"the clock is wrong": {func(f fake, r *Runner) {
 			good(f, r)
 			r.Now = func() time.Time { return afterLast.AddDate(0, 0, -1) }
-		}, "", RequestRefused, false, "", "the clock is wrong", "MP309 MP320"},
+		}, "", RequestRefused, false, "", "the clock is wrong", "MP309"},
 		"the database is damaged": {func(f fake, _ *Runner) { f.has("", damagedFull()) },
-			"", RequestRefused, false, "", "damaged data", "MP309 MP320"},
+			"", RequestRefused, false, "", "damaged data", "MP309"},
 		"two damaged full backups": {func(f fake, r *Runner) {
 			f.has("", goodRepo())
 			r.damaged, r.damagedTimes, r.damagedAt = full2, 2, afterLast

@@ -1,6 +1,6 @@
 // Package retention proves the deletion of old backups on one isolated place in
-// Bunny Storage. The product never deletes: only the program in the folder inside
-// turns the deletion on, for exactly one fixture.
+// Bunny Storage. The program in the folder inside turns the deletion on for exactly
+// one fixture. TestProduct uses the normal program of the image.
 //
 // This version works only with the local S3 stand-in. README.md has the missing
 // inputs for bunny.net.

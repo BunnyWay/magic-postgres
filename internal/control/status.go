@@ -122,7 +122,7 @@ const (
 
 	GateUnknown Gate = unknown
 	GateOn      Gate = "on"
-	// GateOff means that this version of the image does not do it.
+	// GateOff means that this image does not do it, for example without backups.
 	GateOff Gate = "off"
 
 	ApprovalUnknown Approval = unknown
