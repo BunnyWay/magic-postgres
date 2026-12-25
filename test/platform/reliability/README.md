@@ -2,7 +2,7 @@
 
 Three small, isolated tests, and one soak of up to 24 hours. Each run creates its own private app, and removes it.
 
-**State: the first three tracks passed on Magic Containers for the `e8159a0` private canary.** See [release gates and evidence](../../../docs/release-gates.md#evidence-ledger) for the run IDs, results, and limits. A new digest still needs its own checks. **The track `soak` ran only on a computer, and never on the platform.**
+**State: the first three tracks passed on Magic Containers for the `e8159a0` private canary.** See [release gates and evidence](../../../docs/release-gates.md#evidence-ledger) for the run IDs, results, and limits. A new digest still needs its own checks. **The track `soak` passed a rehearsal with 60 minutes of load for the same canary. The run of 24 hours with the candidate is still open.**
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -41,9 +41,11 @@ track=persistence    # or s3-outage, or sidecar
 
 ### Soak of 24 hours
 
-Set `image` to the candidate, and `outside` to the cost of all other runs. Look at the plan first: use `plan` with the options before `-root`.
+Set `image` to the candidate, and `outside` to the cost of all other runs. The rehearsal used 400. Look at the plan first: use `plan` with the options before `-root`.
 
 ```sh
+image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+outside=400
 "$up/reliability" run -track soak -profile default -registry 1249 -image $image -allowance-usd 5 -outside-usd $outside \
   -load-minutes 1440 -minutes 1620 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" -cleanup-minutes 120
 
@@ -56,6 +58,7 @@ It can need 29 hours: 24 for the load, 3 for the start, the end, and slow answer
 - **Load:** a little less than 5 orders each second, in batches of 2 minutes. Between two batches is a pause of some seconds.
 - **Lost answer:** its orders are unknown, and the load continues. It ends early only if no order is confirmed for 30 minutes, or if the app is not the planned one.
 - **Receiver:** a second app with the same image and a small Perl program. It accepts only a secret path. Its address is in no evidence.
+- **Region:** always `DE`. It is a constant of the tool.
 - **Real event:** after the first sample, the run closes S3 in the container until `changes_wait` arrives. Then it opens S3, and waits for `changes_arrive`. The limit is 1 hour, and then the run opens S3 again. Without the events the load still ends normally, but the run fails.
 
 | File in `evidence` | Content |
@@ -64,7 +67,9 @@ It can need 29 hours: 24 for the load, 3 for the start, the end, and slow answer
 | `samples.jsonl` | Each 10 minutes: status, waiting changes, sizes of the volume and S3, memory, start times, and line counts of the log |
 | `events.jsonl` | Name, code, ID, and times of each event |
 
-The samples do not decide about pass or fail. **A person must read them**, for example `log_ERROR`, `log_MP201` (starts), and the memory. `memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer. `s3_bytes` comes from the zone, and can be old.
+The samples do not decide about pass or fail. **A person must read them**, for example `log_ERROR`, `log_MP201` (starts), and the memory. `memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer, or its last answer was not good. `s3_bytes` is the sum of all files of the backups at that moment. While S3 is closed, it is in `problems`.
+
+Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size` from the old image. 24 hours give about 420000 orders, and a file of about 55 MB.
 
 ## Rules
 
@@ -92,9 +97,22 @@ A different answer fails the run, and then the cleanup starts:
 2. **Restart.** The run sends SIGTERM to process 1 of its container. The platform must start the container again.
 3. **`/etc/hosts`** must be writable in the container.
 4. **Two containers** with `apps deploy --container db`.
-5. **Receiver of `soak`.** The CDN must give its name a valid certificate, and `ssl: false` must mean HTTP only between the CDN and the container. Both are from the documentation and the source of the CLI.
 
-Two unknown facts of `soak` cost only a part of a sample: the fields `StorageUsed` and `FilesStored` in the list of the zones, and `from` and `to` in the request for the log.
+## Facts for `soak`
+
+From rehearsals on the platform, December 25, 2026, with the old image `e8159a0`:
+
+| Subject | Answer |
+|---|---|
+| Certificate of the receiver | Valid at once: a wildcard certificate for the name that the CDN gives |
+| `ssl: false` | HTTP between the CDN and the container. The public side has HTTPS, and also plain HTTP without a redirect |
+| `StorageUsed`, `FilesStored` | Both exist, but both were still 0 after one hour with a backup and changes. The run asks pgBackRest in the container for `s3_bytes` and `s3_files` |
+| `from`, `to` in the request for the log | Both work, and select by `timestamp` |
+| Form of the log | `message` is an object with `log`, `stream` and `time`. `time` can be some seconds before `timestamp` |
+| Longest command of `apps exec` | Below 4096 characters. The platform does not start a longer one, and the CLI waits for minutes. The tool sends its SQL with `gzip`, and refuses above 3900 |
+| Memory in gVisor | No `memory.stat`. `memory_programs_bytes` is `AnonPages` of `/proc/meminfo`, which is only about the container |
+| Start of the container in gVisor | The time of `/proc/1` is the time of the first look. The run uses `/proc/1/stat` |
+| Cleanup after SIGKILL | Removed both apps, the volume, and the zone. The folder with the secrets also went away |
 
 ## Tests
 

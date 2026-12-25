@@ -275,6 +275,9 @@ func (d *Driver) until(ctx context.Context, limit time.Duration, what string, lo
 		if done && err == nil {
 			return nil
 		}
+		if err != nil {
+			d.Log("# " + err.Error())
+		}
 		if time.Now().After(end) {
 			return errors.Join(platform.Plain("no "+what+" in "+limit.String()), err)
 		}

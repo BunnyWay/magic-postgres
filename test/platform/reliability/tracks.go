@@ -92,9 +92,18 @@ func (d *Driver) inside(ctx context.Context, container, label, script string) (s
 	return text, nil
 }
 
+// maxCommand is below the 4096 characters of one line of the terminal. The platform never
+// starts a longer command, and the CLI waits for minutes. A quote needs 4 characters there.
+const maxCommand = 3900
+
+func tooLong(script string) bool { return len(script)+3*strings.Count(script, "'") > maxCommand }
+
 // long is inside with a different time limit. After a command that did not end
 // normally, it returns the output until there together with the error.
 func (d *Driver) long(ctx context.Context, limit time.Duration, container, label, script string) (string, error) {
+	if tooLong(framed(script)) {
+		return "", stop(label + ": the command is too long for the platform")
+	}
 	args := append(d.head(container), framed(script))
 	reply, err := d.call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
 	if err != nil {

@@ -1,8 +1,11 @@
 package reliability
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -80,6 +83,7 @@ type soaking struct {
 type count struct {
 	lines int
 	more  bool // An answer was full, so the number is only a minimum.
+	late  bool // The last look had no good answer, so newer lines are missing.
 	until time.Time
 }
 
@@ -87,7 +91,7 @@ func (c *count) String() string {
 	switch {
 	case c.until.IsZero():
 		return "unknown"
-	case c.more:
+	case c.more || c.late:
 		return "at_least_" + strconv.Itoa(c.lines)
 	}
 	return strconv.Itoa(c.lines)
@@ -190,13 +194,28 @@ const (
 		`-c "select 'postgres_started=' || extract(epoch from pg_postmaster_start_time())::bigint"; ` +
 		`read -r used size < <(df -B1 --output=used,size /var/lib/postgresql | tail -n 1); echo volume_used_bytes=$used; echo volume_size_bytes=$size; ` +
 		`c=/sys/fs/cgroup; m=$c/memory.current; [ -r $m ] || m=$c/memory/memory.usage_in_bytes; echo memory_bytes=$(cat $m 2>/dev/null || echo unknown); ` +
-		`[ -r $c/memory.stat ] || c=$c/memory; a=$(awk '$1 == "anon" || $1 == "total_rss" { print $2; exit }' $c/memory.stat 2>/dev/null || true); echo memory_programs_bytes=${a:-unknown}; ` +
-		`echo container_started=$(stat -c %Y /proc/1)`
+		`[ -r $c/memory.stat ] || c=$c/memory; a=$(awk '$1 == "anon" || $1 == "total_rss" { print $2; exit }' $c/memory.stat 2>/dev/null || true); ` +
+		// gVisor has no memory.stat, but its meminfo is only about the container.
+		`[ -n "$a" ] || a=$(awk '$1 == "AnonPages:" { print $2 * 1024 }' /proc/meminfo); echo memory_programs_bytes=${a:-unknown}; ` +
+		// The time of /proc/1 is the time of the first look in gVisor.
+		`echo container_started=$(($(awk '$1 == "btime" { print $2 }' /proc/stat) + $(cut -d " " -f 22 /proc/1/stat) / $(getconf CLK_TCK)))`
 )
 
-// sql runs a script of the package scale. Base64 needs no quotes on the way.
+// storedScript asks the backup tool of the image for all files in S3. The platform also
+// has a size of the zone, but it was still 0 after one hour.
+const storedScript = `gosu postgres pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main --io-timeout=15 repo-ls --recurse --output=json | ` +
+	`perl -MJSON::PP -e 'local $/; my ($n, $b) = (0, 0); for (values %{decode_json(<STDIN>)}) { next if $_->{type} ne "file"; $n++; $b += $_->{size} } print "s3_bytes=$b\ns3_files=$n\n"'`
+
+// sql runs a script of the package scale. Base64 needs no quotes on the way, and without
+// gzip the scripts are longer than maxCommand.
 func (s *soaking) sql(ctx context.Context, limit time.Duration, label, text string) (string, error) {
-	return s.long(ctx, limit, database, label, "echo "+base64.StdEncoding.EncodeToString([]byte(text))+" | base64 -d | psql -Xw -U postgres -d postgres -f - 2>/dev/null")
+	var small bytes.Buffer
+	z := gzip.NewWriter(&small)
+	_, err := z.Write([]byte(text))
+	if err = errors.Join(err, z.Close()); err != nil {
+		return "", fatal{err}
+	}
+	return s.long(ctx, limit, database, label, "echo "+base64.StdEncoding.EncodeToString(small.Bytes())+" | base64 -d | gzip -d | psql -Xw -U postgres -d postgres -f - 2>/dev/null")
 }
 
 var confirmedLine = regexp.MustCompile(`(?m)^confirmed=([0-9]{1,18})\n`)
@@ -438,7 +457,7 @@ func (s *soaking) sample(ctx context.Context) error {
 	got, err := s.ask(ctx, database, "sample", sampleScript)
 	problem(err)
 	maps.Copy(x.Facts, got)
-	got, err = s.stored(ctx)
+	got, err = s.ask(ctx, database, "size of S3", storedScript)
 	problem(err)
 	maps.Copy(x.Facts, got)
 	for _, w := range words {
@@ -449,29 +468,6 @@ func (s *soaking) sample(ctx context.Context) error {
 	}
 	s.samples = append(s.samples, x)
 	return s.append(samplesFile, x)
-}
-
-// stored reads the size of the zone. The answer also has passwords, so nothing else of
-// it stays.
-func (s *soaking) stored(ctx context.Context) (map[string]string, error) {
-	reply, err := s.read(ctx, platform.ListZones, &Resource{})
-	if err != nil {
-		return nil, err
-	}
-	var zones []struct {
-		ID    int64  `json:"Id"`
-		Bytes *int64 `json:"StorageUsed"`
-		Files *int64 `json:"FilesStored"`
-	}
-	if json.Unmarshal(reply.Out, &zones) != nil {
-		return nil, platform.Plain("the list of the zones does not have the known form")
-	}
-	for _, z := range zones {
-		if strconv.FormatInt(z.ID, 10) == s.book.Zone.ID && z.Bytes != nil && z.Files != nil {
-			return map[string]string{"s3_bytes": strconv.FormatInt(*z.Bytes, 10), "s3_files": strconv.FormatInt(*z.Files, 10)}, nil
-		}
-	}
-	return nil, platform.Plain("the list has no size for the zone")
 }
 
 var logPath = regexp.MustCompile(`^/mc/apps/[A-Za-z0-9_-]+/logs\?search=[A-Z0-9]+&limit=1000&from=[0-9TZ:.-]+&to=[0-9TZ:.-]+\z`)
@@ -492,6 +488,7 @@ func (s *soaking) lines(ctx context.Context, word string, until time.Time) (stri
 	}
 	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", s.book.App.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
 		"--profile", s.book.Config.Profile, "--output", "json"}
+	c.late = true
 	reply, err := s.call(ctx, emptyDir, s.Time.Call, args, strings.Join(args, " "))
 	if err != nil {
 		return "", err
@@ -500,7 +497,7 @@ func (s *soaking) lines(ctx context.Context, word string, until time.Time) (stri
 	if err != nil || reply.Code != 0 {
 		return "", platform.Plain("log " + word + ": the answer does not have the known form")
 	}
-	c.lines, c.more, c.until = c.lines+n, c.more || full, until
+	c.lines, c.more, c.late, c.until = c.lines+n, c.more || full, false, until
 	return (&count{lines: n, more: full, until: until}).String(), nil
 }
 
@@ -514,33 +511,37 @@ func has(line, word string) bool {
 	return strings.Contains(line, word) && !strings.HasPrefix(line, "[magic] {")
 }
 
-// countLines knows two forms: "log" and "time" are from a real answer, and "message" and
-// "timestamp" from the description of the API. It keeps no text.
+// countLines knows two forms of "message": the object is from a real answer, and the text
+// from the description of the API. The time in the object can be some seconds before
+// "timestamp", and from and to are about "timestamp". It keeps no text.
 func countLines(answer []byte, word string, from, until time.Time) (n int, full bool, err error) {
 	unknown := platform.Plain("the log does not have the known form")
 	var page struct {
 		Items *[]struct {
-			Log       string    `json:"log"`
-			Message   string    `json:"message"`
-			Time      time.Time `json:"time"`
-			Timestamp time.Time `json:"timestamp"`
+			Message   jsontext.Value `json:"message"`
+			Timestamp time.Time      `json:"timestamp"`
 		} `json:"items"`
 	}
 	if json.Unmarshal(answer, &page) != nil || page.Items == nil {
 		return 0, false, unknown
 	}
 	for _, x := range *page.Items {
-		at := x.Time
-		if at.IsZero() {
-			at = x.Timestamp
+		var real struct {
+			Log string `json:"log"`
 		}
-		if at.IsZero() || x.Log+x.Message == "" {
+		text := &real.Log
+		if x.Message.Kind() == '"' {
+			err = json.Unmarshal(x.Message, text)
+		} else {
+			err = json.Unmarshal(x.Message, &real)
+		}
+		if err != nil || *text == "" || x.Timestamp.IsZero() {
 			return 0, false, unknown
 		}
-		if at.Before(from) || !at.Before(until) {
+		if x.Timestamp.Before(from) || !x.Timestamp.Before(until) {
 			continue
 		}
-		for line := range strings.Lines(x.Log + x.Message) {
+		for line := range strings.Lines(*text) {
 			if has(line, word) {
 				n++
 			}

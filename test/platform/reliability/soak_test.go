@@ -64,6 +64,25 @@ func TestSoakOpensS3(t *testing.T) {
 	clean(t, f, d)
 }
 
+// TestSoakUnreadLog loses the log at the stop. The count must not look complete.
+func TestSoakUnreadLog(t *testing.T) {
+	f := newFake()
+	f.hook = func(call string) {
+		if strings.HasPrefix(call, "apps undeploy") {
+			f.fault = "no log"
+		}
+	}
+	s, err := driver(f).Run(t.Context(), root(t), config(Soak))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range s.Passed {
+		if n, ok := step.Facts["log_"+cleanStop]; ok && strings.HasPrefix(step.Name, "Clean stop") && n != "at_least_0" {
+			t.Errorf("the count is %q", n)
+		}
+	}
+}
+
 func TestSoakEvidence(t *testing.T) {
 	f := newFake()
 	d := driver(f)
@@ -106,7 +125,12 @@ func TestSoakEvidence(t *testing.T) {
 func TestCountLines(t *testing.T) {
 	from := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	until := from.Add(time.Minute)
-	const message = `{"items":[{"log":"[magic] INFO MP202: x\n[magic] Next: Wait for the message MP201.\n[magic] INFO MP201: x\n[magic] {\"code\":\"MP201\"}","time":"2026-12-25T10:00:01Z"}]}`
+	// The time in the message is before the window, and that does not count.
+	real := func(log, at string) string {
+		return `{"timestamp":"` + at + `","message":{"log":"` + log + `","stream":"stdout","time":"2026-12-25T09:59:58.123456789Z"}}`
+	}
+	const second = "2026-12-25T10:00:01Z"
+	message := `{"items":[` + real(`[magic] INFO MP202: x\n[magic] Next: Wait for the message MP201.\r\n[magic] INFO MP201: x\r\n[magic] {\"code\":\"MP201\"}`, second) + `]}`
 	if n, _, err := countLines([]byte(message), "MP201", from, until); err != nil || n != 1 {
 		t.Errorf("%d starts: %v", n, err)
 	}
@@ -115,17 +139,18 @@ func TestCountLines(t *testing.T) {
 		n      int
 		full   bool
 	}{
-		"recorded":  {`{"items":[{"log":"[magic] ERROR x\nHINT: y\n[magic] {\"level\":\"ERROR\"}","stream":"stdout","time":"2026-12-25T10:00:01Z"}]}`, 1, false},
+		"recorded":  {`{"items":[` + real(`[magic] ERROR x\nHINT: y\n[magic] {\"level\":\"ERROR\"}`, second) + `]}`, 1, false},
 		"described": {`{"items":[{"message":"ERROR","timestamp":"2026-12-25T10:00:00Z"}]}`, 1, false},
-		"outside":   {`{"items":[{"log":"ERROR","time":"2026-12-25T10:01:00Z"},{"log":"ERROR","time":"2026-12-25T09:59:59Z"}]}`, 0, false},
-		"full":      {`{"items":[` + strings.Repeat(`{"log":"ERROR","time":"2026-12-25T10:00:01Z"},`, logLimit-1) + `{"log":"ERROR","time":"2026-12-25T10:00:01Z"}]}`, logLimit, true},
+		"outside":   {`{"items":[` + real("ERROR", "2026-12-25T10:01:00Z") + "," + real("ERROR", "2026-12-25T09:59:59Z") + `]}`, 0, false},
+		"full":      {`{"items":[` + strings.Repeat(real("ERROR", second)+",", logLimit-1) + real("ERROR", second) + `]}`, logLimit, true},
 		"empty":     {`{"items":[]}`, 0, false},
 	} {
 		if n, full, err := countLines([]byte(x.answer), "ERROR", from, until); err != nil || n != x.n || full != x.full {
 			t.Errorf("%s: %d %v %v", name, n, full, err)
 		}
 	}
-	for _, answer := range []string{"", "null", "{}", `{"items":null}`, `{"items":[{"log":"ERROR"}]}`, `{"items":[{"time":"2026-12-25T10:00:00Z"}]}`} {
+	for _, answer := range []string{"", "null", "{}", `{"items":null}`, `{"items":[{"message":{"log":"ERROR"}}]}`, `{"items":[{"message":"ERROR"}]}`,
+		`{"items":[{"timestamp":"` + second + `"}]}`, `{"items":[` + real("", second) + `]}`, `{"items":[{"timestamp":"` + second + `","message":[]}]}`} {
 		if _, _, err := countLines([]byte(answer), "ERROR", from, until); err == nil {
 			t.Errorf("accepted: %s", answer)
 		}
