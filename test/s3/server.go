@@ -5,7 +5,8 @@
 //   - Several conditional writes that arrive together all succeed. A
 //     conditional write that arrives later fails correctly.
 //   - A folder stays in the list after its last object is deleted.
-//   - A list without a delimiter also has the markers of folders with objects.
+//   - A list without a delimiter also has the markers of folders with objects,
+//     but not the one of a folder that is the prefix.
 //   - The answer of a list has no XML namespace.
 //   - The access key is the name of the zone. A second, read-only key exists.
 //   - An operation that Bunny S3 does not have gives "501 NotImplemented".
@@ -372,6 +373,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	if delimiter == "" {
 		// Nobody measured these markers in a list with a delimiter.
 		listed = s.withFolders()
+		if _, ok := s.objects[prefix]; !ok {
+			delete(listed, prefix) // Bunny leaves out the folder that is the prefix.
+		}
 	}
 	var keys []string
 	for key := range listed {

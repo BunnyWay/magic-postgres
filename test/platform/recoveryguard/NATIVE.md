@@ -5,7 +5,7 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 | Run | State |
 |---|---|
 | [Refusal](#refusal) | Passed on Magic Containers, run `f76d9640` |
-| [Restore with an approval](#restore-with-an-approval) | **Only tested on a local computer**, with the real image and an S3 stand-in. Nobody ran it with bunny.net. |
+| [Restore with an approval](#restore-with-an-approval) | Passed on Magic Containers with the private candidate `10e3089` (`f9a7b1613b1c`), runs `f146be32`, `80a273dc`, and `ca1c6354` |
 
 ## Refusal
 

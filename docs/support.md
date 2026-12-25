@@ -7,7 +7,7 @@ This page is for the next private test image. The old test image `e8159a0` can d
 | **Local** | Tests with the real image, on a local computer with an S3 stand-in |
 | **Old image** | A run on Magic Containers with the image `e8159a0`. It proves nothing about a newer image. |
 
-**No image after `e8159a0` ran on Magic Containers yet.** The [test evidence](release-gates.md#evidence-ledger) has the exact scope of each run.
+**"Old image" is `e8159a0`.** The restore ran on Magic Containers with a newer private candidate image. The [test evidence](release-gates.md#evidence-ledger) has the exact scope of each run.
 
 ## Supported
 
@@ -18,7 +18,7 @@ This page is for the next private test image. The old test image `e8159a0` can d
 | App and database in one pod, with a password | Local, old image |
 | Backups to Bunny Storage, also with a passphrase | Local. Without a passphrase: old image. |
 | Writes continue without S3 | Local, old image |
-| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | Local. The old image cannot do it: a test helper restored up to 10 GB. |
+| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | Local, and Magic Containers with some MB of data. The old image cannot do it: a test helper restored up to 10 GB. |
 | Deletion of [old backups](backups.md#old-backups), up to 100 GB of backups | Local |
 | Update and rollback with the same major version of Postgres | Local, with two builds of the same Postgres version. **Only for a database without load, backups, and an app.** For the rest, see [Not tested](#not-tested). |
 | Volume of `postgres:19-trixie` | Local |
