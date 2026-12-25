@@ -259,12 +259,13 @@ func (d *server) uploaded() {
 	}
 }
 
-// next ends the change file, and returns its name.
+// next ends the change file, and returns its name. Without a new change, Postgres
+// does not end the file. It is one statement, because archive_timeout can end the
+// file between two statements. The name is then of an empty file, and an idle
+// database never uploads it.
 func (d *server) next() string {
 	d.t.Helper()
-	// Without a new change, Postgres does not end the file.
-	d.sql("select pg_logical_emit_message(false, 'test', 'end')")
-	return d.sql("select pg_walfile_name(pg_switch_wal())")
+	return d.sql("select pg_walfile_name(pg_switch_wal()) from pg_logical_emit_message(false, 'test', 'end')")
 }
 
 // archive describes the uploads of a database, for a failed test. The log of a
