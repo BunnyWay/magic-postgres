@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,84 +15,116 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-// addArgs opens only port 5432, and only as Anycast.
+// addArgs opens only port 5432, and only as Anycast. The answer of the command has only
+// the type and the ports, so the ID comes from the list.
 func addArgs(app, profile string) []string {
 	return []string{"apps", "endpoints", "add", "--id", app, "--container", database, "--type", anycast,
-		"--public-port", strconv.Itoa(port), "--container-port", strconv.Itoa(port), "--profile", profile, "--output", "json"}
+		"--public-port", strconv.Itoa(port), "--container-port", strconv.Itoa(port), "--no-ssl", "--profile", profile, "--output", "json"}
 }
 
 func (d *Driver) removeArgs(id string) []string {
 	return []string{"apps", "endpoints", "remove", id, "--id", d.book.App.ID, "--force", "--profile", d.book.Config.Profile, "--output", "json"}
 }
 
-// at returns the value at a place, or nil.
-func at(v any, p jsontext.Pointer) any {
-	for token := range p.Tokens() {
-		switch x := v.(type) {
-		case map[string]any:
-			v = x[token]
-		case []any:
-			n, err := strconv.Atoi(token)
-			if err != nil || n < 0 || n >= len(x) {
-				return nil
-			}
-			v = x[n]
-		default:
-			return nil
-		}
-	}
-	return v
+// onlyPorts is how the CLI writes one mapping: PUBLIC→CONTAINER. It writes several ones
+// with ", " between them, and only the port of the container if there is no public one.
+var onlyPorts = fmt.Sprintf("%d\u2192%d", port, port)
+
+// listed is one entry of "apps endpoints list" with --output json. A preflight on the
+// platform with the CLI 0.22.0 confirmed the fields and their kinds. The form of Ports
+// is from the source of the CLI, commit a3eca21b8e5a64266f5808d468c8d7f74a6fba27,
+// packages/cli/src/commands/apps/endpoints/list.ts.
+//
+// Nobody recorded the exact text of Type and Host for an Anycast endpoint. The run
+// accepts only "anycast" and a plain public IPv4 address, and refuses all else.
+type listed struct {
+	ID        string `json:"id"`
+	Container string `json:"container"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Host      string `json:"host"`
+	// SSL was null for Anycast. True means that the platform ends TLS.
+	SSL   jsontext.Value `json:"ssl"`
+	Ports string         `json:"ports"`
 }
 
-// places lists the names in an answer without a value, so that a person can correct
-// the form after a failed run.
-func places(v any) []string {
-	var list []string
-	var walk func(jsontext.Pointer, any)
-	walk = func(p jsontext.Pointer, v any) {
-		switch v := v.(type) {
-		case map[string]any:
-			for k, x := range v {
-				walk(p.AppendToken(k), x)
-			}
-		case []any:
-			if len(v) > 0 {
-				walk(p.AppendToken("0"), v[0])
-			}
-		default:
-			list = append(list, fmt.Sprintf("%.80s (%T)", p, v))
+// problems lists all differences to the only correct endpoint, without the host. So one
+// run shows each unknown value.
+func (x listed) problems() (list []string) {
+	add := func(bad bool, text string) {
+		if bad {
+			list = append(list, text)
 		}
 	}
-	walk("", v)
-	slices.Sort(list)
-	return list[:min(len(list), 40)]
+	add(x.Container != database, "the endpoint does not belong to the container "+database)
+	add(x.Name == "", "the endpoint has no name")
+	if strings.EqualFold(x.Type, anycast) {
+		add(x.Type != anycast, fmt.Sprintf("the type is %q, and only %q is known", x.Type, anycast))
+	} else {
+		add(true, "the endpoint is not Anycast")
+	}
+	add(string(x.SSL) == "true", "the platform ends TLS, so this is no raw TCP")
+	add(string(x.SSL) != "true" && string(x.SSL) != "null", "ssl is not null, so nobody knows if this is raw TCP")
+	add(x.Ports != onlyPorts, "the endpoint does not have exactly the port "+onlyPorts)
+	return list
+}
+
+// address accepts only a plain public IPv4 address. The error tells the form of a
+// different host, but not the host.
+func (x listed) address() (string, error) {
+	a, err := netip.ParseAddr(x.Host)
+	_, withPort := netip.ParseAddrPort(x.Host)
+	form := "a name or an unknown text"
+	switch {
+	case err == nil && publicIPv4(a):
+		return a.String(), nil
+	case err == nil && a.Is4():
+		form = "an address that is not public"
+	case err == nil:
+		form = "an IPv6 address"
+	case withPort == nil:
+		form = "an address with a port"
+	}
+	return "", platform.Plain("the host is not one public IPv4 address, but " + form)
+}
+
+// endpointID needs only the ID, so the cleanup also works with an entry that inspect
+// refuses.
+func endpointID(entry jsontext.Value) string {
+	var x struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(entry, &x) != nil || !identity.MatchString(x.ID) {
+		return ""
+	}
+	return x.ID
 }
 
 // endpoints returns the endpoints of the app of this run. Null is no empty list.
-func (d *Driver) endpoints(ctx context.Context) ([]any, []byte, error) {
+func (d *Driver) endpoints(ctx context.Context) ([]jsontext.Value, error) {
 	out, err := d.read(ctx, platform.ListEndpoints)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var list []any
+	var list []jsontext.Value
 	if json.Unmarshal(out, &list) != nil || list == nil {
-		return nil, nil, platform.Plain("the list of the endpoints does not have the known form")
+		return nil, platform.Plain("the list of the endpoints does not have the known form")
 	}
-	return list, out, nil
+	return list, nil
 }
 
-// inspect wants exactly one endpoint: Anycast, only port 5432, and one public IPv4
-// address. It saves the ID and the address at the first look, and wants the same ones
-// at each later look.
+// inspect wants exactly one endpoint: Anycast without TLS of the platform, only port
+// 5432, and one public IPv4 address. It saves the ID and the address at the first look,
+// and wants the same ones at each later look.
 func (d *Driver) inspect(ctx context.Context) error {
-	list, _, err := d.endpoints(ctx)
+	list, err := d.endpoints(ctx)
 	if err != nil {
 		return err
 	}
 	if len(list) == 0 {
 		return platform.Plain("the app has no endpoint")
 	}
-	e, f := &d.state.Endpoint, d.state.Form
+	e := &d.state.Endpoint
 	if !e.Seen {
 		e.Seen = true
 		if err := d.saveState(); err != nil {
@@ -103,39 +134,56 @@ func (d *Driver) inspect(ctx context.Context) error {
 	if len(list) > 1 {
 		return stop("the app has a second endpoint")
 	}
-	wrong := func(text string) error {
-		return stop(text + ". The answer has these places:\n- " + strings.Join(places(list[0]), "\n- "))
+	var x listed
+	if json.Unmarshal(list[0], &x, json.RejectUnknownMembers(true)) != nil {
+		return stop("the endpoint does not have the form of the CLI " + platform.HelpVersion)
 	}
-	id, _ := at(list[0], f.ID).(string)
-	if !identity.MatchString(id) || e.ID != "" && e.ID != id {
-		return wrong("the endpoint does not have a usable ID, or a different one")
+	if !identity.MatchString(x.ID) || e.ID != "" && e.ID != x.ID {
+		return stop("the endpoint does not have a usable ID, or a different one")
 	}
-	if e.ID == "" {
-		e.ID, e.State = id, reliability.Owned
+	problems := x.problems()
+	address := e.Address
+	if x.Host != "" || e.Address != "" {
+		if address, err = x.address(); err != nil {
+			problems = append(problems, err.Error())
+		} else if e.Address != "" && e.Address != address {
+			problems = append(problems, "the endpoint has a different address than before")
+		}
+	}
+	// The cleanup needs the address also for an endpoint that the run refuses.
+	if e.ID == "" || e.Address == "" && address != "" {
+		if e.ID, e.State = x.ID, reliability.Owned; e.Address == "" {
+			e.Address = address
+		}
 		if err := d.saveState(); err != nil {
 			return err
 		}
 	}
-	if kind, _ := at(list[0], f.Type).(string); kind != f.Anycast {
-		return wrong("the endpoint is not Anycast")
-	}
-	ports, _ := at(list[0], f.Ports).([]any)
-	if len(ports) != 1 || at(ports[0], f.Public) != float64(port) || at(ports[0], f.Container) != float64(port) {
-		return wrong("the endpoint does not have exactly the port 5432")
-	}
-	text, _ := at(list[0], f.Address).(string)
-	if text == "" && e.Address == "" {
-		return platform.Plain("the endpoint has no address yet, or the form has a wrong place for it:\n- " + strings.Join(places(list[0]), "\n- "))
-	}
-	address, err := netip.ParseAddr(text)
-	if err != nil || !publicIPv4(address) || e.Address != "" && e.Address != address.String() {
-		return wrong("the endpoint does not have one public IPv4 address, or a different one")
+	if len(problems) > 0 {
+		return stop(strings.Join(problems, "; "))
 	}
 	if e.Address == "" {
-		e.Address = address.String()
-		return d.saveState()
+		return platform.Plain("the endpoint has no address yet")
 	}
 	return nil
+}
+
+// appMissing is true only for the documented 404 of the API for exactly this app. A
+// failed list of the endpoints alone proves nothing.
+func (d *Driver) appMissing(ctx context.Context) bool {
+	id := d.book.App.ID
+	args := []string{"api", "GET", "/mc/apps/" + id, "--profile", d.book.Config.Profile, "--output", "json"}
+	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+	var no struct {
+		Status int `json:"status"`
+		Error  struct {
+			Title    string `json:"title"`
+			Status   int    `json:"status"`
+			Instance string `json:"instance"`
+		} `json:"error"`
+	}
+	return err == nil && reply.Code == platform.NotFoundCode && json.Unmarshal(reply.Out, &no) == nil && no.Status == 404 &&
+		no.Error.Status == 404 && no.Error.Title == "Not Found" && no.Error.Instance == "/v3/apps/"+id
 }
 
 // publish opens the port. It directly follows the proof that the app is private. After
@@ -172,9 +220,11 @@ func (d *Driver) unpublish(ctx context.Context) error {
 	}
 	looks, tries := 0, 0
 	return d.until(ctx, min(d.Time.Gone, 2*time.Minute), "empty list of the endpoints", func() error {
-		list, _, err := d.endpoints(ctx)
+		list, err := d.endpoints(ctx)
 		if err != nil {
-			looks = 0
+			if looks = 0; d.appMissing(ctx) {
+				return stop("the app does not exist any more")
+			}
 			return err
 		}
 		if len(list) == 0 {
@@ -189,8 +239,8 @@ func (d *Driver) unpublish(ctx context.Context) error {
 		}
 		var problems []error
 		for _, x := range list {
-			id, _ := at(x, d.state.Form.ID).(string)
-			if !identity.MatchString(id) {
+			id := endpointID(x)
+			if id == "" {
 				return stop("an endpoint has no usable ID")
 			}
 			d.removable = id

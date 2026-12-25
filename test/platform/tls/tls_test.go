@@ -32,7 +32,7 @@ func write(t *testing.T, text string) string {
 
 // The texts of the help are invented.
 const (
-	addHelp    = "bunny apps endpoints add\n\nOptions:\n --id\n --container\n --type [choices: \"cdn\", \"anycast\"]\n --public-port\n --container-port\n"
+	addHelp    = "bunny apps endpoints add\n\nOptions:\n --id\n --container\n --type [choices: \"cdn\", \"anycast\"]\n --ssl\n --public-port\n --container-port\n"
 	removeHelp = "bunny apps endpoints remove <id>\n\nOptions:\n --id\n -f, --force\n"
 )
 
@@ -49,7 +49,7 @@ func spec(t *testing.T) Spec {
 	usd := 60.0
 	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 30, Allowance: 2, Outside: &usd,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32),
-		Allow: first, Publish: anycast, Witness: 10, Form: testForm, Help: Help{write(t, addHelp), write(t, removeHelp)}}
+		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)}}
 	return proven(t, s, canary(s, simulated))
 }
 
@@ -225,10 +225,25 @@ func TestFaults(t *testing.T) {
 		{"add fails", "code 1", false, endUnseen},
 		{"add has no effect", "no endpoint", false, endUnseen},
 		{"two endpoints", "second endpoint", false, ""},
-		{"cdn", "not Anycast", false, ""},
-		{"other port", "exactly the port 5432", false, ""},
-		{"private address", "one public IPv4 address", false, ""},
+		{"cdn", "not Anycast", false, endRemoved},
+		{"type case", `only "anycast" is known`, false, endRemoved},
+		{"tls of platform", "the platform ends TLS", false, endRemoved},
+		{"ssl is false", "ssl is not null", false, endRemoved},
+		{"no ssl field", "ssl is not null", false, endRemoved},
+		{"other container", "container db", false, endRemoved},
+		{"other port", "exactly the port 5432", false, endRemoved},
+		{"two ports", "exactly the port 5432", false, endRemoved},
+		{"no public port", "exactly the port 5432", false, endRemoved},
+		{"ports are a list", "form of the CLI", false, ""},
+		{"new field", "form of the CLI", false, ""},
+		{"private address", "not public", false, ""},
 		{"no address", "no address yet", false, ""},
+		{"null address", "no address yet", false, ""},
+		{"host is a name", "but a name", false, ""},
+		{"host with port", "an address with a port", false, ""},
+		{"host is IPv6", "an IPv6 address", false, ""},
+		// One run shows both unknown values.
+		{"unknown type+host", `only "anycast" is known; the host is not one public IPv4 address`, false, ""},
 		{"no tls", "no login over the public address", false, endRemoved},
 		{"other certificate", "different-server", false, endRemoved},
 		{"other database", "different database", false, endRemoved},
@@ -267,6 +282,45 @@ func TestCleanupFaults(t *testing.T) {
 		helper(t, f, d, second, nil)
 		s, err := d.Run(t.Context(), root(t), spec(t))
 		if err != nil || s.Result != Pass || s.Endpoint != endWithApp {
+			t.Fatalf("%+v %v", s, err)
+		}
+		clean(t, f, d)
+	})
+	t.Run("app vanishes", func(t *testing.T) {
+		f := newFake()
+		f.fault = "app vanishes"
+		d := driver(f)
+		helper(t, f, d, second, nil)
+		s, err := d.Run(t.Context(), root(t), spec(t))
+		if err != nil || s.Result != Pass || s.Endpoint != endWithApp || s.Cleanup != "complete" {
+			t.Fatalf("%+v %v", s, err)
+		}
+		// The 404 ends the wait after one failed list.
+		after := f.calls[slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "apps endpoints remove") }):]
+		if n := strings.Count(strings.Join(after, "\n"), "endpoints list"); n != 1 {
+			t.Errorf("%d lists", n)
+		}
+		clean(t, f, d)
+	})
+	t.Run("app vanishes, other 404", func(t *testing.T) {
+		f := newFake()
+		f.fault = "app vanishes, other 404"
+		d := driver(f)
+		helper(t, f, d, second, nil)
+		s, err := d.Run(t.Context(), root(t), spec(t))
+		if err == nil || s.Result != Fail || s.Endpoint != "" || s.Cleanup != "incomplete" {
+			t.Fatalf("%+v %v", s, err)
+		}
+		safe(t, f, d)
+	})
+	t.Run("old simulated form", func(t *testing.T) {
+		f := newFake()
+		f.fault = "old simulated form"
+		d := driver(f)
+		s, err := d.Run(t.Context(), root(t), spec(t))
+		// Without an ID nobody removes the endpoint, so it goes with the app.
+		if err == nil || !strings.Contains(err.Error(), "form of the CLI") || s.Result != Fail || s.Cleanup != "incomplete" ||
+			strings.Contains(strings.Join(f.calls, "\n"), "endpoints remove") {
 			t.Fatalf("%+v %v", s, err)
 		}
 		clean(t, f, d)
@@ -390,7 +444,6 @@ func TestCheck(t *testing.T) {
 		"private address":     {func(s *Spec) { s.Allow = "192.168.1.2" }, "allow"},
 		"loopback":            {func(s *Spec) { s.Allow = "127.0.0.1" }, "allow"},
 		"IPv6":                {func(s *Spec) { s.Allow = "2606:4700::1" }, "allow"},
-		"no form":             {func(s *Spec) { s.Form = Form{} }, "form"},
 		"no help":             {func(s *Spec) { s.Help = Help{} }, "help"},
 		"other help":          {func(s *Spec) { s.Help.Add = write(t, strings.ReplaceAll(addHelp, "--public-port", "--port")) }, "--public-port"},
 		"long wait":           {func(s *Spec) { s.Witness = 20 }, "witness_minutes"},
@@ -414,7 +467,7 @@ func TestCheck(t *testing.T) {
 	}
 	real := proven(t, good, canary(good, reliability.ClassPlatform))
 	plan, err := real.Plan()
-	if err != nil || strings.Contains(plan, first) || !strings.Contains(plan, `"endpoints": []`) || !strings.Contains(plan, "endpoints add --id APP_ID") {
+	if err != nil || strings.Contains(plan, first) || !strings.Contains(plan, `"endpoints": []`) || !strings.Contains(plan, "endpoints add --id APP_ID") || !strings.Contains(plan, "--no-ssl") {
 		t.Errorf("%s %v", plan, err)
 	}
 }
@@ -440,6 +493,8 @@ func TestPermitted(t *testing.T) {
 		{"remove", func() { d.ending = true }, d.removeArgs("e1"), true},
 		{"remove a different endpoint", func() {}, d.removeArgs("e2"), false},
 		{"add during the cleanup", func() { d.state.Endpoint.Seen = false }, add, false},
+		{"read the app during the cleanup", func() {}, []string{"api", "GET", "/mc/apps/SIM1", "--profile", c.Profile, "--output", "json"}, true},
+		{"read a foreign app during the cleanup", func() {}, []string{"api", "GET", "/mc/apps/foreign1", "--profile", c.Profile, "--output", "json"}, false},
 		{"a different script", func() { d.ending = false }, d.execArgs("id"), false},
 		{"the environment", func() {}, []string{"apps", "env", "list", "--id", "SIM1", "--profile", c.Profile, "--output", "json"}, false},
 	} {

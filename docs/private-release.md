@@ -1,6 +1,6 @@
 # Private release
 
-A person can push a tested image to a private package on GitHub. Nothing publishes automatically, and no workflow makes something public. A canary publish does not approve a release; see [Private release gates and test evidence](release-gates.md) for the required platform tests and promotion checklist.
+A person can push a tested image to a private package on GitHub. Nothing publishes automatically, and no workflow makes something public. A canary publish does not approve a release; see [Private release gates and test evidence](release-gates.md) for the required platform tests and promotion checklist, and [Image versioning](versioning.md) for the release tags.
 
 **The regular candidate workflow is not enabled.** The one-off private bootstrap and canary workflows have run; see [Setup](#setup) and the [canary evidence](release-gates.md#evidence-ledger).
 

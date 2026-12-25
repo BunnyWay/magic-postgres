@@ -1,6 +1,7 @@
 package image
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -98,7 +99,7 @@ func TestToolAnswers(t *testing.T) {
 			}
 			path := filepath.Join(recorded, name+"-"+part+".json")
 			if os.Getenv("RECORD") != "" {
-				if err := os.WriteFile(path, append(o.Stdout, '\n'), 0o644); err != nil {
+				if err := os.WriteFile(path, append(bytes.TrimRight(o.Stdout, "\n"), '\n'), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				continue

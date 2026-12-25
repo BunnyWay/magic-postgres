@@ -334,7 +334,7 @@ func (d *Driver) permitted(dir string, args []string) bool {
 		return true
 	}
 	if d.ending {
-		return d.removable != "" && slices.Equal(args, d.removeArgs(d.removable))
+		return is("api", "GET", "/mc/apps/"+a.ID) || d.removable != "" && slices.Equal(args, d.removeArgs(d.removable))
 	}
 	return is("apps", "show", "--id", a.ID) || is("apps", "volumes", "list", "--id", a.ID) || is("api", "GET", "/mc/apps/"+a.ID) ||
 		d.spec.Publish == anycast && e.State == reliability.Creating && !e.Seen && slices.Equal(args, addArgs(a.ID, profile)) ||
@@ -483,7 +483,7 @@ func (d *Driver) live(ctx context.Context, public bool) error {
 		if err := d.inspect(ctx); err != nil {
 			return err
 		}
-	} else if list, _, err := d.endpoints(ctx); err != nil {
+	} else if list, err := d.endpoints(ctx); err != nil {
 		return err
 	} else if len(list) > 0 {
 		return stop("the app has an endpoint that is not planned")
@@ -599,7 +599,7 @@ func (d *Driver) cleanup(ctx context.Context, unlock func()) error {
 	removed := false
 	if e.State != reliability.Planned && e.End == "" && d.book.App.State == reliability.Owned {
 		if err := d.unpublish(ctx); err != nil {
-			d.Log("# The endpoint is not removed yet. The deletion of the app must end it. " + err.Error())
+			d.Log("# No list proved the end of the endpoint. The deletion of the app must. " + err.Error())
 		} else {
 			removed = true
 		}
