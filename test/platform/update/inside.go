@@ -33,6 +33,10 @@ const (
 		` -c "create index on update_hstore using gin (h)"` +
 		` -c "select 'installed=' || 5"`
 
+	// startScript gives the start of process 1 in seconds. In gVisor, the time of /proc/1
+	// is the time of the first look.
+	startScript = `echo container=$(($(awk '$1 == "btime" { print $2 }' /proc/stat) + $(cut -d " " -f 22 /proc/1/stat) / $(getconf CLK_TCK))); `
+
 	// FactsScript changes nothing. build is the sum of the program and of all
 	// packages, so it shows which image really runs.
 	FactsScript = `build=$({ sha256sum <"$(command -v magic-postgres)"; dpkg-query -W; } | sha256sum); echo "build=${build%% *}"; ` + query +
@@ -194,7 +198,9 @@ type Revision struct {
 	Catalog  string `json:"catalog_version"`
 	SystemID string `json:"system_id"`
 	// Started is the start of Postgres in microseconds, from the clock of the server.
-	Started    int64             `json:"started_us"`
+	Started int64 `json:"started_us"`
+	// Container is the start of the container, in seconds.
+	Container  int64             `json:"container_started"`
 	Rows       int               `json:"rows"`
 	Extensions map[string]string `json:"extensions"`
 }
@@ -210,7 +216,7 @@ var (
 // look reads the revision, and compares the rows and the extensions with the known
 // values. Wrong data ends the test.
 func (d *Driver) look(ctx context.Context, rows int) (Revision, error) {
-	got, err := d.ask(ctx, "facts", FactsScript)
+	got, err := d.ask(ctx, "facts", startScript+FactsScript)
 	if err != nil {
 		return Revision{}, err
 	}
@@ -223,7 +229,9 @@ func (d *Driver) look(ctx context.Context, rows int) (Revision, error) {
 		r.Extensions[name[4:]] = got[name]
 	}
 	r.Started, err = strconv.ParseInt(got["started"], 10, 64)
-	if err != nil || !hash.MatchString(r.Build) || !version.MatchString(r.Version) || !digits.MatchString(r.Catalog) ||
+	var bad error
+	r.Container, bad = strconv.ParseInt(got["container"], 10, 64)
+	if err != nil || bad != nil || !hash.MatchString(r.Build) || !version.MatchString(r.Version) || !digits.MatchString(r.Catalog) ||
 		!digits.MatchString(r.SystemID) {
 		return Revision{}, stop("the facts of the database are not complete")
 	}

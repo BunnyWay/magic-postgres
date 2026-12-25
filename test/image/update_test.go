@@ -16,12 +16,12 @@ import (
 const patience = 3 * time.Minute
 
 // updateImages returns the image of the project, and the same one with a changed
-// program. UPDATE_FIRST_IMAGE is a real older image. It then comes first, and
-// the image of the project is the second one:
+// program. UPDATE_FIRST_IMAGE is a real older image. It then comes first, and the
+// image of the project is the second one. UPDATE_SECOND_IMAGE replaces that one,
+// for example with a candidate. Both must be on this computer:
 //
-//	old=$(mktemp -d) && git archive e8159a0 | tar -x -C "$old"
-//	docker build -t magic-pg-old:e8159a0 "$old"
-//	UPDATE_FIRST_IMAGE=magic-pg-old:e8159a0 go test -count=1 -v -run '^TestUpdateWithBackups$' ./test/image
+//	UPDATE_FIRST_IMAGE=REPOSITORY@sha256:OLD UPDATE_SECOND_IMAGE=REPOSITORY@sha256:NEW \
+//		go test -count=1 -v -run '^TestUpdate' ./test/image
 //
 // e8159a0 passes each change of the image, but not the last step: after a restore
 // with an approval, it refuses the newer magic-restore.json with MP409.
@@ -29,6 +29,9 @@ func updateImages(t *testing.T) (first, second string) {
 	t.Helper()
 	image, _ := build(t)
 	if old := os.Getenv("UPDATE_FIRST_IMAGE"); old != "" {
+		if candidate := os.Getenv("UPDATE_SECOND_IMAGE"); candidate != "" {
+			image = candidate
+		}
 		return old, image
 	}
 	// Bytes after the end of a Linux program change nothing but its sum.

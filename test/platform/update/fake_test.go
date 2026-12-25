@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -240,7 +241,10 @@ func (f *fake) deploy(dir string) (string, int) {
 	return hunter, 0
 }
 
-// logs answers with an object in items[].message. The names inside it are invented.
+// fakeStart is the time of the start number 0. Each next one is a minute later.
+var fakeStart = time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+// logs answers with the form of a real answer, or with invented names for a real container.
 func (f *fake) logs(a *fakeApp, path string) (string, int) {
 	switch f.fault {
 	case "log form":
@@ -251,22 +255,32 @@ func (f *fake) logs(a *fakeApp, path string) (string, int) {
 		return "[]", 0
 	}
 	line := func(text string) object { return object{"message": object{"text": text}} }
-	list := []object{line("password " + hunter)}
-	if f.log != nil {
-		word, _, _ := strings.Cut(path[strings.Index(path, "=")+1:], "&")
-		for l := range strings.Lines(f.log()) {
-			if strings.Contains(l, word) {
-				list = append(list, line(l))
+	if f.log == nil {
+		// The form of a real answer. The first start is number 1.
+		at := func(n int, text string) object {
+			when := fakeStart.Add(time.Duration(n) * time.Minute)
+			return object{"timestamp": when.Add(12 * time.Second), "labels": object{"pod": fmt.Sprintf("pod-%s-%d", a.id, n)},
+				"message": object{"log": text + "\r\n", "time": when.Add(11 * time.Second)}}
+		}
+		list := []object{at(1, "password "+hunter)}
+		for n := 1; n <= a.starts; n++ {
+			if strings.Contains(path, "=MP201&") {
+				list = append(list, at(n, "[magic] INFO MP201: The database accepts connections."))
+			}
+			if strings.Contains(path, "=MP215&") && n < a.starts {
+				list = append(list, at(n, "[magic] INFO MP215: The database stopped cleanly."))
+			}
+			if strings.Contains(path, "=MP208&") && n > 1 && f.fault == "refused start" {
+				list = append(list, at(n, "[magic] REFUSED MP208: A different container uses the volume."))
 			}
 		}
 		return text(object{"items": list})
 	}
-	for n := range a.starts {
-		if strings.Contains(path, "=MP201&") {
-			list = append(list, line("[magic] INFO MP201: The database accepts connections."))
-		}
-		if strings.Contains(path, "=MP215&") && n > 0 {
-			list = append(list, line("[magic] INFO MP215: The database stopped cleanly."))
+	list := []object{line("password " + hunter)}
+	word, _, _ := strings.Cut(path[strings.Index(path, "=")+1:], "&")
+	for l := range strings.Lines(f.log()) {
+		if strings.Contains(l, word) {
+			list = append(list, line(l))
 		}
 	}
 	return text(object{"items": list})
@@ -348,7 +362,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		pick := func(fault, bad, good string) string {
 			return map[bool]string{true: bad, false: good}[f.broken(fault)]
 		}
-		out = fmt.Sprintf("build=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", contentOf(running),
+		out = fmt.Sprintf("container=%d\nbuild=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", fakeStart.Unix()+int64(60*starts), contentOf(running),
 			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, Sum(a.run, a.rows))
 		for _, name := range extensions {
 			out += name + "=" + pick("extension version", "2.0", "1.0") + "\n"

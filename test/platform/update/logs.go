@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,14 +15,63 @@ const logLimit = "100"
 
 // needles are the only texts that a request looks for. The first one is the search
 // word, and the second one is the text that a line must have.
-var needles = [3][2]string{
+var needles = [4][2]string{
 	{"MP201", "[magic] INFO MP201:"},
 	{"MP215", "[magic] INFO MP215:"},
 	{"properly", "was not properly shut down"},
+	{"MP208", "[magic] REFUSED MP208:"},
+}
+
+// Event is one of the needles in the log, without its text. The platform gives the time
+// and the pod.
+type Event struct {
+	At  time.Time `json:"at"`
+	Pod string    `json:"pod"`
+	// Late is the time until the platform had the line.
+	Late float64 `json:"late_seconds"`
+	What string  `json:"what"`
+}
+
+// events knows only the form of a real answer. In each other form, it finds nothing.
+func events(answer []byte, needle [2]string) (list []Event) {
+	var page struct {
+		Items []struct {
+			Timestamp time.Time `json:"timestamp"`
+			Message   struct {
+				Log  string    `json:"log"`
+				Time time.Time `json:"time"`
+			} `json:"message"`
+			Labels struct {
+				Pod string `json:"pod"`
+			} `json:"labels"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(answer, &page) != nil {
+		return nil
+	}
+	for _, x := range page.Items {
+		if strings.Contains(x.Message.Log, needle[1]) && !x.Message.Time.IsZero() && identity.MatchString(x.Labels.Pod) {
+			list = append(list, Event{x.Message.Time, x.Labels.Pod, x.Timestamp.Sub(x.Message.Time).Seconds(), needle[0]})
+		}
+	}
+	return list
+}
+
+// timed gives each change the time from the start of its container to MP201.
+func timed(changes []Change, list []Event) {
+	for i := range changes {
+		c := &changes[i]
+		for _, e := range list {
+			if s := e.At.Sub(time.Unix(c.After.Container, 0)).Seconds(); e.What == "MP201" && e.Pod == c.After.Pod && s >= 0 {
+				c.Start = s
+				break
+			}
+		}
+	}
 }
 
 // LogCount has only numbers, because a log can have passwords. It never decides
-// about pass or fail: nobody recorded the form of the answer.
+// about pass or fail: a line can be late or missing.
 type LogCount struct {
 	After string `json:"after"`
 	// State is "counted" only if the log has exactly the expected starts. Without
@@ -31,6 +81,7 @@ type LogCount struct {
 	Starts   int    `json:"starts"`
 	Stops    int    `json:"clean_stops"`
 	Repairs  int    `json:"unclean_stops"`
+	Refusals int    `json:"refused_starts"`
 }
 
 // count returns how many lines in an answer have the text. It looks at all texts in
@@ -85,7 +136,8 @@ func (d *Driver) logs(ctx context.Context, after string, starts int) {
 			}
 		}
 		c.State = "unclear"
-		for i, into := range []*int{&c.Starts, &c.Stops, &c.Repairs} {
+		var list []Event
+		for i, into := range []*int{&c.Starts, &c.Stops, &c.Repairs, &c.Refusals} {
 			args := d.logArgs(needles[i][0])
 			reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
 			if err != nil || reply.Code != 0 {
@@ -96,6 +148,12 @@ func (d *Driver) logs(ctx context.Context, after string, starts int) {
 				c.State = "unknown form"
 				break
 			}
+			list = append(list, events(reply.Out, needles[i])...)
+		}
+		if len(list) >= len(d.result.Events) { // A bad answer does not remove events.
+			slices.SortFunc(list, func(a, b Event) int { return a.At.Compare(b.At) })
+			d.result.Events = list
+			timed(d.result.Changes, list)
 		}
 		if c.State == "unclear" && c.Starts == starts {
 			c.State = "counted"

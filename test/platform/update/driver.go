@@ -71,9 +71,12 @@ type Change struct {
 	Poll    float64 `json:"poll_seconds"`
 	// Downtime is from the last row of the app in the same pod to its first row after
 	// the change. Only the case with backups has it.
-	Downtime float64  `json:"downtime_seconds,omitzero"`
-	Before   Revision `json:"before"`
-	After    Revision `json:"after"`
+	Downtime float64 `json:"downtime_seconds,omitzero"`
+	// Start is from the start of the container to MP201 in the log, with an error of one
+	// second. It is missing without a clear answer, and never decides.
+	Start  float64  `json:"start_seconds,omitzero"`
+	Before Revision `json:"before"`
+	After  Revision `json:"after"`
 }
 
 // Summary is the result of a run. It has no secret and no raw output.
@@ -87,6 +90,7 @@ type Summary struct {
 	Passed    []reliability.Step  `json:"passed_steps"`
 	Changes   []Change            `json:"changes"`
 	Logs      []LogCount          `json:"log_counts"`
+	Events    []Event             `json:"log_events"`
 	NotProven []string            `json:"not_proven"`
 	Cleanup   string              `json:"cleanup"`
 	Problems  string              `json:"problems,omitempty"`
@@ -465,7 +469,8 @@ func (d *Driver) configure(i Image) error {
 	return os.WriteFile(filepath.Join(d.dir, appDir, "bunny.jsonc"), text, 0o600)
 }
 
-// deploy creates the app. The secrets are only in .env, and never an argument.
+// deploy creates the app. The secrets are only in .env, and never an argument. Then it
+// deletes .env, as the guide says: a change of the image must work without this file.
 func (d *Driver) deploy(ctx context.Context) error {
 	if err := d.configure(d.spec.Initial); err != nil {
 		return err
@@ -476,7 +481,8 @@ func (d *Driver) deploy(ctx context.Context) error {
 	if d.spec.Backups {
 		env += secretPassphrase + "=" + passphrase + "\n" + secretKey + "=" + d.key + "\n"
 	}
-	if err := os.WriteFile(filepath.Join(d.dir, appDir, ".env"), []byte(env), 0o600); err != nil {
+	secrets := filepath.Join(d.dir, appDir, ".env")
+	if err := os.WriteFile(secrets, []byte(env), 0o600); err != nil {
 		return err
 	}
 	if there, err := d.find(ctx); err != nil || there {
@@ -489,12 +495,15 @@ func (d *Driver) deploy(ctx context.Context) error {
 	if err := d.send(ctx); err != nil {
 		return err
 	}
-	return d.until(ctx, d.Time.Ready, "ready database", func() error {
+	if err := d.until(ctx, d.Time.Ready, "ready database", func() error {
 		if err := d.live(ctx); err != nil {
 			return err
 		}
 		return d.ready(ctx)
-	})
+	}); err != nil {
+		return err
+	}
+	return os.Remove(secrets)
 }
 
 func (d *Driver) ready(ctx context.Context) error {

@@ -68,6 +68,7 @@ func (p *realPlatform) db() *docker.Container { return p.all[len(p.all)-1] }
 func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 	p := &realPlatform{fake: newFake()}
 	volume, app := docker.Volume(t), ""
+	var secrets []byte
 	p.hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 			var err error
@@ -93,7 +94,12 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 		if err := json.Unmarshal(settings, &file); err != nil {
 			t.Error(err)
 		}
-		secrets, _ := os.ReadFile(filepath.Join(dir, ".env"))
+		// The platform keeps the values of the first deployment.
+		if len(p.all) == 0 {
+			secrets, _ = os.ReadFile(filepath.Join(dir, ".env"))
+		} else if _, err := os.Stat(filepath.Join(dir, ".env")); err == nil {
+			t.Error("a change of the image has the file with the secrets")
+		}
 		for line := range strings.Lines(string(secrets)) {
 			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
 			for _, c := range file.App.Containers {
@@ -164,7 +170,7 @@ func TestRealImages(t *testing.T) {
 			t.Fatalf("%s %v", s.Result, err)
 		}
 		clean(t, p.fake, d)
-		for i, want := range []LogCount{{"initial", "counted", 1, 1, 0, 0}, {"update", "counted", 2, 2, 1, 0}, {"rollback", "counted", 3, 3, 2, 0}} {
+		for i, want := range []LogCount{{"initial", "counted", 1, 1, 0, 0, 0}, {"update", "counted", 2, 2, 1, 0, 0}, {"rollback", "counted", 3, 3, 2, 0, 0}} {
 			if s.Logs[i] != want {
 				t.Errorf("log: %+v", s.Logs[i])
 			}
