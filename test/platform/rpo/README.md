@@ -2,14 +2,17 @@
 
 How many confirmed writes does a sudden end of Postgres cost? The limit is 1 minute.
 
-**State: the driver works on Magic Containers.** Two complete runs passed on 25 December 2026, both with the old image `e8159a0`. They are a rehearsal, and no evidence for a newer image.
+**State: 3 runs passed on Magic Containers with the candidate `10e3089`** (`sha256:f9a7b161…`), on 25 December 2026 in region DE. The two runs with the old image `e8159a0` are only a rehearsal.
 
-| Run | One order each | Lost window | Confirmed | Lost | Uncertain | Duration |
-|---|---|---|---|---|---|---|
-| `484193aa` | 200 ms | 6.4 s | 786 | 32 | 0 | 11 minutes |
-| `e47c0081` | 3 s | 25.8 s | 54 | 9 | 0 | 11 minutes |
+| Run | Image | One order each | `-hold-seconds` | Lost window | Confirmed | Lost | Uncertain |
+|---|---|---|---|---|---|---|---|
+| `25acb416` | `10e3089` | 3 s | 0 | 25.2 s | 54 | 9 | 0 |
+| `f2a8cedb` | `10e3089` | 3 s | 4 | 0.1 s | 56 | 1 | 0 |
+| `bedd3e7f` | `10e3089` | 200 ms | 10 | 4.9 s | 836 | 25 | 0 |
+| `484193aa` | `e8159a0` | 200 ms | 0 | 6.4 s | 786 | 32 | 0 |
+| `e47c0081` | `e8159a0` | 3 s | 0 | 25.8 s | 54 | 9 | 0 |
 
-Do not read the difference as an effect of the rate. The loss also depends on the moment of the crash between two uploads, and each rate has only one run.
+Do not read the difference as an effect of the rate. The loss depends on the moment of the crash between two uploads: a crash 5 seconds later changed it from 25.2 s to 0.1 s.
 
 ```sh
 go test -short -race ./test/platform/rpo/...    # 5 seconds, no Docker, no network
@@ -37,7 +40,7 @@ up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1" 
 /tmp/rpo cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"    # only after a dead run
 ```
 
-`run` creates everything, removes everything, and prints the verdict. `-pause-ms` is the time between two orders, from 200 (the default) to 3000. Do one run with each of the two values, in different folders. A run needs about 11 minutes, and 2 hours at most. Ctrl-C and SIGTERM start the cleanup. One run is one measurement: the loss depends on the moment between two uploads.
+`run` creates everything, removes everything, and prints the verdict. `-pause-ms` is the time between two orders, from 200 (the default) to 3000. Do one run with each of the two values, in different folders. `-hold-seconds` makes the crash 0 (the default) to 30 seconds later. Use different values: without it, two runs with 3 s ended at almost the same moment between two uploads. A run needs about 11 minutes, and 2 hours at most. Ctrl-C and SIGTERM start the cleanup. One run is one measurement: the loss depends on the moment between two uploads.
 
 | Result of `check` | Code | Meaning |
 |---|---|---|
@@ -143,8 +146,8 @@ They are in the folder `evidence` of the run. No file has a secret: the driver c
 
 ## Not proven
 
-- **The largest possible loss.** Two runs are two moments between two uploads, and no upper limit.
-- **A newer image.** Both runs used `e8159a0`.
+- **The largest possible loss.** Each run is one moment between two uploads, and no upper limit. No run hit the last seconds before an upload.
+- **A newer image** than `10e3089`.
 - **A pause above 3 seconds between two orders.** The checker refuses a pause above 5 seconds.
 - **The real cost.** 5 USD is an allowance, and nobody measured the cost.
 - **The facts in `evidence.json`.** The checker compares them, but it trusts the runner that wrote them.

@@ -29,6 +29,8 @@ func TestCodes(t *testing.T) {
 		"missing folder":  {[]string{"check", "-dir", t.TempDir()}, 1, "spec.json"},
 		"plan":            {with("plan"), 0, "mpg-rpo-"},
 		"slow writer":     {with("plan", "-pause-ms", "3000"), 0, "one order each 3s"},
+		"later crash":     {with("plan", "-hold-seconds", "4"), 0, "and 4s more"},
+		"too late":        {with("plan", "-hold-seconds", "31"), 1, "hold_seconds"},
 		"no writer":       {with("plan", "-pause-ms", "3001"), 1, "pause_ms"},
 		"plan and folder": {with("plan", "-dir", "x"), 2, "rpo plan"},
 		"unknown cost":    {[]string{"plan", "-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "5"}, 1, "cost of all other runs is unknown"},
