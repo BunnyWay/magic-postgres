@@ -1,6 +1,7 @@
 package retention
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -87,9 +88,9 @@ func (a authority) serve(t *testing.T, h http.Handler) (port int) {
 
 // job is what the program inside must know.
 type job struct {
-	Endpoint, Zone, Key, Name, Phrase, SystemID string
-	SegmentSize                                 int64
-	Days                                        int
+	Endpoint, Zone, Key, Name, Phrase, Passphrase, SystemID string
+	SegmentSize                                             int64
+	Days                                                    int
 }
 
 func (j job) text(t *testing.T) string {
@@ -163,19 +164,13 @@ func arrived(t *testing.T, c *docker.Container) {
 	}
 }
 
-// makeFixture runs a database for some weeks with a wrong clock, against its own
+// makeHistory runs a database for some weeks with a wrong clock, against its own
 // stand-in. The archive and the schedule are those of the product. The stopped database
-// stays on the volume.
-func makeFixture(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int) (Fixture, map[string][]byte) {
-	t.Helper()
-	return makeHistory(t, a, image, inside, volume, offsets, keepDays, -10)
-}
-
-// makeHistory is for other kept days. "base" is the day of the oldest full backup that stays.
-func makeHistory(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int, days, base int) (Fixture, map[string][]byte) {
+// stays on the volume. "base" is the day of the oldest full backup that stays.
+func makeHistory(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int, days, base int, passphrase string) (Fixture, map[string][]byte) {
 	t.Helper()
 	id := strings.ToLower(rand.Text()[:12])
-	f := Fixture{ID: id, Name: "retention-" + id, Image: image, SegmentSize: 1 << 20, Days: days}
+	f := Fixture{ID: id, Name: "retention-" + id, Passphrase: passphrase, Image: image, SegmentSize: 1 << 20, Days: days}
 	const zone, key = "fixture-zone", "fixture-key"
 	store, err := s3.Start(zone, key, "")
 	if err != nil {
@@ -197,7 +192,7 @@ func makeHistory(t *testing.T, a authority, image string, inside []byte, volume 
 	// deletes the first one as a whole.
 	shell(t, c, "pg_resetwal -l 000000010000000000000FF8 -D "+data+" >/dev/null")
 	f.SystemID = shell(t, c, "pg_controldata "+data+" | sed -n 's/^Database system identifier: *//p'")
-	c.Put("/job.json", job{Endpoint: endpoint, Zone: zone, Key: key, Name: f.Name, SystemID: f.SystemID, SegmentSize: f.SegmentSize, Days: f.Days}.text(t), "postgres")
+	c.Put("/job.json", job{Endpoint: endpoint, Zone: zone, Key: key, Name: f.Name, Passphrase: f.Passphrase, SystemID: f.SystemID, SegmentSize: f.SegmentSize, Days: f.Days}.text(t), "postgres")
 	shell(t, c, `/inside prepare `+data+`
 		pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main stanza-create --no-online
 		echo "listen_addresses = ''
@@ -252,6 +247,9 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 		}
 		content[key], _ = store.Read(full)
 		f.Objects = append(f.Objects, object(key, content[key]))
+		if encrypted := bytes.HasPrefix(content[key], []byte("Salted__")); encrypted != (passphrase != "") {
+			t.Fatalf("%s: encrypted is %v", key, encrypted)
+		}
 	}
 	return f, content
 }
@@ -269,7 +267,7 @@ func restore(t *testing.T, a authority, image string, f Fixture, s Selection, st
 		}
 		target = " --type=time --target='" + at.Format("2006-01-02 15:04:05+00") + "' --target-action=promote"
 	}
-	c := docker.Start(t, docker.Options{Image: image, Entrypoint: "bash", Hosts: []string{host}, Files: map[string][]byte{caFile: a.pem},
+	o := docker.Options{Image: image, Entrypoint: "bash", Hosts: []string{host}, Files: map[string][]byte{caFile: a.pem},
 		Args: []string{"-ec", `install -d -o postgres -g postgres -m 700 /var/lib/postgresql/19 ` + data + `
 			gosu postgres pgbackrest --stanza=main` + target + ` restore
 			exec gosu postgres postgres -D ` + data + ` -c archive_mode=off`},
@@ -278,7 +276,11 @@ func restore(t *testing.T, a authority, image string, f Fixture, s Selection, st
 			"PGBACKREST_REPO1_PATH": "/" + strings.TrimSuffix(f.Root(), "/"), "PGBACKREST_REPO1_S3_ENDPOINT": host,
 			"PGBACKREST_REPO1_STORAGE_PORT": strconv.Itoa(a.serve(t, g)), "PGBACKREST_REPO1_S3_BUCKET": testZone, "PGBACKREST_REPO1_S3_KEY": testZone,
 			"PGBACKREST_REPO1_S3_KEY_SECRET": testKey, "PGBACKREST_REPO1_S3_REGION": s3.Region, "PGBACKREST_REPO1_S3_URI_STYLE": "path",
-		}})
+		}}
+	if f.Passphrase != "" { // The tool refuses an empty value.
+		o.Env["PGBACKREST_REPO1_CIPHER_TYPE"], o.Env["PGBACKREST_REPO1_CIPHER_PASS"] = "aes-256-cbc", f.Passphrase
+	}
+	c := docker.Start(t, o)
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		out, err := c.Exec("psql", "-XAtq", "-d", "postgres", "-c", "select pg_is_in_recovery()")
 		if err == nil && out == "f" {
@@ -299,7 +301,8 @@ func restore(t *testing.T, a authority, image string, f Fixture, s Selection, st
 
 // TestRehearsal does the complete proof on this computer: a repository from past days,
 // the death of the container at two points of a deletion, the next deletion, restores
-// after each of them, and an empty zone. The deletion runs with the correct clock.
+// after each of them, and an empty zone. The deletion runs with the correct clock. The
+// backups are encrypted, and those of the other tests are not.
 //
 // RETENTION_TEST_IMAGE is an image of the project. Without it, the test builds one.
 // RETENTION_FIXTURE_OUT is a new folder for the fixture, for "retention plan".
@@ -310,7 +313,7 @@ func TestRehearsal(t *testing.T) {
 		image = docker.Build(t, "../../..")
 	}
 	a, inside := newAuthority(t), program(t)
-	f, content := makeFixture(t, a, image, inside, docker.Volume(t), offsets)
+	f, content := makeHistory(t, a, image, inside, docker.Volume(t), offsets, keepDays, -10, testPassphrase)
 	dir := os.Getenv("RETENTION_FIXTURE_OUT")
 	if dir == "" {
 		dir = filepath.Join(t.TempDir(), "fixture")
@@ -373,7 +376,7 @@ func (r *rehearsal) expirer(g http.Handler) *docker.Container {
 	c := start(r.t, docker.Options{Image: r.image, Files: map[string][]byte{"/inside": r.inside, caFile: r.authority.pem},
 		Env: map[string]string{"SSL_CERT_FILE": caFile}, Volumes: map[string]string{r.volume: "/var/lib/postgresql"}})
 	c.Put("/job.json", job{Endpoint: fmt.Sprintf("%s:%d", host, r.authority.serve(r.t, g)), Zone: testZone, Key: testKey, Name: f.Name,
-		Phrase: f.Phrase(testZone), SystemID: f.SystemID, SegmentSize: f.SegmentSize, Days: f.Days}.text(r.t), "postgres")
+		Phrase: f.Phrase(testZone), Passphrase: f.Passphrase, SystemID: f.SystemID, SegmentSize: f.SegmentSize, Days: f.Days}.text(r.t), "postgres")
 	shell(r.t, c, "/inside prepare "+data)
 	return c
 }

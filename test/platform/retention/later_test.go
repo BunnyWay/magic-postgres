@@ -197,7 +197,7 @@ func fixture(t *testing.T, offsets []int, days, base int) (r rehearsal, content 
 		image = docker.Build(t, "../../..")
 	}
 	a, inside, volume := newAuthority(t), program(t), docker.Volume(t)
-	f, content := makeHistory(t, a, image, inside, volume, offsets, days, base)
+	f, content := makeHistory(t, a, image, inside, volume, offsets, days, base, "")
 	s, err := f.Select(time.Now())
 	if err != nil {
 		t.Fatal(err)

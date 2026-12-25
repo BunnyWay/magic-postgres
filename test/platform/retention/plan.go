@@ -21,11 +21,10 @@ type Need struct{ ID, What string }
 // Missing has the open proofs. The product deletes without them. Remove an entry only
 // together with the code and the test that prove it.
 var Missing = []Need{
-	{"R4", "All behaviour tests of test/s3 pass in a real zone. Three do not: Bunny sends its list without an XML namespace, so TestList and TestEmptyFolderStays cannot read it. TestConditionalWriteIsNoLock sometimes has only one winner."},
 	{"R6", "The product itself deletes on Magic Containers after BACKUP_DAYS real days, with its real clock. The fixture cannot prove this."},
 	{"R7", "A deletion while Postgres sends change files, and a restart directly after a deletion."},
 	{"R8", "Two containers with the same place in S3. Nothing stops the second deletion."},
-	{"R9", "Encrypted backups, more than 1000 files, more than one timeline, and the size of a real customer."},
+	{"R9", "More than 1000 files, more than one timeline, and the size of a real customer."},
 }
 
 // Spec is what the operator selects. It has no field for a secret.

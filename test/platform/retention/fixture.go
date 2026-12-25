@@ -42,7 +42,9 @@ const (
 type Fixture struct {
 	ID string `json:"id"`
 	// Name is the BACKUP_NAME. It separates this repository from all others.
-	Name        string         `json:"name"`
+	Name string `json:"name"`
+	// Passphrase is empty for backups without encryption. It is invented, and no secret.
+	Passphrase  string         `json:"passphrase,omitempty"`
 	Image       string         `json:"image"`
 	SystemID    string         `json:"system_id"`
 	SegmentSize int64          `json:"segment_size"`

@@ -33,8 +33,8 @@ type Point struct {
 	Requests [2]int `json:"delete_requests"`
 	// Next is what the product says about the next deletion.
 	Next string `json:"next_deletion"`
-	// Restored has each moment with its correct rows: two after the death, and two after
-	// the next deletion.
+	// Restored has each moment with its correct rows: three after the death, and three
+	// after the next deletion.
 	Restored []string `json:"restored"`
 	// Passed is true only after the empty zone.
 	Passed bool `json:"passed"`

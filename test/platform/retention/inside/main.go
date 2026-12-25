@@ -48,10 +48,10 @@ func run(args []string) error {
 		return errors.New("the command is not complete")
 	}
 	var j struct {
-		Endpoint, Zone, Key, Name, Phrase string
-		SystemID                          uint64 `json:",string"`
-		SegmentSize                       int64
-		Days                              int
+		Endpoint, Zone, Key, Name, Phrase, Passphrase string
+		SystemID                                      uint64 `json:",string"`
+		SegmentSize                                   int64
+		Days                                          int
 	}
 	text, err := os.ReadFile(job)
 	if err != nil {
@@ -62,7 +62,7 @@ func run(args []string) error {
 	}
 	data := args[1]
 	c := backup.Config{Endpoint: j.Endpoint, Region: backup.Region(j.Endpoint), Bucket: j.Zone, SecretKey: backup.Secret(j.Key),
-		Name: j.Name, Days: j.Days, Data: data, Spool: data + ".backup/spool", Socket: "/var/run/postgresql", Port: "5432", User: "postgres"}
+		Passphrase: backup.Secret(j.Passphrase), Name: j.Name, Days: j.Days, Data: data, Spool: data + ".backup/spool", Socket: "/var/run/postgresql", Port: "5432", User: "postgres"}
 	s := setup{Config: folder + "/backup.conf", Stopping: folder + "/stopping", WAL: filepath.Join(data, "pg_wal"),
 		Journal: backup.Store{Path: data + ".backup/journal.json", SystemID: j.SystemID, SegmentSize: j.SegmentSize}}
 	environ := settings.Strip(os.Environ())

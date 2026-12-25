@@ -201,8 +201,11 @@ func TestEmptyFolderStays(t *testing.T) {
 	c := connect(t)
 	c.do(200, "PUT", c.folder+"old/1", "", []byte("x"))
 	c.do(204, "DELETE", c.folder+"old/1", "", nil)
-	if keys, _ := c.list(c.folder+"old/", "", 1000); !slices.Equal(keys, []string{c.folder + "old/"}) {
-		t.Fatalf("keys %v", keys)
+	if keys, _ := c.list(c.folder, "", 1000); !slices.Equal(keys, []string{c.folder + "old/"}) {
+		t.Errorf("keys %v", keys)
+	}
+	if keys, _ := c.list(c.folder+"old/", "", 1000); len(keys) > 0 {
+		t.Errorf("a marker of the prefix itself: %v", keys)
 	}
 }
 
