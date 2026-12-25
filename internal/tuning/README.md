@@ -1,6 +1,9 @@
 # tuning
 
-Recommends Postgres settings for a CPU and memory budget. **No other part uses it yet, and it changes nothing.** The values are careful assumptions. Nobody measured the profiles on Magic Containers, so do not call them optimal.
+Recommends Postgres settings. The values are careful assumptions. Nobody measured the profiles or these limits on Magic Containers, so do not call them optimal.
+
+- **Active in the image:** only the [limits for the change files of a new database](#change-files-of-a-new-database).
+- **Not active:** the profiles for a CPU and memory budget. No part of the image uses them.
 
 | Part | Responsibility |
 |---|---|
@@ -48,7 +51,7 @@ It never recommends a value for `fsync`, `full_page_writes`, `synchronous_commit
 
 ## Change files of a new database
 
-`Fresh` is the only part that can become active without a profile. It needs the size of the volume, and not the memory.
+`Fresh` needs the size of the volume, and not the memory.
 
 | Volume | `max_wal_size` | `min_wal_size` |
 |---|---|---|
@@ -61,17 +64,18 @@ It never recommends a value for `fsync`, `full_page_writes`, `synchronous_commit
 - **The reserve stays.** The limit is at most 1/32 of the volume. This is less than half of the free space that the guard for an S3 outage protects. A test compares it with the guard.
 - **256 MB is a careful start, and not an optimum.** `FreshMost` changes only after the comparison on Magic Containers. [test/tuning](../../test/tuning/README.md) has the local results and the next steps.
 
-### Integration
+### In the image
 
-`start.CreateDatabase` calls `server.Init`, and only for a new database. Give `Init` more options, and add them to its `initdb` command:
+**Active.** The supervisor gives `InitArgs(Fresh(...))` to `initdb` when it creates a database:
 
-1. Only if a volume is mounted, read its complete size with `statfs`. Without a volume, use 0.
-2. Collect the names with `Assigned(POSTGRES_CONFIG)` and `AssignedArgs(command)`. If `Assigned` returns an error, use no options.
-3. Pass `InitArgs(Fresh(size, 1 MB, names))` to `Init`.
+- The size is the complete size of the mounted volume. Without a volume, the values of `initdb` stay. gVisor hides that a volume is missing, and shows the disk of the host. So a size above 100 GB, the largest volume, counts as no volume.
+- The names of the administrator come from `POSTGRES_CONFIG` and the command. If `Assigned` cannot read `POSTGRES_CONFIG`, for example because of an `include`, the values of `initdb` stay.
 
-Test it in the real image: a new database has the values, each source of the administrator wins, and a restore and an existing volume keep their file byte for byte.
+`checkpoint_warning` is 0, for new and existing databases. Postgres otherwise advises a larger `max_wal_size` during each fast load. This default comes before the file on the volume, so each value of the administrator wins. `pg_stat_checkpointer` still counts the checkpoints.
 
-## Rules for the integration
+`TestLimitsOfNewDatabase`, `TestNoAdviceAboutLimits`, and `TestLimitsStay` in [test/image](../../test/image/limits_test.go) test this in the real image.
+
+## Rules for the profiles
 
 1. **Order:** put the text of `Render` before the file on the volume and before `POSTGRES_CONFIG`. The last value wins, so each value of the administrator wins, also from `ALTER SYSTEM` and from the command.
 2. **Names:** give `Resolve` the names from the file on the volume, `postgresql.auto.conf`, `POSTGRES_CONFIG`, and the command. Some settings depend on each other, so one name removes its complete group. If `Assigned` returns an error, use no profile.
@@ -117,7 +121,7 @@ Measured on 25 December 2026 in region DE, with the image `e8159a0` and `bunny a
 | How large is `/dev/shm`? | `df -B1 /dev/shm` | `67108864` = 64 MB. **All containers of the pod share it.** So the parallel workers need a test before a profile uses them. |
 | Where is `/tmp`? | `df -B1 /tmp`, `cat …/memory.usage_in_bytes` | In memory (`tmpfs`), separate for each container. 1 GiB there raises the memory of the container by 1 GiB. `df` shows 67 or 101 GB, above the limit of the pod. |
 | How large is the volume? | `stat -f /var/lib/postgresql` | A volume of 1 GB has 235,607 blocks of 4,096 bytes = `965046272` bytes. So `statfs` gives the size of the volume, and `Fresh` can use it. |
-| And without a volume? | The same, and `/proc/self/mountinfo` | **The image cannot see that the volume is missing.** `VOLUME` of the base image makes a temporary volume, and gVisor hides its name: the line is the same as for a real volume. `statfs` shows the disk of the host, 3.9 TB. So `Fresh` must refuse a size above 100 GB, the largest volume. |
+| And without a volume? | The same, and `/proc/self/mountinfo` | **The image cannot see that the volume is missing.** `VOLUME` of the base image makes a temporary volume, and gVisor hides its name: the line is the same as for a real volume. `statfs` shows the disk of the host, 3.9 TB. So the supervisor gives `Fresh` no size above 100 GB, the largest volume. |
 | How long is a clean stop? | See [test/platform/rpo](../../test/platform/rpo/README.md#facts-of-the-platform) | 30.0 s from SIGTERM to SIGKILL |
 
 Then compare each profile with the present defaults. Use the same image digest, region, volume, and data. Change one group at a time, and do at least 5 runs for each side in a changing order. Save `evidence.json` before and after each run.

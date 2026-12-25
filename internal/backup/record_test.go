@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -25,55 +26,69 @@ func TestSignature(t *testing.T) {
 }
 
 func TestPut(t *testing.T) {
-	var statuses []int
-	var bodies []string
+	for name, x := range map[string]struct {
+		statuses []int
+		limit    time.Duration
+		sent     int // zero if the limit decides
+		problem  string
+	}{
+		"good":        {[]int{200}, time.Minute, 1, ""},
+		"slow down":   {[]int{503, 500, 200}, time.Minute, 3, ""},
+		"denied":      {[]int{403}, time.Minute, 1, "S3 refuses the key"},
+		"redirect":    {[]int{302}, time.Minute, 1, "302"},
+		"no such":     {[]int{404}, time.Minute, 1, "404"},
+		"long outage": {[]int{503}, 2 * time.Second, 0, "S3 does not answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bodies, err := putTo(t, x.statuses, x.limit, true)
+			if (err == nil) != (x.problem == "") || err != nil && (!strings.Contains(err.Error(), x.problem) || strings.Contains(err.Error(), "secret-key")) {
+				t.Errorf("%v, want %q", err, x.problem)
+			}
+			if x.sent > 0 && len(bodies) != x.sent || len(bodies) == 0 || bodies[0] != "record" {
+				t.Errorf("%q", bodies)
+			}
+		})
+	}
+	t.Run("without the certificate, nothing goes out", func(t *testing.T) {
+		t.Parallel()
+		if bodies, err := putTo(t, []int{200}, 20*time.Millisecond, false); err == nil || len(bodies) > 0 {
+			t.Errorf("%v %q", err, bodies)
+		}
+	})
+}
+
+// putTo writes a record to its own server, and returns what the server got. The
+// last status repeats. The server can still work on a request when put gives up,
+// so nobody reads the result before the server is closed.
+func putTo(t *testing.T, statuses []int, limit time.Duration, trusted bool) (bodies []string, err error) {
+	t.Helper()
+	var one sync.Mutex
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.Method != http.MethodPut || r.URL.Path != "/zone/magic-postgres/shop/restore.json" {
 			t.Errorf("%s %s", r.Method, r.URL.Path)
 		}
+		one.Lock()
+		defer one.Unlock()
 		bodies = append(bodies, string(body))
-		status := statuses[0]
-		if len(statuses) > 1 {
-			statuses = statuses[1:]
-		}
+		status := statuses[min(len(bodies), len(statuses))-1]
 		if status == http.StatusFound {
 			w.Header().Set("Location", "/other")
 		}
 		w.WriteHeader(status)
 	}))
 	defer s.Close()
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c := Config{Endpoint: strings.TrimPrefix(s.URL, "https://"), Region: "de", Bucket: "zone", SecretKey: "secret-key", Name: "shop", CAFile: ca}
-	for name, x := range map[string]struct {
-		statuses []int
-		sent     int
-		problem  string
-	}{
-		"good":        {[]int{200}, 1, ""},
-		"slow down":   {[]int{503, 500, 200}, 3, ""},
-		"denied":      {[]int{403}, 1, "S3 refuses the key"},
-		"redirect":    {[]int{302}, 1, "302"},
-		"no such":     {[]int{404}, 1, "404"},
-		"long outage": {[]int{503}, 0, "S3 does not answer"},
-	} {
-		statuses, bodies = x.statuses, nil
-		err := c.put(t.Context(), "/magic-postgres/shop/restore.json", []byte("record"), 100*time.Millisecond, 10*time.Millisecond)
-		if (err == nil) != (x.problem == "") || err != nil && (!strings.Contains(err.Error(), x.problem) || strings.Contains(err.Error(), "secret-key")) {
-			t.Errorf("%s: %v, want %q", name, err, x.problem)
-		}
-		if x.sent > 0 && len(bodies) != x.sent || bodies[0] != "record" {
-			t.Errorf("%s: %q", name, bodies)
+	c := Config{Endpoint: strings.TrimPrefix(s.URL, "https://"), Region: "de", Bucket: "zone", SecretKey: "secret-key", Name: "shop"}
+	if trusted {
+		c.CAFile = filepath.Join(t.TempDir(), "ca.pem")
+		if err := os.WriteFile(c.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	// Without the certificate, nothing goes out.
-	bodies, c.CAFile = nil, ""
-	if err := c.put(t.Context(), "/magic-postgres/shop/restore.json", nil, 20*time.Millisecond, 10*time.Millisecond); err == nil || len(bodies) > 0 {
-		t.Errorf("%v %q", err, bodies)
-	}
+	err = c.put(t.Context(), "/magic-postgres/shop/restore.json", []byte("record"), limit, 10*time.Millisecond)
+	s.Close()
+	return bodies, err
 }
 
 func TestListed(t *testing.T) {
