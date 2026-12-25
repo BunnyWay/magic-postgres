@@ -62,9 +62,9 @@ func (c Config) checkLoss() error {
 }
 
 func (c Config) lossPlan() string {
-	return fmt.Sprintf("Crash test:\n- one order each %v. The orders run %v, and then Postgres ends without a warning\n- %v later, nothing may have changed. Then the source is removed\n"+
+	return fmt.Sprintf("Crash test:\n- one order each %v. The orders run %v and %v more, and then Postgres ends without a warning\n- %v later, nothing may have changed. Then the source is removed\n"+
 		"- time: %d minutes, and then %d for the cleanup\n- allowance: %.2f USD, and %.2f USD for all other runs\n",
-		c.Loss.Pause(), Normal.Write, Normal.Settle, c.Loss.Minutes, c.Loss.Cleanup, c.Loss.Allowance, *c.Loss.Outside)
+		c.Loss.Pause(), Normal.Write, c.Loss.Hold(), Normal.Settle, c.Loss.Minutes, c.Loss.Cleanup, c.Loss.Allowance, *c.Loss.Outside)
 }
 
 // lossFiles returns the files of the package scale for one container.
@@ -283,6 +283,12 @@ func (l *loss) crash(ctx context.Context, r *Resource) (err error) {
 	})
 	if err != nil {
 		return errors.Join(err, endWriter(0))
+	}
+
+	select {
+	case <-ctx.Done():
+		return errors.Join(ctx.Err(), endWriter(0))
+	case <-time.After(d.Config.Loss.Hold()):
 	}
 
 	d.say("End Postgres without a warning")

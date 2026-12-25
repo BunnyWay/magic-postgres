@@ -39,6 +39,8 @@ const (
 	// scale cannot tell a slow writer from a pause.
 	minPause = 200
 	maxPause = 3000
+	// maxHold is one upload interval of the image. More only repeats the same moments.
+	maxHold = 30
 	// looks is how many times a resource must be absent.
 	looks = 3
 	// markLimit is the longest time from the answer of the crash to the mark in the
@@ -60,6 +62,8 @@ type Spec struct {
 	Cleanup int `json:"cleanup_minutes"`
 	// PauseMS is the time between two orders in milliseconds. 0 means minPause.
 	PauseMS int `json:"pause_ms,omitzero"`
+	// HoldS is how many seconds the crash comes later. It moves the crash between two uploads.
+	HoldS int `json:"hold_seconds,omitzero"`
 	// Allowance is a careful guess for this run, and never a measured cost.
 	Allowance float64 `json:"allowance_usd"`
 	// Outside is the sum for all other runs, also the open ones. Nil refuses.
@@ -82,6 +86,9 @@ func (s Spec) Pause() time.Duration {
 	return time.Duration(cmp.Or(s.PauseMS, minPause)) * time.Millisecond
 }
 
+// Hold is how much later the crash comes.
+func (s Spec) Hold() time.Duration { return time.Duration(s.HoldS) * time.Second }
+
 // target is the only accepted form of an app of this run.
 func (s Spec) target(name, id, pod, volume string) platform.Target {
 	return platform.Target{Profile: s.Profile, App: id, Name: name, Region: region, Pod: pod,
@@ -102,6 +109,7 @@ func (s Spec) Check() (problems []string) {
 	need(s.Minutes >= 1 && s.Minutes <= maxMinutes, "minutes: use 1 to %d", maxMinutes)
 	need(s.Cleanup >= 1 && s.Cleanup <= maxCleanup, "cleanup_minutes: use 1 to %d", maxCleanup)
 	need(s.PauseMS == 0 || s.PauseMS >= minPause && s.PauseMS <= maxPause, "pause_ms: use %d to %d", minPause, maxPause)
+	need(s.HoldS >= 0 && s.HoldS <= maxHold, "hold_seconds: use 0 to %d", maxHold)
 	need(s.Allowance > 0 && s.Allowance <= maxAllowance, "allowance_usd: use more than 0, and %d at most", maxAllowance)
 	if s.Outside == nil {
 		need(false, "outside_usd: the cost of all other runs is unknown")
