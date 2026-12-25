@@ -112,6 +112,8 @@ There is no setting that ignores a gap.
 
 The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2026-12-24T10:00:00Z`. The start refuses, and shows the approval for this moment. Set it, and deploy again.
 
+The old volume refuses with `MP409` while the restore is open, and after it is complete. It starts again if the restore fails with `MP408`.
+
 The moment must follow these rules:
 
 - It is after the end of the oldest backup, and not in the future.
@@ -154,7 +156,7 @@ The copy has the scheduled jobs of the original, for example "send invoices". So
 | **No automatic restore.** | Each restore needs an operator. See [What the image cannot prove](#what-the-image-cannot-prove). |
 | **The checks are not a lock.** | The image reads S3 again before the last step. A different instance can still write after this look. |
 | **No adoption of a copy.** | Its jobs stay off. |
-| **No cancel.** | A crash can leave a restore open. Only its own approval continues it, or a new approval gives it up. If the old volume returns during an open recovery of the newest data, it refuses with `MP409`. |
+| **No cancel.** | A crash can leave a restore open. Only its own approval continues it, or a new approval gives it up. While a restore is open, the old volume refuses with `MP409`. |
 | **No tablespaces.** | The image refuses such a backup. |
 | **No update of the major version.** | The backup must be from the same major version. |
 
@@ -166,7 +168,7 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 
 | Reason in the log | What to do |
 |---|---|
-| `an earlier restore did not end` | Deploy the same settings with the same volume again, and let the restore end. If this volume is lost, see [The new volume is lost too](#the-new-volume-is-lost-too). |
+| `an earlier restore did not end` | Deploy the volume of the restore with the same settings again, and let the restore end. If this volume is lost, see [The new volume is lost too](#the-new-volume-is-lost-too). |
 | `the backups changed during the restore` | A different container writes to the same place. Stop it, and start again. |
 | `this instance does not own the place in S3` | A different volume restores the same place. Decide which volume is the correct one, and stop the other container. |
 | `changes are missing in the backups` | See [A change file is missing](#a-change-file-is-missing-mp414-mp415). |

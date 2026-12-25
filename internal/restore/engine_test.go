@@ -771,6 +771,12 @@ func TestSettle(t *testing.T) {
 	open.claim(Attempt{ID: idA, Request: digest, Approval: approval, Kind: Moment, Source: shop.String(), At: at(150)})
 	done := receiptOf(t, open.encode())
 	done.complete(Done{ID: done.Open.ID, Request: done.Open.Request, Approval: approval, SystemID: 7, Timeline: 3, At: at(151)})
+	failed := receiptOf(t, open.encode())
+	failed.Open.Failed = true
+	later := receiptOf(t, done.encode())
+	later.claim(Attempt{ID: idB, Request: Request{Target: at(80)}.digest(shop), Kind: Moment, Source: shop.String(), At: noon})
+	laterFailed := receiptOf(t, later.encode())
+	laterFailed.Open.Failed = true
 	other := newReceipt(shop)
 	other.claim(Attempt{ID: idB, Request: digest, Kind: Moment, Source: shop.String(), At: at(150)})
 	otherDone := receiptOf(t, other.encode())
@@ -781,19 +787,17 @@ func TestSettle(t *testing.T) {
 		receipt *Receipt
 		reason  Reason
 	}{
-		"never restored":               {nil, nil, ""},
-		"never restored, request open": {nil, open, ""},
-		"older volume":                 {nil, done, ReasonConflict},
-		"published":                    {&record, open, ""},
-		"published, receipt done":      {&record, done, ""},
-		"published, no receipt":        {&record, nil, ReasonConflict},
-		"published, other attempt":     {&record, other, ReasonConflict},
-		"settled":                      {settled, done, ""},
-		"settled, later request open": {settled, func() *Receipt {
-			r := receiptOf(t, done.encode())
-			r.claim(Attempt{ID: idB, Request: Request{Target: at(80)}.digest(shop), Kind: Moment, Source: "x/y", At: noon})
-			return r
-		}(), ""},
+		"never restored":                 {nil, nil, ""},
+		"never restored, request open":   {nil, open, ReasonConflict},
+		"never restored, request failed": {nil, failed, ""},
+		"older volume":                   {nil, done, ReasonConflict},
+		"published":                      {&record, open, ""},
+		"published, receipt done":        {&record, done, ""},
+		"published, no receipt":          {&record, nil, ReasonConflict},
+		"published, other attempt":       {&record, other, ReasonConflict},
+		"settled":                        {settled, done, ""},
+		"settled, later request open":    {settled, later, ReasonConflict},
+		"settled, later request failed":  {settled, laterFailed, ""},
 		"settled, receipt deleted":       {settled, nil, ""},
 		"settled, other result":          {settled, otherDone, ReasonConflict},
 		"new name, settled":              {change(func(r *Record) { r.Place, r.Settled = "zone/old", true }), nil, ""},
@@ -952,8 +956,8 @@ func TestDeletedReceiptAndOpenRequest(t *testing.T) {
 	if got := w.receipt(); got.Open == nil || got.Open.ID != idB || got.Done != nil {
 		t.Errorf("%+v", got)
 	}
-	// A different open request stays.
-	r.Open.Request = Request{Target: at(80)}.digest(shop)
+	// A different request that failed stays.
+	r.Open.Request, r.Open.Failed = Request{Target: at(80)}.digest(shop), true
 	w.objects[shop.Receipt()] = r.encode()
 	if _, err := w.engine().Settle(t.Context()); err != nil {
 		t.Error(err)

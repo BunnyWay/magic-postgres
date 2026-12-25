@@ -409,45 +409,97 @@ func TestApprovalEndsWithFailure(t *testing.T) {
 	}
 }
 
-// TestOldVolumeReturns starts the original volume. Without a recovery, it needs
-// no approval.
+// TestOldVolumeReturns starts the original volume. It refuses while a restore of
+// its app is open, and after the end of it. Without a restore, it needs no
+// approval.
 func TestOldVolumeReturns(t *testing.T) {
-	w := newWorld(t)
-	old := disk(t)
-	database(t, old.Data, replayed)
-	start := func() error {
-		e := w.approver()
-		// An ordinary start needs no owner.
-		e.Volume, e.Owner = old, nil
-		_, err := e.Settle(t.Context())
-		return err
-	}
-	if err := start(); err != nil {
-		t.Errorf("before: %v", err)
-	}
-	a := w.offer()
-	if err := start(); err != nil {
-		t.Errorf("only an offer: %v", err)
-	}
-	w.on["replay"] = func(context.Context) error {
-		if err := start(); reasonOf(err) != ReasonConflict {
-			t.Errorf("during: %v", err)
+	for title, request := range map[string]Request{"newest": {}, "moment": {Target: at(45)}} {
+		w := newWorld(t)
+		old := disk(t)
+		database(t, old.Data, replayed)
+		start := func(when string, want Reason) {
+			t.Helper()
+			e := w.approver()
+			// An ordinary start needs no owner.
+			e.Volume, e.Owner = old, nil
+			if _, err := e.Settle(t.Context()); reasonOf(err) != want {
+				t.Errorf("%s, %s: %v", title, when, err)
+			}
 		}
-		return errors.New("no")
+		interrupt := func(r Request) {
+			t.Helper()
+			ctx, cancel := context.WithCancel(t.Context())
+			w.on["replay"] = func(context.Context) error {
+				start("during", ReasonConflict)
+				cancel()
+				return nil
+			}
+			if _, err := w.engine().Run(ctx, r); !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s: %v", title, err)
+			}
+			start("interrupted", ReasonConflict)
+		}
+		fail := func(r Request) {
+			t.Helper()
+			w.on["replay"] = func(context.Context) error {
+				start("during", ReasonConflict)
+				return errors.New("no")
+			}
+			if _, err := w.run(r); reasonOf(err) != ReasonReplay {
+				t.Fatalf("%s: %v", title, err)
+			}
+			start("after a failure", "")
+		}
+		start("before", "")
+		r := w.grant(request)
+		start("only an offer", "")
+		interrupt(r)
+		// The same volume continues, and fails.
+		fail(r)
+		// The volume of the next one is lost, and a new approval gives it up.
+		interrupt(w.grant(request))
+		w.volume = disk(t)
+		r = w.grant(request)
+		start("only an offer to give it up", ReasonConflict)
+		fail(r)
+
+		w.on = map[string]func(context.Context) error{}
+		if _, err := w.run(w.grant(request)); err != nil {
+			t.Fatalf("%s: %v", title, err)
+		}
+		start("after the restore", ReasonConflict)
+		if s, err := w.engine().Settle(t.Context()); err != nil || !s.Restored {
+			t.Errorf("%s, the restored volume: %+v %v", title, s, err)
+		}
 	}
-	if _, err := w.approve(a); reasonOf(err) != ReasonReplay {
+}
+
+// TestOriginalOfCopy starts the original during a copy, and after a stop of it.
+func TestOriginalOfCopy(t *testing.T) {
+	w := newWorld(t)
+	emptyOwn(w)
+	original := disk(t)
+	database(t, original.Data, replayed)
+	start := func(when string) {
+		t.Helper()
+		e := w.approver()
+		e.Volume, e.Owner, e.Own, e.Receipts = original, nil, w.source, receipts{w, stage}
+		if _, err := e.Settle(t.Context()); err != nil {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	w.on["replay"] = func(context.Context) error { start("during"); cancel(); return nil }
+	request := w.grant(Request{Source: &stage})
+	if _, err := w.engine().Run(ctx, request); !errors.Is(err, context.Canceled) || w.receipt().Open == nil {
 		t.Fatal(err)
 	}
-	if err := start(); err != nil {
-		t.Errorf("after a failure: %v", err)
-	}
+	start("interrupted")
 	w.on = map[string]func(context.Context) error{}
-	if _, err := w.approve(w.offer()); err != nil {
+	if _, err := w.run(request); err != nil {
 		t.Fatal(err)
 	}
-	if err := start(); reasonOf(err) != ReasonConflict {
-		t.Errorf("after the recovery: %v", err)
-	}
+	start("after the copy")
 }
 
 func TestOfferRefuses(t *testing.T) {

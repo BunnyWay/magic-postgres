@@ -38,27 +38,35 @@ func TestAllExtensions(t *testing.T) {
 	StandardCheck(t, d, nil)
 }
 
+// scheduleJob adds a job that writes a row each second.
+func scheduleJob(d *Database) {
+	d.t.Helper()
+	d.Query("create table runs (at timestamptz default now())")
+	d.Query("select cron.schedule('each second', '1 seconds', 'insert into runs default values')")
+}
+
+// jobRuns waits for a new row of the job.
+func jobRuns(t *testing.T, d *Database) {
+	t.Helper()
+	d.Query("truncate runs")
+	for deadline := time.Now().Add(20 * time.Second); d.Query("select count(*)::text from runs") == "0"; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the job does not run: %s", d.Query("select coalesce(string_agg(distinct return_message, '; '), 'no run') from cron.job_run_details"))
+		}
+	}
+}
+
 // TestScheduledJob shows that pg_cron runs a job, also after a restart.
 func TestScheduledJob(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
 	d := Start(t, Options{Volume: docker.Volume(t), Env: with(normal, "POSTGRES_DB", "shop")})
 	d.Query("create extension pg_cron")
-	d.Query("create table runs (at timestamptz default now())")
-	d.Query("select cron.schedule('each second', '1 seconds', 'insert into runs default values')")
-	runs := func() {
-		t.Helper()
-		d.Query("truncate runs")
-		for deadline := time.Now().Add(20 * time.Second); d.Query("select count(*)::text from runs") == "0"; time.Sleep(200 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("the job does not run: %s", d.Query("select coalesce(string_agg(distinct return_message, '; '), 'no run') from cron.job_run_details"))
-			}
-		}
-	}
-	runs()
+	scheduleJob(d)
+	jobRuns(t, d)
 	d.Stop()
 	d.Restart()
-	runs()
+	jobRuns(t, d)
 }
 
 // TestPreload shows that the libraries of the customer and of the image work
