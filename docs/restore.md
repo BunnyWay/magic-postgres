@@ -182,6 +182,7 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 | Reason in the log | What to do |
 |---|---|
 | `an earlier restore did not end` | Deploy the volume of the restore with the same settings again, and let the restore end. If this volume is lost, see [The new volume is lost too](#the-new-volume-is-lost-too). |
+| `this volume is older` | This is the old volume, from before a complete restore. Use the restored volume. To read the old data, start the old volume with a new `BACKUP_NAME`, and not with your app. Its scheduled jobs then run too. |
 | `the backups changed during the restore` | A different container writes to the same place. Stop it, and start again. |
 | `this instance does not own the place in S3` | A different volume restores the same place. Decide which volume is the correct one, and stop the other container. |
 | `changes are missing in the backups` | See [A change file is missing](#a-change-file-is-missing-mp414-mp415). |
