@@ -102,18 +102,30 @@ func TestApproval(t *testing.T) {
 func TestInterruptedRestore(t *testing.T) {
 	good := S3(t)
 	t.Parallel()
-	d := Start(t, restorer(t, good, docker.Volume(t), "BACKUP_INTERVAL", "5s"))
+	old := docker.Volume(t)
+	d := Start(t, restorer(t, good, old, "BACKUP_INTERVAL", "5s"))
 	waitFor(t, d, fullDone, 1, time.Minute)
+	// The tool has the end of a backup only in seconds.
+	time.Sleep(time.Second)
 	d.Query("create table a as select 7 as n")
+	moment := now(d)
+	d.Query("create table b as select 8 as n")
 	lose(t, d)
 
-	interrupted := func(t *testing.T) (s *s3.Server, plain, granted Options) {
+	// open runs while the restore waits for S3.
+	interrupted := func(t *testing.T, open func(*s3.Server), env ...string) (s *s3.Server, plain, granted Options) {
 		s = sameS3(t, good)
-		plain = restorer(t, s, docker.Volume(t))
+		plain = restorer(t, s, docker.Volume(t), env...)
 		granted = approved(t, plain)
-		s.SetFaults(s3.Fault{Delay: time.Second, Match: changesAfter(0)})
+		s.SetFaults(s3.Fault{Delay: 30 * time.Second, Match: changesAfter(0)})
 		d := Run(t, granted)
 		waitForFault(t, s)
+		if open != nil {
+			open(s)
+			if d.Stopped() {
+				t.Fatal("the restore ended too early, so this test proves nothing")
+			}
+		}
 		d.Kill()
 		s.SetFaults()
 		contains(t, d.Logs(), restoring)
@@ -131,7 +143,7 @@ func TestInterruptedRestore(t *testing.T) {
 
 	t.Run("same volume", func(t *testing.T) {
 		t.Parallel()
-		_, plain, granted := interrupted(t)
+		_, plain, granted := interrupted(t, nil)
 		// The rest of the restore is no approval, and other volumes have none.
 		refusedEverywhere(t, plain, "RESTORE_APPROVAL="+granted.Env["RESTORE_APPROVAL"], "REFUSED MP420")
 		other := granted
@@ -147,9 +159,31 @@ func TestInterruptedRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("old volume during a moment", func(t *testing.T) {
+		t.Parallel()
+		refuses := func(s *s3.Server, reason string) {
+			t.Helper()
+			stored, files := s.Objects(), Snapshot(t, old)
+			contains(t, Refused(t, restorer(t, s, old)), "ERROR MP409", reason)
+			if !maps.Equal(stored, s.Objects()) || files != Snapshot(t, old) {
+				t.Error("the old volume or the storage zone changed")
+			}
+		}
+		const different = "a restore to a different volume has the ID"
+		s, _, granted := interrupted(t, func(s *s3.Server) { refuses(s, different) }, "RESTORE_TO", moment)
+		refuses(s, different)
+		d := complete(t, granted)
+		if got := d.Query("select coalesce(to_regclass('b')::text, 'none')"); got != "none" {
+			t.Errorf("the moment has the later table %s", got)
+		}
+		d.Stop()
+		refuses(s, "this volume is older")
+		complete(t, granted)
+	})
+
 	t.Run("volume lost", func(t *testing.T) {
 		t.Parallel()
-		s, plain, granted := interrupted(t)
+		s, plain, granted := interrupted(t, nil)
 		stored, second := s.Objects(), plain
 		second.Volume = docker.Volume(t)
 		log := Refused(t, second)

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
@@ -32,12 +33,19 @@ func approved(t *testing.T, o Options) Options {
 	return o
 }
 
+// endFile closes the current change file, and returns its name. It is one
+// statement: if BACKUP_INTERVAL closes the file before the switch, the name is of
+// an empty file, and an idle database never uploads it.
+func endFile(d *Database) string {
+	d.t.Helper()
+	return d.Query("select pg_walfile_name(pg_switch_wal()) from pg_logical_emit_message(false, 'test', 'end')")
+}
+
 // lose stops a database without a warning, after all its changes are in S3. Its
 // volume is then gone.
 func lose(t *testing.T, d *Database) {
 	t.Helper()
-	d.Query("select pg_logical_emit_message(false, 'test', 'end')")
-	file := d.Query("select pg_walfile_name(pg_switch_wal())")
+	file := endFile(d)
 	// The tool uploads some files at the same time. Only Postgres knows that all
 	// files before this one arrived too.
 	arrived := func() bool {
@@ -52,7 +60,8 @@ func lose(t *testing.T, d *Database) {
 }
 
 // TestRestoreLostVolume is the main promise: the volume is gone, and a start
-// with an approval brings the database back. The writer proves that no row is missing.
+// with an approval brings the database back. The writer proves that no row is
+// missing. Each extension gives its answer, and a scheduled job runs again.
 func TestRestoreLostVolume(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
@@ -61,6 +70,12 @@ func TestRestoreLostVolume(t *testing.T) {
 	waitFor(t, d, fullDone, 1, time.Minute)
 	waitForRows(t, w, 200)
 	d.Query("create table marks as select 'first' as name")
+	// This is after the backup, so the restore must repeat it from the changes.
+	if err := check.PrepareExtensions(t.Context(), d.Inside(), check.ExtensionNames()...); err != nil {
+		t.Fatal(err)
+	}
+	scheduleJob(d)
+	jobRuns(t, d)
 	id := d.Query("select system_identifier::text from pg_control_system()")
 	w.Stop()
 	lose(t, d)
@@ -73,6 +88,13 @@ func TestRestoreLostVolume(t *testing.T) {
 	}
 	if got := d.Query("select name from marks"); got != "first" {
 		t.Errorf("got %q", got)
+	}
+	jobRuns(t, d)
+	// The standard check compares the database with a copy, so nothing may write.
+	d.Query("select cron.unschedule('each second')")
+	// The check asks only the extensions that are there.
+	if got, want := d.Query(`select string_agg(extname, ' ' order by extname collate "C") from pg_extension`), strings.Join(check.ExtensionNames(), " "); got != want {
+		t.Errorf("the extensions are:\n%s\nwant:\n%s", got, want)
 	}
 	// The new timeline has a full backup of its own.
 	waitFor(t, d, fullDone, 1, time.Minute)

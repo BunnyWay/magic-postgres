@@ -43,7 +43,7 @@ func copyAt(t *testing.T, d *Database, moment string) string {
 	const data = "/var/lib/postgresql/19/docker"
 	script := `
 			install -d -o postgres -g postgres -m 700 /var/lib/postgresql/19 ` + data + `
-			echo "host all all all trust" > /tmp/hba.conf
+			printf '%s\n' "local all all trust" "host all all all trust" > /tmp/hba.conf
 			gosu postgres pgbackrest --stanza=main` + target + ` restore || exit 1
 			exec gosu postgres postgres -D ` + data + ` -c listen_addresses='*' -c hba_file=/tmp/hba.conf \
 				-c archive_mode=off -c shared_preload_libraries=pg_cron,pg_stat_statements \

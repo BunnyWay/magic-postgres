@@ -450,9 +450,10 @@ func (e *Engine) settle(ctx context.Context) (Status, error) {
 		}
 	}
 	// The operator said that no other instance runs. An older volume that opens
-	// now would be a second database.
-	if o := receipt.Open; o != nil && o.Kind == Recovery && !o.Failed && (record == nil || record.ID != o.ID) {
-		return Status{}, problem(ReasonConflict, "a recovery to a different volume has the ID "+o.ID)
+	// now would be a second database in this place. A copy is open in its own
+	// place, so it never stops the original.
+	if o := receipt.Open; o != nil && !o.Failed && (record == nil || record.ID != o.ID) {
+		return Status{}, problem(ReasonConflict, "a restore to a different volume has the ID "+o.ID)
 	}
 	// This only frees space. A folder that is not ours stays, and has no effect
 	// on the database.

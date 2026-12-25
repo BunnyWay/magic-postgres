@@ -133,8 +133,7 @@ func TestCopy(t *testing.T) {
 	c.Stop()
 	c.Restart()
 	held(c)
-	c.Query("select pg_logical_emit_message(false, 'test', 'end')")
-	file := c.Query("select pg_walfile_name(pg_switch_wal())")
+	file := endFile(c)
 	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(strings.Join(keys(part(s, "copy")), " "), "/"+file+"-"); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the copy has no backups of its own")
