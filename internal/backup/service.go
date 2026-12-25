@@ -79,7 +79,7 @@ func New(v settings.Values, environ []string, data string) (*Service, []string) 
 		problems = append(problems, settings.S3Endpoint+" must be an address of Bunny S3, for example `de-s3.storage.bunnycdn.com`.")
 	}
 	if !namePattern.MatchString(name) {
-		problems = append(problems, settings.BackupName+" must have a value, because the image does not know the name of the app.")
+		problems = append(problems, settings.BackupName+" must have a value, because the image does not know the ID of the app.")
 	}
 	if len(problems) == 0 {
 		if err := c.check(); err != nil {

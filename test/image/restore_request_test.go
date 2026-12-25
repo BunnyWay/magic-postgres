@@ -84,8 +84,8 @@ func TestRestoreToMoment(t *testing.T) {
 	}
 }
 
-// TestCopy copies a database while its own volume is gone. So each change in
-// its place is a write of the copy.
+// TestCopy makes two copies of a database while its own volume is gone. So each
+// change in its place is a write of a copy.
 func TestCopy(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
@@ -106,7 +106,7 @@ func TestCopy(t *testing.T) {
 	lose(t, d)
 	source := part(s, "shop")
 
-	held := func(d *Database) {
+	held := func(t *testing.T, d *Database) {
 		t.Helper()
 		contains(t, d.Logs(), "WARNING MP411")
 		if got := d.Query("select count(*)::text || current_setting('cron.launch_active_jobs') from cron.job"); got != "1off" {
@@ -118,38 +118,47 @@ func TestCopy(t *testing.T) {
 			t.Errorf("a job ran in the copy: %s rows, and then %s", before, after)
 		}
 	}
-	env := []string{"BACKUP_INTERVAL", "5s", "BACKUP_NAME", "copy", "RESTORE_FROM", "shop", "RESTORE_TO", moment}
-	c := Start(t, approved(t, restorer(t, s, docker.Volume(t), env...)))
-	contains(t, c.Logs(), restoring, restored)
-	if got := c.Query(names); got != "a" {
-		t.Errorf("the copy has %q", got)
-	}
-	held(c)
-	secretsStay(t, c, s)
-	// The customer cannot turn the jobs on by accident.
-	c.Query("alter system set cron.launch_active_jobs = on")
-	waitFor(t, c, fullDone, 1, time.Minute)
-	c.Query("insert into marks values ('copy')")
-	c.Stop()
-	c.Restart()
-	held(c)
-	file := endFile(c)
-	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(strings.Join(keys(part(s, "copy")), " "), "/"+file+"-"); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the copy has no backups of its own")
-		}
-	}
-	c.Kill()
+	// Without BACKUP_NAME, the ID of the app selects the place.
+	for title, c := range map[string]struct{ name, app, id string }{
+		"backup name":  {"copy", "app-1", "copy"},
+		"only the app": {"", "Zk3vQ9sLw7TxB2m", "Zk3vQ9sLw7TxB2m"},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			env := []string{"BACKUP_INTERVAL", "5s", "BACKUP_NAME", c.name, "BUNNYNET_MC_APPID", c.app, "RESTORE_FROM", "shop", "RESTORE_TO", moment}
+			d := Start(t, approved(t, restorer(t, s, docker.Volume(t), env...)))
+			contains(t, d.Logs(), restoring, restored)
+			if got := d.Query(names); got != "a" {
+				t.Errorf("the copy has %q", got)
+			}
+			held(t, d)
+			secretsStay(t, d, s, c.id)
+			// The customer cannot turn the jobs on by accident.
+			d.Query("alter system set cron.launch_active_jobs = on")
+			waitFor(t, d, fullDone, 1, time.Minute)
+			d.Query("insert into marks values ('copy')")
+			d.Stop()
+			d.Restart()
+			held(t, d)
+			file := endFile(d)
+			for deadline := time.Now().Add(30 * time.Second); !strings.Contains(strings.Join(keys(part(s, c.id)), " "), "/"+file+"-"); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the copy has no backups of its own")
+				}
+			}
+			d.Kill()
 
-	// The copy loses its volume too. It comes back from its own place.
-	c = Start(t, approved(t, restorer(t, s, docker.Volume(t), env...)))
-	contains(t, c.Logs(), "The data is from test-zone/copy.", "already ran one time")
-	if got := c.Query(names); got != "a copy" {
-		t.Errorf("the copy has %q", got)
-	}
-	held(c)
-	if !maps.Equal(source, part(s, "shop")) {
-		t.Error("the copy changed the place of the original")
+			// The copy loses its volume too. It comes back from its own place.
+			d = Start(t, approved(t, restorer(t, s, docker.Volume(t), env...)))
+			contains(t, d.Logs(), "The data is from test-zone/"+c.id+".", "already ran one time")
+			if got := d.Query(names); got != "a copy" {
+				t.Errorf("the copy has %q", got)
+			}
+			held(t, d)
+			if !maps.Equal(source, part(s, "shop")) {
+				t.Error("the copy changed the place of the original")
+			}
+		})
 	}
 }
 
@@ -186,7 +195,7 @@ func TestRecordNotWritten(t *testing.T) {
 
 // secretsStay checks who can read the key after a restore. The files with it
 // are not on the volume, and the record in S3 does not have it.
-func secretsStay(t *testing.T, d *Database, s *s3.Server) {
+func secretsStay(t *testing.T, d *Database, s *s3.Server, id string) {
 	t.Helper()
 	got := root(t, d, `cd /run/magic-postgres; stat -c '%n %a %U:%G' . source.conf backup.conf `+Root+`/19/docker/magic-restore.json`)
 	want := ". 750 root:postgres\nsource.conf 640 root:postgres\nbackup.conf 640 root:postgres\n" + Root + "/19/docker/magic-restore.json 600 postgres:postgres"
@@ -196,7 +205,7 @@ func secretsStay(t *testing.T, d *Database, s *s3.Server) {
 	if _, err := d.ExecRoot("gosu", "nobody", "cat", "/run/magic-postgres/source.conf"); err == nil {
 		t.Error("a different user can read the key")
 	}
-	content, ok := s.Read(record("copy"))
+	content, ok := s.Read(record(id))
 	if !ok || strings.Contains(string(content), s3Key) || strings.Contains(string(content), "secret") {
 		t.Errorf("the record: %s", content)
 	}

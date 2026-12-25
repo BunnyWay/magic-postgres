@@ -29,8 +29,9 @@ Use one storage zone for each database.
 | Case | Value |
 |---|---|
 | [A new app for the same database](#a-new-app-for-the-same-database) | The backup ID of the old app |
-| A second database in one app | A generated ID, because both have the same app ID: `echo "db-$(openssl rand -hex 6)"` |
-| [A copy](#a-copy) in the app of the original | A generated ID, from the same command |
+| A second database in one app, also [a copy](#a-copy) | A [random ID](#make-a-random-backup-id), because both have the same app ID |
+| `MP306`, `MP307`, or `MP413` asks for a new ID | A [random ID](#make-a-random-backup-id) |
+| There is no app ID, for example outside of Magic Containers (`MP101`) | A [random ID](#make-a-random-backup-id) |
 
 Set it in `env` of `bunny.jsonc`, before the first deploy of the app. Then check the file. The check connects to nobody:
 
@@ -40,7 +41,15 @@ sh templates/check-backup-name.sh ~/my-db
 
 It cannot see which IDs other apps use.
 
-**Never change, add, or remove `BACKUP_NAME` for an existing database.** The image does not move files in S3. With a different ID, it starts a second set of backups, and the first set gets no new changes. If your database already has a `BACKUP_NAME`, keep it.
+**Never change, add, or remove `BACKUP_NAME` for an existing database**, except after one of these messages. The image does not move files in S3. With a different ID, it starts a second set of backups, and the first set gets no new changes. If your database already has a `BACKUP_NAME`, keep it.
+
+### Make a random backup ID
+
+```sh
+echo "db-$(openssl rand -hex 6)"
+```
+
+For an existing app, [send it with `env set`](magic-containers.md#a-setting-that-is-not-a-secret), and write it into `bunny.jsonc` too. [Keep it](#write-down-the-backup-id) like each backup ID.
 
 ## A new app for the same database
 

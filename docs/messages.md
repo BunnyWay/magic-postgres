@@ -88,7 +88,7 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP303` | REFUSED | The volume is empty, and S3 can have a backup. With `BACKUPS=off`, the image does not look. | Attach the volume with the data. For a new database, remove the S3 settings. |
 | `MP304` | REFUSED | The image cannot read the backups in S3. The log has the reason. | Correct the key, the zone, the address, or the passphrase. |
 | `MP305` | WARNING | S3 does not answer. The start continues when S3 answers. | Wait. Make sure that `S3_ENDPOINT` is correct. |
-| `MP306` | REFUSED | The place in S3 has the backups of a different database. | Set `BACKUP_NAME` to a new name, or attach the volume of that database. |
+| `MP306` | REFUSED | The place in S3 has the backups of a different database. | Attach the volume of that database, or set `BACKUP_NAME` to a [random ID](backup-identity.md#make-a-random-backup-id). |
 | `MP307` | REFUSED | The place in S3 is in use, but has no complete backup. | See [The place in S3 is not clear](backups.md#the-place-in-s3-is-not-clear-mp307). |
 | `MP308` | INFO | A backup is complete. The image found its files in S3. This does not close a gap. | Nothing. After `MP314`, wait for `MP315`. |
 | `MP309` | WARNING | The image could not make a backup, read S3, or confirm a new backup after a gap. The log has the reason and the next try. | Correct the problem in the log. Wait for `MP308`, and after a gap for `MP315`. |
@@ -115,11 +115,11 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP410` | INFO | The restore continues. The log has the progress. | Wait for `MP407`. |
 | `MP411` | WARNING | This database is a copy, so its scheduled jobs are off. This version cannot turn them on. | Run the commands of a job yourself. See [Jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). |
 | `MP412` | INFO | The container stopped during the restore. The volume has no database. | Start the container again. The restore starts from zero. |
-| `MP413` | REFUSED | S3 has no backup, but it has the record of a restore. | Attach the volume with the data, or set `BACKUP_NAME` to a new name. |
+| `MP413` | REFUSED | S3 has no backup, but it has the record of a restore. | Attach the volume with the data, or set `BACKUP_NAME` to a [random ID](backup-identity.md#make-a-random-backup-id). |
 | `MP414` | WARNING | A change file is missing in S3, but there are later changes. The image looks again for 2 minutes. | Wait. |
 | `MP415` | REFUSED | The change file did not arrive. The image does not open a database without it. | Do not delete the backups. See [A change file is missing](restore.md#a-change-file-is-missing-mp414-mp415). |
 | `MP416` | WARNING | The volume is empty, and S3 has a backup. The log has the approval for this volume. If an earlier recovery did not end, the approval gives it up. | Look for the old volume first. See [A lost volume](restore.md#a-lost-volume-restore_approval). |
-| `MP417` | REFUSED | The approval is wrong, too old, used, or for a different app, backup name, or volume. | Remove `RESTORE_APPROVAL`, and start again. |
+| `MP417` | REFUSED | The approval is wrong, too old, used, or for a different app, backup ID, or volume. | Remove `RESTORE_APPROVAL`, and start again. |
 | `MP419` | REFUSED | The settings have an approval, but the place in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
 | `MP420` | REFUSED | The volume is empty, and a restore needs the approval of an operator. | Attach the volume with the data. If it is lost, follow `MP416`. |
 

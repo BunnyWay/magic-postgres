@@ -30,6 +30,7 @@ const (
 	ReasonOwner       Reason = "this instance does not own the place in S3"
 	ReasonReceipt     Reason = "the record of earlier restores is not clear"
 	ReasonConflict    Reason = "an earlier restore did not end"
+	ReasonOlder       Reason = "this volume is older than the last restore"
 	ReasonLostResult  Reason = "the result of the last restore is not in the backups"
 	ReasonVolume      Reason = "the volume is not safe to use"
 	ReasonSpace       Reason = "the volume is too small"

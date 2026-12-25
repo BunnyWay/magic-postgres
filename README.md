@@ -77,7 +77,7 @@ You need:
    bunny apps deploy --container db
    ```
 
-You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, a copy, or a second database in one app needs [`BACKUP_NAME`](docs/backup-identity.md#when-you-need-backup_name).
+You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, or a second database in one app, needs [`BACKUP_NAME`](docs/backup-identity.md#when-you-need-backup_name).
 
 The [deployment guide](docs/magic-containers.md#deploy) explains each step, and the standalone templates.
 
@@ -204,10 +204,10 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `BACKUPS` | `auto` | `auto` turns backups on when the three S3 settings exist. `on` and `off` force it. |
 | `BACKUP_DAYS` | `14` | How many days back you can restore. |
 | `BACKUP_INTERVAL` | `30s` | The longest time before a change goes to S3, from `5s` to `1h`. |
-| `BACKUP_NAME` | From the app | The name of this database in the storage zone. Set it for two databases in one app. |
+| `BACKUP_NAME` | From the app | The backup ID: the place of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app. |
 | `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
 | `AUTO_RESTORE` | `on` | Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`. |
-| `RESTORE_FROM` | Own backup | The backup name of a different database to copy. |
+| `RESTORE_FROM` | Own backup | The backup ID of the database to copy. |
 | `RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
 | `ALLOWED_IPS` | Nobody | IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody. |

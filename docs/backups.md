@@ -140,9 +140,9 @@ Not tested: two containers that use the same place in S3. Nothing in S3 stops th
 The place has files, but no complete backup. This can happen when the first start of the backups was interrupted. The image cannot prove who owns these files. It never repairs or deletes them.
 
 1. Do not delete anything yet.
-2. **You have the volume with the data:** set `BACKUP_NAME` to a new name, and deploy again. The first full backup starts immediately. Wait for `MP308`.
-3. **The volume is empty, and you expected data:** attach the volume with the data. Do not continue with a new name.
-4. **The database is new, and there is no data to lose:** set `BACKUP_NAME` to a new name.
+2. **You have the volume with the data:** [set](magic-containers.md#change-something-later) `BACKUP_NAME` to a [random ID](backup-identity.md#make-a-random-backup-id). The first full backup starts immediately. Wait for `MP308`.
+3. **The volume is empty, and you expected data:** attach the volume with the data. Do not continue with a new ID.
+4. **The database is new, and there is no data to lose:** set `BACKUP_NAME` to a random ID, as in step 2.
 5. Look at the files in the old place later. Delete them only if you know what they are.
 
 ## Events for programs

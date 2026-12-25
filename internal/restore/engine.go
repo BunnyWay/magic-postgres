@@ -460,7 +460,7 @@ func (e *Engine) settle(ctx context.Context) (Status, error) {
 	_ = e.Volume.clear()
 	if record == nil {
 		if receipt.Done != nil {
-			return Status{}, problem(ReasonConflict, "a restore ended on a different volume, and this volume is older")
+			return Status{}, problem(ReasonOlder, "that restore has the ID "+receipt.Done.ID)
 		}
 		return Status{}, nil
 	}
@@ -494,6 +494,8 @@ func (e *Engine) complete(ctx context.Context, record *Record, receipt *Receipt,
 		case open && receipt.Open.ID == record.ID:
 		case record.Settled && !open && d == nil:
 			// Somebody deleted the receipt. The record on the volume replaces it.
+		case d != nil:
+			return problem(ReasonOlder, "that restore has the ID "+d.ID)
 		default:
 			return conflict
 		}

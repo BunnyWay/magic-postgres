@@ -236,12 +236,12 @@ var (
 	BackupForeign = add(Message{
 		Code: "MP306", Level: Refusal,
 		What: "The place for the backups in S3 belongs to a different database.",
-		Next: "Set BACKUP_NAME to a new name, or attach the volume of that database.",
+		Next: "Attach the volume of that database, or set BACKUP_NAME to a new, random backup ID.",
 	})
 	BackupUnclear = add(Message{
 		Code: "MP307", Level: Refusal,
 		What: "The place for the backups in S3 is in use, but it has no complete backup.",
-		Next: "Attach the volume with the data, or set BACKUP_NAME to a new name. Do not delete unknown files.",
+		Next: "Attach the volume with the data, or set BACKUP_NAME to a new, random backup ID. Do not delete unknown files.",
 	})
 	BackupDone = add(Message{
 		Code: "MP308", Level: Info,
