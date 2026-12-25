@@ -150,6 +150,11 @@ func (c Config) render() (string, error) {
 	b.WriteString("\n[global:archive-push]\n")
 	line("process-max", "4")
 
+	// The check before a deletion reads every file, and most of its time is CPU.
+	// Two processes use about one CPU, so that the database keeps the rest.
+	b.WriteString("\n[global:verify]\n")
+	line("process-max", "2")
+
 	b.WriteString("\n[" + Stanza + "]\n")
 	line("pg1-path", c.Data)
 	line("pg1-socket-path", c.Socket)
