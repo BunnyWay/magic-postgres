@@ -36,7 +36,12 @@ If the volume is directly at `PGDATA`, each new container creates a new self-sig
 
 ## Certificate from an authority
 
-The image can get a certificate with ACME, and renew it without a stop of Postgres. This is off by default. **Nobody tested it with a real authority or on Magic Containers.**
+The image can get a certificate with ACME, and renew it without a stop of Postgres. This is off by default.
+
+| State | What |
+|---|---|
+| **Proven** on Magic Containers, one run with the test directory ("staging") of Let's Encrypt | A certificate for the public IPv4 address. No access from outside before it. A login with `verify-full`. Port 80 is closed after the request. A restart keeps the certificate, without a new request. |
+| **Not proven** with a real authority | The production directory, a renewal, a domain name, and IPv6 |
 
 It needs `ALLOWED_IPS`, a volume at `/var/lib/postgresql`, and all of these:
 
@@ -47,8 +52,19 @@ It needs `ALLOWED_IPS`, a volume at `/var/lib/postgresql`, and all of these:
 | `ACME_LISTEN` | The address in the container for port 80 of the public address, for example `0.0.0.0:80`. The port is open only during a request. |
 | `TLS_DOMAIN` or `ACME_PUBLIC_IPS` | The name in the certificate. The image never finds it on its own. |
 
-`ACME_PROFILE` is optional. The image sends no email address.
+`ACME_PROFILE` is optional. For an IP address, Let's Encrypt needs `shortlived`: the certificate is valid for about 6 days. The image sends no email address.
 
+**One endpoint must have both ports.** An app can have only one Anycast endpoint, and `apps endpoints add` knows only one port. Put this into the container in `bunny.jsonc` before the first deploy:
+
+```json
+"endpoints": [{"type": "anycast", "name": "outside", "ssl": false,
+  "ports": [{"public": 5432, "container": 5432}, {"public": 80, "container": 80}]}]
+```
+
+Then read the address with `bunny apps endpoints list`, and add the settings. Without them, nobody outside can connect.
+
+- **The first certificate can be late.** In the test, it came 53 seconds after the settings. But the address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after 15 to 19 minutes. A test of an earlier image got its certificate this way. Do not restart the container: that does not help.
+- **For a test with staging**, put the staging root certificates of Let's Encrypt into a folder on the volume, and set `SSL_CERT_DIR` to it. Without them, the image refuses the certificate, and waits at least 34 hours.
 - Before the first certificate, and after the end of the last one, only your app can connect. It needs TLS. The self-signed certificate never opens the database here.
 - After a failure, the image waits 15 minutes, then longer, up to 6 hours. It waits up to 60 hours if the authority asks for it, or if nobody can use the certificate.
 - A restart does not make the pause shorter. A different authority, name, address, or profile does.
