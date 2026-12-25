@@ -319,7 +319,7 @@ func inContainer(l *Ledger, r *Resource, args []string) bool {
 		}
 	}
 	if l.Config.Loss != nil {
-		files, err := lossFiles(r == l.Source)
+		files, err := l.Config.lossFiles(r == l.Source)
 		if err != nil {
 			return false
 		}

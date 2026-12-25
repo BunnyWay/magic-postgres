@@ -2,7 +2,14 @@
 
 How many confirmed writes does a sudden end of Postgres cost? The limit is 1 minute.
 
-**State: ready for a run on the platform, and never run there.** A complete run with the real image passed on one computer: a real crash, and then a real restore. The crash script and one long writer command also ran on Magic Containers.
+**State: the driver works on Magic Containers.** Two complete runs passed on 25 December 2026, both with the old image `e8159a0`. They are a rehearsal, and no evidence for a newer image.
+
+| Run | One order each | Lost window | Confirmed | Lost | Uncertain | Duration |
+|---|---|---|---|---|---|---|
+| `484193aa` | 200 ms | 6.4 s | 786 | 32 | 0 | 11 minutes |
+| `e47c0081` | 3 s | 25.8 s | 54 | 9 | 0 | 11 minutes |
+
+Do not read the difference as an effect of the rate. The loss also depends on the moment of the crash between two uploads, and each rate has only one run.
 
 ```sh
 go test -short -race ./test/platform/rpo/...    # 5 seconds, no Docker, no network
@@ -18,19 +25,19 @@ go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the e
 
 ## The live run
 
-`IMAGE` is the private candidate, `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST`. `-outside-usd` is the allocation for all other runs: 350 on 25 December 2026.
+`IMAGE` is the private candidate, `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST`. `-outside-usd` is the allocation for all other runs: 400 on 25 December 2026. Add 5 for each earlier run of this test.
 
 ```sh
 up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1"    # a new folder for each run
-/tmp/rpo plan -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 350    # starts nothing
+/tmp/rpo plan -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 400    # starts nothing
 
 /tmp/rpo run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 350
+  -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 400
 
 /tmp/rpo cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"    # only after a dead run
 ```
 
-`run` creates everything, removes everything, and prints the verdict. It needs 2 hours at most. Ctrl-C and SIGTERM start the cleanup. One run is one measurement: the loss depends on the moment between two uploads.
+`run` creates everything, removes everything, and prints the verdict. `-pause-ms` is the time between two orders, from 200 (the default) to 3000. Do one run with each of the two values, in different folders. A run needs about 11 minutes, and 2 hours at most. Ctrl-C and SIGTERM start the cleanup. One run is one measurement: the loss depends on the moment between two uploads.
 
 | Result of `check` | Code | Meaning |
 |---|---|---|
@@ -61,7 +68,7 @@ These ends are refused: `undeploy`, `delete`, SIGTERM, SIGKILL without the freez
 
 ## The writer
 
-A single `apps exec` for each order is too slow. So [one long command](../../scale/stream.go) writes up to 3,000 orders inside the container, one after the other. Its output is the only connection.
+A single `apps exec` for each order is too slow. So [one long command](../../scale/stream.go) writes orders for at least 10 minutes inside the container, one after the other. Its output is the only connection.
 
 | Line | When | In the journal on this computer |
 |---|---|---|
@@ -136,5 +143,8 @@ They are in the folder `evidence` of the run. No file has a secret: the driver c
 
 ## Not proven
 
-- **The loss on the platform.** A complete run exists only on one computer, with an S3 stand-in.
+- **The largest possible loss.** Two runs are two moments between two uploads, and no upper limit.
+- **A newer image.** Both runs used `e8159a0`.
+- **A pause above 3 seconds between two orders.** The checker refuses a pause above 5 seconds.
+- **The real cost.** 5 USD is an allowance, and nobody measured the cost.
 - **The facts in `evidence.json`.** The checker compares them, but it trusts the runner that wrote them.

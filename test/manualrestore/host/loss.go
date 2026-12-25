@@ -27,9 +27,8 @@ const (
 	// crashed is the word of the gate for the end of the source.
 	crashed    = "crash"
 	streamName = "stream.sql"
-	// The writer must live longer than the test, so these are 10 minutes at least.
-	streamOrders = 3000
-	streamPause  = 200 * time.Millisecond
+	// streamTime is the shortest life of the writer. It must live longer than the test.
+	streamTime = 10 * time.Minute
 	// longPause is a bit less than the longest pause that the checker accepts.
 	longPause = 4 * time.Second
 	// lastAnswers is how long the writer can end by itself after the crash. The mark in
@@ -63,21 +62,22 @@ func (c Config) checkLoss() error {
 }
 
 func (c Config) lossPlan() string {
-	return fmt.Sprintf("Crash test:\n- the orders run %v, and then Postgres ends without a warning\n- %v later, nothing may have changed. Then the source is removed\n"+
+	return fmt.Sprintf("Crash test:\n- one order each %v. The orders run %v, and then Postgres ends without a warning\n- %v later, nothing may have changed. Then the source is removed\n"+
 		"- time: %d minutes, and then %d for the cleanup\n- allowance: %.2f USD, and %.2f USD for all other runs\n",
-		Normal.Write, Normal.Settle, c.Loss.Minutes, c.Loss.Cleanup, c.Loss.Allowance, *c.Loss.Outside)
+		c.Loss.Pause(), Normal.Write, Normal.Settle, c.Loss.Minutes, c.Loss.Cleanup, c.Loss.Allowance, *c.Loss.Outside)
 }
 
 // lossFiles returns the files of the package scale for one container.
-func lossFiles(source bool) (map[string][]byte, error) {
+func (c Config) lossFiles(source bool) (map[string][]byte, error) {
 	check, err := scale.CheckScript(lossLayout)
 	files := map[string][]byte{"check.sql": []byte(check)}
 	if !source {
 		files["copy.sh"] = copyFile
 		return files, err
 	}
+	pause := c.Loss.Pause()
 	load, err2 := scale.LoadScript(lossLayout, 0, lossLayout.Chunks, 32)
-	files["load.sql"], files[streamName] = []byte(load), []byte(scale.StreamScript(streamOrders, streamPause))
+	files["load.sql"], files[streamName] = []byte(load), []byte(scale.StreamScript(int(streamTime/pause), pause))
 	return files, errors.Join(err, err2)
 }
 
@@ -113,7 +113,7 @@ func (l *loss) live(r *Resource, found platform.Target) {
 }
 
 func (l *loss) put(ctx context.Context, r *Resource, source bool) error {
-	files, err := lossFiles(source)
+	files, err := l.d.Config.lossFiles(source)
 	if err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (l *loss) crash(ctx context.Context, r *Resource) (err error) {
 		l.out.Delay = stream.Delay().Seconds()
 		return stream.Close()
 	}
-	err = d.until(ctx, streamOrders*streamPause, "orders without a pause", func() (bool, error) {
+	err = d.until(ctx, streamTime, "orders without a pause", func() (bool, error) {
 		done, err := out.ready(d.Time.Write)
 		select {
 		case <-ended:
