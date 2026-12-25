@@ -21,7 +21,7 @@ import (
 // notProven is in each plan and each result.
 func notProven(t Track) []string {
 	list := []string{
-		"Automatic takeover: the image does not have it. AUTO_RESTORE has no effect, and an empty volume with a backup refuses with MP401.",
+		"Automatic takeover: the image does not have it. An empty volume with a backup refuses to start without the approval of an operator.",
 		"Fencing: a stopped app and a free volume do not prove that no old writer exists.",
 		"A sudden loss of the container, the volume, or the computer.",
 		"A clean stop: MP215 is only in the log, and the test does not read the log.",

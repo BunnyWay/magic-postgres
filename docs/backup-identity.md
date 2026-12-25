@@ -43,7 +43,7 @@ The new app has a new app ID, so it cannot find the old backups itself. You must
 1. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
 2. Set `BACKUP_NAME` to the backup ID of the old database. If it had no `BACKUP_NAME`, use the **old** app ID.
 3. Use the same storage zone and the same `BACKUP_PASSPHRASE`.
-4. With the old volume, the database starts. With an empty volume, the image refuses with `MP401`, because [the restore is off](restore.md).
+4. With the old volume, the database starts. With an empty volume, the image refuses with `MP420`, until you [approve the restore](restore.md#a-lost-volume-restore_approval).
 
 **Never leave `BACKUP_NAME` out here.** With an empty volume, the image then creates a new empty database. The log shows only the normal `MP202`, and no warning.
 
@@ -58,7 +58,7 @@ A clone reads one place, and writes to a different one. Set both:
 
 `check-backup-name.sh` refuses `RESTORE_FROM` without `BACKUP_NAME`. It shows a note if both are the same. It cannot see the names of other apps.
 
-The clone has the same S3 key, and this key can also write to the original. The image refuses a clone today with `MP403`. See [A copy](restore.md#a-copy-restore_from).
+The clone has the same S3 key, and this key can also write to the original. A clone needs an approval. See [A copy](restore.md#a-copy-restore_from).
 
 ## What is tested
 
@@ -71,9 +71,9 @@ The clone has the same S3 key, and this key can also write to the original. The 
 | Only the app ID: the place has this ID | Passed | **Not tested** |
 | New container, same volume and app ID: same place | Passed | **Not tested** |
 | New app, old volume, old backup ID: same place | Passed | Not tested |
-| New app, empty volume, old backup ID: `MP401`, S3 unchanged | Passed | Passed, see `MC-EMPTY-GUARD` in [Release gates](release-gates.md) |
+| New app, empty volume, old backup ID: refused, S3 unchanged | Passed | Passed with `MP401` of an older image, see `MC-EMPTY-GUARD` in [Release gates](release-gates.md) |
 | New app, empty volume, no name: new empty database | Confirmed | Not tested |
-| Clone: `MP403`, S3 unchanged | Passed | Not tested |
+| Clone without an approval: `MP420`, S3 unchanged | Passed | Not tested |
 | Two clones with the same `BACKUP_NAME` | Not tested | Not tested |
 | Two databases in one app | Not tested | Not tested |
 

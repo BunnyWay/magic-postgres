@@ -38,12 +38,6 @@ type Receipts interface {
 	Write(ctx context.Context, content []byte) error
 }
 
-// Owner tells if this instance owns the own place now. The engine asks directly
-// before each write to S3, and before the database gets its name.
-type Owner interface {
-	Check(ctx context.Context) error
-}
-
 // Tool writes a backup into an empty folder. It must follow Plan.ToolArgs, and
 // must return only after all its processes ended. A warning about a damaged page
 // must be an error, because pgBackRest can end with 0 after it.
@@ -81,6 +75,9 @@ type Engine struct {
 	Report func(Progress)
 	Every  time.Duration
 	Now    func() time.Time
+	// OnPlan hears about the plan of an approved restore, before the first change.
+	// It is optional.
+	OnPlan func(Plan)
 	// OnGap hears about a gap one time, before the engine looks again. It is
 	// optional.
 	OnGap func(Gap)
@@ -147,7 +144,10 @@ func (e *Engine) run(ctx context.Context, r Request) (Result, error) {
 	}
 
 	// Only from here on, something changes.
-	if err := e.owns(ctx); err != nil {
+	if e.OnPlan != nil {
+		e.OnPlan(p)
+	}
+	if err := e.owns(ctx, p.approval, receipt); err != nil {
 		return Result{}, err
 	}
 	if err := e.Volume.clear(); err != nil {
@@ -157,7 +157,7 @@ func (e *Engine) run(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	receipt.claim(Attempt{ID: p.Attempt, Request: p.request, Approval: p.approval, Kind: p.Kind, Source: p.Source.String(), Target: p.Target, At: e.now()})
-	if err := e.save(ctx, receipt); err != nil {
+	if err := e.save(ctx, p.approval, receipt); err != nil {
 		return Result{}, err
 	}
 	record := Record{ID: p.Attempt, Kind: p.Kind, Request: p.request, Approval: p.approval, Place: p.Own.String(), SystemID: p.SystemID, Backup: p.Backup}
@@ -202,14 +202,18 @@ func (e *Engine) plan(ctx context.Context, r Request, receipt *Receipt) (p Plan,
 	// A used approval never falls back to the newest data: a new loss needs a new
 	// decision.
 	o, request, approval := receipt.Open, r.digest(own), r.Approval.digest(own)
-	if receipt.consumed(approval) || o != nil && o.Failed && o.Approval == approval {
+	mine := o != nil && o.Approval == approval
+	switch {
+	case receipt.consumed(approval) || mine && o.Failed:
 		return p, false, problem(ReasonApprovalEnd, "")
+	case receipt.givenUp(approval):
+		return p, false, problem(ReasonApprovalEnd, "a later approval gave this restore up")
 	}
 	approved, err := e.approved(*r.Approval)
 	if err != nil {
 		return p, false, err
 	}
-	if o != nil && !o.Failed && o.ID != r.Discard && (o.Request != request || o.Approval != approval) {
+	if o != nil && !o.Failed && o.ID != approved.GivesUp && !(mine && o.Request == request) {
 		return p, false, problem(ReasonConflict, "its ID is "+o.ID)
 	}
 
@@ -220,6 +224,11 @@ func (e *Engine) plan(ctx context.Context, r Request, receipt *Receipt) (p Plan,
 	p.Kind, p.Attempt, p.Source, p.Own = kind, rand.Text(), from.Place(), own
 	p.request, p.approval = request, approval
 	now := e.facts(p, r, receipt)
+	p.GivesUp = now.GivesUp
+	if mine {
+		// The own attempt already replaced the one that the approval gives up.
+		p.GivesUp, now.GivesUp = "", approved.GivesUp
+	}
 	if now.ID = approved.ID; now != approved {
 		return Plan{}, false, problem(ReasonApproval, "the request, the backups, or the record changed after this volume issued it")
 	}
@@ -355,7 +364,7 @@ func (e *Engine) stage(ctx context.Context, p Plan, record *Record, receipt *Rec
 	if err := writeRecord(folder, *record, e.Volume.Own); err != nil {
 		return none, err
 	}
-	if err := e.owns(ctx); err != nil {
+	if err := e.owns(ctx, p.approval, receipt); err != nil {
 		return none, err
 	}
 	return evidence, e.Volume.publish()
@@ -395,7 +404,7 @@ func (e *Engine) fail(ctx context.Context, receipt *Receipt, cause error) error 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	receipt.Open.Failed = true
-	err := e.save(ctx, receipt)
+	err := e.save(ctx, receipt.Open.Approval, receipt)
 	if err == nil {
 		// The operator can now use the old volume again, so the approval ends.
 		err = e.Volume.retire()
@@ -488,7 +497,7 @@ func (e *Engine) complete(ctx context.Context, record *Record, receipt *Receipt,
 			return conflict
 		}
 		receipt.complete(Done{ID: record.ID, Request: record.Request, SystemID: record.SystemID, Timeline: record.Timeline, Approval: record.Approval, At: e.now()})
-		if err := e.save(ctx, receipt); err != nil {
+		if err := e.save(ctx, record.Approval, receipt); err != nil {
 			return err
 		}
 	} else if record.Settled {
@@ -511,12 +520,6 @@ func (e *Engine) Adopt(ctx context.Context, id string) error {
 	if s.Copy == "" || s.Copy != id {
 		return problem(ReasonRequest, "this is not the ID of the copy")
 	}
-	if e.Owner == nil {
-		return problem(ReasonSetup, "")
-	}
-	if err := e.owns(ctx); err != nil {
-		return err
-	}
 	record, err := readRecord(e.Volume.Data)
 	if err != nil {
 		return err
@@ -528,7 +531,7 @@ func (e *Engine) Adopt(ctx context.Context, id string) error {
 		}
 		if receipt.Adopted != id {
 			receipt.Adopted = id
-			if err := e.save(ctx, receipt); err != nil {
+			if err := e.save(ctx, record.Approval, receipt); err != nil {
 				return err
 			}
 		}
@@ -545,13 +548,18 @@ func (e *Engine) receipt(ctx context.Context) (*Receipt, error) {
 	if err = errors.Join(err, ctx.Err()); err != nil {
 		return nil, because(ReasonReceipt, "the image cannot read it", err)
 	}
-	return parseReceipt(content, e.Receipts.Place())
+	r, err := parseReceipt(content, e.Receipts.Place())
+	if err != nil {
+		return nil, err
+	}
+	r.stored = content
+	return r, nil
 }
 
 // save writes the receipt, and reads it again. S3 has no lock, so a different
 // instance can write at the same time.
-func (e *Engine) save(ctx context.Context, r *Receipt) error {
-	if err := e.owns(ctx); err != nil {
+func (e *Engine) save(ctx context.Context, approval string, r *Receipt) error {
+	if err := e.owns(ctx, approval, r); err != nil {
 		return err
 	}
 	content := r.encode()
@@ -565,14 +573,15 @@ func (e *Engine) save(ctx context.Context, r *Receipt) error {
 	if err = errors.Join(err, ctx.Err()); err != nil {
 		return because(ReasonReceipt, "the image cannot write it", err)
 	}
+	r.stored = content
 	return nil
 }
 
-func (e *Engine) owns(ctx context.Context) error {
+func (e *Engine) owns(ctx context.Context, approval string, r *Receipt) error {
 	if e.Owner == nil {
 		return problem(ReasonSetup, "")
 	}
-	if err := errors.Join(e.Owner.Check(ctx), ctx.Err()); err != nil {
+	if err := errors.Join(e.Owner.Check(ctx, Claim{Approval: approval, Record: r.stored}), ctx.Err()); err != nil {
 		return because(ReasonOwner, "", err)
 	}
 	return nil

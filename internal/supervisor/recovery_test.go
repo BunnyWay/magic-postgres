@@ -23,6 +23,7 @@ var ownPlace = restore.Place{Endpoint: "de-s3.storage.bunnycdn.com", Bucket: "zo
 type zone struct {
 	t       *testing.T
 	archive restore.Archive
+	record  []byte
 	err     error
 }
 
@@ -33,14 +34,18 @@ func (p *zone) Look(context.Context) (restore.Archive, error) {
 func (p *zone) Describe(_ context.Context, label string) (restore.Contents, error) {
 	return restore.Contents{Label: label, Size: 1 << 20}, p.err
 }
-func (p *zone) Read(context.Context) ([]byte, error) { return nil, fs.ErrNotExist }
+func (p *zone) Read(context.Context) ([]byte, error) {
+	if p.record == nil {
+		return nil, fs.ErrNotExist
+	}
+	return p.record, nil
+}
 func (p *zone) Write(context.Context, []byte) error {
-	p.t.Error("the image writes to S3 without an owner")
+	p.t.Error("the image writes to S3 without an approval")
 	return nil
 }
 
-// lost is a start with an empty volume and a backup, as in the product: there
-// is no owner.
+// lost is a start with an empty volume and a backup.
 func lost(t *testing.T, environ ...string) (*supervisor, *restore.Engine, *zone, *bytes.Buffer) {
 	t.Helper()
 	log := new(bytes.Buffer)
@@ -101,93 +106,39 @@ func offered(t *testing.T, log string) string {
 	return strings.TrimSuffix(strings.Fields(rest)[0], ".")
 }
 
-// TestApprovalInTheProduct follows an operator with the image of today. The
-// image offers and checks the approval, and never restores.
-func TestApprovalInTheProduct(t *testing.T) {
-	s, e, _, log := lost(t, appID)
-	if s.owner != nil {
-		t.Fatal("the product has an owner")
+// TestOfferText has what an operator reads before the decision.
+func TestOfferText(t *testing.T) {
+	offer := func(record []byte) string {
+		s, e, p, log := lost(t, appID)
+		p.record = record
+		if p := refusal(t, s.unapproved(t.Context(), e, request(s.values, ownPlace), message.ApprovalNeeded, nil)); p.message != message.ApprovalNeeded {
+			t.Errorf("got %s", p.message.Code)
+		}
+		if text := offered(t, log.String()); !strings.HasPrefix(text, "app-1/shop/") {
+			t.Errorf("the approval is %q", text)
+		}
+		if got := content(t, e.Volume.Root); len(got) != 1 || got[0] != "docker.recovery.json" {
+			t.Errorf("the volume has %v", got)
+		}
+		return log.String()
 	}
-	if p := refusal(t, s.unapproved(t.Context(), e, request(s.values, ownPlace), message.RestoreNotReady, nil)); p.message != message.RestoreNotReady {
-		t.Errorf("got %s", p.message.Code)
-	}
-	text := offered(t, log.String())
-	if !strings.HasPrefix(text, "app-1/shop/") {
-		t.Errorf("the approval is %q", text)
-	}
-	for _, part := range []string{"WARNING MP416", "stop the old instance", "one time", "only checks"} {
-		if !strings.Contains(log.String(), part) {
-			t.Errorf("%q is not in:\n%s", part, log)
+	text := offer(nil)
+	for _, part := range []string{"WARNING MP416", "stop the old instance", "one time", "only one volume"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("%q is not in:\n%s", part, text)
 		}
 	}
-	if got := content(t, e.Volume.Root); len(got) != 1 || got[0] != "docker.recovery.json" {
-		t.Fatalf("the volume has %v", got)
+	if strings.Contains(text, "earlier recovery") {
+		t.Errorf("nothing is open:\n%s", text)
 	}
-
-	// The operator sets it. The same volume accepts it, and nothing changes.
-	next, again, _, _ := lost(t, appID, "RESTORE_APPROVAL="+text)
-	again.Volume = e.Volume
-	for range 2 {
-		p := refusal(t, next.unowned(t.Context(), again, request(next.values, ownPlace), nil))
-		details := strings.Join(p.details, "\n")
-		if p.message != message.ApprovalNotReady {
-			t.Errorf("got %s: %s", p.message.Code, details)
-		}
-		for _, limit := range []string{"no proof that the old instance stopped", "copy of this volume", settings.AppID} {
-			if !strings.Contains(details, limit) {
-				t.Errorf("%q is not in:\n%s", limit, details)
-			}
-		}
-	}
-	if got := content(t, e.Volume.Root); len(got) != 1 {
-		t.Errorf("the volume has %v", got)
-	}
-
-	// The same setting on a different empty volume.
-	other, elsewhere, _, _ := lost(t, appID, "RESTORE_APPROVAL="+text)
-	if p := refusal(t, other.unowned(t.Context(), elsewhere, request(other.values, ownPlace), nil)); p.message != message.ApprovalWrong {
-		t.Errorf("a different volume: %s", p.message.Code)
-	}
-	if got := content(t, elsewhere.Volume.Root); len(got) != 0 {
-		t.Errorf("the other volume has %v", got)
-	}
-}
-
-// TestApprovalRefused has approvals that this start must not accept.
-func TestApprovalRefused(t *testing.T) {
 	const id = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	for name, c := range map[string]struct {
-		environ []string
-		change  func(*zone)
-		message message.Message
-		detail  string
-	}{
-		"not from this volume": {[]string{appID, "RESTORE_APPROVAL=app-1/shop/" + id}, func(*zone) {}, message.ApprovalWrong, "no clear ID"},
-		"other app":            {[]string{appID, "RESTORE_APPROVAL=app-2/shop/" + id}, func(*zone) {}, message.ApprovalWrong, "different app"},
-		"other name":           {[]string{appID, "RESTORE_APPROVAL=app-1/stage/" + id}, func(*zone) {}, message.ApprovalWrong, "backup name"},
-		"no app":               {[]string{"RESTORE_APPROVAL=app-1/shop/" + id}, func(*zone) {}, message.ApprovalWrong, "does not name the app"},
-	} {
-		s, e, p, _ := lost(t, c.environ...)
-		c.change(p)
-		got := refusal(t, s.unowned(t.Context(), e, request(s.values, ownPlace), nil))
-		if text := strings.Join(got.details, "\n"); got.message != c.message || !strings.Contains(text, c.detail) {
-			t.Errorf("%s: %s %s", name, got.message.Code, text)
+	digest := strings.Repeat("a", 64)
+	text = offer([]byte(`{"version":1,"place":"zone/shop","consumed":[],"open":{"id":"` + id + `","request":"` + digest + `","approval":"` + digest +
+		`","kind":"recovery","source":"zone/shop","at":"2026-12-24T10:00:00Z"}}`))
+	for _, part := range []string{"An earlier recovery did not end", id, "2026-12-24T10:00:00Z", "This approval gives it up"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("%q is not in:\n%s", part, text)
 		}
-		if got := content(t, e.Volume.Root); len(got) != 0 {
-			t.Errorf("%s: the volume has %v", name, got)
-		}
-	}
-	// If S3 is the problem, the approval can still be correct. So the image does
-	// not ask the operator to remove it.
-	s, e, _, log := lost(t, appID)
-	if _, err := s.offer(t.Context(), e, restore.Request{}); err != nil {
-		t.Fatal(err)
-	}
-	s, again, p, _ := lost(t, appID, "RESTORE_APPROVAL="+offered(t, log.String()))
-	again.Volume, p.err = e.Volume, errors.New("do-not-print")
-	got := refusal(t, s.unowned(t.Context(), again, request(s.values, ownPlace), nil))
-	if text := strings.Join(got.details, "\n"); got.message != message.RestoreNotReady || !strings.Contains(text, "cannot be read") || strings.Contains(text, "do-not-print") {
-		t.Errorf("S3 fails: %s %s", got.message.Code, text)
 	}
 }
 
@@ -207,9 +158,9 @@ func TestNoOffer(t *testing.T) {
 	} {
 		s, e, p, log := lost(t, c.environ...)
 		c.change(s, p)
-		got := refusal(t, s.unapproved(t.Context(), e, restore.Request{}, message.RestoreNotReady, []string{"first"}))
+		got := refusal(t, s.unapproved(t.Context(), e, restore.Request{}, message.ApprovalNeeded, []string{"first"}))
 		text := strings.Join(got.details, "\n")
-		if got.message != message.RestoreNotReady || !strings.HasPrefix(text, "first\n") || !strings.Contains(text, "no approval") || !strings.Contains(text, c.detail) || strings.Contains(text, "do-not-print") {
+		if got.message != message.ApprovalNeeded || !strings.HasPrefix(text, "first\n") || !strings.Contains(text, "no approval") || !strings.Contains(text, c.detail) || strings.Contains(text, "do-not-print") {
 			t.Errorf("%s: %s %s", name, got.message.Code, text)
 		}
 		if strings.Contains(log.String(), "MP416") || len(content(t, e.Volume.Root)) > 0 {
@@ -218,21 +169,16 @@ func TestNoOffer(t *testing.T) {
 	}
 }
 
-// agrees is an owner that always has the place.
-type agrees struct{}
-
-func (agrees) Check(context.Context) error { return nil }
-
-// TestOwnerNeedsApproval has a good owner, and AUTO_RESTORE with its default.
-// The image still asks for the decision of an operator.
-func TestOwnerNeedsApproval(t *testing.T) {
+// TestSettingsNeedApproval has AUTO_RESTORE and a moment. The image still asks
+// for the decision of an operator.
+func TestSettingsNeedApproval(t *testing.T) {
 	for title, environ := range map[string][]string{
 		"newest data": {appID},
 		"turned on":   {appID, "AUTO_RESTORE=on"},
 		"moment":      {appID, "RESTORE_TO=2020-01-01T10:00:00Z"},
 	} {
 		s, e, _, log := lost(t, environ...)
-		s.owner, e.Owner, e.AutoRestore = agrees{}, agrees{}, s.values.Get(settings.AutoRestore) == "on"
+		e.AutoRestore = s.values.Get(settings.AutoRestore) == "on"
 		if !e.AutoRestore {
 			t.Fatalf("%s: AUTO_RESTORE is off", title)
 		}
@@ -247,7 +193,7 @@ func TestOwnerNeedsApproval(t *testing.T) {
 			}
 			continue
 		}
-		if text := offered(t, log.String()); !strings.HasPrefix(text, "app-1/shop/") || strings.Contains(log.String(), "only checks") {
+		if text := offered(t, log.String()); !strings.HasPrefix(text, "app-1/shop/") {
 			t.Errorf("%s:\n%s", title, log)
 		}
 		if got := content(t, e.Volume.Root); len(got) != 1 || got[0] != "docker.recovery.json" {
@@ -256,7 +202,6 @@ func TestOwnerNeedsApproval(t *testing.T) {
 	}
 	// An approval cannot help if a change file is missing. The facts can.
 	s, e, p, log := lost(t, appID)
-	s.owner = agrees{}
 	last := p.archive.Files[len(p.archive.Files)-1]
 	last.Name = "000000010000000000000005"
 	p.archive.Files = append(p.archive.Files, last)
@@ -266,23 +211,21 @@ func TestOwnerNeedsApproval(t *testing.T) {
 	}
 }
 
-// TestApprovalRequest has the way to an engine with an owner. The product does
-// not have it.
+// TestApprovalRequest has the way of the setting to the engine.
 func TestApprovalRequest(t *testing.T) {
 	want := restore.Approval{App: "app-1", Name: "shop", ID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
 	s, _, _, log := lost(t, appID, "RESTORE_APPROVAL="+want.String())
 	r := request(s.values, ownPlace)
-	if r.Approval == nil || *r.Approval != want || r.Source != nil || !r.Target.IsZero() || r.Discard != "" {
+	if r.Approval == nil || *r.Approval != want || r.Source != nil || !r.Target.IsZero() {
 		t.Errorf("%+v", r)
 	}
 	if s.app != "app-1" {
 		t.Errorf("the app is %q", s.app)
 	}
-	// Without an owner, the setting restores nothing.
-	if !strings.Contains(log.String(), "WARNING MP103") || !strings.Contains(log.String(), "- RESTORE_APPROVAL") {
+	if strings.Contains(log.String(), "MP103") {
 		t.Errorf("log:\n%s", log)
 	}
-	for _, reason := range []restore.Reason{restore.ReasonApproval, restore.ReasonApprovalEnd} {
+	for _, reason := range []restore.Reason{restore.ReasonApproval, restore.ReasonApprovalEnd, restore.ReasonConflict} {
 		if p := refusal(t, notRestored(&restore.Problem{Reason: reason})); p.message != message.ApprovalWrong {
 			t.Errorf("%s: %s", reason, p.message.Code)
 		}
@@ -300,7 +243,7 @@ func TestApprovalStatus(t *testing.T) {
 		end := s.operate(t.Context(), nil)
 		s.listen(at)
 		a, err := control.Ask(t.Context(), at, control.CommandStatus)
-		if err != nil || a.Status.Approval != want || a.Status.Gates.Restore != control.GateOff {
+		if err != nil || a.Status.Approval != want || a.Status.Gates.Restore != control.GateOn {
 			t.Errorf("want %s: %+v %v", want, a.Status, err)
 		}
 		end()

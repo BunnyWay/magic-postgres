@@ -53,7 +53,7 @@ func TestStripKeepsOthers(t *testing.T) {
 // on the list for the warning.
 func TestNothingIsIgnoredInSilence(t *testing.T) {
 	used := []string{User, Password, Database, S3Endpoint, S3Bucket, S3SecretKey, Backups, BackupInterval, BackupName, BackupPassphrase,
-		AllowedIPs, TLSCertificate, TLSKey, ACMEDirectory, ACMEAcceptTerms, ACMEListen, ACMEPublicIPs, ACMEProfile, WebhookURL, SortOrder, PostgresConfig}
+		AutoRestore, RestoreFrom, RestoreTo, RestoreApproval, AllowedIPs, TLSCertificate, TLSKey, ACMEDirectory, ACMEAcceptTerms, ACMEListen, ACMEPublicIPs, ACMEProfile, WebhookURL, SortOrder, PostgresConfig}
 	for _, s := range All {
 		if slices.Contains(used, s.Name) == slices.Contains(notReady, s.Name) {
 			t.Errorf("%s must be on exactly one list", s.Name)

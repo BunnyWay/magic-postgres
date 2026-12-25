@@ -187,7 +187,7 @@ func TestBackupsOff(t *testing.T) {
 	off := with(s3Env, "BACKUPS", "off")
 	// The volume is empty, so a backup in S3 can be the only copy.
 	refusedUnchanged(t, Options{Volume: volume, Env: off}, "REFUSED MP303")
-	refusedUnchanged(t, Options{Volume: volume, Env: with(off, "RESTORE_FROM", "other")}, "REFUSED MP403")
+	refusedUnchanged(t, Options{Volume: volume, Env: with(off, "RESTORE_FROM", "other")}, "REFUSED MP404")
 
 	Start(t, Options{Volume: volume}).Stop()
 	refusedUnchanged(t, Options{Volume: volume, Env: with(normal, "BACKUPS", "on")}, "REFUSED MP101", "S3 settings are necessary")

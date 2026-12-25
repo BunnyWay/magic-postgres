@@ -35,8 +35,6 @@ type supervisor struct {
 	server *server.Server
 	// backup is empty if backups are off.
 	backup *backup.Service
-	// owner is empty until stage 5. Without it, there is no restore.
-	owner restore.Owner
 	// app is the ID of the app from the platform, or empty.
 	app string
 	// data is the database folder.
@@ -84,13 +82,7 @@ func (s *supervisor) write(lines string) {
 
 // Run is the life of the container. It returns the exit code.
 func Run(ctx context.Context, environ, args []string, log io.Writer) int {
-	return RunAs(ctx, nil, environ, args, log)
-}
-
-// RunAs is Run with a part that proves the ownership of the place in S3. Only
-// tests have such a part before stage 5. Without it, the image never restores.
-func RunAs(ctx context.Context, owner restore.Owner, environ, args []string, log io.Writer) int {
-	s := &supervisor{log: log, owner: owner}
+	s := &supervisor{log: log}
 	defer s.operate(ctx, environ)()
 	err := s.run(ctx, environ, args)
 	var p *problem
@@ -159,7 +151,7 @@ func (s *supervisor) settings(environ, args []string) error {
 	if len(warnings) > 0 {
 		s.say(message.SettingUnknown, warnings...)
 	}
-	if names := s.notReady(); len(names) > 0 {
+	if names := s.values.NotReady(); len(names) > 0 {
 		s.say(message.SettingsNotReady, names...)
 	}
 	ignored := append(settings.Ignored(environ), server.Ignored(args)...)
@@ -212,7 +204,6 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		BackupsOn:    s.backup != nil,
 		AutoRestore:  s.values.Get(settings.AutoRestore) == "on",
 		RestoreAsked: s.values.IsSet(settings.RestoreFrom) || s.values.IsSet(settings.RestoreTo),
-		CanRestore:   s.owner != nil,
 		Approved:     s.values.IsSet(settings.RestoreApproval),
 		SortOrder:    s.values.Get(settings.SortOrder),
 	}
@@ -227,7 +218,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	switch action {
 	case start.Refuse:
 		switch reason {
-		case message.AutoRestoreOff, message.RestoreNotReady, message.ApprovalNeeded:
+		case message.AutoRestoreOff, message.ApprovalNeeded:
 			e, r, _, err := s.asked(major)
 			if err != nil {
 				return because(message.BackupUnreadable, err)
@@ -256,13 +247,6 @@ func (s *supervisor) prepare(ctx context.Context) error {
 			return because(message.CreateFailed, err)
 		}
 	default:
-		if s.owner == nil {
-			e, r, _, err := s.asked(major)
-			if err != nil {
-				return because(message.BackupUnreadable, err)
-			}
-			return s.unowned(ctx, e, r, details)
-		}
 		if err := s.restore(ctx, major); err != nil {
 			return err
 		}

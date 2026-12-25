@@ -69,7 +69,7 @@ func TestOperatorBackup(t *testing.T) {
 	t.Parallel()
 	d := Start(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "BACKUP_INTERVAL", "5s")})
 	waitFor(t, d, fullDone, 1, time.Minute)
-	before := expect(t, d, "status", 30*time.Second, "Protected.", "running", "off. This version cannot restore.", "off. This version does not delete old backups.", "vector ")
+	before := expect(t, d, "status", 30*time.Second, "Protected.", "running", "off. This version does not delete old backups.", "vector ")
 	if strings.Contains(before, "Your request") {
 		t.Errorf("a request that nobody made:\n%s", before)
 	}

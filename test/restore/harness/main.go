@@ -3,8 +3,8 @@
 //
 //	harness SETUP.json
 //
-// It is not the start of the image. It has a local file as the receipt, and an
-// owner that always agrees. It is also the operator, who approves each request
+// It is not the start of the image. It has a local file as the receipt, and the
+// owner of the image. It is also the operator, who approves each request
 // for its own volume. The result is one line of JSON.
 package main
 
@@ -132,7 +132,7 @@ func run(ctx context.Context, s Setup) (r Report) {
 	_ = os.MkdirAll("/run/restore", 0o755)
 	e := &restore.Engine{
 		Volume: restore.Volume{Root: root, Data: data, Own: own}, Major: "19", App: "app-1", AutoRestore: true,
-		Own: catalog(s.Own, s.OwnConfig), Receipts: local{s.Own}, Owner: always{},
+		Own: catalog(s.Own, s.OwnConfig), Receipts: local{s.Own}, Owner: restore.Approved{Receipts: local{s.Own}},
 		Tool: tool{b, s.Change.Timeline}, Postgres: replay,
 		Report: func(p restore.Progress) { fmt.Fprintf(os.Stderr, "PROGRESS %s %d/%d\n", p.Phase, p.Done, p.Total) }, Every: time.Second,
 	}
@@ -143,9 +143,9 @@ func run(ctx context.Context, s Setup) (r Report) {
 	if s.SourceConfig != "" {
 		e.Source = catalog(s.Source, s.SourceConfig)
 	}
-	approval, _, err := e.Offer(ctx, s.Request)
+	offer, err := e.Offer(ctx, s.Request)
 	if err == nil {
-		s.Request.Approval = &approval
+		s.Request.Approval = &offer.Approval
 		r.Result, err = e.Run(ctx, s.Request)
 	}
 	if err != nil {
@@ -229,10 +229,6 @@ func (w *watched) Replay(ctx context.Context, p restore.Plan, folder string, rep
 	w.r.Evidence, w.r.Seconds = e, time.Since(began).Seconds()
 	return e, err
 }
-
-type always struct{}
-
-func (always) Check(context.Context) error { return nil }
 
 // local keeps the receipt in a file on the volume.
 type local struct{ place restore.Place }

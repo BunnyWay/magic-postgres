@@ -92,9 +92,15 @@ func (r receipts) Write(ctx context.Context, content []byte) error {
 	return r.w.call(ctx, "receipt written")
 }
 
+// owner is the owner of the image, and each test can make it fail.
 type owner struct{ w *world }
 
-func (o owner) Check(ctx context.Context) error { return o.w.call(ctx, "owner") }
+func (o owner) Check(ctx context.Context, c Claim) error {
+	if err := o.w.call(ctx, "owner"); err != nil {
+		return err
+	}
+	return Approved{receipts{o.w, shop}}.Check(ctx, c)
+}
 
 type tool struct{ w *world }
 
@@ -195,9 +201,9 @@ func (w *world) run(r Request) (Result, error) { return w.engine().Run(w.t.Conte
 func (w *world) offered(r Request) (Request, error) {
 	on, calls, crashAt := w.on, w.calls, w.crashAt
 	w.on, w.calls, w.crashAt = nil, nil, 0
-	a, _, err := w.engine().Offer(w.t.Context(), r)
+	o, err := w.engine().Offer(w.t.Context(), r)
 	w.on, w.calls, w.crashAt = on, calls, crashAt
-	r.Approval = &a
+	r.Approval = &o.Approval
 	return r, err
 }
 
@@ -251,12 +257,11 @@ func TestRunNeedsApproval(t *testing.T) {
 		request Request
 		empty   bool
 	}{
-		"newest":            {Request{}, false},
-		"newest, own name":  {Request{Source: &shop}, false},
-		"moment":            {Request{Source: &shop, Target: at(45)}, false},
-		"copy":              {Request{Source: &stage}, true},
-		"copy, moment":      {Request{Source: &stage, Target: at(45)}, true},
-		"attempt discarded": {Request{Discard: idA}, false},
+		"newest":           {Request{}, false},
+		"newest, own name": {Request{Source: &shop}, false},
+		"moment":           {Request{Source: &shop, Target: at(45)}, false},
+		"copy":             {Request{Source: &stage}, true},
+		"copy, moment":     {Request{Source: &stage, Target: at(45)}, true},
 	} {
 		w := newWorld(t)
 		if c.empty {
@@ -332,8 +337,8 @@ func TestMomentWorksOnce(t *testing.T) {
 		t.Errorf("no approval: %v", err)
 	}
 	// The operator must know that the moment does not run again.
-	if _, consumed, err := w.engine().Offer(t.Context(), request); err != nil || !consumed {
-		t.Errorf("the offer: consumed %v, %v", consumed, err)
+	if o, err := w.engine().Offer(t.Context(), request); err != nil || !o.Consumed {
+		t.Errorf("the offer: %+v, %v", o, err)
 	}
 	r, err = w.run(w.grant(request))
 	if err != nil || r.Plan.Kind != Recovery || !r.Consumed || !r.Plan.Target.IsZero() || r.Timeline != 4 {
@@ -663,12 +668,9 @@ func TestOpenAttempt(t *testing.T) {
 		return w, first
 	}
 	for title, request := range map[string]Request{
-		"nothing asked": {}, "other moment": {Target: at(80)}, "wrong id": {Discard: idB},
+		"nothing asked": {}, "other moment": {Target: at(80)},
 	} {
 		w, first := open(t)
-		if _, err := w.offered(request); reasonOf(err) != ReasonConflict {
-			t.Errorf("%s: offer: %v", title, err)
-		}
 		before := string(w.objects[shop.Receipt()])
 		request.Approval = first.Approval
 		_, err := w.run(request)
@@ -682,11 +684,15 @@ func TestOpenAttempt(t *testing.T) {
 	if _, err := w.run(first); reasonOf(err) != ReasonApproval || w.exists() {
 		t.Errorf("other volume: %v", err)
 	}
-	if _, err := w.run(w.force(Request{Target: at(45)})); reasonOf(err) != ReasonConflict || w.exists() {
+	// Without the ID of the open attempt, its own approval is not enough.
+	if err := w.volume.issue(ticket{Version: formatVersion, ID: idB, App: app, Place: shop.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.run(Request{Target: at(45), Approval: &Approval{App: app, Name: shop.Name, ID: idB}}); reasonOf(err) != ReasonConflict || w.exists() {
 		t.Errorf("other volume, own approval: %v", err)
 	}
 	for title, request := range map[string]Request{
-		"same": {Target: at(45)}, "discarded, newest": {Discard: idA}, "discarded, other": {Target: at(80), Discard: idA},
+		"same": {Target: at(45)}, "given up, newest": {}, "given up, other": {Target: at(80)},
 	} {
 		w, first := open(t)
 		if request = w.grant(request); (title == "same") != (*request.Approval == *first.Approval) {
@@ -695,8 +701,8 @@ func TestOpenAttempt(t *testing.T) {
 		if _, err := w.run(request); err != nil {
 			t.Errorf("%s: %v", title, err)
 		}
-		if got := w.receipt(); got.Open != nil && !got.Open.Failed {
-			t.Errorf("%s: %+v", title, got.Open)
+		if got := w.receipt(); got.Open != nil && !got.Open.Failed || got.givenUp(first.Approval.digest(shop)) != (title != "same") {
+			t.Errorf("%s: %+v", title, got)
 		}
 	}
 }
@@ -757,13 +763,14 @@ func TestLastResult(t *testing.T) {
 // TestSettle has a database on the volume, and different receipts.
 func TestSettle(t *testing.T) {
 	digest := Request{Target: at(45)}.digest(shop)
-	record := Record{ID: idA, Kind: Moment, Request: digest, Place: shop.String(), SystemID: 7, Timeline: 3, Backup: "x"}
+	approval := Approval{App: app, Name: "shop", ID: idA}.digest(shop)
+	record := Record{ID: idA, Kind: Moment, Request: digest, Approval: approval, Place: shop.String(), SystemID: 7, Timeline: 3, Backup: "x"}
 	change := func(do func(*Record)) *Record { r := record; do(&r); return &r }
 	settled := change(func(r *Record) { r.Settled = true })
 	open := newReceipt(shop)
-	open.claim(Attempt{ID: idA, Request: digest, Kind: Moment, Source: shop.String(), At: at(150)})
+	open.claim(Attempt{ID: idA, Request: digest, Approval: approval, Kind: Moment, Source: shop.String(), At: at(150)})
 	done := receiptOf(t, open.encode())
-	done.complete(Done{ID: done.Open.ID, Request: done.Open.Request, SystemID: 7, Timeline: 3, At: at(151)})
+	done.complete(Done{ID: done.Open.ID, Request: done.Open.Request, Approval: approval, SystemID: 7, Timeline: 3, At: at(151)})
 	other := newReceipt(shop)
 	other.claim(Attempt{ID: idB, Request: digest, Kind: Moment, Source: shop.String(), At: at(150)})
 	otherDone := receiptOf(t, other.encode())

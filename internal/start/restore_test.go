@@ -7,7 +7,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/message"
 )
 
-// TestRestoreTable has the rows for an image that can restore.
+// TestRestoreTable has the rows of a restore.
 func TestRestoreTable(t *testing.T) {
 	for name, c := range map[string]struct {
 		in     Facts
@@ -44,7 +44,6 @@ func TestRestoreTable(t *testing.T) {
 		"stopped, backups off":       {Facts{Volume: Restoring, Backup: BackupNone}, Refuse, message.RestoreInterrupted},
 		"stopped, off, S3 not known": {Facts{Volume: Restoring}, Refuse, message.BackupUnknown},
 	} {
-		c.in.CanRestore = true
 		if action, reason := Decide(c.in); action != c.action || reason != c.reason {
 			t.Errorf("%s: %v %s, want %v %s", name, action, reason.Code, c.action, c.reason.Code)
 		}
@@ -56,8 +55,8 @@ func TestRestoreTable(t *testing.T) {
 func TestNeverEmptyAfterRestore(t *testing.T) {
 	for volume := Unreadable; volume <= Restoring+1; volume++ {
 		for backup := BackupNotKnown; backup <= BackupUnclear+1; backup++ {
-			for bits := range 32 {
-				f := Facts{Volume: volume, Backup: backup, BackupsOn: bits&1 != 0, AutoRestore: bits&2 != 0, RestoreAsked: bits&4 != 0, CanRestore: bits&8 != 0, Approved: bits&16 != 0}
+			for bits := range 16 {
+				f := Facts{Volume: volume, Backup: backup, BackupsOn: bits&1 != 0, AutoRestore: bits&2 != 0, RestoreAsked: bits&4 != 0, Approved: bits&8 != 0}
 				action, reason := Decide(f)
 				if want := volume == Empty && backup == BackupNone && !f.RestoreAsked && !f.Approved; (action == Create) != want {
 					t.Errorf("%+v: %v", f, action)

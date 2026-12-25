@@ -1,57 +1,59 @@
 # Restore
 
-**This image cannot restore yet.** With an empty volume and a backup in S3, it refuses with `MP401`, `MP402`, or `MP403`. With an approval in the settings, the current source refuses with `MP417`, `MP418`, or `MP419`.
+The image restores a lost volume from the backups in S3, after a one-time approval.
 
-The code for the restore exists, and the image has it. It stays off until the image can prove that it is the only instance. Only a test program turns it on. This guide has two parts: what you can do today, and how the restore works when it is on.
-
-**Nobody tested the restore of the image on Magic Containers.** Its tests use a local S3 stand-in. A separate test helper restored up to 10 GB there from Bunny Storage. This proves those backups, and not the restore of the image. See the [test evidence](release-gates.md#evidence-ledger).
-
-## What you can do today
-
-1. **Do not delete the volume or the backups.**
-2. Stop each other container that uses the same volume or the same `BACKUP_NAME`.
-3. **You have the volume:** attach it again at `/var/lib/postgresql`, and start the container. The database starts from the volume, and needs no restore.
-4. **You do not have the volume:** keep the backups, and keep `BACKUP_PASSPHRASE`. Wait for an image that can restore. Do not continue with an empty database under the same name.
-
-**Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you.
+**Nobody tested the restore of the image on Magic Containers.** Its tests use a local S3 stand-in. The private test image (`e8159a0`) cannot restore. A separate test helper restored up to 10 GB there from Bunny Storage. This proves those backups, and not the restore of the image. See the [test evidence](release-gates.md#evidence-ledger).
 
 ## A lost volume (RESTORE_APPROVAL)
 
-**The private test image (`e8159a0`) does not have this.** There, an empty volume with a backup in S3 gives `MP401`. The rest of this section is about the current source, which nobody tested on Magic Containers.
+1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
+2. Look for the old volume. If you have it, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
+3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
+4. Start the image with an empty volume. It refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
+5. Set it, and deploy again **with the same volume**. The restore begins with `MP406`.
+6. Wait for `MP407`, and then for `MP201`. Compare the newest rows with your app.
+7. Remove `RESTORE_APPROVAL`. It does not work again.
 
-**The current source offers and checks an approval. It does not restore with it.** A start from the original volume needs no approval, and a new database in an empty place needs none.
+**With the approval, you say that the old instance stopped, and that only this volume restores.** Without it, the image changes nothing in S3. It writes only the ID of the approval to the volume.
 
-**Each restore to an empty volume needs an approval:** the newest data, a moment, and a copy. `AUTO_RESTORE=on` does not replace it, and the proof of a single instance will not replace it.
+**Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you.
 
-1. Look for the old volume. If you have it, attach it, and stop here.
-2. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
-3. Start the image with the empty volume. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
-4. Set it, and deploy again with the same volume. A correct approval gives `MP418` today.
+### What an approval permits
 
-An approval is for one volume, one app, one backup name, one `RESTORE_FROM` and `RESTORE_TO`, and the state of the backups at that time. It works one time. There is no value such as `true`.
+Each restore to an empty volume needs one: the newest data, a moment, and a copy. `AUTO_RESTORE=on` does not replace it. There is no value such as `true`.
 
-After a crash or a stop, the same approval continues on the same volume. After a failure or a result, a restore needs a new one.
+An approval is for one volume, one app, one backup name, one `RESTORE_FROM` and `RESTORE_TO`, and the state of the backups at that time.
 
 | Case | Result |
 |---|---|
-| A different empty volume, app, or backup name | `MP417`, or `MP419` if the place has no backup |
+| A crash or a stop during the restore | The same approval continues on the same volume. |
+| The restore failed, or it is complete | The approval ends. A new restore needs a new one. |
+| A different empty volume or app | `MP417` |
+| A different backup name | `MP417`, or `MP419` if the place has no backup |
 | The backups have a new timeline or a different database | `MP417` |
-| `RESTORE_FROM` or `RESTORE_TO` changed after the approval | `MP417`. Today, both settings give `MP403`. |
-| The approval already had a result | `MP417`. A new loss needs a new approval. |
-| An earlier recovery did not end, and its volume is lost | No approval. No setting gives the open recovery up. |
+| `RESTORE_FROM` or `RESTORE_TO` changed after the approval | `MP417` |
 | `BUNNYNET_MC_APPID` is missing, or has no single value | No approval. No other name replaces it. |
 | No volume is attached | No approval |
 
-### What is missing before it can restore
+After `MP417`, remove `RESTORE_APPROVAL`, and start again. The log then shows the correct approval, if there is one.
 
-| Missing guarantee | Why the approval does not replace it |
+### The new volume is lost too
+
+If you lose the volume during a restore, start again at step 3 with a new empty volume. `MP416` then says that an earlier recovery did not end, and that the new approval gives it up.
+
+- Stop the container of the earlier recovery first.
+- When the new restore begins, the old approval ends. It does not work again, also if its volume returns.
+
+### What the image cannot prove
+
+| Limit | Effect |
 |---|---|
-| **The old instance ended, and cannot write again.** | The operator says so. The image has no proof from the platform. |
-| **Only one recovery runs for one backup name.** | Two empty volumes can each have a correct approval. S3 has no safe lock. |
-| **The volume is not a copy.** | A copy has the same ID. The platform gives the image no ID of the volume. |
-| **The app is the correct one.** | A person can also set `BUNNYNET_MC_APPID`. It names the app, and not an instance. |
+| **The old instance stopped.** | Only you can say so. If it still runs, both write to one place in S3. New files during the restore stop it with `MP408`. |
+| **Only one volume restores.** | Before each write, the image reads its open request in S3 again. If a different restore replaced it, the image stops, and opens no database. **S3 has no safe lock.** Two approved volumes can pass this check at the same moment, and both can open. So approve only one volume. |
+| **The volume is not a copy.** | A copy has the same ID, so the approval works there too. |
+| **The app is the correct one.** | A person can also set `BUNNYNET_MC_APPID`. |
 
-"One pod writes to a volume" protects a restart on the same volume. It says nothing about two volumes.
+After a complete restore, the old volume does not start again with this backup name. It refuses with `MP409`.
 
 ## The newest data
 
@@ -64,7 +66,7 @@ With an approval and an empty volume, the image restores the newest data. Withou
 5. It reads the list in S3 again. If there are newer changes now, it refuses with `MP408`.
 6. The database gets its name in one last step.
 
-A stop or a crash before the last step leaves no database. The next start begins from zero. The restore never changes the backups.
+A stop or a crash before the last step leaves no database. The next start begins from zero, with the same approval. The restore never changes the backups.
 
 ### What you can lose
 
@@ -149,10 +151,10 @@ The copy has the scheduled jobs of the original, for example "send invoices". So
 
 | Limit | Effect today |
 |---|---|
-| **No proof of a single instance.** | The lock protects one volume on one computer. Nothing in S3 stops a second container with a different volume. This is why the restore is off. |
+| **No automatic restore.** | Each restore needs an operator. See [What the image cannot prove](#what-the-image-cannot-prove). |
 | **The checks are not a lock.** | The image reads S3 again before the last step. A different instance can still write after this look. |
 | **No adoption of a copy.** | Its jobs stay off. |
-| **No cancel.** | A crash can leave a request open. The image then accepts only the same approval, `RESTORE_FROM`, and `RESTORE_TO`, on the same volume. No setting gives the request up. |
+| **No cancel.** | A crash can leave a restore open. Only its own approval continues it, or a new approval gives it up. If the old volume returns during an open recovery of the newest data, it refuses with `MP409`. |
 | **No tablespaces.** | The image refuses such a backup. |
 | **No update of the major version.** | The backup must be from the same major version. |
 
@@ -164,8 +166,9 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 
 | Reason in the log | What to do |
 |---|---|
-| `an earlier restore did not end` | Deploy the same settings with the same volume again, and let the restore end. |
+| `an earlier restore did not end` | Deploy the same settings with the same volume again, and let the restore end. If this volume is lost, see [The new volume is lost too](#the-new-volume-is-lost-too). |
 | `the backups changed during the restore` | A different container writes to the same place. Stop it, and start again. |
+| `this instance does not own the place in S3` | A different volume restores the same place. Decide which volume is the correct one, and stop the other container. |
 | `changes are missing in the backups` | See [A change file is missing](#a-change-file-is-missing-mp414-mp415). |
 | `the backups end before this moment` | Select an earlier moment. |
 | `nobody can tell which state was current at this moment` | Select a moment that is more than 1 minute away from the one in the log. |

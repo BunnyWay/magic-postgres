@@ -31,6 +31,8 @@ type Plan struct {
 	First, End string
 	// Gap is set if a Target is before a gap. The restore cannot pass it.
 	Gap *Gap
+	// GivesUp is the ID of the open attempt that this one replaces, or empty.
+	GivesUp string
 	// Size is the size of the files of the backup on the volume.
 	Size int64
 	// request and approval are the names of both in the receipt.

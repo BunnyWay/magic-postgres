@@ -300,20 +300,10 @@ var (
 		Data: "All backups stay. BACKUP_DAYS has no effect.",
 		Next: "Watch the size and the cost of the storage zone. Do not delete single files of the backups.",
 	})
-	RestoreNotReady = add(Message{
-		Code: "MP401", Level: Refusal,
-		What: "A backup exists, but this version of the image cannot restore it.",
-		Next: "Deploy an image that can restore backups.",
-	})
 	AutoRestoreOff = add(Message{
 		Code: "MP402", Level: Refusal,
 		What: "The volume is empty, a backup exists, and the automatic restore is off.",
-		Next: "Attach the volume with the data. This version of the image cannot restore the backup.",
-	})
-	RestoreAsked = add(Message{
-		Code: "MP403", Level: Refusal,
-		What: "The settings ask for a restore, but this version of the image cannot restore.",
-		Next: "Attach the volume with the data. For a new and empty database, remove RESTORE_FROM and RESTORE_TO.",
+		Next: "Attach the volume with the data. If it is lost, follow the message MP416 in this log.",
 	})
 
 	PasswordGenerated = add(Message{

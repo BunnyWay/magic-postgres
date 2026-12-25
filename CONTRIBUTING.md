@@ -24,7 +24,7 @@ You need Docker. For the tests and the generator, you also need Go. `go.mod` has
 | S3 stand-in | `https://localhost:9000`, with its own certificate | Works. It keeps the backups in memory. |
 | Webhook viewer | `http://localhost:8080` | The image cannot use it: it calls only public addresses with HTTPS. Send your own calls. |
 
-The database uses a real address of Bunny S3, which leads to the stand-in. After a restart of only the database with an empty volume, it refuses with `MP401`. Use `docker compose down -v` to start again.
+The database uses a real address of Bunny S3, which leads to the stand-in. After a restart of only the database with an empty volume, it refuses with `MP420`. Use `docker compose down -v` to start again.
 
 `docker compose down` stops everything, and keeps the data. `docker compose down -v` also deletes the data.
 

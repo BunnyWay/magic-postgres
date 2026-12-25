@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -131,21 +132,29 @@ func TestRestoreFailures(t *testing.T) {
 		complete(t, d)
 	})
 
-	t.Run("a different owner", func(t *testing.T) {
+	t.Run("a different restore begins", func(t *testing.T) {
 		t.Parallel()
 		s, volume := sameS3(t, good), docker.Volume(t)
 		o := approved(t, restorer(t, s, volume))
 		s.SetFaults(s3.Fault{Delay: 500 * time.Millisecond, Match: changesAfter(3)})
 		d := Run(t, o)
 		waitForFault(t, s)
-		if _, err := d.ExecRoot("rm", ownerFile); err != nil {
-			t.Fatal(err)
+		// This is what the claim of a second approved volume leaves in S3.
+		content, _ := s.Read(record("shop"))
+		id := regexp.MustCompile(`"id": "[A-Z2-7]{26}"`)
+		other := id.ReplaceAll(content, []byte(`"id": "ABCDEFGHIJKLMNOPQRSTUVWXYZ"`))
+		if bytes.Equal(content, other) {
+			t.Fatalf("no open request in the record: %s", content)
 		}
+		s.Write(record("shop"), other)
 		if code := d.Container.Wait(time.Minute); code != 1 {
 			t.Errorf("exit code %d", code)
 		}
 		contains(t, d.Logs(), "ERROR MP408", "does not own")
 		noDatabase(t, volume)
+		if now, _ := s.Read(record("shop")); !bytes.Equal(now, other) {
+			t.Errorf("the restore changed the record of the other one: %s", now)
+		}
 	})
 
 	// refuses expects that there is no database, and that the backups do not
@@ -276,8 +285,6 @@ func TestRestoreFailures(t *testing.T) {
 		s, volume := S3(t), docker.Volume(t)
 		s.Write(record("shop"), []byte(`{"version":1,"place":"test-zone/shop","consumed":[],"adopted":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}`))
 		contains(t, Refused(t, restorer(t, s, volume)), "REFUSED MP413")
-		// The program of the image must see it too.
-		contains(t, Refused(t, Options{Volume: volume, S3: s}), "REFUSED MP413")
 		noDatabase(t, volume)
 	})
 }

@@ -23,11 +23,11 @@ func (w *world) approver() *Engine {
 
 func (w *world) offer() Approval {
 	w.t.Helper()
-	a, _, err := w.approver().Offer(w.t.Context(), Request{})
+	o, err := w.approver().Offer(w.t.Context(), Request{})
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return a
+	return o.Approval
 }
 
 func (w *world) approve(a Approval) (Result, error) {
@@ -201,9 +201,6 @@ func TestCopiedApproval(t *testing.T) {
 		if _, err := second.approve(b); reasonOf(err) != ReasonConflict || second.exists() {
 			t.Errorf("two approvals: %v", err)
 		}
-		if _, _, err := second.approver().Offer(t.Context(), Request{}); reasonOf(err) != ReasonConflict {
-			t.Errorf("offer: %v", err)
-		}
 		return nil
 	}
 	if _, err := first.approve(a); err != nil {
@@ -216,7 +213,7 @@ func TestCopiedApproval(t *testing.T) {
 }
 
 // TestClonedVolume shows a limit. A clone has the ticket too, so both restores
-// run. The record keeps one of them closed, but only because this S3 is fresh.
+// run. The owner keeps one of them closed, but only because this S3 is fresh.
 func TestClonedVolume(t *testing.T) {
 	first, second := newWorld(t), newWorld(t)
 	second.objects = first.objects
@@ -236,10 +233,10 @@ func TestClonedVolume(t *testing.T) {
 	}
 	_, err = first.approve(a)
 	var p *Problem
-	if !errors.As(err, &p) || p.Reason != ReasonConflict || !p.Published {
+	if !errors.As(err, &p) || p.Reason != ReasonOwner || first.exists() {
 		t.Errorf("%v", err)
 	}
-	if _, err := first.approver().Settle(t.Context()); reasonOf(err) != ReasonConflict {
+	if _, err := first.approve(a); reasonOf(err) != ReasonApprovalEnd || first.exists() {
 		t.Errorf("the next start: %v", err)
 	}
 }
@@ -290,31 +287,106 @@ func TestApprovalCrash(t *testing.T) {
 	}
 }
 
-// TestApprovalLosesVolume has a crash, and then a new empty volume.
+// TestApprovalLosesVolume has a crash, and then a new empty volume. Only a new
+// approval gives the open attempt up, and the first volume can never continue.
 func TestApprovalLosesVolume(t *testing.T) {
-	w := newWorld(t)
-	a := w.offer()
-	ctx, cancel := context.WithCancel(t.Context())
-	w.on["replay"] = func(context.Context) error { cancel(); return nil }
-	if _, err := w.approver().Run(ctx, Request{Approval: &a}); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
+	for title, request := range map[string]Request{"newest": {}, "moment": {Source: &shop, Target: at(45)}} {
+		w := newWorld(t)
+		first := w.grant(request)
+		ctx, cancel := context.WithCancel(t.Context())
+		w.on["replay"] = func(context.Context) error { cancel(); return nil }
+		if _, err := w.engine().Run(ctx, first); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		w.on = map[string]func(context.Context) error{}
+		lost, open := w.volume, w.receipt().Open
+		w.volume = disk(t)
+		if _, err := w.run(first); reasonOf(err) != ReasonApproval || w.exists() {
+			t.Errorf("%s, same approval: %v", title, err)
+		}
+		if _, err := w.run(w.grant(request)); err != nil {
+			t.Errorf("%s, new approval: %v", title, err)
+		}
+		if !w.exists() || w.plan.GivesUp != open.ID || !w.receipt().givenUp(first.Approval.digest(shop)) {
+			t.Errorf("%s: gives up %q, want %s, %+v", title, w.plan.GivesUp, open.ID, w.receipt())
+		}
+		// The first volume returns, with its approval still in the settings.
+		w.volume = lost
+		if _, err := w.run(first); reasonOf(err) != ReasonApprovalEnd || w.exists() {
+			t.Errorf("%s, the first volume: %v", title, err)
+		}
 	}
-	w.on = map[string]func(context.Context) error{}
-	w.volume = disk(t)
-	if _, err := w.approve(a); reasonOf(err) != ReasonApproval {
-		t.Errorf("same approval: %v", err)
+}
+
+// TestOfferGivesUp has an open attempt on a different volume. The operator sees
+// it, and the approval is only for this attempt.
+func TestOfferGivesUp(t *testing.T) {
+	first, second := newWorld(t), newWorld(t)
+	second.objects = first.objects
+	a := first.offer()
+	first.on["replay"] = func(context.Context) error {
+		o, err := second.approver().Offer(t.Context(), Request{})
+		if err != nil || o.GivesUp == nil || o.GivesUp.ID != first.receipt().Open.ID {
+			t.Fatalf("%+v %v", o, err)
+		}
+		if again, err := second.approver().Offer(t.Context(), Request{}); err != nil || again.Approval != o.Approval || again.GivesUp == nil {
+			t.Errorf("again: %+v %v", again, err)
+		}
+		// A crash of the second one: its approval continues, and is still for
+		// the same attempt.
+		ctx, cancel := context.WithCancel(t.Context())
+		second.on["replay"] = func(context.Context) error { cancel(); return nil }
+		if _, err := second.approver().Run(ctx, Request{Approval: &o.Approval}); !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+		if again, err := second.approver().Offer(t.Context(), Request{}); err != nil || again.Approval != o.Approval || again.GivesUp != nil {
+			t.Errorf("after the crash: %+v %v", again, err)
+		}
+		// A clear failure ends the second one, and the first one stays given up.
+		second.on["replay"] = fails
+		if _, err := second.approve(o.Approval); reasonOf(err) != ReasonReplay || !second.receipt().Open.Failed {
+			t.Errorf("the failure: %v", err)
+		}
+		return nil
 	}
-	if _, _, err := w.approver().Offer(t.Context(), Request{}); reasonOf(err) != ReasonConflict {
-		t.Errorf("offer: %v", err)
+	// The first one still runs. It finds the change before it opens a database.
+	if _, err := first.approve(a); reasonOf(err) != ReasonOwner || first.exists() {
+		t.Errorf("the first one: %v", err)
 	}
-	// Only a decision about the open attempt continues.
-	open := w.receipt().Open.ID
-	b, _, err := w.approver().Offer(t.Context(), Request{Discard: open})
-	if err != nil {
-		t.Fatal(err)
+	first.on = map[string]func(context.Context) error{}
+	if _, err := first.approve(a); reasonOf(err) != ReasonApprovalEnd || first.exists() {
+		t.Errorf("the first one again: %v", err)
 	}
-	if _, err := w.approver().Run(t.Context(), Request{Approval: &b, Discard: open}); err != nil || !w.exists() {
-		t.Errorf("discarded: %v", err)
+}
+
+// TestApprovedOwner has each case where the owner of the image must not agree.
+func TestApprovedOwner(t *testing.T) {
+	digest := Approval{App: app, Name: "shop", ID: idA}.digest(shop)
+	content := newReceipt(shop).encode()
+	for title, c := range map[string]struct {
+		claim  Claim
+		stored []byte
+		change func(*world)
+		reason Reason
+	}{
+		"the same":      {Claim{digest, content}, content, nil, ""},
+		"no record":     {Claim{digest, nil}, nil, nil, ""},
+		"no approval":   {Claim{"", content}, content, nil, ReasonNoApproval},
+		"other content": {Claim{digest, content}, []byte("{}"), nil, ReasonOwner},
+		"new record":    {Claim{digest, nil}, content, nil, ReasonOwner},
+		"record gone":   {Claim{digest, content}, nil, nil, ReasonOwner},
+		"S3 fails":      {Claim{digest, content}, content, func(w *world) { w.on["receipt read"] = fails }, ReasonReceipt},
+	} {
+		w := newWorld(t)
+		if c.stored != nil {
+			w.objects[shop.Receipt()] = c.stored
+		}
+		if c.change != nil {
+			c.change(w)
+		}
+		if err := (Approved{receipts{w, shop}}).Check(t.Context(), c.claim); reasonOf(err) != c.reason {
+			t.Errorf("%s: %v", title, err)
+		}
 	}
 }
 
@@ -345,7 +417,7 @@ func TestOldVolumeReturns(t *testing.T) {
 	database(t, old.Data, replayed)
 	start := func() error {
 		e := w.approver()
-		// The image has no owner today, and an ordinary start needs none.
+		// An ordinary start needs no owner.
 		e.Volume, e.Owner = old, nil
 		_, err := e.Settle(t.Context())
 		return err
@@ -395,14 +467,14 @@ func TestOfferRefuses(t *testing.T) {
 		w := newWorld(t)
 		e := w.approver()
 		c.change(w, e)
-		if a, _, err := e.Offer(t.Context(), Request{}); reasonOf(err) != c.reason || a != (Approval{}) {
-			t.Errorf("%s: %+v %v", title, a, err)
+		if o, err := e.Offer(t.Context(), Request{}); reasonOf(err) != c.reason || o != (Offer{}) {
+			t.Errorf("%s: %+v %v", title, o, err)
 		}
 		w.unchanged(title)
 	}
 	w := newWorld(t)
 	database(t, w.volume.Data, replayed)
-	if _, _, err := w.approver().Offer(t.Context(), Request{}); reasonOf(err) != ReasonVolume || w.hasTicket() {
+	if _, err := w.approver().Offer(t.Context(), Request{}); reasonOf(err) != ReasonVolume || w.hasTicket() {
 		t.Errorf("a database: %v", err)
 	}
 }
@@ -425,51 +497,5 @@ func TestOldInstanceStillWrites(t *testing.T) {
 		if _, err := e.Run(t.Context(), Request{Approval: &a}); reasonOf(err) != ReasonMoved || w.exists() || w.hasTicket() {
 			t.Errorf("%s: %v, database %v, ticket %v", title, err, w.exists(), w.hasTicket())
 		}
-	}
-}
-
-// TestVerify needs no owner, and changes nothing.
-func TestVerify(t *testing.T) {
-	w := newWorld(t)
-	a := w.offer()
-	checker := func() *Engine {
-		e := w.approver()
-		e.Owner, e.Tool, e.Postgres = nil, nil, nil
-		return e
-	}
-	before := tree(t, w.volume.Root)
-	other := a
-	other.ID = idA
-	for title, c := range map[string]struct {
-		approval *Approval
-		change   func(*Engine)
-		reason   Reason
-	}{
-		"good":        {&a, func(*Engine) {}, ""},
-		"other ID":    {&other, func(*Engine) {}, ReasonApproval},
-		"other app":   {&a, func(e *Engine) { e.App = "app-2" }, ReasonApproval},
-		"unknown app": {&a, func(e *Engine) { e.App = "" }, ReasonApproval},
-		"no approval": {nil, func(*Engine) {}, ReasonNoApproval},
-		"no receipts": {&a, func(e *Engine) { e.Receipts = nil }, ReasonSetup},
-	} {
-		e := checker()
-		c.change(e)
-		if err := e.Verify(t.Context(), Request{Approval: c.approval}); reasonOf(err) != c.reason {
-			t.Errorf("%s: %v", title, err)
-		}
-	}
-	// A good answer permits nothing.
-	if _, err := checker().Run(t.Context(), Request{Approval: &a}); reasonOf(err) != ReasonSetup {
-		t.Errorf("run without an owner: %v", err)
-	}
-	if got := tree(t, w.volume.Root); !slices.Equal(got, before) || len(w.objects) > 0 {
-		t.Errorf("the volume has %v, and S3 has %v", got, w.objects)
-	}
-	if _, err := w.approve(a); err != nil {
-		t.Fatal(err)
-	}
-	w.lose()
-	if err := checker().Verify(t.Context(), Request{Approval: &a}); reasonOf(err) != ReasonApprovalEnd {
-		t.Errorf("used: %v", err)
 	}
 }

@@ -39,8 +39,14 @@ type Receipt struct {
 	// Consumed has each request and each approval that ended well. They never
 	// run again.
 	Consumed []string `json:"consumed"`
+	// GivenUp has the approval of each open attempt that a later approval
+	// replaced. Their volumes can never continue.
+	GivenUp []string `json:"given_up,omitempty"`
 	// Adopted is the ID of the copy that the customer accepted.
 	Adopted string `json:"adopted,omitempty"`
+
+	// stored is the content in S3 that this receipt comes from.
+	stored []byte
 }
 
 // Attempt is one try of a request.
@@ -85,7 +91,7 @@ func parseReceipt(content []byte, p Place) (*Receipt, error) {
 
 func (r *Receipt) valid() bool {
 	seen := map[string]bool{}
-	for _, digest := range r.Consumed {
+	for _, digest := range slices.Concat(r.Consumed, r.GivenUp) {
 		if seen[digest] || !digestPattern.MatchString(digest) {
 			return false
 		}
@@ -119,7 +125,15 @@ func (r *Receipt) fits(p Plan) error {
 	return nil
 }
 
-func (r *Receipt) claim(a Attempt) { r.Open = &a }
+func (r *Receipt) givenUp(approval string) bool { return slices.Contains(r.GivenUp, approval) }
+
+// claim begins an attempt. If a different one is open, this gives it up.
+func (r *Receipt) claim(a Attempt) {
+	if o := r.Open; o != nil && !o.Failed && o.Approval != "" && o.Approval != a.Approval {
+		r.GivenUp = append(r.GivenUp, o.Approval)
+	}
+	r.Open = &a
+}
 
 // complete records a result. It ends the open attempt only if it is the same.
 func (r *Receipt) complete(d Done) {
