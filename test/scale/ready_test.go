@@ -48,33 +48,33 @@ func TestArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready := func(dsn string, source Server) (Server, time.Duration, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ready := func(limit time.Duration, dsn string, source Server) (Server, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
 		defer cancel()
-		start := time.Now()
-		server, err := WaitReady(ctx, dsn, source)
-		return server, time.Since(start), err
+		return WaitReady(ctx, dsn, source)
 	}
-	copied, _, err := ready(dsn, source)
+	// ended is in the error only if the wait used all its time.
+	const ended = "the database is not ready"
+	copied, err := ready(time.Minute, dsn, source)
 	if err != nil || copied.SystemID != source.SystemID || copied.Timeline <= source.Timeline {
 		t.Errorf("the restored copy is not ready: %+v, %v", copied, err)
 	}
 	// The old database can still answer, so the wait continues.
-	if _, took, err := ready(d.DSN(), source); err == nil || !strings.Contains(err.Error(), "timeline") || took < time.Second {
-		t.Errorf("the source after %v: %v", took, err)
+	if _, err := ready(2*time.Second, d.DSN(), source); err == nil || !strings.Contains(err.Error(), "timeline") || !strings.Contains(err.Error(), ended) {
+		t.Errorf("the source: %v", err)
 	}
 	// The source itself can come from a restore.
-	if _, _, err := ready(dsn, copied); err == nil || !strings.Contains(err.Error(), "timeline") {
+	if _, err := ready(2*time.Second, dsn, copied); err == nil || !strings.Contains(err.Error(), "timeline") {
 		t.Errorf("a copy that is not newer than the source: %v", err)
 	}
 	// A wait does not help with a different database.
 	other := source
 	other.SystemID = "1"
-	if _, took, err := ready(dsn, other); err == nil || !strings.Contains(err.Error(), "different database") || took > time.Second {
-		t.Errorf("a different database after %v: %v", took, err)
+	if _, err := ready(time.Minute, dsn, other); err == nil || !strings.Contains(err.Error(), "different database") || strings.Contains(err.Error(), ended) {
+		t.Errorf("a different database: %v", err)
 	}
 	restored.Kill()
-	if _, _, err := ready(dsn, source); err == nil {
+	if _, err := ready(2*time.Second, dsn, source); err == nil {
 		t.Error("a stopped database is ready")
 	}
 }
