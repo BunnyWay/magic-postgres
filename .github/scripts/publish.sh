@@ -20,7 +20,7 @@ need_free_tag
 
 docker tag "$candidate" "$REMOTE:$TAG"
 # The last checks before the push. Keep nothing between these lines.
-need_main_history
+need_history
 need_full_suite
 docker push --quiet "$REMOTE:$TAG" >/dev/null
 digest=$(docker image inspect "$REMOTE:$TAG" \
