@@ -26,17 +26,18 @@ func TestCommandsAreInTheHelp(t *testing.T) {
 	if version, _, _ := strings.Cut(help(t, "version"), " "); version != HelpVersion {
 		t.Errorf("the help is from %s, and HelpVersion is %s", version, HelpVersion)
 	}
-	for _, op := range Ops {
+	for _, op := range append(slices.Clone(Ops), ListEndpoints, GetApp) {
 		c, err := testSpec(Sidecar).Command(op, testTarget)
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := help(t, strings.ReplaceAll(string(op), " ", "-"))
+		command, _ := strings.CutSuffix(string(op), " GET") // The method is an argument.
+		text := help(t, strings.ReplaceAll(command, " ", "-"))
 		usage, _, _ := strings.Cut(text, "\n")
-		if !strings.HasPrefix(usage+" ", "bunny "+string(op)+" ") {
+		if !strings.HasPrefix(usage+" ", "bunny "+command+" ") {
 			t.Errorf("%s: the help is for %q", op, usage)
 		}
-		words, args := strings.Fields(string(op)), c.Args()
+		words, args := strings.Fields(command), c.Args()
 		if !slices.Equal(args[:len(words)], words) {
 			t.Errorf("%s: wrong arguments %q", op, args)
 		}
@@ -88,7 +89,7 @@ func TestCommandRefusesStrangeValues(t *testing.T) {
 			}
 		}
 	}
-	if _, err := testSpec(Sidecar).Command("apps exec", testTarget); err == nil {
+	if _, err := testSpec(Sidecar).Command("apps console", testTarget); err == nil {
 		t.Error("an unknown command is accepted")
 	}
 }

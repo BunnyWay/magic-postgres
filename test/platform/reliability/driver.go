@@ -202,7 +202,7 @@ func (d *Driver) head(container string) []string {
 	if container == receiver {
 		a = d.book.Hook
 	}
-	return []string{"apps", "exec", "--id", a.ID, "--pod", a.Pod, "--container", container, "--profile", d.book.Config.Profile, "--", "bash", "-c"}
+	return []string{"apps", "console", "--id", a.ID, "--pod", a.Pod, "--container", container, "--profile", d.book.Config.Profile, "--", "bash", "-c"}
 }
 
 func (d *Driver) call(ctx context.Context, dir string, limit time.Duration, args []string, shown string) (host.Reply, error) {

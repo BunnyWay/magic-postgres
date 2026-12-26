@@ -287,7 +287,7 @@ func TestRestoreKilled(t *testing.T) {
 			dir, n := root(t), 0
 			own, saved := filepath.Join(dir, group), filepath.Join(t.TempDir(), "saved")
 			f.hook = func(call string) {
-				if strings.HasPrefix(call, "storage zones create") || strings.HasPrefix(call, "apps ") && !slices.Contains([]string{"list", "show", "volumes", "endpoints", "exec"}, strings.Fields(call)[1]) {
+				if strings.HasPrefix(call, "storage zones create") || strings.HasPrefix(call, "apps ") && !slices.Contains([]string{"list", "show", "volumes", "endpoints", "console"}, strings.Fields(call)[1]) {
 					if n++; n == at {
 						os.CopyFS(saved, os.DirFS(dir))
 						panic("killed")

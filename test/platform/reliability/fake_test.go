@@ -238,13 +238,13 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			f.apps = slices.DeleteFunc(f.apps, func(x *fakeApp) bool { return x == a })
 		}
 		return hunter, 0
-	case is("apps exec"):
+	case is("apps console"):
 		i := slices.Index(args, "--")
 		if a.stopped || args[slices.Index(args, "--pod")+1] != a.pod() || i < 0 || len(args) != i+4 {
 			return hunter, 1
 		}
 		container, script, run := args[slices.Index(args, "--container")+1], args[i+3], f.inside
-		if len(script)+3*strings.Count(script, "'") >= 4096 { // One line of the terminal.
+		if len(script)+3*strings.Count(script, "'") >= 4096 { // See maxCommand.
 			return "", 1
 		}
 		if f.exec != nil { // It can need minutes, and other commands run beside it.

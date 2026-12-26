@@ -92,8 +92,8 @@ func (d *Driver) inside(ctx context.Context, container, label, script string) (s
 	return text, nil
 }
 
-// maxCommand is below the 4096 characters of one line of the terminal. The platform never
-// starts a longer command, and the CLI waits for minutes. A quote needs 4 characters there.
+// maxCommand is the limit for one script. The CLI accepts less, so host.Process sends a long
+// script in parts. This limit keeps the number of the parts small. A quote needs 4 characters.
 const maxCommand = 3900
 
 func tooLong(script string) bool { return len(script)+3*strings.Count(script, "'") > maxCommand }
@@ -102,7 +102,7 @@ func tooLong(script string) bool { return len(script)+3*strings.Count(script, "'
 // normally, it returns the output until there together with the error.
 func (d *Driver) long(ctx context.Context, limit time.Duration, container, label, script string) (string, error) {
 	if tooLong(framed(script)) {
-		return "", stop(label + ": the command is too long for the platform")
+		return "", stop(label + ": the command is too long")
 	}
 	args := append(d.head(container), framed(script))
 	reply, err := d.call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")

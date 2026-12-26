@@ -15,6 +15,9 @@ json() { timeout 60 "$cli" "$@" --profile "$profile" --output json </dev/null 2>
 # The second computer: an app in UK without an endpoint. Its name is on the disk before the deploy.
 witness_id() { jq -er .id "$witness/.bunny/app.json" 2>/dev/null; }
 make_witness() {
+  local want have # The tool compares the version too, but only after this deploy.
+  read -r want _ <"$repo/test/platform/testdata/help/version.txt"
+  have=$(timeout 60 "$cli" --version </dev/null 2>/dev/null) && read -r have _ <<<"$have" && [ "$have" = "$want" ] || { echo "the CLI does not have the version $want"; return 1; }
   mkdir "$witness"
   echo "mpg-tls-witness-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ')" >"$name"
   jq -n --arg name "$(<"$name")" --arg registry "$public_registry" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
@@ -28,6 +31,7 @@ make_witness() {
     sleep "$pause"
   done
   tar -C "$repo" -czf "$witness/src.tar.gz" --exclude='*_test.go' --exclude='*.md' --exclude=testdata \
+    --exclude=test/manualrestore/host/{cmd,fake} --exclude=test/platform/{bunny,cmd,fake,live,quickstart,recoveryguard,retention,update} \
     go.mod go.sum internal/tlsconfig test/manualrestore/host test/platform test/scale test/writer
   send "$witness/src.tar.gz" /root/src.tar.gz &&
     limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/tls ./test/platform/tls/cmd/tls' >/dev/null &&
@@ -36,15 +40,20 @@ make_witness() {
 inside() { # A session can close too early, so it tries three times.
   local try
   for try in 1 2 3; do
-    timeout "${limit:-30}" "$cli" apps exec --id "$(witness_id)" --pod "$(<"$pod")" --container go --profile "$profile" -- sh -c "$1" </dev/null 2>/dev/null && return
+    timeout "${limit:-30}" "$cli" apps console --id "$(witness_id)" --pod "$(<"$pod")" --container go --profile "$profile" -- sh -c "$1" </dev/null 2>/dev/null && return
   done
   return 1
 }
-send() { # A line of apps exec has 4096 characters at most.
+send() { # A command of apps console has 1024 bytes at most, and each one needs some seconds.
   local n=1000 part sum
   inside "rm -rf $2.d; mkdir $2.d" || return 1
-  for part in $(base64 -w 3600 "$1"); do n=$((n + 1)); inside "printf %s $part > $2.d/$n" || return 1; done
-  sum=$(sha256sum <"$1")
+  for part in $(base64 -w 850 "$1"); do
+    n=$((n + 1))
+    inside "printf %s $part > $2.d/$n" &
+    [ $((n % 6)) != 0 ] || wait
+  done
+  wait
+  sum=$(sha256sum <"$1") # A lost part changes the sum.
   inside "cat $2.d/* | base64 -d > $2; sha256sum < $2" | grep -q "${sum%% *}"
 }
 answer() { # The port is open only for a short time.

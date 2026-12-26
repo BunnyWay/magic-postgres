@@ -147,7 +147,7 @@ func framed(script string) string {
 }
 
 func (d *Driver) head(container string) []string {
-	return []string{"apps", "exec", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", container,
+	return []string{"apps", "console", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", container,
 		"--profile", d.spec.Profile, "--", "bash", "-c"}
 }
 

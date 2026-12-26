@@ -36,13 +36,18 @@ It needs Docker, and 2 to 3 minutes. One minute is the S3 outage.
 3. Copy the two SQL files into the container. They have no secret. For example, from this folder:
 
    ```sh
-   bunny apps exec --container db -- bash -c "echo $(base64 -w0 seed.sql) | base64 -d > /tmp/seed.sql"
-   bunny apps exec --container db -- bash -c "echo $(base64 -w0 after-backup.sql) | base64 -d > /tmp/after-backup.sql"
+   for file in seed.sql after-backup.sql; do    # the CLI permits 1024 bytes in one command
+     bunny apps console --container db -- rm -f "/tmp/$file.b64"
+     for part in $(gzip -c "$file" | base64 -w 800); do
+       bunny apps console --container db -- bash -c "printf %s $part >> /tmp/$file.b64"
+     done
+     bunny apps console --container db -- bash -c "base64 -d /tmp/$file.b64 | gzip -d > /tmp/$file"
+   done
    ```
 
    Compare `sha256sum` on both sides.
 
-4. Open the console with `bunny apps exec --container db`, and run:
+4. Open the console with `bunny apps console --container db`, and run:
 
    ```sh
    psql -X -U postgres -f /tmp/seed.sql

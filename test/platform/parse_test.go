@@ -31,7 +31,7 @@ func TestParseList(t *testing.T) {
 // TestParseListRefuses shows that a strange answer is an error, and never an
 // empty list: an empty list proves a cleanup.
 func TestParseListRefuses(t *testing.T) {
-	notice := "Update available: 0.22.0 -> 0.23.0\n"
+	notice := "Update available: 0.25.1 -> 0.26.0\n"
 	for name, c := range map[string]struct {
 		op   Op
 		text string

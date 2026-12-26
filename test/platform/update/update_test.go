@@ -113,7 +113,7 @@ func safe(t *testing.T, f *fake, dir string, secrets []string) {
 			t.Error("a secret is in a command or in the folder")
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|exec|credentials).*(foreign1| 11 ).*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|credentials).*(foreign1| 11 ).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign app is in %q", m)
 	}
 }

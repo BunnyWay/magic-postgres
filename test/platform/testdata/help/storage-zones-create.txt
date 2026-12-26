@@ -6,7 +6,7 @@ Positionals:
   name  Name for the new storage zone                                   [string]
 
 Options:
-      --region          Main storage region code (e.g. DE, NY, LA, SG)  [string]
+      --region          Main storage region code (e.g. DE, NY, LA)      [string]
       --tier            Storage tier: hdd (Standard) or ssd (Edge)
                                                 [string] [choices: "hdd", "ssd"]
       --s3              Enable S3-compatible API access on the zone    [boolean]
@@ -46,7 +46,7 @@ Examples:
   bunny storage zones create my-zone        Create a zone in Frankfurt
   --region DE
   bunny storage zones create my-zone        Create a zone with replication
-  --region NY --replication LA,SG           regions
+  --region NY --replication LA              regions
   bunny storage zones create my-zone        Create an SSD zone (always DE) with
   --tier ssd --s3                           S3-compatible access
   bunny storage zones create my-zone        Also create a pull zone to serve the

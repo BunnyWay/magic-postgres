@@ -202,7 +202,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			f.apps = slices.DeleteFunc(f.apps, func(x *fakeApp) bool { return x == a })
 		}
 		return hunter, 0
-	case is("apps exec"):
+	case is("apps console"):
 		if a.stopped || args[slices.Index(args, "--pod")+1] != "pod-"+a.id {
 			return hunter, 1
 		}

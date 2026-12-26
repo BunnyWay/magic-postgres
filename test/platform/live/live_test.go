@@ -149,6 +149,25 @@ func TestFailedTest(t *testing.T) {
 	}
 }
 
+// TestOtherCLI has the evidence of the persistence run already, so no tool compares the
+// version before the second computer.
+func TestOtherCLI(t *testing.T) {
+	r := newRig(t)
+	r.Only = []string{"update/persistence"}
+	r.start(t.Context())
+	r.Only = []string{"tls/outside"}
+	for _, version := range []string{"0.22.0", "0.25.10", platform.HelpVersion + " broken"} {
+		r.calls()
+		r.mode("cli", version)
+		r.want(r.start(t.Context()), failed, map[string]string{"update/persistence": passed, "tls/outside": failed})
+		if calls := r.calls(); slices.Contains(calls, "deploy witness") || slices.Contains(calls, "start tls-outside") {
+			t.Errorf("%s: something started: %q", version, calls)
+		}
+	}
+	r.mode("cli", "")
+	r.want(r.start(t.Context()), "open", map[string]string{"tls/outside": passed})
+}
+
 // TestMissingTest leaves out one test each time.
 func TestMissingTest(t *testing.T) {
 	r := newRig(t)

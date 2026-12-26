@@ -1,6 +1,6 @@
 # Refusal and restore in the own start of the platform
 
-Does the image refuse an empty volume with an existing backup when Magic Containers starts it itself? Does it restore this volume after the approval? The [other run](README.md) starts the image with `apps exec` in an idle container.
+Does the image refuse an empty volume with an existing backup when Magic Containers starts it itself? Does it restore this volume after the approval? The [other run](README.md) starts the image with `apps console` in an idle container.
 
 | Run | State |
 |---|---|

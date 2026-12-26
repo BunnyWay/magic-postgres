@@ -1,6 +1,6 @@
 {
   "profile": "",
-  "cli_version": "0.22.0",
+  "cli_version": "0.25.1",
   "template": "sidecar",
   "disposable": false,
   "region": "DE",

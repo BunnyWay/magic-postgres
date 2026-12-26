@@ -264,8 +264,8 @@ func (l *Ledger) s3(endpoint string) bool {
 
 var portNumber = regexp.MustCompile(`^[0-9]{1,5}\z`)
 
-// maxTyped is the limit for one line. The CLI types the command into a terminal of
-// the container, and a Linux terminal cuts a line after 4095 bytes.
+// maxTyped is the limit for one script. The CLI accepts less, so Process sends a long
+// script in parts: see maxLine. This limit keeps the number of the parts small.
 const maxTyped = 4000
 
 // typed is the length of that line: the CLI quotes each argument, and adds its own
@@ -280,7 +280,7 @@ func typed(args []string) int {
 
 // inContainer permits only the scripts of the drill, each one only in its own app.
 func inContainer(l *Ledger, r *Resource, args []string) bool {
-	head := []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", l.Config.Profile, "--", "bash", "-c"}
+	head := []string{"apps", "console", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", l.Config.Profile, "--", "bash", "-c"}
 	if len(args) != len(head)+1 || !slices.Equal(args[:len(head)], head) || typed(args[len(head)-2:]) > maxTyped {
 		return false
 	}
@@ -383,7 +383,7 @@ func partScript(name, part, to string) string {
 }
 
 func sumScript(name, sum string) string {
-	return fmt.Sprintf("umask 077; base64 -d %[1]s.b64 > %[1]s; rm %[1]s.b64; echo '%[2]s  %[1]s' | sha256sum -c --status", Inside+"/"+name, sum)
+	return fmt.Sprintf("umask 077; base64 -d %[1]s.b64 | gzip -d > %[1]s; rm %[1]s.b64; echo '%[2]s  %[1]s' | sha256sum -c --status", Inside+"/"+name, sum)
 }
 
 func orderScript(n string) string {

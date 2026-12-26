@@ -1,4 +1,4 @@
-bunny apps exec
+bunny apps console
 
 Open an interactive shell in a running container, or run one command with `--
 <command>`.
@@ -20,12 +20,12 @@ Global Options:
       --version  Show version number                                   [boolean]
 
 Examples:
-  bunny apps exec                           Pick a pod and container, then open
+  bunny apps console                        Pick a pod and container, then open
                                             a shell
-  bunny apps exec --pod <pod> --container   Open a shell in the api container of
-  api                                       one pod
-  bunny apps exec -- whoami                 Run one command and print its output
-  bunny apps exec --container api -- sh -c  Run a pipeline through the
-  'ls /app | head'                          container's shell
-  bunny apps exec --pod <pod> --container   Print the session's WebSocket URL
-  api --output json                         instead of connecting
+  bunny apps console --pod <pod>            Open a shell in the api container of
+  --container api                           one pod
+  bunny apps console -- whoami              Run one command and print its output
+  bunny apps console --container api -- sh  Run a pipeline through the
+  -c 'ls /app | head'                       container's shell
+  bunny apps console --pod <pod>            Print the session's WebSocket URL
+  --container api --output json             instead of connecting

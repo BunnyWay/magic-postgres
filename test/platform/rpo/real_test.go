@@ -40,7 +40,7 @@ func TestRealCrash(t *testing.T) {
 		out, _ := exec.Command("docker", "inspect", "-f", "{{.RestartCount}} {{.State.Running}}", c.ID).Output()
 		return strings.TrimSpace(string(out))
 	}
-	inside := func(script string) (string, error) { // Like apps exec, with a terminal.
+	inside := func(script string) (string, error) { // Like apps console, with a terminal.
 		out, err := exec.Command("docker", "exec", "-t", c.ID, "bash", "-c", script).CombinedOutput()
 		return string(out), err
 	}

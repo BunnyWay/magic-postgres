@@ -71,7 +71,7 @@ These ends are refused: `undeploy`, `delete`, SIGTERM, SIGKILL without the freez
 
 ## The writer
 
-A single `apps exec` for each order is too slow. So [one long command](../../scale/stream.go) writes orders for at least 10 minutes inside the container, one after the other. Its output is the only connection.
+A single `apps console` for each order is too slow. So [one long command](../../scale/stream.go) writes orders for at least 10 minutes inside the container, one after the other. Its output is the only connection.
 
 | Line | When | In the journal on this computer |
 |---|---|---|
@@ -101,11 +101,11 @@ Measured on 25 December 2026 in region DE, with the CLI 0.22.0 and the image `e8
 | How long is the stop? | Heartbeat of a frozen container during `apps undeploy`, 2 times | SIGKILL comes **30.0 s** after SIGTERM (±0.3 s). The API shows `terminationGracePeriodSeconds: 30`. |
 | When does SIGTERM arrive? | Log of Postgres after `apps undeploy` and `apps restart` | 17 to 23 s after the command. Until then, Postgres runs normally. |
 
-- **Always use `psql -P pager=off`.** `apps exec` gives a terminal, so `psql` waits for a key. Such a command ended only after about 121 s, 3 times.
+- **Always use `psql -P pager=off`.** `apps console` gives a terminal, so `psql` waits for a key. Such a command ended only after about 121 s, 3 times.
 - **App ID:** the platform sets `BUNNYNET_MC_APPID`. Without `BACKUP_NAME`, the log shows `/magic-postgres/APP_ID/repo`. The ID stays the same after `apps restart`, after `apps env set`, and after `apps undeploy` with `apps deploy`. Only the pod gets a new ID.
 - **`apps deploy` changes only the image** of an existing app. It ends with the code 0, but ignores a new variable in `bunny.jsonc`. Use `apps env set`: the new pod was ready after 29 s.
 
-The help of `apps exec` is in [testdata/help](../testdata/help/apps-exec.txt).
+The help of `apps console` is in [testdata/help](../testdata/help/apps-console.txt). For its limits, see [Bunny CLI](../README.md#bunny-cli).
 
 ## Steps of a run
 

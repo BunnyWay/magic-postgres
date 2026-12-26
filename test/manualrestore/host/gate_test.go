@@ -244,7 +244,7 @@ func TestGateScripts(t *testing.T) {
 	b.own(b.book.Source, "a1")
 	run := func(ok bool, id, script string) {
 		t.Helper()
-		args := append(strings.Fields("apps exec --id "+id+" --pod pod-"+id+" --container db --profile p -- bash -c"), framed(script))
+		args := append(strings.Fields("apps console --id "+id+" --pod pod-"+id+" --container db --profile p -- bash -c"), framed(script))
 		if err := b.permit(emptyDir, args); (err == nil) != ok {
 			t.Errorf("%s: %.200q: %v", id, script, err)
 		}
@@ -341,7 +341,7 @@ func TestGateScale(t *testing.T) {
 	b.own(source, "a1")
 	run := func(ok bool, r *Resource, script string) {
 		t.Helper()
-		args := []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
+		args := []string{"apps", "console", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
 		if err := b.permit(emptyDir, args); (err == nil) != ok {
 			t.Errorf("%.90s: %v", script, err)
 		}
@@ -391,7 +391,7 @@ func TestGateLoss(t *testing.T) {
 	b.own(source, "a1")
 	run := func(ok bool, r *Resource, script string) {
 		t.Helper()
-		args := []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
+		args := []string{"apps", "console", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
 		if err := b.permit(emptyDir, args); (err == nil) != ok {
 			t.Errorf("%.90q: %v", script, err)
 		}
@@ -596,7 +596,7 @@ func TestGateFull(t *testing.T) {
 	b.save()
 	run := func(ok bool, script string) {
 		t.Helper()
-		args := []string{"apps", "exec", "--id", "a1", "--pod", source.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
+		args := []string{"apps", "console", "--id", "a1", "--pod", source.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
 		if err := b.permit(emptyDir, args); (err == nil) != ok {
 			t.Errorf("%.90s: %v", script, err)
 		}

@@ -199,6 +199,24 @@ func TestFolder(t *testing.T) {
 	}
 }
 
+// TestOldVersion shows that a closed run from an older CLI does not stop a new run. Only
+// this tool saves the version: a ledger of the live tools does not have it.
+func TestOldVersion(t *testing.T) {
+	r := start(t, Sidecar)
+	r.ok(r.update(func(r *Run, _ time.Time) error { r.Spec.CLIVersion = "0.22.0"; return nil }))
+	r.ok(r.Close())
+	if _, err := r.folder.Start(testSpec(Sidecar), testSpend(1), false); err != nil {
+		t.Fatalf("an old, closed run stops a new one: %v", err)
+	}
+	if text, err := os.ReadFile(r.path()); err != nil || !strings.Contains(string(text), `"cli_version": "0.22.0"`) {
+		t.Fatalf("the old run changed: %v\n%s", err, text)
+	}
+	old := testSpec(Sidecar)
+	old.CLIVersion = "0.22.0"
+	_, err := Folder{Dir: t.TempDir(), Now: r.clock.Now}.Start(old, testSpend(1), false)
+	r.refused(err, "cli_version")
+}
+
 // TestBeginGates shows that each gate alone stops a creation.
 func TestBeginGates(t *testing.T) {
 	for name, c := range map[string]struct {

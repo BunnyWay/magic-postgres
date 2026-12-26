@@ -48,7 +48,7 @@ func TestPreflight(t *testing.T) {
 		"option as profile": {func(s *Spec) { s.Profile = "--api-key=x" }, "profile"},
 		"shell in profile":  {func(s *Spec) { s.Profile = "a;reboot" }, "profile"},
 		"line break":        {func(s *Spec) { s.Profile = "a\n" }, "profile"},
-		"other CLI":         {func(s *Spec) { s.CLIVersion = "0.25.1" }, "cli_version"},
+		"other CLI":         {func(s *Spec) { s.CLIVersion = "0.25.0" }, "cli_version"},
 		"template":          {func(s *Spec) { s.Template = "x" }, "template"},
 		"not disposable":    {func(s *Spec) { s.Disposable = false }, "disposable"},
 		"region":            {func(s *Spec) { s.Region = "" }, "region"},

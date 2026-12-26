@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // TestTemplateChecks fills the templates, and runs the two scripts that a
@@ -16,10 +18,10 @@ func TestTemplateChecks(t *testing.T) {
 	}
 }
 
-// TestCLIVersion finds one version of the CLI in the guides, and its name for the
-// console. The live tests use a different build: see platform.HelpVersion.
+// TestCLIVersion finds the version of the live tests in the guides, and its name for the
+// console. So a customer uses the CLI that the tests proved.
 func TestCLIVersion(t *testing.T) {
-	const version = "0.25.1"
+	const version = platform.HelpVersion
 	guides, err := filepath.Glob("../../docs/*.md")
 	if err != nil || len(guides) == 0 {
 		t.Fatal(guides, err)
