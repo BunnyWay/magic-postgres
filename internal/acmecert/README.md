@@ -8,7 +8,7 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 
 With `TLS_CERTIFICATE`, without the variable, without public port 5432, without port 80, with a private domain, or without a volume, nobody asks an authority. Without port 80 or with a private domain, Postgres uses the self-signed certificate, also if the volume has one of the authority. Without public port 5432, the start is the same as without the variable: the self-signed certificate with `ALLOWED_IPS`, and no TLS without it.
 
-**The automatic flow and the renewal have no live proof yet.** An older image got one certificate from the staging directory on Magic Containers, with settings that do not exist any more.
+**The automatic flow has no live proof.** On Magic Containers, an earlier version of the image, with other settings, got one certificate from the staging directory. It also renewed certificates of a test authority there.
 
 | Part | Responsibility |
 |---|---|

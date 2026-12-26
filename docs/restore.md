@@ -2,7 +2,7 @@
 
 The image restores a lost volume from the backups in S3, after a one-time approval.
 
-**Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The backups were encrypted, and the old app stopped cleanly. The largest restore had 490 MB of data: see [How long it takes](#how-long-it-takes). **Not tested there:** the image with more data, and a sudden loss of the old volume. A separate test helper restored 10 GB. This proves those backups, and not the restore of the image.
+**Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The backups were encrypted, and the old app stopped cleanly. The largest of these restores had 490 MB of data: see [How long it takes](#how-long-it-takes). **Not tested there:** a large database with the restore of the image, and a sudden loss of the old volume. A separate test script restored 10 GB and 80 GB. This proves those backups, and not the restore of the image.
 
 ## A lost volume (RESTORE_APPROVAL)
 
@@ -86,7 +86,7 @@ A stop or a crash before the last step leaves no database. The next start begins
 **No message proves that you lost nothing.** The image sees only what is in S3.
 
 - Changes that waited on the lost volume are gone. The image cannot count them.
-- **Measured loss:** 0.1, 4.9, and 25.2 seconds of confirmed writes, in three tests with the candidate image in DE. A test ended Postgres suddenly, and a test helper restored the backups into a new volume. S3 worked, the database had about 40 MB, and one order came each 0.2 or 3 seconds.
+- **Measured loss:** 0.1, 4.9, and 25.2 seconds of confirmed writes, in three tests on Magic Containers in DE. A test ended Postgres suddenly, and a test script restored the backups into a new volume. S3 worked, the database had about 40 MB, and one order came each 0.2 or 3 seconds.
 - **This is no upper limit.** The loss depends on the moment between two uploads. No test hit the last seconds before an upload, an idle database, a large write load, or the loss of a computer. The target is 1 minute at most while S3 works.
 - `MP407` tells you that Postgres repeated all changes up to the file in the log. It does not tell you that your last commit is in this file.
 - `BACKUP_INTERVAL` is how often an idle or slow database sends its changes. It is not a guarantee for the loss.
@@ -162,21 +162,22 @@ A copy with logical subscriptions is refused. It could take changes from the ori
 
 The copy has the scheduled jobs of the original, for example "send invoices". So `pg_cron` starts no job in a copy, and each start shows `MP411`. This stays after a restart, and after a restore of the copy.
 
-**You cannot adopt a copy yet.** Adoption makes a copy an independent database with its own jobs. The code for it exists, but no setting or command uses it. `ALTER SYSTEM` does not turn the jobs on. Run the commands of a job yourself.
+**You cannot adopt a copy.** Adoption makes a copy an independent database with its own jobs. No setting or command does this. `ALTER SYSTEM` does not turn the jobs on. Run the commands of a job yourself.
 
 ## How long it takes
 
-Measured on 25 December 2026 with the candidate image `f9a7b1613b1c`. Each value is one measurement. The zone was in the region of the app, except in the last row.
+Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The zone was in the region of the app, except for 10 GB.
 
 | Restore | Region | Change files after the backup | Time |
 |---|---|---|---|
 | Some MB: newest data, a copy, and a moment | DE | Not counted | 50, 65, and 70 seconds from the approval to the first query |
 | 490 MB | SE | 348 | 168 seconds from the approval. The download needed 55 seconds of them. |
 | An almost empty backup, and then all changes of a load | SE | 3,034, about 3 GB | 11.6 minutes from the approval. The replay needed 10.5 minutes of them. |
-| 10 GB, by the test helper | App in AMS, zone in DE | About 700 MB | 24.7 minutes after the stop of the old app. The download needed 16.9 minutes of them, and the replay 3.4. |
+| 10 GB, by the test script | App in AMS, zone in DE | About 700 MB | 24.7 minutes after the stop of the old app. The download needed 16.9 minutes of them, and the replay 3.4. |
+| 80 GB, by the test script, with the backups of an earlier version of the image | DE | About 1.9 GB | 2 hours and 28 minutes after the stop of the old app, until Postgres was ready. The download needed 2 hours and 15 minutes of them, and the replay 8 minutes. The checksum check of the data ended after 4 hours and 36 minutes. |
 
 - **The number of change files can decide the time.** One file needed 0.2 seconds on average. Half of them needed 0.1 seconds or less, but a single file can need up to 15.5 seconds. The cause is not known.
-- **Use one region for the app and the storage zone.** With 76 MB of data, the replay needed 8 seconds in one region. With the app in AMS and the zone in DE, it needed 16 seconds.
+- **Use one region for the app and the storage zone.** With 76 MB of data, the replay needed 8 seconds in one region. With the app in AMS and the zone in DE, it needed 16 seconds. This is about 0.1 seconds more for each change file.
 
 ## Limits
 

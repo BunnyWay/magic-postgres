@@ -18,7 +18,7 @@ Do this after the first deploy. You need the ID if you lose the app.
 bunny apps console --container db -- magic-postgres status
 ```
 
-Keep the lines `Storage zone` and `Backup ID` with your passphrase. The old test image `e8159a0` does not have these lines. Its log shows `The place in S3 is /magic-postgres/…/repo`.
+Keep the lines `Storage zone` and `Backup ID` with your passphrase.
 
 Use one storage zone for each database.
 
@@ -72,7 +72,7 @@ Keep `BACKUP_NAME` for the life of the new app.
 
 **The new app creates a new and empty database.** It writes its backups to its own place. The old backups do not change.
 
-The log shows `MP321` with the backup IDs that it found, or `MP322` if it could not look. The old test image shows no warning.
+The log shows `MP321` with the backup IDs that it found, or `MP322` if it could not look.
 
 Did you expect your data? Then the new volume has the wrong database, and the image does not restore to it. If the new database has no data that you need, delete the new app and its volume. Start again at step 1.
 
@@ -89,12 +89,12 @@ The copy has the same S3 key, and this key can also write to the original. A cop
 
 ## What is tested
 
-"Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is the candidate image `f9a7b1613b1c`, in the region DE, on 25 December 2026. "Old image" is `e8159a0`, at the same place.
+"Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is a run there with Bunny Storage, in the region DE.
 
 | Case | Local | Magic Containers |
 |---|---|---|
 | Only the app ID: the place has this ID | Passed | Passed |
-| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed with the old image |
+| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed, with an earlier version of the image |
 | `BACKUP_NAME` | Passed | Passed |
 | No name and no app ID: `MP101` | Passed | Not tested |
 | New app, old volume, old backup ID: same place | Passed | Not tested |

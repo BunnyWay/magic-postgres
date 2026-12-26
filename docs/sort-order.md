@@ -16,7 +16,7 @@ For this, it starts Postgres without access from outside. So a refusal can chang
 
 ## Move the data (MP220)
 
-**Supported: `pg_dump`, and an import into a new volume.** The import builds all indexes and generated columns again.
+**Use `pg_dump`, and import into a new volume.** The import builds all indexes and generated columns again.
 
 1. Stop your app. Keep the old volume.
 2. Start the old volume with its old image, and make the copy:
