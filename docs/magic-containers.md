@@ -16,7 +16,7 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
-- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](versioning.md). There is no release yet, only candidates, for example `19.0-v1.rc1`. Use the digest from the summary of "Verify", see [Private release](private-release.md).
+- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](maintainers/versioning.md). There is no release yet, only candidates, for example `19.0-v1.rc1`. Use the digest from the summary of "Verify", see [Private release](maintainers/private-release.md).
 - **Pull access,** see the next section.
 - **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
 - **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. Published versions before 0.24.0 can miss `apps console`. The tests on Magic Containers used an older build, with the name `apps exec` for this command. With 0.25.1, only the dry run of the templates passed.
@@ -324,7 +324,7 @@ More: [Backups](backups.md).
 
 ## What is not proven
 
-These parts passed on Magic Containers with the candidate image `f9a7b1613b1c`: the steps for the first two templates, changed settings with `env set` and `env push`, the private pull, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), and [an update and the way back](#the-image). See the [test evidence](release-gates.md#evidence-ledger).
+These parts passed on Magic Containers with the candidate image `f9a7b1613b1c`: the steps for the first two templates, changed settings with `env set` and `env push`, the private pull, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), and [an update and the way back](#the-image). See the [test evidence](maintainers/release-gates.md#evidence-ledger).
 
 Postgres also stopped cleanly under load: in 3.3 and 5.4 seconds, with 50 updates each second. The platform gives 30 seconds.
 

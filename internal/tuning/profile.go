@@ -140,7 +140,7 @@ var groups = [][]string{
 func Resolve(in Input) (Profile, error) {
 	for _, amount := range []int64{in.Memory, in.CPU, in.Volume, in.Segment, in.Quota.Memory, in.Quota.CPU} {
 		if amount < 0 {
-			return Profile{}, errors.New("a budget, a quota, or a size is negative")
+			return Profile{}, errors.New("an amount, a quota, or a size is negative")
 		}
 	}
 	var p Profile

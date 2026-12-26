@@ -31,12 +31,12 @@ Each call is a `POST` with JSON:
 ```json
 {
   "id": "5YJQ3K7N2VZ6XH4M8TBCWRDFGA",
-  "time": "2026-12-24T17:30:00Z",
+  "time": "2025-01-31T17:30:00Z",
   "event": "changes_wait",
   "code": "MP311",
   "level": "WARNING",
   "message": "Some changes wait too long for S3.",
-  "facts": {"files": "12", "bytes": "12582912", "oldest": "2026-12-24T17:28:41Z"}
+  "facts": {"files": "12", "bytes": "12582912", "oldest": "2025-01-31T17:28:41Z"}
 }
 ```
 

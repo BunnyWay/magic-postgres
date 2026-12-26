@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # Pushes the built image one time, under a new tag, to the private package.
 # It runs no code of the image, and builds nothing.
-# Input: COMMIT, TAG, ARCHIVE, ARCHIVE_SHA256, IMAGE_ID, PUBLISH_SWITCH, GH_TOKEN.
+# The image comes from build.sh in the same job. It never becomes an artifact, because
+# each person with a GitHub account can download the artifacts of a public repository.
+# Input: COMMIT, TAG, IMAGE_ID, PUBLISH_SWITCH, GH_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_run
 need_switch
-need_format "${ARCHIVE_SHA256:-}" '[0-9a-f]{64}' "The checksum"
 need_format "${IMAGE_ID:-}" 'sha256:[0-9a-f]{64}' "The image ID"
 need_format "${TAG:-}" "$CANDIDATE_TAG" "The tag"
 
-sha256sum --check --strict --quiet <<<"$ARCHIVE_SHA256  $ARCHIVE" || refuse "The archive changed after the build."
-docker load --quiet --input "$ARCHIVE" >/dev/null
 candidate=$PACKAGE:$COMMIT
 need_image "$candidate"
 

@@ -1,6 +1,6 @@
 # acmecert
 
-Gets and renews the certificate of a public authority. `tlsconfig` checks, stores, and publishes it. `internal/supervisor/renewal.go` connects it with the database, only if the customer sets the `ACME_` settings. **It got one certificate from the staging directory of Let's Encrypt with the candidate image on Magic Containers. No test has the production directory or a renewal with a real authority.**
+Gets and renews the certificate of a public authority. `tlsconfig` checks, stores, and publishes it. `internal/supervisor/renewal.go` connects it with the database, only if the customer sets the `ACME_` settings. **It got one certificate from the staging directory of Let's Encrypt on Magic Containers. No test has the production directory or a renewal with a real authority.**
 
 | Part | Responsibility |
 |---|---|

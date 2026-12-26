@@ -12,7 +12,7 @@ go test -race ./test/ownership/
 
 `Observed()` is true if one run saw all behaviours below and removed its objects. That is **one observation**. It is not:
 
-- **a guarantee of Bunny S3.** A race can stay hidden in each run.
+- **a promise of Bunny S3.** A race can stay hidden in each run.
 - **a lock.** One failure proves that S3 is no lock. No number of good runs proves that it is one.
 - **a fence.** An old owner can continue to write to its own volume. S3 cannot stop it.
 
@@ -79,7 +79,7 @@ This is separate work, with its own review. All of it is necessary:
 2. **Zone.** An empty test zone with its own key. Never a zone with customer data or backups.
 3. **Command.** It is off by default, and needs an explicit flag. `go test ./...` must never start it.
 4. **Endpoint.** Change the check in `NewClient` to a fixed list of approved endpoints, with verified HTTPS. Keep the refusal of redirects.
-5. **Client.** This client uses the signer of `test/s3`. For a second opinion, implement `Store` with the official S3 library. This needs a change in `go.mod`. Turn off its repeats, and prove one request for each call. Fill `Sent` and `Answered`, or each race is inconclusive. `Store` does not pass through the check in `NewClient`, so the command must check the endpoint itself.
+5. **Client.** This client uses the signer of `test/s3`. For a second opinion, implement `Store` with the S3 library of AWS. This needs a change in `go.mod`. Turn off its repeats, and prove one request for each call. Fill `Sent` and `Answered`, or each race is inconclusive. `Store` does not pass through the check in `NewClient`, so the command must check the endpoint itself.
 6. **Secrets.** Read the key from a file or the environment, and never from an argument. Print only `Report`. Never print an error of a client library.
 7. **Stop.** SIGINT and SIGTERM cancel the context, so that the cleanup runs. Print the prefix first.
 8. **Exit code.** Zero only if `Observed()` is true.

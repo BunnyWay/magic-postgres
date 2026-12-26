@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Shared checks of the private release. No function changes a visibility.
+# Shared checks of the candidates and the release tags. The repository can be private
+# or public. The package must be private. No function changes a visibility.
 # Each unknown answer is a refusal.
 set -euo pipefail
 
@@ -11,7 +12,7 @@ readonly OWNER=${REPOSITORY%%/*}
 readonly REMOTE=ghcr.io/${OWNER,,}/$PACKAGE
 readonly SUITE=factory/full-suite
 
-# The tags of docs/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
+# The tags of docs/maintainers/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
 readonly RELEASE_TAG='[1-9][0-9]*\.[0-9]+-v[1-9][0-9]*'
 # shellcheck disable=SC2034 # The other scripts use it.
 readonly CANDIDATE_TAG=$RELEASE_TAG'\.rc[1-9][0-9]*'
@@ -39,15 +40,18 @@ need_run() {
 }
 
 need_switch() {
-  [[ ${PUBLISH_SWITCH:-} == enabled ]] || refuse "Publication is off. See docs/private-release.md."
+  [[ ${PUBLISH_SWITCH:-} == enabled ]] || refuse "Publication is off. See docs/maintainers/private-release.md."
 }
 
-need_private_repository() {
+# The repository can be private or public. "Internal", or two fields that do not
+# agree, is not an answer that we know.
+need_known_repository() {
   local answer
   answer=$(gh api "repos/$REPOSITORY") || refuse "GitHub does not show the repository."
-  jq -e --arg name "$REPOSITORY" \
-    '.full_name == $name and .private == true and .visibility == "private"' <<<"$answer" >/dev/null \
-    || refuse "The repository is not private."
+  jq -se --arg name "$REPOSITORY" 'length == 1 and (.[0] | .full_name == $name
+      and ([.private, .visibility] | IN([true, "private"], [false, "public"])))' <<<"$answer" >/dev/null 2>&1 \
+    || refuse "The answer about the repository is not clear."
+  visibility=$(jq -r .visibility <<<"$answer")
 }
 
 # Only GitHub can say what main is now: GITHUB_SHA is main at the start of the run.
@@ -100,13 +104,16 @@ need_full_suite() {
 # A push can create a package, and nobody can prove its visibility before that.
 # So the package must exist.
 # GitHub shows the field "repository" to a person, but not to the token of a
-# workflow (run 51846418786). Without the field, the link is not proven. Proven is:
-# the token of this private repository can read this private package of the owner.
+# workflow. Without the field, the link is not proven. Proven is: the token
+# of this private repository can read this private package of the owner.
 need_private_package() {
   local answer field code
-  need_private_repository
+  need_known_repository
+  # GitHub: if a public repository has access to a private package, its forks can have
+  # it too. So a public repository only builds, and never uses this package.
+  [[ $visibility == private ]] || refuse "A public repository cannot use the private package. See docs/maintainers/private-release.md."
   answer=$(gh api "orgs/$OWNER/packages/container/$PACKAGE") \
-    || refuse "GitHub does not show the package. Do the bootstrap in docs/private-release.md."
+    || refuse "GitHub does not show the package. Do the bootstrap in docs/maintainers/private-release.md."
   # It prints the name of the first wrong field, and never a value.
   field=$(jq -ser --arg name "$PACKAGE" --arg repository "$REPOSITORY" --arg owner "$OWNER" '
     if length == 1 and (.[0] | type == "object") then .[0] else error("not clear") end
@@ -205,7 +212,7 @@ need_revision() { # image
     || refuse "The image is from a different commit."
 }
 
-# The release evidence of docs/versioning.md, as rows of a table. It runs the
+# The release evidence of docs/maintainers/versioning.md, as rows of a table. It runs the
 # image without a network and without a token. A missing value is a refusal.
 image_facts() { # image
   local config content rows

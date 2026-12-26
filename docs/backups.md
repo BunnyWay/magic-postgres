@@ -2,7 +2,7 @@
 
 The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
 
-**Tested on Magic Containers with Bunny Storage,** with the candidate image `f9a7b1613b1c`: encrypted backups, and writes while the container could not reach the storage for a little more than 1 minute. All change files arrived later. See the [test evidence](release-gates.md#evidence-ledger). A long outage, a full volume, and a gap passed only local tests with an S3 stand-in. For the deletion, see [What is tested](#what-is-tested).
+**Tested on Magic Containers with Bunny Storage,** with the candidate image `f9a7b1613b1c`: encrypted backups, and writes while the container could not reach the storage for a little more than 1 minute. All change files arrived later. See the [test evidence](maintainers/release-gates.md#evidence-ledger). A long outage, a full volume, and a gap passed only local tests with an S3 stand-in. For the deletion, see [What is tested](#what-is-tested).
 
 **Changes reach S3 in some seconds.** In one run in SE, the longest delay was 13.4 seconds during a large load. In 30 minutes with 50 updates each second, it was 8.7 seconds.
 
@@ -157,7 +157,7 @@ The place has files, but no complete backup. This can happen when the first star
 Each message about the backups of a running database is also one line of JSON:
 
 ```
-[magic] {"time":"2026-12-24T17:30:00Z","event":"changes_dropped","code":"MP314","level":"WARNING","message":"...","facts":{"found":"2026-12-24T17:29:58Z","from":"000000010000000000000023","since":"2026-12-24T14:02:11Z","to":"00000001000000000000009C"}}
+[magic] {"time":"2025-01-31T17:30:00Z","event":"changes_dropped","code":"MP314","level":"WARNING","message":"...","facts":{"found":"2025-01-31T17:29:58Z","from":"000000010000000000000023","since":"2025-01-31T14:02:11Z","to":"00000001000000000000009C"}}
 ```
 
 | Event | Code | Facts |

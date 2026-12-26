@@ -1,6 +1,6 @@
 # Image versioning
 
-Magic Postgres has one base OS and one supported PostgreSQL major at launch. Use the Debian-based official PostgreSQL image; the current base is Debian 13 (`trixie`). We do not publish Alpine or other distro variants. Start with the latest stable, generally available PostgreSQL major and its current minor release at the time of publication, after the release gates pass. Do not ship a beta or release candidate as the default.
+Magic Postgres has one base OS and one PostgreSQL major at launch. Use the Debian-based official PostgreSQL image; the current base is Debian 13 (`trixie`). We do not publish Alpine or other distro variants. Start with the latest stable, generally available PostgreSQL major and its current minor release at the time of publication, after the release gates pass. Do not ship a beta or release candidate as the default.
 
 ## Tags
 
@@ -21,7 +21,7 @@ The examples show the form. They are not a list of releases.
 - **A release is its last candidate, after all tests passed.** The same digest gets the tag without `.rc`. Nothing is built again.
 - **A tag never moves, and is never used again.** Only the tag `19` moves. There is no `latest`.
 - **Older private images have no version tag.** They do not count for the numbers.
-- **Candidates stay in the private package.** Only a release goes to Docker Hub.
+- **All new images go to Docker Hub**, also the candidates. The old private package gets no new images.
 
 The PostgreSQL version in the tag must be the version **inside the image**. The build time is not in the tag. It stays in the image and in the release evidence, together with the base image digest, the Debian release, the versions of PostgreSQL, the extensions and pgBackRest, the Git revision, and the digest of the image.
 
@@ -33,4 +33,4 @@ The digest is the identity of the content. Templates and rollbacks use a release
 - **New PostgreSQL major:** use a new major series. Do not update an existing app to it in place through a floating tag. Require an explicit, separately validated migration path; reject an incompatible existing volume without changing its database data. Retaining prior image digests for recovery does not imply parallel maintenance of all old majors.
 - **New Debian release:** treat a distro transition as a separate migration with its own notes and collation, existing-volume, restore and rollback checks. Do not fold it invisibly into an ordinary security rebuild or move the major alias across it automatically.
 
-Promotion is separate from source merges and private candidate pushes. The [private release gates](release-gates.md) apply before any release tag is assigned or major alias moves. To give a private image its release tag, see [Give a release tag](private-release.md#give-a-release-tag).
+Promotion is separate from source merges and private candidate pushes. The [private release gates](release-gates.md) apply before any release tag is assigned or major alias moves. Do not start the workflow for the release tag now: see [Give a release tag](private-release.md#give-a-release-tag).

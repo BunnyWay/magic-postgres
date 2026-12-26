@@ -125,7 +125,7 @@ There is no setting that ignores a gap.
 
 ## A moment (RESTORE_TO)
 
-The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2026-12-24T10:00:00Z`. The start refuses, and shows the approval for this moment. [Set it](#change-a-setting-on-magic-containers).
+The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2025-01-31T10:00:00Z`. The start refuses, and shows the approval for this moment. [Set it](#change-a-setting-on-magic-containers).
 
 The old volume refuses with `MP409` while the restore is open, and after it is complete. It starts again if the restore fails with `MP408`.
 

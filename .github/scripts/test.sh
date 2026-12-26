@@ -37,7 +37,6 @@ case "$1" in
     [[ $3 == --metadata-file ]] && printf "%s" "$METADATA" >"$4"
     [[ $(wc -l <"$CALLS.builds") == 1 || -z $SECOND_METADATA ]] || printf "%s" "$SECOND_METADATA" >"$4"
     [[ $BUILD_FAILS == no ]] ;;
-  save) echo image >"$3" ;;
   pull) [[ $PULL_FAILS == no ]] ;;
   buildx)
     if [[ $3 == inspect && $4 != --format ]]; then echo "${REGISTRY_ANSWER/TAG/$4}" >&2; [[ $REGISTRY_ANSWER == Name:* ]]; exit; fi
@@ -58,8 +57,6 @@ repeat() { printf "%0.s$1" $(seq "$2"); }
 sha=$(repeat a 40)
 # The commit of the scripts. Each use of it for the image fails a case.
 scripts_sha=$(repeat 9 40)
-echo image >"$work/archive"
-archive_sum=$(sha256sum "$work/archive")
 next=$(repeat b 40)
 base=sha256:$(repeat e 64)
 main_is() { printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}' "$1"; }
@@ -84,9 +81,11 @@ metadata() { # digest of the base image
   printf '{"buildx.build.provenance":{"materials":[{"uri":"pkg:docker/golang@1","digest":{"sha256":"%s"}},{"uri":"pkg:docker/postgres@19-trixie?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' "$(repeat f 64)" "$1"
 }
 
-# The answer for a person. The token of a workflow gets no "repository" (run 51846418786).
+# The answer for a person. The token of a workflow gets no "repository".
 package='{"name":"magic-postgres-candidate","package_type":"container","visibility":"private","owner":{"login":"BunnyWay"},"repository":{"full_name":"BunnyWay/magic-postgres","private":true}}'
 workflow_package=${package%,\"repository\"*}\}
+private_repository='{"full_name":"BunnyWay/magic-postgres","private":true,"visibility":"private"}'
+public_repository='{"full_name":"BunnyWay/magic-postgres","private":false,"visibility":"public"}'
 
 # The versions of the package: "DIGEST TAG..." for each one. The digest is one letter.
 versions() {
@@ -107,7 +106,7 @@ good=(
   "GITHUB_SHA=$scripts_sha" GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1 GITHUB_ACTOR=person GH_TOKEN=token-for-tests
   "GITHUB_OUTPUT=$work/output" "GITHUB_STEP_SUMMARY=$work/summary"
   "COMMIT=$sha" PUBLISH=true PUBLISH_SWITCH=enabled
-  'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":true,"visibility":"private"}'
+  "REPOSITORY_ANSWER=$private_repository"
   "PACKAGE_ANSWER=$package"
   "MAIN=$work/main" "MOVED=$work/moved" "NEXT=$next" MAIN_MOVES_AT=never MAIN_FAILS=no "COMPARE_ANSWER=$ahead" COMPARE_FAILS=no
   "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" SOURCE=source
@@ -115,7 +114,7 @@ good=(
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
   "METADATA=$(metadata "${base#*:}")"
   ANONYMOUS=403 VERSIONS_FAIL=no "REGISTRY_ANSWER=ERROR: TAG: not found" GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
-  "ARCHIVE_SHA256=${archive_sum%% *}" "IMAGE_ID=sha256:$(repeat b 64)" "LOCAL_ID=sha256:$(repeat b 64)" "LOCAL_REVISION=$sha"
+  "IMAGE_ID=sha256:$(repeat b 64)" "LOCAL_ID=sha256:$(repeat b 64)" "LOCAL_REVISION=$sha"
   "DIGEST=sha256:$(repeat c 64)" "TAG=$candidate" VERIFY_PAUSE=0
   "$(versions "3 bootstrap" "$canary" "$old")"
   PULL_FAILS=no TAG_FAILS_AT=never OPENS=no "TAGGED=sha256:$(repeat c 64)"
@@ -128,13 +127,12 @@ fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
 run() { # script, changes. MAIN_NOW and SUITE_NOW are the answers about main and the full suite.
   printf '%s' "${SUITE_NOW-[$green]}" >"$work/statuses"
   printf '%s' "${MAIN_NOW-$(main_is "$sha")}" >"$work/main"
-  local script=$1 archive=$work/archive
+  local script=$1
   shift
-  [[ $script != build ]] || archive=$work/exported
   [[ $script != release-* ]] || set -- "$listed" "TAG=$release" "$@"
-  rm -f "$work/calls" "$work/calls.public" "$work/calls.builds" "$work/output" "$work/summary" "$work/exported"
+  rm -f "$work/calls" "$work/calls.public" "$work/calls.builds" "$work/output" "$work/summary"
   : >"$work/calls"
-  env -i "${good[@]}" "ARCHIVE=$archive" "$@" bash "./$script.sh" >"$work/log" 2>&1
+  env -i "${good[@]}" "$@" bash "./$script.sh" >"$work/log" 2>&1
 }
 
 accepts() { # name, script, changes
@@ -153,12 +151,20 @@ refuses() { # name, message, script, changes
   if grep -q token-for-tests "$work/calls" "$work/log"; then fail "$name: the token leaked"; fi
 }
 
-# Privacy: each script with package rights has the same refusals.
+# Privacy: each script with package rights has the same refusals. Only a
+# private repository can use the package, and the package can only be private.
 for script in authorize publish verify release-check release-tag; do
   accepts "$script: good state" "$script" "$([[ $script == verify ]] && echo "$listed" || echo X=)"
-  refuses "$script: public repository" "repository is not private" "$script" 'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":false,"visibility":"public"}'
-  refuses "$script: internal repository" "repository is not private" "$script" 'REPOSITORY_ANSWER={"full_name":"BunnyWay/magic-postgres","private":true,"visibility":"internal"}'
-  refuses "$script: empty repository answer" "repository is not private" "$script" 'REPOSITORY_ANSWER='
+  # Also with a good answer about the package, and before a login or a push.
+  for answer in "$package" "$workflow_package" "${package/\"private\":true/\"private\":false}" "${package/\"private\"/\"public\"}"; do
+    refuses "$script: public repository" "public repository cannot use the private package" "$script" "REPOSITORY_ANSWER=$public_repository" "PACKAGE_ANSWER=$answer" "$([[ $script == verify ]] && echo "$listed" || echo X=)"
+    if grep -q 'orgs/BunnyWay/packages/' "$work/calls"; then fail "$script: a public repository asked for the package"; fi
+  done
+  for answer in "" "{" null "[$private_repository]" "$private_repository$public_repository" "${private_repository/\"private\"\}/\"internal\"\}}" \
+    "${private_repository/true/false}" "${public_repository/false/true}" "${public_repository/false/null}" "${public_repository/,\"visibility\"*/\}}" \
+    "${public_repository/magic-postgres/other}"; do
+    refuses "$script: repository answer '$answer'" "about the repository is not clear" "$script" "REPOSITORY_ANSWER=$answer"
+  done
   refuses "$script: no repository answer" "does not show the repository" "$script" REPOSITORY_ANSWER=none
   refuses "$script: no package" "does not show the package" "$script" PACKAGE_ANSWER=none
   accepts "$script: answer for the workflow token" "$script" "PACKAGE_ANSWER=$workflow_package" "$([[ $script == verify ]] && echo "$listed" || echo X=)"
@@ -187,7 +193,9 @@ for script in authorize publish verify release-check release-tag; do
 done
 
 # Authorization.
-accepts "build only, before the bootstrap" authorize PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
+for answer in "$private_repository" "$public_repository"; do
+  accepts "build only, without the package" authorize "REPOSITORY_ANSWER=$answer" PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
+done
 refuses "switch off" "Publication is off" authorize PUBLISH_SWITCH=
 refuses "unknown publish input" "wrong format" authorize PUBLISH=yes
 refuses "short commit" "wrong format" authorize COMMIT=aaaaaaa
@@ -242,7 +250,7 @@ for script in authorize publish release-check release-tag; do
 done
 MAIN_NOW=$moved SUITE_NOW='[]' refuses "build only: no status" "$none" authorize PUBLISH=false PUBLISH_SWITCH= PACKAGE_ANSWER=none
 [[ ! -e $work/owned ]] || fail "an answer ran as code"
-for step in load image login tag; do
+for step in image login tag; do
   accepts "main moved forward at docker $step" publish "MAIN_MOVES_AT=$step"
   refuses "main lost the commit at docker $step" "not in the history" publish "MAIN_MOVES_AT=$step" "COMPARE_ANSWER=$(compare diverged 3 1 "$other")"
   refuses "the suite failed at docker $step" "$red" publish "SUITE_FAILS_AT=$step"
@@ -250,7 +258,6 @@ done
 
 # Publication.
 refuses "switch off before a second attempt" "Publication is off" publish PUBLISH_SWITCH=
-refuses "changed archive" "archive changed" publish "ARCHIVE_SHA256=$(repeat 0 64)"
 refuses "different image" "not the image of the build" publish "LOCAL_ID=sha256:$(repeat d 64)"
 refuses "image of a different commit" "different commit" publish "LOCAL_REVISION=$scripts_sha"
 run publish X= || fail "publish"
@@ -293,14 +300,10 @@ bad_facts build
 # Build. It uses the source of the input commit, and runs no tests.
 run build X= || { fail "build"; cat "$work/log"; }
 grep -q '^image-id=sha256:' "$work/output" || fail "build: no image ID"
-[[ -s $work/exported ]] || fail "build: no archive"
 if grep -qE '^docker (push|login)|^gh|^go' "$work/calls"; then fail "build: used the registry, or ran tests"; fi
 [[ $(grep -c '^docker build .* source$' "$work/calls") == 2 && $(grep -c '^docker build' "$work/calls") == 2 ]] || fail "build: not from the source"
 grep -q "^docker build .*image.revision=$sha .*image.base.digest=$base -t magic-postgres-candidate:$sha source$" "$work/calls" || fail "build: wrong labels or tag"
-grep -q "^docker save .* magic-postgres-candidate:$sha$" "$work/calls" || fail "build: exported a different image"
-run build ARCHIVE= || fail "build without an archive"
-if grep -q '^docker save' "$work/calls"; then fail "build: exported without a request"; fi
-run build ARCHIVE= TAG= || fail "build without a tag"
+run build TAG= || fail "build without a tag"
 for tag in 18.0-v1.rc1 19.1-v1.rc1; do
   refuses "build: version of $tag" "PostgreSQL version in the image is different" build "TAG=$tag"
 done
@@ -415,11 +418,28 @@ done
 # Rules of the workflows.
 cd ../workflows
 forbid() { # name, pattern
-  if grep -nHE "$2" ./*.yml; then fail "$1"; fi
+  if grep -nHE -e "$2" ./*.yml; then fail "$1"; elif [[ $? != 1 ]]; then fail "$1: the search failed"; fi
 }
-forbid "a workflow uses a secret" 'secrets[.[]|secrets: *inherit'
+forbid "a workflow uses a secret" 'secrets[.[]|secrets: *inherit|toJSON\(secrets'
 forbid "a trigger runs foreign code with rights" 'pull_request_target|workflow_run|repository_dispatch|issue_comment'
 forbid "a workflow runs on a private runner" 'self-hosted'
+# In a public repository, others can download an artifact, and a pull request can read a cache.
+forbid "a workflow has an artifact or a cache" '-artifact|actions/cache|cache: *true'
+forbid "each step of a job gets the token" '^ {0,9}[A-Za-z_]*(TOKEN|token):'
+if awk '/^      - /{build = 0} /build\.sh/{build = 1} build && /TOKEN|github\.token/' ./*.yml | grep .; then fail "a build gets the token"; fi
+# A pull request from a fork runs its own version of ci.yml and gates.yml. These two get
+# only the right to read the code. A new workflow needs a new line here.
+keys() { sed -n "/^$1:/,/^[a-z]/p" "$2" | grep -oE '^  [a-z_]+:' | tr -d ' :' | xargs; }
+rights() { grep -oE '^ *[a-z-]+: *(read|write|none)( |$)|(read|write)-all|permissions: *\{ *[a-z].*' "$1" | tr -d ' ' | sort -u | xargs; }
+[[ $(for file in *; do echo "$file: $(keys on "$file"): $(rights "$file")"; done) == \
+"candidate.yml: workflow_dispatch: contents:read packages:read packages:write statuses:read
+ci.yml: pull_request push: contents:read
+gates.yml: workflow_call: contents:read
+release.yml: workflow_dispatch: contents:read packages:read packages:write statuses:read
+weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different start, or different rights"
+if grep -nHE 'github\.token|GITHUB_TOKEN|GH_TOKEN|environment:' ci.yml gates.yml weekly.yml; then
+  fail "a workflow for a pull request has a token or an environment"
+fi
 if grep -hE '^ *(- )?uses:' ./*.yml | grep -vE 'uses: (\./\.github/workflows/[a-z]+\.yml|actions/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$'; then fail "an action has no fixed commit"; fi
 if grep -hE '^ *(- )?run:.*\$\{\{|^ {10,}[^ :#]+ .*\$\{\{' ./*.yml | grep -vE '^ *[A-Za-z0-9_-]+: \$\{\{'; then fail "a script contains an expression"; fi
 [[ $(cat ./*.yml | grep -cE ': *write') == 2 ]] || fail "not exactly two write rights"
@@ -430,7 +450,7 @@ for file in candidate.yml release.yml; do
 done
 # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
 if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
-[[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 1 && $(grep -c ' ref:' candidate.yml) == 1 ]] || fail "the source is not the input commit"
+[[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 2 && $(grep -c ' ref:' candidate.yml) == 2 ]] || fail "the source is not the input commit"
 [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
 if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
 [[ $(grep -c '^          TAG: ${{ inputs.tag }}$' candidate.yml) == 3 ]] || fail "a candidate script does not get the tag"

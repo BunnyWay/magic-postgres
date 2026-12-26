@@ -51,7 +51,7 @@ func checkImage(ctx context.Context, r Registry, image, source string, now time.
 		return none, errors.New("image: the registry does not say if the package is private")
 	}
 	if public {
-		return none, errors.New("image: the package is public. Stop, and see docs/private-release.md")
+		return none, errors.New("image: the package is public. Stop, and see docs/maintainers/private-release.md")
 	}
 	text, err := r.Manifest(ctx, image)
 	if err != nil {

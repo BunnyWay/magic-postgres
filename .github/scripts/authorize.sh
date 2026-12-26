@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need_run
 need_main_history
 need_full_suite
-need_private_repository
+need_known_repository
 case ${PUBLISH:-} in
   true)
     need_switch
