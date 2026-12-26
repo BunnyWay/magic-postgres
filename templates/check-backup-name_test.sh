@@ -60,6 +60,27 @@ ports "different public port, own certificate" 0 "{ \"type\": \"anycast\", \"por
 ports "other order, more lines, and a CDN endpoint" 0 "{ \"type\": \"cdn\", \"ports\": [$web] }, {\n\"ports\": [\n{ \"container\": 80, \"public\": 80 },\n$db\n],\n\"type\": \"anycast\" }"
 ports "own certificate" 0 "{ \"type\": \"anycast\", \"ports\": [$db] }" '"TLS_CERTIFICATE": "x", "TLS_KEY": "x", '
 
+# Only a version of Magic Postgres can be without a digest.
+# image NAME CODE IMAGE
+image() {
+	sed "s|bunnyway/magic-postgres:19.0-v1|$3|" "$dir/external" >"$dir/bunny.jsonc"
+	code=0
+	out=$(sh "$here/check.sh" "$dir" 2>&1) || code=$?
+	case "$code$out" in
+	0* | 1*'Each "image" needs the form'*) ;;
+	*) code="$code, $out" ;;
+	esac
+	if [ "$code" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: $code"; failed=1; fi
+}
+image "a candidate" 0 "bunnyway/magic-postgres:19.0-v2.rc1"
+image "a version with a digest" 0 "docker.io/bunnyway/magic-postgres:19.1-v3@sha256:$(printf '%064d' 0)"
+image "the moving tag" 1 "bunnyway/magic-postgres:19"
+image "no tag" 1 "bunnyway/magic-postgres"
+image "a different image without a digest" 1 "example/magic-postgres:19.0-v1"
+image "a second image without a digest on the same line" 1 'bunnyway/magic-postgres:19.0-v1", "image": "example/app:v1'
+image "a second image with a digest on the same line" 0 "bunnyway/magic-postgres:19.0-v1\", \"image\": \"example/app:v1@sha256:$(printf '%064d' 0)"
+image "a similar name" 1 "example/bunnyway/magic-postgres:19.0-v1"
+
 env '"BACKUPS":"on","BACKUP_NAME":"shop"';                        try "name of an existing database" 0 "$good"
 env "\"BACKUP_NAME\":\"$long\"";                                  try "63 characters" 0 "$good"
 env "\"BACKUP_NAME\":\"${long}0\"";                               try "64 characters" 1 "63 characters"

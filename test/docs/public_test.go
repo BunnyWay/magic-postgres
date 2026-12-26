@@ -19,23 +19,17 @@ import (
 // exceptions are the files that still have a forbidden text, with its kinds. All
 // other rules apply to these files too. Remove a kind together with its last text.
 var exceptions = map[string][]string{
-	"README.md":                                    {"commit", "date of a run", "link for maintainers", "old test image", "private image", "promise of support"},
-	"docs/magic-containers.md":                     {"commit", "link for maintainers", "old test image", "private image"},
-	"docs/support.md":                              {"commit", "date of a run", "link for maintainers", "old test image", "private image", "promise of support"},
-	"internal/tuning/README.md":                    {"budget", "commit", "date of a run"},
-	"templates/sidecar/app.template.jsonc":         {"private image"},
-	"templates/standalone/app.template.jsonc":      {"private image"},
-	"templates/standalone/external.template.jsonc": {"private image"},
-	"test/manualrestore/host/README.md":            {"budget", "internal ID", "private image"},
-	"test/platform/README.md":                      {"budget", "old test image", "private image"},
-	"test/platform/recoveryguard/NATIVE.md":        {"commit", "internal ID", "private image"},
-	"test/platform/recoveryguard/README.md":        {"commit", "digest", "internal ID", "private image"},
-	"test/platform/reliability/README.md":          {"commit", "date of a run", "digest", "internal ID", "private image"},
-	"test/platform/rpo/README.md":                  {"budget", "commit", "date of a run", "digest", "internal ID", "private image"},
-	"test/platform/testdata/answers/README.md":     {"date of a run", "old test image"},
-	"test/platform/update/README.md":               {"commit", "date of a run", "digest", "internal ID", "old test image", "private image"},
-	"test/scale/README.md":                         {"budget", "commit"},
-	"test/tuning/README.md":                        {"commit", "date of a run", "digest", "private image"},
+	"internal/tuning/README.md":                {"budget", "commit", "date of a run"},
+	"test/manualrestore/host/README.md":        {"budget", "internal ID", "private image"},
+	"test/platform/README.md":                  {"budget", "old test image", "private image"},
+	"test/platform/recoveryguard/NATIVE.md":    {"commit", "internal ID", "private image"},
+	"test/platform/recoveryguard/README.md":    {"commit", "digest", "internal ID", "private image"},
+	"test/platform/reliability/README.md":      {"commit", "date of a run", "digest", "internal ID", "private image"},
+	"test/platform/rpo/README.md":              {"budget", "commit", "date of a run", "digest", "internal ID", "private image"},
+	"test/platform/testdata/answers/README.md": {"date of a run", "old test image"},
+	"test/platform/update/README.md":           {"commit", "date of a run", "digest", "internal ID", "old test image", "private image"},
+	"test/scale/README.md":                     {"budget", "commit"},
+	"test/tuning/README.md":                    {"commit", "date of a run", "digest", "private image"},
 }
 
 const (
@@ -305,7 +299,7 @@ func TestForbiddenTexts(t *testing.T) {
 		"Start the old volume with its old image.",
 		"Use `-registry REGISTRY_ID -allowance-usd 2`, or the field \"budget\".",
 		"It creates one zone `mpg-ret-*`, for example `mpg-ret-abcdefghijkl`.",
-		`"registry": "REPLACE_GHCR_REGISTRY_ID"`,
+		`"registry": "REPLACE_DOCKERHUB_REGISTRY_ID"`,
 		`"S3_BUCKET": "REPLACE_STORAGE_ZONE",`,
 		"docker pull bunnyway/magic-postgres:19",
 		"export DRILL_S3_BUCKET=TEST_ZONE DRILL_BACKUP_NAME=drill",

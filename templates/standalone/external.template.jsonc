@@ -13,10 +13,10 @@
     "scaling": { "min": 1, "max": 1 },
     "containers": {
       "db": {
-        // The digest from the summary of "Verify". A tag alone can move.
-        "image": "ghcr.io/bunnyway/magic-postgres-candidate:REPLACE_TAG@sha256:REPLACE_DIGEST",
-        // The number of the registry in your account. The token stays there.
-        "registry": "REPLACE_GHCR_REGISTRY_ID",
+        // A public image on Docker Hub. This tag never moves.
+        "image": "bunnyway/magic-postgres:19.0-v1",
+        // The ID of "DockerHub Public": bunny apps registries list
+        "registry": "REPLACE_DOCKERHUB_REGISTRY_ID",
         "env": {
           "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
           "BACKUPS": "on",

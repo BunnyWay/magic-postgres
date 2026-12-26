@@ -1,51 +1,57 @@
 # Magic Postgres
 
-One PostgreSQL 19 database for your app on bunny.net Magic Containers. It has a persistent volume, and backups to Bunny Storage.
+> **Alpha. This is an experiment, and not for production.** Do not use it for data that you cannot lose. Everything can change, without a migration path.
+>
+> bunny.net does not support or maintain this project. [Issues](https://github.com/BunnyWay/magic-postgres/issues) are welcome, but nobody promises an answer.
 
-You run it yourself. It is not a managed service, and it has no high availability.
+One PostgreSQL 19 database for bunny.net Magic Containers, beside your app or alone. It works without settings, and then makes its own password. With your storage key, it makes backups to Bunny Storage.
 
-> **Private test only. Do not use customer data.** The image makes backups, and restores a lost volume after your approval. On Magic Containers, the largest restore by the image had 490 MB of data.
+You run it yourself. It is not a managed service and not a cluster, and it has no failover.
 
-This page is for the private candidate image `f9a7b1613b1c`. The older test image, `e8159a0`, cannot restore. It also does not delete old backups, and does not show the backup ID.
+[What works](#what-works) · [Limits](#limits) · [Quick start](#quick-start) · [Try it locally](#try-it-locally) · [Guides](#guides) · [Settings](#settings)
 
-[Quick start](#quick-start) · [When something fails](#when-something-fails) · [Limits](#limits) · [Guides](#guides) · [Settings](#settings)
+## What works
 
-## What works today
-
-Tested on Magic Containers with the candidate and test data, on 25 December 2026:
+Tested on Magic Containers with test data, and with builds from before `19.0-v1`:
 
 - **Restart.** Data stays after a restart, or a stop and start, on the same volume.
 - **Sidecar.** A second container in the same app connects with a password.
-- **Backups** go to Bunny Storage, encrypted. Writes continue while the container cannot reach the storage.
-- **Restore of a lost volume,** a moment, or a copy. The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval).
-- **Update** from `e8159a0` and back, without load. With backups, the database was away for 34 to 36 seconds.
-- **Access from outside over IPv4,** with TLS, a password, and a [list of addresses](docs/outside.md).
+- **Backups** go to Bunny Storage, encrypted with your passphrase. Writes continue while the container cannot reach the storage.
+- **Restore** of a lost volume, a moment, or a copy. The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval). Restores with up to 490 MB of data passed.
+- **Update** to a newer build and back, without load. With backups, the database was away for 34 to 36 seconds.
+- **Access from outside over IPv4,** with TLS, your own certificate, a password, and a [list of addresses](docs/outside.md).
 
 Tested only in part:
 
-- **Restore of 10 GB.** Our test helper did it, and not the image.
-- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the same code passed, but it ran on a local computer. Above 100 GB of backups, it does not work, and the storage grows.
-- **Automatic certificate.** With a public endpoint, the image gets and renews a certificate from [Let's Encrypt](docs/outside.md#certificate), and accepts its terms for you. This flow and the renewal passed only local tests with a test authority, and not with the production directory of Let's Encrypt.
+- **Automatic certificate.** The image gets and renews a certificate from [Let's Encrypt](docs/outside.md#certificate), and accepts its terms for you. This needs one Anycast endpoint with the public ports 5432 and 80. It passed only local tests with a test authority.
+- **Restore of 80 GB.** A test script did it, and not the image.
+- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, an earlier build stopped after the first old full backup. The correction passed only local tests. Above 100 GB of backups, the deletion never starts. If it stops or does not start, the storage and its cost grow.
 
-[What is supported](docs/support.md) has the proof and the limits of each part. The [test evidence](docs/maintainers/release-gates.md#evidence-ledger) has the runs.
+**How it is tested:** automated tests of the code and of the real image, crash and restore tests, and runs on Magic Containers with Bunny Storage. These tests do not make it ready for production. [What works](docs/what-works.md) has the proof and the limits of each part.
 
-## Sidecar or standalone?
+## Limits
 
-**Start with the sidecar.** Your app and Postgres run in one pod, and your app connects to `localhost`. Postgres has no public endpoint. Your app also has only one instance.
-
-Use standalone only if the database must be apart from your app. Clients then need [access from outside](docs/outside.md).
+- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Three crash tests lost up to [25 seconds of writes](docs/restore.md#what-you-can-lose). This is no upper limit. During a storage outage, the changes wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
+- **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
+- **Without a volume at `/var/lib/postgresql`, a new container loses all data.** The image starts, and only warns with `MP206`.
+- **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups.
+- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version.
+- **The container must start as root.** Postgres itself does not run as root.
 
 ## Quick start
 
-The target is five minutes, after you have the items below. In four tests in Frankfurt, the first query worked 22 to 35 seconds after step 1. The first backup was complete after 28 to 53 seconds. A script filled in the values, so add your own time for step 2.
+This is the sidecar: your app and Postgres run in one pod, and your app connects to `localhost`. Postgres has no public endpoint. Your app also has only one instance.
+
+For a database without an app, use the [standalone templates](docs/magic-containers.md#deploy). Clients then need [access from outside](docs/outside.md).
+
+The target is five minutes, after you have the items below. In seven tests in Frankfurt, the first query worked 19 to 36 seconds after step 1. The first backup was visible after 26 to 41 seconds. A script filled in the values, so add your own time for step 2.
 
 You need:
 
-- a bunny.net account with Magic Containers, and approval for the cost of the app, the volume, and the storage;
-- Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`. The tests on Magic Containers used [an older build](docs/magic-containers.md#before-you-start);
-- a copy of this repository;
-- the tag and digest of the private candidate image, from its run of "Verify": see [Publish images](docs/maintainers/publishing.md);
-- [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
+- a bunny.net account with Magic Containers. The app, the volume, and the storage cost money;
+- Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`, and then `bunny login`. The steps of the quick start passed on Magic Containers with this version;
+- a copy of this repository: `git clone https://github.com/BunnyWay/magic-postgres`;
+- the image of your app, with its digest: `docker buildx imagetools inspect IMAGE:TAG` shows it;
 - an [empty storage zone with S3](docs/magic-containers.md#storage-zone), only for this database.
 
 1. In this repository, copy the template to a folder outside Git:
@@ -58,7 +64,7 @@ You need:
 
 2. Replace each `REPLACE_…` in both files. [This table](docs/magic-containers.md#the-values) shows where you find each value. For the size, also remove the quotes.
 
-   Make the two passwords and the passphrase in your password manager. Use only letters and numbers, 32 or more. **Without the passphrase, nobody can read the backups.**
+   Make the password of the administrator, the password of the user `app`, and the passphrase in your password manager. Use only letters and numbers, 32 or more. **Without the passphrase, nobody can read the backups.**
 
 3. Check the files. These commands create nothing:
 
@@ -76,7 +82,7 @@ You need:
    bunny apps deploy --container db
    ```
 
-   The CLI warns that `registry` is deprecated. This is normal.
+   The first deploy creates both containers. The CLI warns that `registry` is deprecated. This is normal.
 
 You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, or a second database in one app, needs [`BACKUP_NAME`](docs/backup-identity.md#when-you-need-backup_name).
 
@@ -129,36 +135,29 @@ Enter the password of `app` from your password manager. Do not give your app the
 | Problem | First action |
 |---|---|
 | The database does not start | Find the `MP` code in the log, and look it up in [Messages](docs/messages.md). |
-| The log has no `[magic]` line | Look at the **System** tab. If the pull failed, check the [pull access](docs/magic-containers.md#pull-access). |
+| The log has no `[magic]` line | Look at the **System** tab. If the pull failed, check `image` and `registry` in `bunny.jsonc`. See [The values](docs/magic-containers.md#the-values). |
 | The volume is empty or lost | Look for the old volume, and attach it. If it is lost, approve a restore. See [A lost volume](docs/restore.md#a-lost-volume-restore_approval). |
 | The status shows `AT RISK` | Keep the container running. See [Is my data safe now?](docs/backups.md#is-my-data-safe-now) |
 | Your app cannot connect | Make sure that the user `app` exists. See [Connect your app](docs/magic-containers.md#connect-your-app-sidecar). |
 | You lost the password | Set a new one. See [The password](docs/messages.md#the-password). |
 | You must replace the app | Find the old backup ID first. Without it, the new app creates an empty database. See [A new app](docs/backup-identity.md#a-new-app-for-the-same-database). |
 
-## Limits
-
-- **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. There is no failover.
-- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Three crash tests lost up to [25 seconds of writes](docs/restore.md#what-you-can-lose). During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
-- **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
-- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](docs/maintainers/versioning.md).
-- **The container must start as root.** Postgres itself does not run as root.
-- **The volume belongs at `/var/lib/postgresql`.** If it is directly at `PGDATA`, each new container makes a new full backup.
-
 ## Try it locally
 
-This needs only Docker, and makes no backups:
+This needs only Docker, and makes no backups. **It is only for a look: `docker stop` deletes the container and its data.**
 
 ```sh
-docker build -t magic-postgres .
-docker run -d --name db -e POSTGRES_PASSWORD=local-only -v db:/var/lib/postgresql magic-postgres
-docker exec db magic-postgres status
-docker exec -it db psql -U postgres
+demo=$(docker run --rm -d --platform linux/amd64 -e POSTGRES_PASSWORD=local-only bunnyway/magic-postgres:19.0-v1)
+docker exec "$demo" magic-postgres status
+docker exec -it "$demo" psql -U postgres
+docker stop "$demo"
 ```
+
+The database needs some seconds to start. Use one terminal for all commands, because `$demo` has the ID of this container. Docker makes a new volume for it, and uses none of yours. The image is only for `linux/amd64`, so a computer with ARM must emulate it.
 
 ## Guides
 
-- [What is supported](docs/support.md): what is tested, and what does not work?
+- [What works](docs/what-works.md): what is tested, and what does not work?
 - [Deploy on Magic Containers](docs/magic-containers.md): how do I deploy, connect, and change it?
 - [Backups](docs/backups.md): is my data safe now?
 - [Backup ID](docs/backup-identity.md): what do I do with a new app, or a copy?
@@ -188,10 +187,10 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 - **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
 - **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
 - **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs `RESTORE_APPROVAL`. Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
-- **Only with an Anycast endpoint:** `TLS_DOMAIN`. The [automatic certificate](docs/outside.md#certificate) does not need it.
+- **Only with an Anycast endpoint:** `TLS_DOMAIN`. The [automatic certificate](docs/outside.md#certificate) does not need it, but it needs the public ports 5432 and 80 on this endpoint.
 
 <details>
-<summary>All settings of the current source</summary>
+<summary>All settings</summary>
 
 <!-- settings: generated by `make generate` -->
 
