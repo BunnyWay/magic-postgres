@@ -44,7 +44,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP204` | REFUSED | The database is in a different folder. | Set `PGDATA` to the folder in the log. |
 | `MP205` | REFUSED | The folder has files, but no complete database. | Look at the files, or attach the correct volume. |
 | `MP206` | WARNING | No volume is attached. You lose the data with the container. | Attach a volume at `/var/lib/postgresql`. |
-| `MP207` | REFUSED | The volume is in the wrong folder. | Attach it at `/var/lib/postgresql`. |
+| `MP207` | REFUSED | The volume is in the wrong folder. | Move it to `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
 | `MP208` | REFUSED | A different container uses the volume. | Stop the other container. |
 | `MP209` | REFUSED | `SORT_ORDER` has a language. | Remove it. See [Sort order](../README.md#sort-order). |
 | `MP210` | REFUSED | The container does not start as root. | Remove the user option. |
