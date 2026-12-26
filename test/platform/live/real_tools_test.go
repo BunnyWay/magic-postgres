@@ -27,7 +27,6 @@ func TestRealTools(t *testing.T) {
 [ "$*" != --version ] || [ "$(cat /proc/$PPID/comm)" = timeout ] || kill -KILL $PPID
 exec "$STANDIN/path/bunny" "$@"
 `), 0o700))
-	r.ReadmeCLI = r.CLI
 	r.Only = nil
 	for _, run := range runs {
 		if run.Command != "" && !strings.HasPrefix(run.Key, "retention/") {

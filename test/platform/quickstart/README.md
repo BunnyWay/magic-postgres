@@ -2,7 +2,9 @@
 
 This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
 
-**State: tested with a stand-in for the CLI only.** Nobody ran it on Magic Containers yet.
+**State: all commands of both templates passed on Magic Containers with the CLI 0.25.1, with an older image.** The first good query came after 19 to 36 seconds, and the first backup was visible after 26 to 41 seconds.
+
+**Open: the check of the days.** The status of that image has no number of days, so the complete script failed at this check. A temporary build without this check did the steps after it. It read `BACKUP_DAYS` in the container and not in the status. The next run needs a newer image.
 
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
@@ -35,11 +37,13 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 | Guide: "The password of the user `app`" | Yes | No |
 
 - **It changes only these parts:** the image, the `REPLACE_` values, the secrets, and the example name of the zone.
-- **Limit:** the first good query must come in 300 seconds after the first command. The zone exists before.
+- **First query:** `first_query_s` is the time from the first command to the first good query. The zone exists before. A slow query is no failure. The tool stops after 15 minutes without a good query, because the run then hangs.
 - **First backup:** `first_backup_s` is the time when the tool saw the backup. It looks only after the first good query, so the backup can be earlier. This time has no limit.
 - **Folder:** the deploy starts only in the folder of the new template, and only if this folder has no `.bunny`. So it changes no foreign app.
 - **Days:** the line `Deletion` must show the default number of `BACKUP_DAYS` from the README.
 - **Passwords:** after a change, only the new one works.
+- **Two pods:** after a change of a setting, the old and the new pod exist for about 25 seconds. `apps console` then ends with `Pass --pod`, or asks for a pod. The tool tries again.
+- **Restarts of the app:** the test app stops if it cannot connect. In the live runs, it connected 45 seconds to 2 minutes after the creation of the user or the change of the password.
 - **Secrets** are only in `private` in the folder of the run, with the mode 600. The cleanup deletes it first. The log does not show them.
 - **Names:** each name has the random ID of the run. The tool proves that a name is free before it creates something. The cleanup refuses a ledger with a different name.
 - **Cleanup:** three looks in a row must prove the end. No list has the app or the zone, the app gives 404, and its list of volumes is empty.

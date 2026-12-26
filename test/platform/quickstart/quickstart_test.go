@@ -384,7 +384,7 @@ func TestFailure(t *testing.T) {
 		{"deploy", "fail:apps deploy --container", Standalone, `"bunny apps deploy --container db" ended with the code 1`},
 		{"zone", "fail:storage zones create", Standalone, "ended with the code 1"},
 		{"push", "fail:apps env push", Sidecar, "--dry-run\" ended with the code 1"},
-		{"no query", "slow", Standalone, "no good query before the limit of 2s"},
+		{"no query", "slow", Standalone, "no good query in 2s"},
 		{"no number of days", "no-days", Standalone, "not the default of 14 days"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

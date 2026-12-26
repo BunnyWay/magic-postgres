@@ -35,9 +35,7 @@ type Config struct {
 	// Options permits runs that need an explicit option.
 	Options         []string
 	CLI, Home, Repo string
-	// ReadmeCLI is only for the runs with the commands of the README. It can be the same file as CLI.
-	ReadmeCLI string
-	Out       io.Writer `json:"-"`
+	Out             io.Writer `json:"-"`
 	// Bin has the tools. Without it, Run builds them.
 	Bin string
 	// Poll is the time between two looks at a run of a different process.
@@ -536,11 +534,11 @@ func (s *session) expand(command string, a *Attempt, dir string) (args []string,
 	// An attempt of a different start keeps its own images and its own account.
 	values := map[string]string{"image": a.Image, "previous": a.Previous, "profile": a.Profile, "registry": a.Registry, "public_registry": s.PublicRegistry,
 		"usd": strconv.FormatFloat(a.USD, 'f', -1, 64), "bin": s.Bin, "repo": s.Repo,
-		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "readme_cli": s.ReadmeCLI, "home": s.Home}
+		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
 	command = strings.NewReplacer(
 		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}",
 		"{program}", "-cli {cli} -home {home}",
-		"{readme}", "-cli {readme_cli} -home {home} -profile {profile} -image {image} -registry {registry} -public-registry {public_registry} -repo {repo}",
+		"{readme}", "-cli {cli} -home {home} -profile {profile} -image {image} -registry {registry} -public-registry {public_registry} -repo {repo}",
 		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
 	for _, word := range strings.Fields(command) {
 		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {

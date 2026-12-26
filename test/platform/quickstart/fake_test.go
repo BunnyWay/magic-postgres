@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unsafe"
 )
 
 // The stand-in for the CLI is this test program. One file has the account of bunny.net.
@@ -273,6 +274,11 @@ func command(x *fakeApp, container, line, mode string) int {
 func shell(x *fakeApp) int {
 	if _, err := os.Stdin.Stat(); err != nil || must(os.Readlink("/proc/self/fd/0"))[:9] != "/dev/pts/" {
 		fmt.Println("apps console needs an interactive terminal.")
+		return 1
+	}
+	var size [4]uint16
+	if _, _, code := syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&size))); code != 0 || size[0] == 0 || size[1] == 0 {
+		fmt.Println("the real CLI hangs in a terminal without a size.")
 		return 1
 	}
 	in := bufio.NewReader(os.Stdin)

@@ -248,8 +248,8 @@ func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	r.Config = Config{Image: name("19.0-v2.rc1", "a"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
-		Root: filepath.Join(home, "root"), Profile: "test", Registry: "42", PublicRegistry: "7", Parallel: 4, Options: []string{"accept-staging-terms", "readme-cli"},
-		CLI: filepath.Join(home, "path", "bunny"), ReadmeCLI: filepath.Join(home, "readme-cli"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
+		Root: filepath.Join(home, "root"), Profile: "test", Registry: "42", PublicRegistry: "7", Parallel: 4, Options: []string{"accept-staging-terms"},
+		CLI: filepath.Join(home, "path", "bunny"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())
 	commands := string(must(os.ReadFile("start.sh")))
 	for _, run := range must(List()) {
