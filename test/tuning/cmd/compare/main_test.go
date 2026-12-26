@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -64,8 +65,25 @@ func TestWorkloadNeedsANewServer(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"wal_bytes"`) || strings.Contains(out, "postgres://") {
 		t.Fatalf("%s, %v", out, err)
 	}
-	if out, err := try(t, dsn, "", append(small, "-part", "1")...); err != nil || strings.Contains(out, `"load"`) {
-		t.Errorf("only updates: %s, %v", out, err)
+	var result, progress bytes.Buffer
+	err = run(t.Context(), append(small, "-part", "1"), func(string) string { return dsn }, strings.NewReader(""), &result, &progress)
+	if err != nil || strings.Contains(result.String(), `"load"`) {
+		t.Errorf("only updates: %s, %v", result.String(), err)
+	}
+	// A crash test needs the row of each confirmed update.
+	rows := map[int]bool{}
+	for line := range strings.Lines(progress.String()) {
+		var n, row, changes int
+		if _, err := fmt.Sscanf(line, "confirmed %d row %d\n", &n, &row); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		if err := c.QueryRow(t.Context(), "select changes from tuning_item where id = $1", row).Scan(&changes); err != nil || changes != 1 {
+			t.Errorf("row %d has %d changes, %v", row, changes, err)
+		}
+		rows[row] = true
+	}
+	if len(rows) != 50 {
+		t.Errorf("%d rows are confirmed, want 50", len(rows))
 	}
 	if err := (compare.Workload{Rows: 5000}).Verify(t.Context(), dsn, 100); err != nil {
 		t.Error(err)

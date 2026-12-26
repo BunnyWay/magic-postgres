@@ -10,7 +10,6 @@ import (
 	"math"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,8 +24,8 @@ type Workload struct {
 	Updates int `json:"updates"`
 	Rate    int `json:"rate"`
 	Clients int `json:"clients"`
-	// Progress gets the number of confirmed updates after each one. It must be
-	// outside of the database, because a kill also ends this program.
+	// Progress gets the number of confirmed updates and the row after each one.
+	// It must be outside of the database, because a kill also ends this program.
 	Progress io.Writer `json:"-"`
 }
 
@@ -209,13 +208,15 @@ func (w Workload) Update(ctx context.Context, dsn, name string, part int) (Phase
 		waits, errs := make([]float64, w.Updates), make([]error, w.Clients)
 		start := time.Now()
 		var all sync.WaitGroup
-		var confirmed atomic.Int64
+		var report sync.Mutex // The sessions share one writer.
+		var confirmed int
 		for n, c := range sessions {
 			all.Go(func() {
 				for i := n; i < w.Updates; i += w.Clients {
 					planned := start.Add(time.Duration(i) * time.Second / time.Duration(w.Rate))
 					time.Sleep(time.Until(planned))
-					tag, err := c.Exec(ctx, "update tuning_item set changes = changes + 1, body = reverse(body) where id = $1", w.row(part*w.Updates+i))
+					row := w.row(part*w.Updates + i)
+					tag, err := c.Exec(ctx, "update tuning_item set changes = changes + 1, body = reverse(body) where id = $1", row)
 					if err == nil && tag.RowsAffected() != 1 {
 						err = errors.New("an update did not find its row")
 					}
@@ -223,8 +224,11 @@ func (w Workload) Update(ctx context.Context, dsn, name string, part int) (Phase
 						errs[n] = err
 						return
 					}
-					if n := confirmed.Add(1); w.Progress != nil {
-						fmt.Fprintf(w.Progress, "confirmed %d\n", n)
+					if w.Progress != nil {
+						report.Lock()
+						confirmed++
+						fmt.Fprintf(w.Progress, "confirmed %d row %d\n", confirmed, row)
+						report.Unlock()
 					}
 					waits[i] = float64(time.Since(planned).Microseconds()) / 1000
 				}

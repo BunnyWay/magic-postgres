@@ -135,4 +135,4 @@ Then compare each profile with the present defaults. Use the same image digest, 
 | S3 away, then back | Free space, queue | The writes continue, and the queue becomes empty |
 | Restore into an empty volume | Time, and the standard check | No lost row, and no `insufficient parameter settings` |
 
-Also compare `io_method` (`worker`, `sync`), `checkpoint_timeout` (5, 15 minutes), and for new databases 1, 2, and 4 MB change files. The profile does not recommend them. A profile becomes a default only if all its cases pass.
+Also compare `io_method` (`worker`, `sync`), and for new databases 1, 2, and 4 MB change files. The profile does not recommend them. `checkpoint_timeout` of 15 minutes and `wal_compression` had [no clear gain](../../test/tuning/README.md#wal_compression-and-checkpoint_timeout). A profile becomes a default only if all its cases pass.
