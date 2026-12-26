@@ -1,0 +1,15 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "events",
+ "ledger": {
+  "config": {
+   "track": "events",
+   "image": "IMAGE",
+   "minutes": 60,
+   "allowance_usd": 2,
+   "public_registry": "{-public-registry}"
+  }
+ }
+}

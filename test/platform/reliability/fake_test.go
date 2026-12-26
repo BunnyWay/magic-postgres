@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
@@ -43,6 +44,33 @@ type fakeApp struct {
 	orders int64
 	events []string // the list of the receiver
 	log    []object
+
+	// Of the track events: the phase, the exit code, the codes in the log, and the first extensions.
+	phase, code, seen, installed string
+}
+
+// phases have what the image does in a phase of the track events: the exit code, and then codes
+// with the names of their events.
+var phases = map[string]string{
+	"after-the-crash": "runs MP201", "certificates": "runs MP201", "same-volume": "runs MP201",
+	"old-version": "1 MP203:start_refused", "missing-user": "1 MP602:start_failed", "restore-is-off": "1 MP402:start_refused",
+	"approval-is-missing": "1 MP420:start_refused", "approval-again": "1 MP420:start_refused",
+	"failed-restore": "runs MP406:restore_started", "stopped-restore": "runs MP406:restore_started",
+	"restore":       "runs MP406:restore_started MP407:restore_done MP201",
+	"alpine-volume": "1 MP220:start_refused",
+	"no-settings":   "runs MP202 MP302 MP601 MP201", "own-names": "runs MP201", "sort-order": "1 MP209",
+}
+
+// does lets the image have an exit code, and codes with their events.
+func (f *fake) does(a *fakeApp, what string) {
+	words := strings.Fields(what)
+	a.code = words[0]
+	for _, w := range words[1:] {
+		code, name, event := strings.Cut(w, ":")
+		if a.seen += code + " "; event && f.fault != "no "+name {
+			f.event(name, code)
+		}
+	}
 }
 
 func (a *fakeApp) say(text string) {
@@ -267,14 +295,34 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 func (a *fakeApp) pod() string { return fmt.Sprintf("pod-%s-%d", a.id, a.starts) }
 
 func (f *fake) deploy(dir string) (string, int) {
-	link := filepath.Join(dir, ".bunny")
+	link := filepath.Join(dir, ".bunny", "app.json")
+	var file struct {
+		App struct {
+			Name       string
+			Containers map[string]fakeContainer
+		}
+	}
+	settings, _ := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
+	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
+		return hunter, 1
+	}
 	if id, err := os.ReadFile(link); err == nil && f.fault != "second app" {
+		var saved struct{ Containers map[string]fakeContainer }
+		json.Unmarshal(id, &saved, json.MatchCaseInsensitiveNames(true))
 		for _, a := range f.apps {
 			if strings.Contains(string(id), `"`+a.id+`"`) {
 				a.stopped = false
 				a.starts++
 				a.write("2026-12-25 10:00:00.000 UTC [7] FATAL:  the database system is starting up")
 				a.say("INFO MP201")
+				for name, c := range file.App.Containers { // The settings in env never change.
+					old := a.containers[name]
+					if old.Image != c.Image {
+						a.say("INFO MP217")
+					}
+					old.Image, old.Registry = c.Image, saved.Containers[name].Registry // Not the one of bunny.jsonc.
+					a.containers[name] = old
+				}
 				if f.fault == "new volume" {
 					a.volume += "x"
 				}
@@ -288,17 +336,7 @@ func (f *fake) deploy(dir string) (string, int) {
 			}
 		}
 	}
-	var file struct {
-		App struct {
-			Name       string
-			Containers map[string]fakeContainer
-		}
-	}
-	settings, _ := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
 	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
-	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
-		return hunter, 1
-	}
 	f.number++
 	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, containers: file.App.Containers, secrets: map[string]string{}, starts: 1}
 	if db, ok := a.containers[database]; ok && len(db.Volumes) > 0 {
@@ -326,11 +364,21 @@ func (f *fake) deploy(dir string) (string, int) {
 		}
 	}
 	f.apps = append(f.apps, a)
+	if strings.Contains(strings.Join(a.containers[database].Command, " "), "hosts=closed") {
+		a.closed = true
+		f.does(a, "runs MP305:start_waits")
+	}
 	if f.started != nil {
 		f.started(a)
 	}
 	if f.fault != "no link" {
-		os.WriteFile(link, []byte(`{"app":"`+a.id+`"}`), 0o600)
+		saved := map[string]any{}
+		for name, c := range a.containers {
+			saved[name] = object{"id": a.id + "-" + name, "registry": c.Registry}
+		}
+		text, _ := json.Marshal(object{"id": a.id, "containers": saved})
+		os.Mkdir(filepath.Dir(link), 0o700)
+		os.WriteFile(link, text, 0o600)
 	}
 	return hunter, 0
 }
@@ -386,6 +434,26 @@ func (f *fake) scripts(a *fakeApp, script string) string {
 		a.orders = 0
 		return "began=" + at + "\nended=" + at + "\ncomplete=yes\n"
 	}
+	switch names := question.FindAllStringSubmatch(script, -1); {
+	case len(names) > 0:
+		out := ""
+		for _, m := range names {
+			out += fmt.Sprintf("answer=%s=%v\n", m[1], m[1] != "vector" || f.fault != "wrong answer")
+		}
+		return out
+	case strings.Contains(script, "'available='"):
+		return fmt.Sprintf("available=%d\n", len(check.ExtensionNames()))
+	case strings.Contains(script, "commit;"):
+		a.installed += script
+		return ""
+	case strings.Contains(script, "'installed='"):
+		_, list, _ := strings.Cut(script, " in (")
+		names := strings.Split(list, ", ")
+		if first := strings.Trim(names[0], "'"); !strings.Contains(a.installed, "exists "+first) {
+			return "installed=0\n"
+		}
+		return fmt.Sprintf("installed=%d\n", len(names))
+	}
 	if m := batched.FindStringSubmatch(script); m != nil {
 		f.mu.Unlock()
 		time.Sleep(5 * time.Millisecond)
@@ -406,6 +474,12 @@ func (f *fake) scripts(a *fakeApp, script string) string {
 	return fmt.Sprintf("began=%s\nserver=1|7400|x\nusage=1 2 3\noutside=0\nindexes=7 0\norders=%d-%d\nwrong=0 0\nended=%[1]s\ncomplete=yes\n", at, first, a.orders)
 }
 
+var (
+	phaseOf  = regexp.MustCompile(`: >/tmp/log; echo ([a-z-]+) >/tmp/phase`)
+	question = regexp.MustCompile(`'answer=([^=]+)=`)
+	anyCode  = regexp.MustCompile(`MP[0-9]{3}`)
+)
+
 // inside knows only the scripts of the tracks.
 func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 	out, code := "", 0
@@ -420,6 +494,81 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		return fmt.Sprintf("%s\n%s@reliability exit=0\n", begin, f.scripts(a, string(b))), 0
 	}
 	switch m := wrote.FindStringSubmatch(script); {
+	case phaseOf.MatchString(script):
+		a.phase = phaseOf.FindStringSubmatch(script)[1]
+		if phases[a.phase] == "" {
+			return hunter, 1
+		}
+		if a.seen = ""; strings.HasPrefix(a.phase, "no-") || a.phase == "own-names" {
+			a.rows = 0
+		}
+		f.does(a, phases[a.phase])
+		out = "phase=" + a.phase + "\n"
+	case is("echo code=runs"):
+		out = "code=" + cmp.Or(a.code, runs) + "\n"
+		for _, m := range anyCode.FindAllString(script, -1) {
+			if strings.Contains(a.seen, m) && !strings.Contains(out, strings.ToLower(m)) {
+				out += "seen_" + strings.ToLower(m) + "=yes\n"
+			}
+		}
+	case is(breakScript):
+		f.does(a, "1 MP408:restore_failed")
+		out = "broken=yes\n"
+	case is(haltScript):
+		f.does(a, "0 MP412:restore_stopped")
+		out = "asked=yes\n"
+	case is(stopScript):
+		if a.code == runs {
+			a.code = "0"
+		}
+		out = "asked=yes\n"
+	case is(crashScript):
+		f.does(a, "1 MP212:database_stopped")
+		out = "crashed=yes\n"
+	case is("filler; fi"):
+		a.say("WARNING MP316")
+		if f.fault == "two warnings" {
+			a.say("WARNING MP316")
+		}
+		f.does(a, "runs MP316:volume_almost_full MP314:changes_dropped")
+		out = "total_mb=973\nfree_mb=182\n"
+	case is(intervalScript):
+		out = cmp.Or(map[string]string{"slow interval": "interval=30\n"}[f.fault], "interval=5\n")
+	case is(orderScript):
+		out = cmp.Or(map[string]string{"open order": "database=open\n"}[f.fault], "database=closed\n")
+	case is(freeScript):
+		out = "filler=gone\n"
+	case is(loadScript):
+		out = "load=90\n"
+	case is(wrongPair):
+		f.does(a, "runs MP607:certificate_failed MP606:outside_closed")
+		out = "pair=wrong\n"
+	case is(rightPair):
+		f.does(a, "runs MP608:certificate_new")
+		out = "pair=right\n"
+	case is(generatedScript):
+		out = cmp.Or(map[string]string{"open password": "login=good\nwrong=open\n"}[f.fault], "login=good\nwrong=denied\n")
+	case is(namesScript):
+		out = "user=shop\ndatabase=orders\n"
+	case is(normalScript):
+		out = "port_5432=19\nport_5433=18\nport_5434=19\n"
+	case is(textScript):
+		out = "words=1000\n"
+	case is(shapeScript):
+		out = cmp.Or(map[string]string{"new files": "segment_mb=1\nwork_mem=9MB\nindexes=5\nfound=1\n"}[f.fault], "segment_mb=16\nwork_mem=9MB\nindexes=5\nfound=1\n")
+	case is(makeShop):
+		out = "made=yes\n"
+	case is(importShop):
+		out = "imported=yes\n"
+	case is(exportShop):
+		out = "exported=yes\n"
+	case is(sumSQL):
+		out = "sum=0123abcd\n"
+		if f.fault == "different copy" && is(normal19) {
+			out = "sum=0123abce\n"
+		}
+	case is(lowScript):
+		out = "low=yes\n"
 	case is(eventsScript):
 		out = strings.Join(a.events, "")
 	case is("test webhook"):
@@ -469,11 +618,17 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		if a.closed && f.fault != "no arrival" {
 			f.event("changes_arrive", "MP312")
 		}
+		if a.closed && a.phase == "" && a.code == runs && !strings.Contains(a.seen, starts) {
+			f.does(a, "runs MP201:database_ready")
+		}
 		a.closed, out = false, "hosts=normal\n"
 	case is("pg_switch_wal"):
 		out = "wal=000000010000000000000005\nswitched=true\n"
 		if f.fault != "no wait" {
 			f.event("changes_wait", "MP311")
+		}
+		if strings.Contains(a.seen, "MP314") && !a.closed {
+			f.does(a, "runs MP313:changes_missing MP308:backup_done MP315:gap_closed")
 		}
 	case is("last_archived_wal"):
 		out = "archived=000000010000000000000005\n"
@@ -481,9 +636,11 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 			out = "archived=000000010000000000000004\n"
 		}
 	case is(backupScript):
-		a.backup = true
+		if a.backup = true; a.closed {
+			f.event("backup_failed", "MP309")
+		}
 	case is(statusScript):
-		out = "Last backup   20261225-100000F, from 2026-12-25T10:00:00Z\n"
+		out = "Protection    Protected.\nLast backup   20261225-100000F, from 2026-12-25T10:00:00Z\n"
 		if a.backup {
 			out += "Your request  done at 2026-12-25T10:01:00Z: 20261225-100100F\n"
 		}

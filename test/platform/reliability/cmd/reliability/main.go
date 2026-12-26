@@ -24,7 +24,7 @@ reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-
       Creates the resources of one test, and removes them.
 reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Removes what a dead run left. It creates nothing.
-T is persistence, s3-outage, sidecar, soak, or no-volume. Only the soak needs -load-minutes.
+T is persistence, s3-outage, sidecar, soak, no-volume, events, or moves. Only the soak needs -load-minutes, and only events and moves -public-registry.
 `
 
 func main() {
@@ -45,10 +45,11 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	var c reliability.Config
 	config := func() {
-		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, soak, or no-volume")
+		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, soak, no-volume, events, or moves")
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
+		flags.StringVar(&c.PublicRegistry, "public-registry", "", "ID of the registry for Docker Hub, only for events and moves")
 		flags.IntVar(&c.Minutes, "minutes", 45, "time limit of the test, without the cleanup")
 		flags.IntVar(&c.Load, "load-minutes", 0, "how long the soak writes, as a part of -minutes")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")

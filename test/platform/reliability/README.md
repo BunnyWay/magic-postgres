@@ -1,8 +1,8 @@
 # Reliability tests on Magic Containers
 
-Four small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
+Six small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
 
-**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed 24 hours of load for the same candidate, in run `018be78b`.** The track `no-volume` passed only with local containers.
+**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed 24 hours of load for the same candidate, in run `018be78b`.** The track `no-volume` passed only with local containers. `events` passed for the same candidate, in run `9fb6ab3d`, and `moves` in `92d3a77f`.
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -11,6 +11,8 @@ Four small, isolated tests, and one soak of up to 24 hours. Each run creates its
 | `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the pod are refused. No endpoint. | App with two containers |
 | `no-volume` | Starts two apps with `BACKUPS=off`. Both logs show the start, `MP201`. Only the app without a volume warns with `MP206`. The app with a volume shows no `MP223`. | Two apps, one volume |
 | `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. The end judges the log, the samples, and the webhook. | App with 10 GB, zone, receiver with a public address |
+| `events` | Causes 21 events of the webhook, and asks each extension its question: after the installation, a crash, and a restore. Also an almost full volume, refusals, and a start without settings. Refuses a database of `postgres:19-alpine` with `MP220`. | App with two containers, zone, receiver with a public address |
+| `moves` | Changes a volume of `postgres:19-trixie` to our image. Imports from Postgres 18 and exports to 19 with `pg_dump`. Fills the volume without backups. | App with three containers |
 
 ## Run
 
@@ -21,7 +23,7 @@ up=$HOME/.local/state/magic-postgres-reliability    # not in a repository, and n
 mkdir -p -m 700 "$up/runs"
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-track=persistence    # or s3-outage, sidecar, or no-volume
+track=persistence    # or s3-outage, sidecar, no-volume, events. For events and moves, add -public-registry with the ID of DockerHub Public
 
 "$up/reliability" plan -track $track -profile default -registry 1249 -image $image -allowance-usd 2
 
@@ -38,6 +40,22 @@ track=persistence    # or s3-outage, sidecar, or no-volume
 - The result is `evidence/summary.json` in the folder of the run.
 
 **Run `persistence` first.** The tests of [update](../update/README.md) and [tls](../tls/README.md) need its result.
+
+### `events` and `moves`
+
+In `events`, a loop in the container starts the image again after each end. So the test can change the volume and the settings between two starts, and it does not wait for the platform. The settings are in a file in `/tmp`, and the approval of a restore never leaves the container. The log of the platform gets only the first line of each message, because the complete log has the approvals and a generated password.
+
+A second container has `postgres:19-alpine`. `pg_basebackup` copies its files to the volume, so the image gets a real database with a different sort order.
+
+**No test can cause these events in a short time:**
+
+| Event | Reason |
+|---|---|
+| `backups_kept` (`MP318`) | It needs an old backup that the image does not delete, or a failure of S3 in the short moment between a backup and the look at the old ones. The run `retention/image` makes old backups, but there this event is a failure. |
+| `deletion_wrong` (`MP319`) | It needs an unexpected state of S3 directly after a deletion |
+| `certificate_failed` with `MP612` | It needs an authority. The run has this event with `MP607`. |
+
+`moves` changes the registry in `.bunny/app.json`. **The CLI 0.25.1 ignores a new registry in `bunny.jsonc` and in `--registry`** when it deploys a ready image to an existing app. Then the platform looks for the new image in the old registry, and the app stays in `progressing`. With the same registry, for example from Docker Hub to Docker Hub, this is no problem.
 
 ### Soak of 24 hours
 
@@ -158,6 +176,6 @@ From rehearsals on the platform, December 25, 2026, with the old image `e8159a0`
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/reliability/...           # 40 seconds, no Docker
-go test -run RealImage -v ./test/platform/reliability/         # 6 minutes, real image
+go test -race -short ./test/platform/reliability/...           # 60 seconds, no Docker
+go test -run RealImage -v ./test/platform/reliability/         # 7 minutes, real image
 ```
