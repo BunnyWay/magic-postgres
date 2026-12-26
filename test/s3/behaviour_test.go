@@ -204,8 +204,13 @@ func TestEmptyFolderStays(t *testing.T) {
 	if keys, _ := c.list(c.folder, "", 1000); !slices.Equal(keys, []string{c.folder + "old/"}) {
 		t.Errorf("keys %v", keys)
 	}
-	if keys, _ := c.list(c.folder+"old/", "", 1000); len(keys) > 0 {
-		t.Errorf("a marker of the prefix itself: %v", keys)
+	if keys, folders := c.list(c.folder, "/", 1000); len(keys) > 0 || !slices.Equal(folders, []string{c.folder + "old/"}) {
+		t.Errorf("with a delimiter: keys %v, folders %v", keys, folders)
+	}
+	for _, delimiter := range []string{"", "/"} {
+		if keys, folders := c.list(c.folder+"old/", delimiter, 1000); len(keys)+len(folders) > 0 {
+			t.Errorf("a marker of the prefix itself: %v %v", keys, folders)
+		}
 	}
 }
 

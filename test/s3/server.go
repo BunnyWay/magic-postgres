@@ -4,9 +4,10 @@
 //
 //   - Several conditional writes that arrive together all succeed. A
 //     conditional write that arrives later fails correctly.
-//   - A folder stays in the list after its last object is deleted.
+//   - A folder stays in the list after its last object is deleted, also after the
+//     deletion of a folder in it. With a delimiter, it is only a common prefix.
 //   - A list without a delimiter also has the markers of folders with objects,
-//     but not the one of a folder that is the prefix, with objects or empty.
+//     but no list has the one of a folder that is the prefix, with objects or empty.
 //   - The answer of a list has no XML namespace.
 //   - The access key is the name of the zone. A second, read-only key exists.
 //   - An operation that Bunny S3 does not have gives "501 NotImplemented".
@@ -177,7 +178,7 @@ func (s *Server) remove(key string) {
 	}
 	delete(s.objects, key)
 	folder := parent(key)
-	if folder == "" || strings.HasSuffix(key, "/") {
+	if folder == "" {
 		return
 	}
 	for other := range s.objects {
@@ -371,15 +372,12 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	listed := s.objects
 	if delimiter == "" {
-		// Nobody measured these markers in a list with a delimiter.
 		listed = s.withFolders()
-		if strings.HasSuffix(prefix, "/") {
-			delete(listed, prefix) // Bunny leaves out the folder that is the prefix, also an empty one.
-		}
 	}
 	var keys []string
 	for key := range listed {
-		if strings.HasPrefix(key, prefix) {
+		// Bunny leaves out the folder that is the prefix, also an empty one.
+		if strings.HasPrefix(key, prefix) && (key != prefix || !strings.HasSuffix(key, "/")) {
 			keys = append(keys, key)
 		}
 	}
@@ -465,11 +463,18 @@ func (s *Server) deleteMany(w http.ResponseWriter, r *http.Request, body []byte)
 		XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ DeleteResult"`
 		Deleted []deleted
 	}{}
+	var keys []string
 	for _, o := range in.Object {
-		s.Delete(o.Key)
+		keys = append(keys, o.Key)
 		if !in.Quiet {
 			out.Deleted = append(out.Deleted, deleted{o.Key})
 		}
+	}
+	// The backup tool names a folder before its files. After that, Bunny does not
+	// list the folder. So the files go first here.
+	sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+	for _, key := range keys {
+		s.Delete(key)
 	}
 	reply(w, http.StatusOK, out)
 }

@@ -13,8 +13,9 @@ type Listing struct {
 	base  string
 	valid bool
 	files map[string]int64
-	// markers are the folders that Bunny S3 keeps after their last file is gone.
-	markers []string
+	// markers and folders have no files. Bunny S3 keeps a folder after its last file
+	// is gone. The tool shows it as a file with the name of the folder, or as a path.
+	markers, folders []string
 }
 
 var errAnswer = errors.New("the backup tool gave no answer that the image understands")
@@ -36,14 +37,18 @@ func ParseListing(base string, o Output) (Listing, error) {
 		return Listing{}, errAnswer
 	}
 	l := Listing{base: base, valid: true, files: map[string]int64{}}
+	var folders []string
 	for name, e := range entries {
 		if e == nil {
 			return Listing{}, errAnswer
 		}
 		if e.Type == "path" {
+			if local(name) && name != "." {
+				folders = append(folders, path.Join(base, name))
+			}
 			continue
 		}
-		// Bunny S3 keeps a folder as a file without content, and with this name.
+		// A list of S3 can have a folder as a file without content, and with this name.
 		marker := strings.HasSuffix(name, "/")
 		if e.Type != "file" || e.Size == nil || *e.Size < 0 || !local(strings.TrimSuffix(name, "/")) {
 			return Listing{}, errAnswer
@@ -57,6 +62,13 @@ func ParseListing(base string, o Output) (Listing, error) {
 		}
 		l.files[name] = *e.Size
 	}
+	filled := map[string]bool{}
+	for file := range l.files {
+		for folder := path.Dir(file); folder != "." && !filled[folder]; folder = path.Dir(folder) {
+			filled[folder] = true
+		}
+	}
+	l.folders = slices.DeleteFunc(folders, func(folder string) bool { return filled[folder] })
 	return l, nil
 }
 
@@ -81,7 +93,9 @@ func (l Listing) covers(folder string) bool {
 // has tells if a file exists and is not empty.
 func (l Listing) has(file string) bool { return l.files[file] > 0 }
 
-// marked tells if a folder, or a folder in it, stays without files.
-func (l Listing) marked(folder string) bool {
-	return slices.ContainsFunc(l.markers, func(marker string) bool { return inside(folder, marker) })
+// entered tells if the tool finds an entry in a folder without files. A path in it is
+// an entry, and so is its own marker. Its own path is not.
+func (l Listing) entered(folder string) bool {
+	return slices.ContainsFunc(l.markers, func(marker string) bool { return inside(folder, marker) }) ||
+		slices.ContainsFunc(l.folders, func(f string) bool { return f != folder && inside(folder, f) })
 }

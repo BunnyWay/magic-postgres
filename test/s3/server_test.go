@@ -2,8 +2,11 @@ package s3
 
 import (
 	"bytes"
+	"crypto/md5"
+	"encoding/base64"
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 )
@@ -49,6 +52,26 @@ func TestDirectChanges(t *testing.T) {
 	c.do(404, "GET", "a/b", "", nil)
 	if _, ok := s.Read("a/b"); ok {
 		t.Fatal("the object still exists")
+	}
+}
+
+// TestDeletedBackup deletes a folder as the backup tool does: all names of the list,
+// and a folder comes before its files. In the live answer after such a deletion, only
+// the folder itself is left. No run recorded the request.
+func TestDeletedBackup(t *testing.T) {
+	_, c := standIn(t)
+	for _, name := range []string{"a/bundle/1", "a/bundle/2", "a/pg_data/x", "b/1"} {
+		c.do(200, "PUT", name, "", []byte("x"))
+	}
+	body := "<Delete>"
+	keys, _ := c.list("a/", "", 1000)
+	for _, key := range keys {
+		body += "<Object><Key>" + key + "</Key></Object>"
+	}
+	sum := md5.Sum([]byte(body + "</Delete>"))
+	c.do(200, "POST", "", "delete=", []byte(body+"</Delete>"), "Content-MD5", base64.StdEncoding.EncodeToString(sum[:]))
+	if left, _ := c.list("", "", 1000); len(keys) != 5 || !slices.Equal(left, []string{"a/", "b/", "b/1"}) {
+		t.Errorf("deleted %v, and %v are left", keys, left)
 	}
 }
 

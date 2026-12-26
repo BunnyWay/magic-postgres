@@ -177,6 +177,21 @@ func TestOldBackupNamesEverything(t *testing.T) {
 	if got, reason := OldBackup(r.inspect(ours), fullChain(t), at(1, 40), 1, day0.AddDate(0, 0, 20).Add(12*time.Hour)); reason != "" || !slices.Equal(got.Rest, []string{"20261018-030000F", "20261025-030000F"}) {
 		t.Errorf("%v, %s", got.Rest, reason)
 	}
+	// The backup tool shows the empty folders as paths. A folder with a file is not
+	// emptied, and a backup in the list of the tool is not either.
+	r.files["backup/main/20261018-030000F_20261020-030000I/pg_data/x"] = 0
+	r.folders = []string{"backup/main", "backup/main/20261011-030000F", "backup/main/20261011-030000F_20261013-030000I",
+		"backup/main/20261018-030000F_20261020-030000I", "backup/main/20261018-030000F_20261020-030000I/bundle", "backup/main/" + week0, "backup/main/" + week0 + "/pg_data"}
+	delete(r.files, "backup/main/"+labelAt(2, week0)+"/backup.manifest")
+	delete(r.files, "backup/main/"+labelAt(2, week0)+"/bundle/1")
+	r.folders = append(r.folders, "backup/main/"+labelAt(2, week0))
+	found := r.inspect(ours)
+	if want := []string{"20261011-030000F", "20261011-030000F_20261013-030000I", "20261018-030000F"}; !slices.Equal(found.Emptied, want) {
+		t.Errorf("emptied: %v, want %v", found.Emptied, want)
+	}
+	if want := []string{"20261018-030000F_20261020-030000I", "20261025-030000F"}; !slices.Equal(found.Abandoned, want) {
+		t.Errorf("abandoned: %v, want %v", found.Abandoned, want)
+	}
 	// All other backups must stay, and the check needs their names.
 	if len(got.Stay) != 8 || got.Stay[0] != week1 {
 		t.Errorf("stay: %v", got.Stay)
@@ -439,6 +454,20 @@ func (r *repo) without(labels ...string) *repo {
 	return r
 }
 
+// emptied has the folders of two deleted backups, as Bunny S3 lists them. The dry run
+// names these labels again, before the backups that are old now.
+func emptied(before, after *repo, old Old, named ...string) func(fake, *Runner) {
+	folders := []string{"backup", "backup/main", "backup/main/20261018-030000F", "backup/main/20261018-030000F_20261020-030000I"}
+	return func(f fake, r *Runner) {
+		now, next := *before, *after
+		now.folders, next.folders = folders, folders
+		f.has("", &now)
+		f.has("next-", &next)
+		const line = "2027-01-19 17:12:38.660 P00   INFO: [DRY-RUN] repo1: remove expired backup "
+		f.put("dry-run", strings.Replace(dryRun(old), line, line+strings.Join(named, "\n"+line)+"\n"+line, 1))
+	}
+}
+
 // TestRunnerDeletesOnlyWithProof runs all steps in order. One missing proof, and
 // the tool does not get the command.
 func TestRunnerDeletesOnlyWithProof(t *testing.T) {
@@ -464,6 +493,8 @@ func TestRunnerDeletesOnlyWithProof(t *testing.T) {
 		"dry run is different": {func(f fake, r *Runner) {
 			f.put("dry-run", strings.Replace(dryRun(old), "on backup "+week1, "on backup "+week2, 1))
 		}, "", "MP318", false},
+		"empty folders of deleted backups": {emptied(history(), after, old, "20261018-030000F_20261020-030000I", "20261018-030000F"), command, "MP317", false},
+		"and one unknown backup":           {emptied(history(), after, old, "20261018-030000F_20261020-030000I", "20261018-030000F", "20261011-030000F"), "", "MP318", false},
 		"too large": {func(f fake, r *Runner) {
 			big := history()
 			big.files["backup/main/"+week2+"/bundle/1"] = verifyMost + 1

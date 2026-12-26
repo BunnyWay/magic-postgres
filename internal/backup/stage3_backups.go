@@ -116,7 +116,7 @@ func (r *Repository) fill(a answer, id int, l Listing, size int64) {
 		r.Abandoned = append(r.Abandoned, label)
 	}
 	slices.Sort(r.Abandoned)
-	for _, marker := range l.markers {
+	for _, marker := range slices.Concat(l.markers, l.folders) {
 		rest, ok := strings.CutPrefix(marker, "backup/"+Stanza+"/")
 		label, _, _ := strings.Cut(rest, "/")
 		if ok && labelPattern.MatchString(label) && !listed[label] && !abandoned[label] && !slices.Contains(r.Emptied, label) {

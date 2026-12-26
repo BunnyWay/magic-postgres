@@ -307,6 +307,9 @@ func (c *calendar) restore(moment string) {
 
 // TestDeletionAfterRestore has old timelines that went on after the restored
 // moment. Their files stay until a full backup of the new timeline is old enough.
+//
+// Two full backups go in one pass, and two more in a later pass. S3 keeps the empty
+// folders of the deleted backups, and they must not stop the next deletion.
 func TestDeletionAfterRestore(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
@@ -326,17 +329,17 @@ func TestDeletionAfterRestore(t *testing.T) {
 		full         int // the day of the first full backup after the restore
 		first, newer string
 	}{
-		{"00000002", 10, 15, "2 4 6 8 10 15 17", " 19 21 22"},
-		{"00000003", 21, 23, "2 4 6 8 10 15 17 19 21 23 25", " 27 29 30"},
+		{"00000002", 10, 15, "2 4 6 8 10 15", " 17 19 21 22"},
+		{"00000003", 21, 23, "2 4 6 8 10 15 17 19 21 23", " 25 27 29 30"},
 	} {
 		at := func(day int) string {
-			return c.Query(fmt.Sprintf("select (at + interval '1 minute')::text from days where day = %d", day))
+			return c.Query(fmt.Sprintf("select (at + interval '1 hour')::text from days where day = %d", day))
 		}
 		c.restore(at(x.restored))
 		days("MP313 MP308", x.full)
-		base := fulls(s)[2]
+		gone, base := fulls(s)[:2], fulls(s)[2]
 		days("MP308", x.full+2, x.full+4, x.full+6)
-		before, list := c.files(), c.list()
+		before, content, list := c.files(), s.Objects(), c.list()
 		_, line, _ := strings.Cut(list, base+" ")
 		start := line[:24]
 		if start[:8] != x.timeline {
@@ -344,7 +347,7 @@ func TestDeletionAfterRestore(t *testing.T) {
 		}
 		// Both full backups from before the restore go now.
 		days("MP308 MP317 MP317", x.full+7)
-		after := c.files()
+		after, now := c.files(), s.Objects()
 		for _, key := range before {
 			old := strings.HasPrefix(key, "backup/main/") && key < "backup/main/"+base
 			if _, name, ok := strings.Cut(key, "archive/main/19-1/"); ok {
@@ -355,9 +358,18 @@ func TestDeletionAfterRestore(t *testing.T) {
 			if slices.Contains(after, key) == old {
 				t.Errorf("%s: old %v, but the opposite in S3", key, old)
 			}
+			if !old && now[place+key] != content[place+key] {
+				t.Errorf("%s has a different content", key)
+			}
+		}
+		// The real tool must see the empty folders as it does on Bunny Storage.
+		folders := string(tool(t, c.Database, "repo-ls", "--recurse", "--output=json").Stdout)
+		if !strings.Contains(folders, `"backup/main/`+gone[0]+`":{"type":"path"}`) || !strings.Contains(folders, `"backup/main/`+gone[1]+`":{"type":"path"}`) ||
+			strings.Contains(folders, `/":`) || strings.Contains(folders, gone[0]+"/") {
+			t.Errorf("the empty folders of %v have a different form: %s", gone, folders)
 		}
 		const rows = "select string_agg(day::text, ' ' order by day) from days"
-		for want, moment := range map[string]string{x.first: at(x.full + 2), x.first + x.newer: ""} {
+		for want, moment := range map[string]string{x.first: at(x.full), x.first + x.newer: ""} {
 			if got, err := ask(t.Context(), copyAt(t, c.Database, moment), rows); err != nil || got != want {
 				t.Errorf("the moment %q has %q, %v", moment, got, err)
 			}
