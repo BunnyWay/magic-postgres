@@ -1,5 +1,6 @@
 # Makes a candidate, and pushes it to Docker Hub. A pushed image is public immediately.
-# Only a person can start it, and only from main.
+# Only a person can start it, and only from main. The source can also be from the branch
+# of a release.
 # Read docs/maintainers/publishing.md first.
 name: Candidate
 
@@ -7,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: The full SHA of the commit of main that passed the full suite.
+        description: The full SHA of the commit that passed the full suite. It is on main, or on the branch of the release.
         type: string
         required: true
       publish:
@@ -16,6 +17,10 @@ on:
         default: false
       tag:
         description: The next candidate tag, for example 19.0-v1.rc1. Only needed to publish.
+        type: string
+        default: ""
+      branch:
+        description: Only to build without a tag. The branch of a release, for example release/v1. Empty means main.
         type: string
         default: ""
 
@@ -43,6 +48,7 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           PUBLISH: ${{ inputs.publish }}
           TAG: ${{ inputs.tag }}
+          BRANCH: ${{ inputs.branch }}
           GH_TOKEN: ${{ github.token }}
 
   # The scripts are from main. Only the source of the image is from the commit.

@@ -1,6 +1,6 @@
 # Publish images
 
-All images go to the public repository [`bunnyway/magic-postgres`](https://hub.docker.com/r/bunnyway/magic-postgres) on Docker Hub. A person starts each push, and only from `main`.
+All images go to the public repository [`bunnyway/magic-postgres`](https://hub.docker.com/r/bunnyway/magic-postgres) on Docker Hub. A person starts each push, and only from `main`. The source of an image is a commit of `main`, or of [the branch of its release](#the-branch-of-a-release).
 
 **A pushed image is public immediately, also a candidate.** A wrong image gets a new version. Nobody changes a fixed tag.
 
@@ -63,7 +63,7 @@ It pushes nothing, and changes nothing.
 
 ## Make a candidate
 
-1. Run the full suite on one commit of `main`.
+1. Run the full suite on one commit of `main`, or of [the branch of the release](#the-branch-of-a-release).
 2. Write the result as a commit status. Use `state=failure` if the suite is red.
 
    ```sh
@@ -84,7 +84,7 @@ It pushes nothing, and changes nothing.
    gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true -f tag=TAG
    ```
 
-   Without `publish` and `tag`, the run only builds the image, and pushes nothing.
+   Without `publish` and `tag`, the run only builds the image, and pushes nothing. Then a commit of a release branch also needs `-f branch=release/v1`.
 
 The repository on GitHub can be private or public.
 
@@ -96,9 +96,9 @@ The workflow refuses the tag in these cases:
 - Docker Hub and the registry do not show the same versions. Then one list is old: start the run again later.
 - The image has a different version of PostgreSQL.
 
-`main` can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
+The branch can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
 
-- The commit is the newest commit of `main`, or it is in the history of `main`.
+- The commit is in the history of `main`, or of the branch of the release. The newest commit is a part of the history.
 - The newest status `factory/full-suite` of the commit is `success`.
 
 The rules are the same for each attempt. An error or an unclear answer is a refusal. A later failed status stops a push that did not start.
@@ -107,9 +107,9 @@ The run starts on `main`, so the workflow and its scripts come from `main`. Only
 
 | Job | Work |
 |---|---|
-| Authorize | Checks the input, the history of `main`, the full suite, and the tag |
+| Authorize | Checks the input, the history of the branch, the full suite, and the tag |
 | Build, only without `publish` | Builds the commit, and reads the release evidence |
-| Publish, only with `publish` | Builds the commit, reads the release evidence, and compares the PostgreSQL version with the tag. Its last step logs in, checks the tag, `main` and the full suite again, and pushes this image. |
+| Publish, only with `publish` | Builds the commit, reads the release evidence, and compares the PostgreSQL version with the tag. Its last step logs in, checks the tag, the history and the full suite again, and pushes this image. |
 | Verify | Downloads the digest on a new computer without a login, compares it with the built image, and shows the release evidence |
 
 **Use only the digest from the summary of "Verify".** If this job fails, do not use the image. It is public, so make a new candidate.
@@ -127,6 +127,29 @@ A missing value is a failure. The build reads the same values before the push.
 **The full suite tests the commit, and not this image file.** The build on GitHub uses the newest base image and Debian packages, so they can be different from the versions in the full suite. Compare the evidence with the image of the full suite.
 
 **After a push, a new attempt refuses the same tag.** If "Verify" failed, only a new run with the next number can push again. "Candidate" never moves a tag, and never writes a release tag. A digest cannot change.
+
+### The branch of a release
+
+After the first candidate, `main` can have work of the next release. If the old release then needs a fix, make the branch `release/v<number>` from the commit of its last candidate, and merge only fixes there:
+
+```sh
+gh api --method POST repos/BunnyWay/magic-postgres/git/refs -f ref=refs/heads/release/v1 -f sha=FULL_SHA
+```
+
+"Candidate" and "Release" accept a commit in the history of `main`, or in the history of the branch of the release:
+
+| Input | Branch of the release |
+|---|---|
+| A tag, for example `19.0-v1.rc2` or `19.0-v1` | `release/v1`. The number comes from the tag. |
+| No tag, with `branch=release/v1` | `release/v1` |
+| No tag, no `branch` | None. Only `main` counts. |
+
+- The workflows refuse each other form of a name, and a `branch` that does not agree with the tag.
+- If the commit is not on `main`, a missing branch is a refusal.
+- All other conditions are the same as for a commit of `main`.
+- Start the workflows with `--ref main`, also for a release branch.
+
+**Keep the branch until the release has its tags.** "Release" checks it again.
 
 ## Make a release
 
@@ -150,7 +173,7 @@ The conditions:
 - The digest is the last candidate of this release on Docker Hub: `19.0-v1` needs the digest of the newest `19.0-v1.rc…`. The list of Docker Hub and the list of the registry must show the same versions, and the registry must say that the next candidate with the same version of PostgreSQL does not exist. See [the limit](#old-tag-lists).
 - The number of the release is the next one.
 - The release tag does not exist, or has exactly this digest.
-- The commit is in the history of `main`, and its newest status `factory/full-suite` is `success`.
+- The commit is in the history of `main`, or of [the branch of the release](#the-branch-of-a-release). For `19.0-v1`, this is `release/v1`. Its newest status `factory/full-suite` is `success`.
 
 An error or an unclear answer is a refusal. The workflow builds nothing, runs no tests, and never writes `latest`.
 
@@ -163,7 +186,8 @@ An error or an unclear answer is a refusal. The workflow builds nothing, runs no
 - A person with the token, or with the right to push on Docker Hub, can push or move a tag without these workflows. Use a release tag together with its digest.
 - An administrator can change the environment `docker-hub`, or permit a different branch.
 - A person who can merge to `main` can change the workflows.
-- `main` can lose the commit, or the status can change, during a push. The last check is directly before it.
+- A person who can push to `release/v<number>` can add a commit there. The workflows do not check its review.
+- The branch can lose the commit, or the status can change, during a push. The last check is directly before it.
 - A person with write access to the repository can write the status `factory/full-suite`. The workflow does not check who wrote it.
 - Both tag lists can miss the same new tag. See [Old tag lists](#old-tag-lists).
 - A new attempt uses the scripts from the start of the run.

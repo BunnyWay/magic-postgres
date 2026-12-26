@@ -24,6 +24,8 @@ stand_in gh '
 case "$*" in
   "api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/main") cat "$MAIN"; [[ $MAIN_FAILS == no ]] ;;
   "api --method GET repos/BunnyWay/magic-postgres/compare/$COMMIT...$NEXT") printf "%s" "$COMPARE_ANSWER"; [[ $COMPARE_FAILS == no ]] ;;
+  "api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/release/v1") [[ $RELEASE != missing ]] && printf "%s" "$RELEASE" ;;
+  "api --method GET repos/BunnyWay/magic-postgres/compare/$COMMIT...$RELEASE_NEXT") [[ $RELEASE_COMPARE != fails ]] && printf "%s" "$RELEASE_COMPARE" ;;
   "api --method GET repos/BunnyWay/magic-postgres/commits/$COMMIT/statuses?per_page=100") cat "$STATUSES"; [[ $STATUSES_FAIL == no ]] ;;
   *"/git/"* | *"/compare/"* | *"/commits/"*) exit 9 ;;
   "api repos/BunnyWay/magic-postgres") [[ $REPOSITORY_ANSWER != none ]] && printf "%s" "$REPOSITORY_ANSWER" ;;
@@ -94,11 +96,13 @@ sha=$(repeat a 40)
 scripts_sha=$(repeat 9 40)
 next=$(repeat b 40)
 base=sha256:$(repeat e 64)
-main_is() { printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}' "$1"; }
+release_next=$(repeat 8 40)
+branch_is() { printf '{"ref":"refs/heads/%s","object":{"type":"commit","sha":"%s"}}' "$1" "$2"; }
+main_is() { branch_is main "$1"; }
 main_is "$next" >"$work/moved"
-compare() { # status, ahead, behind, merge base
+compare() { # status, ahead, behind, merge base, newest commit of the branch
   printf '{"url":"https://api.github.com/repos/BunnyWay/magic-postgres/compare/%s...%s","status":"%s","ahead_by":%s,"behind_by":%s,"base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}' \
-    "$sha" "$next" "$1" "$2" "$3" "$sha" "$4"
+    "$sha" "${5:-$next}" "$1" "$2" "$3" "$sha" "$4"
 }
 ahead=$(compare ahead 2 0 "$sha")
 status() { # ID, state, context, commit
@@ -151,6 +155,9 @@ good=(
   "COMMIT=$sha" PUBLISH=true
   "REPOSITORY_ANSWER=$private_repository"
   "MAIN=$work/main" "MOVED=$work/moved" "NEXT=$next" MAIN_MOVES_AT=never MAIN_FAILS=no "COMPARE_ANSWER=$ahead" COMPARE_FAILS=no
+  # The branch release/v1 exists, without the commit. No other branch of a release exists.
+  "RELEASE=$(branch_is release/v1 "$release_next")" "RELEASE_NEXT=$release_next" BRANCH=
+  "RELEASE_COMPARE=$(compare diverged 3 1 "$(repeat d 40)" "$release_next")"
   "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" SOURCE=source
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
@@ -291,6 +298,7 @@ registry_answers() { # script
 
 # The tags on Docker Hub decide which candidate is next.
 later=$(images "$other_tag" "4 19.0-v1.rc1" "5 19.0-v1.rc2 19.0-v1 19")
+second=$(images "5 19.0-v1.rc1 19.0-v1 19" "c 19.0-v2.rc1")
 candidate_tags() { # script
   local script=$1 tag
   accepts "$script: first candidate, with an empty repository" "$script"
@@ -324,7 +332,7 @@ release_tags() { # script
   refuses "$script: no digest" "digest has a wrong format" "$script" DIGEST=
   refuses "$script: a tag as the digest" "digest has a wrong format" "$script" "DIGEST=$release"
   accepts "$script: second candidate" "$script" "$(images "4 $candidate" "c 19.0-v1.rc2")"
-  accepts "$script: second release" "$script" "$(images "5 19.0-v1.rc1 19.0-v1 19" "c 19.0-v2.rc1")" TAG=19.0-v2
+  accepts "$script: second release" "$script" "$second" TAG=19.0-v2
   for tag in 19.0-v2 19.1-v3; do
     refuses "$script: $tag as the first release" "not the next one" "$script" "TAG=$tag"
   done
@@ -405,6 +413,38 @@ live_state() { # script
   [[ ! -e $work/owned ]] || fail "$script: an answer ran as code"
 }
 
+# A commit that is not on main can be on the branch of its release.
+diverged=$(compare diverged 3 1 "$other")
+off_main="COMPARE_ANSWER=$diverged"
+on_release="RELEASE=$(branch_is release/v1 "$sha")"
+release_ahead=$(compare ahead 2 0 "$sha" "$release_next")
+release_history() { # script, changes for a tag of the second release
+  local script=$1 answer
+  shift
+  local MAIN_NOW=$moved
+  accepts "$script: newest commit of the release" "$script" "$off_main" "$on_release"
+  accepts "$script: older commit of the release" "$script" "$off_main" "RELEASE_COMPARE=$release_ahead"
+  accepts "$script: the release is ahead of main" "$script" "COMPARE_ANSWER=$(compare behind 0 2 "$next")" "$on_release"
+  accepts "$script: on main, without a branch of the release" "$script" RELEASE=missing
+  refuses "$script: commit of a different branch" "not in the history of the branch of the release" "$script" "$off_main"
+  refuses "$script: no branch of the release" "does not show the branch of the release" "$script" "$off_main" RELEASE=missing
+  refuses "$script: tag of a different release" "does not show the branch of the release" "$script" "$off_main" "$on_release" "$@"
+  grep -q '/git/ref/heads/release/v2$' "$work/calls" || fail "$script: the tag does not decide the branch"
+  SUITE_NOW='[]' refuses "$script: commit of the release without a status" "$none" "$script" "$off_main" "$on_release"
+  # A clear branch of the release does not repair an unclear answer about main.
+  for answer in "" "${diverged/,\"merge_base_commit\"*/\}}" "$(compare diverged 3 1 "")" "$(compare diverged 3 1 "$next")" "$(compare diverged 3 0 "$other")" \
+    "$(compare diverged 0 1 "$other")" "$(compare diverged 3 null "$other")" "$(compare behind 0 2 "$other")" "$(compare behind 1 2 "$next")" "$(compare behind 0 0 "$next")"; do
+    refuses "$script: main '$answer', clear release" "comparison with main is not clear" "$script" "COMPARE_ANSWER=$answer" "$on_release"
+  done
+  for answer in "" "[$(branch_is release/v1 "$sha")]" "$(main_is "$sha")" "$(branch_is release/v10 "$sha")"; do
+    refuses "$script: release answer '$answer'" "about the branch of the release is not clear" "$script" "$off_main" "RELEASE=$answer"
+  done
+  refuses "$script: release comparison fails" "does not compare the commit with the branch" "$script" "$off_main" RELEASE_COMPARE=fails
+  for answer in "" "$ahead" "$(compare unknown 2 0 "$sha" "$release_next")"; do
+    refuses "$script: release comparison '$answer'" "comparison with the branch of the release is not clear" "$script" "$off_main" "RELEASE_COMPARE=$answer"
+  done
+}
+
 remote=docker.io/bunnyway/magic-postgres
 writes='^docker (push|build |tag|buildx imagetools create)'
 
@@ -413,6 +453,21 @@ case $group in
     starts authorize
     both_repositories authorize
     live_state authorize
+    release_history authorize "$later" TAG=19.0-v2.rc1
+    build_only() { "$1" "build only: $2" "${@:3}" PUBLISH=false; }
+    MAIN_NOW=$moved
+    build_only accepts "commit of main" authorize TAG=
+    build_only accepts "commit of the release" authorize TAG= BRANCH=release/v1 "$off_main" "$on_release"
+    build_only accepts "the branch agrees with the tag" authorize BRANCH=release/v1 "$off_main" "$on_release"
+    build_only refuses "no branch means main" "The commit is not in the history of main." authorize TAG= "$off_main" "$on_release"
+    build_only refuses "missing branch" "does not show the branch of the release" authorize TAG= BRANCH=release/v2 "$off_main" "$on_release"
+    build_only refuses "wrong tag" "The tag has a wrong format" authorize TAG=latest
+    unset MAIN_NOW
+    refuses "the branch is not the one of the tag" "does not belong to the release" authorize BRANCH=release/v2
+    for branch in main feature release release/1 release/v release/v0 release/v01 release/v1.1 release/v1/fix fix/release/v1 \
+      refs/heads/release/v1 refs/pull/1/head person:release/v1 release/v1$'\n'; do
+      refuses "branch '$branch'" "The branch input has a wrong format" authorize PUBLISH=false TAG= "BRANCH=$branch"
+    done
     candidate_tags authorize
     for answer in "$private_repository" "$public_repository"; do
       accepts "build only, without Docker Hub" authorize "REPOSITORY_ANSWER=$answer" PUBLISH=false HUB_FAILS=yes
@@ -429,6 +484,7 @@ case $group in
     starts publish
     both_repositories publish
     live_state publish
+    release_history publish "$later" TAG=19.0-v2.rc1
     candidate_tags publish
     registry_answers publish
     HAS="$candidate $wrong" refuses "the list is behind a push" "exists already" publish
@@ -504,6 +560,7 @@ digest=$digest" ]] || fail "wrong result"
     starts release-check
     only_public_repository release-check
     live_state release-check
+    release_history release-check "$second" TAG=19.0-v2
     release_tags release-check
     bad_facts release-check
     for tag in 18.0-v1 19.1-v1 1.0-v1; do
@@ -522,6 +579,7 @@ digest=$digest" ]] || fail "wrong result"
     starts release-tag
     only_public_repository release-tag
     live_state release-tag
+    release_history release-tag "$second" TAG=19.0-v2
     release_tags release-tag
     refuses "release: wrong login" "refuses the login" release-tag LOGIN_FAILS=yes
     create="docker buildx imagetools create --prefer-index=false --tag"
@@ -537,7 +595,7 @@ $look $remote:19" ]] || fail "the release does more than two tags, or in a diffe
     [[ $(grep -B1 "^docker buildx imagetools create .*$release" "$work/calls" | head -1) == *"/commits/$sha/statuses?per_page=100" ]] \
       || fail "the full suite is not the last check before the tag"
     no_leak "release"
-    HAS="19 $wrong" accepts "the moving tag moves" release-tag "$(images "5 19.0-v1.rc1 19.0-v1 19" "c 19.0-v2.rc1")" TAG=19.0-v2
+    HAS="19 $wrong" accepts "the moving tag moves" release-tag "$second" TAG=19.0-v2
     [[ $(cat "$work/calls.registry/19") == "$digest" ]] || fail "the moving tag did not move"
 
     stops() { # message, tags after the stop, change
@@ -664,6 +722,8 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
     [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
     [[ $(grep -c '^          TAG: ${{ inputs.tag }}$' candidate.yml) == 3 ]] || fail "a candidate script does not get the tag"
+    # The branch input counts only in the first job. All other checks take the branch from the tag.
+    [[ $(grep -h 'inputs\.branch' ./*.yml) == '          BRANCH: ${{ inputs.branch }}' ]] || fail "the branch input has a different place"
     [[ $(grep -lx '  group: image-tags' ./*.yml | xargs) == "./candidate.yml ./release.yml" ]] || fail "a candidate and a release can run together"
     for name in commit digest tag; do
       [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 3 ]] || fail "a release script does not get the input $name"

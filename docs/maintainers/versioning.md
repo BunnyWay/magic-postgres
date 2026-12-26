@@ -20,6 +20,7 @@ The examples show the form. They are not a list of releases.
 - **The number of a candidate starts at 1 for each release.** It continues if the version of PostgreSQL changes before the release.
 - **A release is its last candidate, after all tests passed.** The same digest gets the tag without `.rc`. Nothing is built again.
 - **A tag never moves, and is never used again.** Only the tag `19` moves. There is no `latest`. A wrong image gets a new version, and never a changed fixed tag.
+- **An image comes from `main`, or from the branch of its release.** For `v1`, this is [`release/v1`](publishing.md#the-branch-of-a-release).
 - **Older private images have no version tag.** They do not count for the numbers.
 - **Docker Hub is the public registry for candidates and releases:** [`bunnyway/magic-postgres`](https://hub.docker.com/r/bunnyway/magic-postgres). Each pushed image is public immediately. **A candidate is not a release.**
 

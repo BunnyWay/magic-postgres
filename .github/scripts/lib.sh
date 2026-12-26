@@ -55,33 +55,62 @@ need_public_repository() {
   [[ $answer == public ]] || refuse "The repository is not public. A release needs a public repository."
 }
 
-# Only GitHub can say what main is now: GITHUB_SHA is main at the start of the run.
-newest_main() {
-  local answer
-  answer=$(gh api --method GET "repos/$REPOSITORY/git/ref/heads/main") || refuse "GitHub does not show main."
-  jq -ser 'if length == 1 and (.[0] | .ref == "refs/heads/main" and .object.type == "commit"
-      and (.object.sha | test("\\A[0-9a-f]{40}\\z"))) then .[0].object.sha else error("not clear") end' <<<"$answer" 2>/dev/null \
-    || refuse "The answer about main is not clear."
+# The branch of the release, or nothing if only main counts. A tag decides the number.
+# BRANCH is for a build without a tag, and it can never disagree with a tag.
+# Input: TAG with a checked format, or nothing. BRANCH, or nothing.
+release_branch() {
+  local given=${BRANCH:-} number=${TAG:-}
+  [[ -z $given ]] || need_format "$given" 'release/v[1-9][0-9]*' "The branch input"
+  if [[ -n $number ]]; then
+    number=${number#*-v}
+    number=${number%%.*}
+    [[ -z $given || $given == "release/v$number" ]] || refuse "The branch does not belong to the release of the tag."
+    given=release/v$number
+  fi
+  echo "$given"
 }
 
-# Merges continue during the full suite. So the commit can be behind main, but
-# it must be in the history of main.
-need_main_history() {
+# Only GitHub can say what a branch is now: GITHUB_SHA is main at the start of the run.
+newest_commit() { # branch, its name in a message
+  local answer
+  answer=$(gh api --method GET "repos/$REPOSITORY/git/ref/heads/$1") || refuse "GitHub does not show $2."
+  jq -ser --arg ref "refs/heads/$1" 'if length == 1 and (.[0] | .ref == $ref and .object.type == "commit"
+      and (.object.sha | test("\\A[0-9a-f]{40}\\z"))) then .[0].object.sha else error("not clear") end' <<<"$answer" 2>/dev/null \
+    || refuse "The answer about $2 is not clear."
+}
+
+# True if the commit is in the history of the branch. An unclear answer is a refusal, and not "false".
+in_history() { # branch, its name in a message
   local newest answer
-  newest=$(newest_main) || exit 1
+  newest=$(newest_commit "$1" "$2") || exit 1
   [[ $newest != "$COMMIT" ]] || return 0
   answer=$(gh api --method GET "repos/$REPOSITORY/compare/$COMMIT...$newest") \
-    || refuse "GitHub does not compare the commit with main."
-  # The URL and the base prove that this is the answer to our question.
-  answer=$(jq -ser --arg sha "$COMMIT" --arg path "/repos/$REPOSITORY/compare/$COMMIT...$newest" '
+    || refuse "GitHub does not compare the commit with $2."
+  # The URL and the base prove that this is the answer to our question. A "no" for main
+  # permits the branch of the release, so it needs the same clear proof as a "yes".
+  answer=$(jq -ser --arg sha "$COMMIT" --arg newest "$newest" --arg path "/repos/$REPOSITORY/compare/$COMMIT...$newest" '
+    def count: type == "number" and . > 0;
     if length != 1 then error("not clear") else .[0] end
     | if (.url | endswith($path) | not) or .base_commit.sha != $sha then error("not clear")
-      elif .status == "ahead" and .behind_by == 0 and .merge_base_commit.sha == $sha
-        and (.ahead_by | type == "number" and . > 0) then "history"
-      elif (.status == "behind" or .status == "diverged") and .merge_base_commit.sha != $sha then "other"
+      elif .status == "ahead" and (.ahead_by | count) and .behind_by == 0 and .merge_base_commit.sha == $sha then "history"
+      elif .status == "behind" and .ahead_by == 0 and (.behind_by | count) and .merge_base_commit.sha == $newest then "other"
+      elif .status == "diverged" and (.ahead_by | count) and (.behind_by | count)
+        and (.merge_base_commit.sha | test("\\A[0-9a-f]{40}\\z") and . != $sha and . != $newest) then "other"
       else error("not clear") end' <<<"$answer" 2>/dev/null) \
-    || refuse "The comparison with main is not clear."
-  [[ $answer == history ]] || refuse "The commit is not in the history of main."
+    || refuse "The comparison with $2 is not clear."
+  [[ $answer == history ]]
+}
+
+# Merges continue during the full suite. So the commit can be behind its branch, but it
+# must be in the history of main, or of the branch with the fixes of this release.
+need_history() {
+  local branch
+  branch=$(release_branch) || exit 1
+  if in_history main main; then return; fi
+  [[ -n $branch ]] || refuse "The commit is not in the history of main."
+  echo "The commit is not on main. So it must be on the branch of the release." >&2
+  in_history "$branch" "the branch of the release" \
+    || refuse "The commit is not in the history of main, and not in the history of the branch of the release."
 }
 
 # The proof of the full suite is a commit status. GitHub keeps all statuses, and
@@ -211,7 +240,7 @@ need_release() {
   need_next_tag
   fixed=$(registry_digest "$TAG") || exit 1
   [[ -z $fixed || $fixed == "$DIGEST" ]] || refuse "The tag exists already, with a different digest."
-  need_main_history
+  need_history
   need_full_suite
 }
 
