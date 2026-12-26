@@ -16,7 +16,7 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
-- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](versioning.md). There is no release yet, only test images with a tag `candidate-…`. The [test evidence](release-gates.md#evidence-ledger) has the digest and the run of the private test image. For a newer one, use the digest from the summary of "Verify". See [Private release](private-release.md).
+- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](versioning.md). There is no release yet, only test images with a tag `candidate-…`. Use the digest from the summary of "Verify", see [Private release](private-release.md).
 - **Pull access,** see the next section.
 - **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
 - **Bunny CLI 0.22.0.** The `apps` commands are a preview, and a different version can behave differently.
@@ -145,7 +145,7 @@ bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 -
 
 Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
-1. Get a certificate for a domain name, for example `db.example.com`. The image cannot get one: see [the gates](#parts-that-are-off).
+1. Get a certificate for a domain name, for example `db.example.com`. This template does not get one itself: see [the parts that are off](#parts-that-are-off).
 2. Write the certificate and the key into `.env`, between the quotes.
 3. Set `ALLOWED_IPS` to the addresses of your clients. The CLI makes an IPv4 address, so use IPv4. `check.sh` refuses `/0`.
 4. Deploy the new app. Then find the address, and create an A record for it:
@@ -267,7 +267,7 @@ The templates have `BACKUPS=on`, so the database does not start without S3. To s
 
 - **You do not choose a name for the backups.** The image uses the ID of the app. Only [special cases](backup-identity.md#when-you-need-backup_name) need `BACKUP_NAME`, for example a new app for the same database.
 - **A volume is on one computer.** If its disk fails, the platform gives you an empty volume. The image then finds the backup, and refuses to start with `MP420`. It does not create an empty database.
-- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, this restore is tested only with some MB of data.
+- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, the largest restore had 490 MB of data.
 - **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. See [Old backups](backups.md#old-backups).
 
 More: [Backups](backups.md).
@@ -278,26 +278,28 @@ More: [Backups](backups.md).
 |---|---|---|
 | Automatic restore | Each restore needs an approval. | The proof of a single instance. See [Restore](restore.md#limits). |
 | Proof of a single instance | A lock finds a second container only on the same volume. Run only one app for each backup ID. | S3 has no safe lock. |
-| Certificate from Let's Encrypt (ACME) | Off without the `ACME_` settings. | No test has a real authority, or port 80 of a public address. See [Connect from outside](outside.md#certificate-from-an-authority). |
+| Certificate from Let's Encrypt (ACME) | Off without the `ACME_` settings. It passed one run with the test directory of Let's Encrypt. | No test has the production directory, a renewal, or a domain name. See [Connect from outside](outside.md#certificate-from-an-authority). |
 
 ## What is not proven
 
-These parts passed on Magic Containers with the private test image: the steps for the first two templates, changed settings with `env set` and `env push`, the private pull, a restart on the same volume, the login from a second container, backups, and [an update and the way back](#the-image). See the [test evidence](release-gates.md#evidence-ledger).
+These parts passed on Magic Containers with the candidate image `f9a7b1613b1c`: the steps for the first two templates, changed settings with `env set` and `env push`, the private pull, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), and [an update and the way back](#the-image). See the [test evidence](release-gates.md#evidence-ledger).
+
+Postgres also stopped cleanly under load: in 3.3 and 5.4 seconds, with 50 updates each second. The platform gives 30 seconds.
 
 Each point below still needs a test there with your approval:
 
 - The template with a public endpoint, and the command that adds an endpoint for your app.
 - The steps to add a registry. The tests used one that existed.
-- The image restores a large database after an approval. On Magic Containers, the test had some MB.
-- The image deletes old backups. It passed only local tests. Above 100 GB of backups, it deletes nothing.
+- The image restores more than 490 MB after an approval.
+- The image itself deletes old backups on Bunny Storage. See [What is tested](backups.md#what-is-tested). Above 100 GB of backups, it deletes nothing.
 - The lock of the volume stops a second container. The test had two starts in one container. During an update, the platform itself did not start the second container.
 - An update during a load, a backup, or an outage of S3. It passed only local tests.
-- Postgres stops cleanly under load in the 30 seconds that the platform gives. The file has no field for this time. Without load, each update had a clean stop.
-- A certificate with many lines arrives unchanged.
-- The image sees the real address of a client, so `ALLOWED_IPS` works.
+- Postgres stops cleanly in 30 seconds during a large load. The file has no field for this time.
+- A chain of several certificates arrives unchanged.
+- Access from outside over IPv6.
 
-The private test image `e8159a0` is older than this guide. It cannot restore, and refuses an empty volume with `MP401`. It never deletes backups, and its status has no backup ID.
+The old test image `e8159a0` is older than this guide. It cannot restore, and refuses an empty volume with `MP401`. It never deletes backups, and its status has no backup ID.
 
-**Before you write data, make sure that the app has a volume:** `bunny apps volumes list`. Do not wait for the warning `MP206`: the old test image never shows it on Magic Containers. Without a volume, a new container loses all data.
+**Before you write data, make sure that the app has a volume:** `bunny apps volumes list`. Without a volume, a new container loses all data. The log then shows the warning `MP206`, but the database starts. The old test image never shows this warning on Magic Containers.
 
 **The templates have no health check.** Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database that repairs itself or waits for S3.

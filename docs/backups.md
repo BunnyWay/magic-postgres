@@ -2,7 +2,9 @@
 
 The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
 
-**Tested on Magic Containers with Bunny Storage:** backups, and writes while the container could not reach the storage. See the [test evidence](release-gates.md#evidence-ledger). All other tests use a local S3 stand-in, also the ones for a full volume and for the deletion.
+**Tested on Magic Containers with Bunny Storage,** with the candidate image `f9a7b1613b1c`: encrypted backups, and writes while the container could not reach the storage for a little more than 1 minute. All change files arrived later. See the [test evidence](release-gates.md#evidence-ledger). A long outage, a full volume, and a gap passed only local tests with an S3 stand-in. For the deletion, see [What is tested](#what-is-tested).
+
+**Changes reach S3 in some seconds.** In one run in SE, the longest delay was 13.4 seconds during a large load. In 30 minutes with 50 updates each second, it was 8.7 seconds.
 
 ## Is my data safe now?
 
@@ -96,7 +98,7 @@ The image deletes backups that nobody needs for the last `BACKUP_DAYS`, 14 by de
 - **The image looks after each backup and each start.** With the normal schedule, it finds an old full backup about one time each week.
 - **It first downloads all backups, and checks each file.** A download can have a cost. Then it deletes one full backup, with its small backups and changes, and looks at S3 again.
 - **During the check, no backup starts**, also not with `backup now`. The changes still go to S3. The check stops after 6 hours, or if changes are missing.
-- **The check can need 30 minutes** for 60,000 small change files. A database with constant writes makes so many in 3 weeks. We measured this on Magic Containers, in the region of the storage zone. Large files or a different region need more time. The check uses about one CPU.
+- **The check can need 30 minutes.** It needed 28 minutes for 60,000 small change files. A database with constant writes makes so many in 3 weeks. We measured this one time in DE, without a load on a database. The old image has the same version of the backup tool, and did this check. Large files or a different region can need more time. The check uses about one CPU.
 - `MP317` names the deleted backups. After `MP319`, the image deletes nothing until its next start.
 - **Do not delete single files, and do not run `pgbackrest expire`.** You can lose the last good backup.
 
@@ -132,13 +134,13 @@ After a restore from these backups, the database has a new timeline. **All backu
 
 ### What is tested
 
-Only local tests with the S3 stand-in, and nothing with Bunny Storage:
+| Where | What passed |
+|---|---|
+| Local, with the S3 stand-in | The normal image with the default settings deletes old backups. The first and the last moment of the 14 days can be restored. The same after the container dies during a deletion, and after the next deletion. The deletion after one restore, and after two. |
+| Bunny Storage, one run with a passphrase and one without | **The code of the deletion ran on a local computer, and not in the image.** 13 backups from 34 invented days, and 14 days stay. The files that must stay did not change, also after two interruptions. Three moments could be restored after each step. After the early interruption, the next deletion refused with `MP318`. |
+| Magic Containers | The image started with the deletion on. It deleted nothing there. |
 
-- The normal image with the default settings deletes old backups. The first and the last moment of the 14 days can be restored.
-- The same after the container dies during a deletion, and after the next deletion.
-- The deletion after one restore, and after two.
-
-Not tested: two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
+Not tested: a deletion by the image itself on Bunny Storage, 14 real days, and two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
 
 ## The place in S3 is not clear (MP307)
 

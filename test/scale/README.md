@@ -2,7 +2,7 @@
 
 This package proves a backup and a restore with a large database, for example 80 GB. It uses only a connection text, so it does not depend on the image.
 
-**State:** tested with 142 MB on a local computer, and with 10 GB on Magic Containers. Nobody ran 80 GB yet.
+**State:** tested with 142 MB on a local computer, and with 10 GB on Magic Containers. A run with 80 GB has no result yet.
 
 ## Small run
 

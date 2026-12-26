@@ -2,7 +2,7 @@
 
 A person restores a small test database from S3 into a disposable container. The drill uses the pgBackRest and the Postgres of the image.
 
-**State: tested only with the local S3 stand-in.** Nobody ran it with Bunny Storage or on Magic Containers.
+**State: passed on Magic Containers with Bunny Storage,** through the [host driver](host/README.md). Nobody did the steps below by hand there.
 
 It does not turn on the restore of the image, and it does not use the test owner. The image has none of these files.
 
@@ -40,7 +40,7 @@ It needs Docker, and 2 to 3 minutes. One minute is the S3 outage.
    bunny apps exec --container db -- bash -c "echo $(base64 -w0 after-backup.sql) | base64 -d > /tmp/after-backup.sql"
    ```
 
-   Nobody tested this command on the platform. Compare `sha256sum` on both sides.
+   Compare `sha256sum` on both sides.
 
 4. Open the console with `bunny apps exec --container db`, and run:
 

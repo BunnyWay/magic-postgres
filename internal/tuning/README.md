@@ -1,6 +1,6 @@
 # tuning
 
-Recommends Postgres settings. The values are careful assumptions. Nobody measured the profiles or these limits on Magic Containers, so do not call them optimal.
+Recommends Postgres settings. The values are careful assumptions. Nobody measured the profiles on Magic Containers, so do not call them optimal. For the change files, only 64, 128, and 256 MB were compared there.
 
 - **Active in the image:** only the [limits for the change files of a new database](#change-files-of-a-new-database).
 - **Not active:** the profiles for a CPU and memory budget. No part of the image uses them.

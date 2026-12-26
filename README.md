@@ -4,32 +4,30 @@ One PostgreSQL 19 database for your app on bunny.net Magic Containers. It has a 
 
 You run it yourself. It is not a managed service, and it has no high availability.
 
-> **Private test only. Do not use customer data.** The image makes backups, and restores a lost volume after your approval. On Magic Containers, this restore is tested only with some MB of data.
+> **Private test only. Do not use customer data.** The image makes backups, and restores a lost volume after your approval. On Magic Containers, the largest restore by the image had 490 MB of data.
 
-This page is for the next private test image. The old one, `e8159a0`, cannot restore. It also does not delete old backups, and does not show the backup ID.
+This page is for the private candidate image `f9a7b1613b1c`. The older test image, `e8159a0`, cannot restore. It also does not delete old backups, and does not show the backup ID.
 
 [Quick start](#quick-start) · [When something fails](#when-something-fails) · [Limits](#limits) · [Guides](#guides) · [Settings](#settings)
 
 ## What works today
 
-Tested on Magic Containers, with test data and the old image:
+Tested on Magic Containers with the candidate and test data, on 25 December 2026:
 
-- Data stays after a restart, or a stop and start, on the same volume.
-- A second container in the same app connects with a password.
-- Backups go to Bunny Storage. Writes continue while the container cannot reach the storage.
-- Restores of up to 10 GB passed. **Our test helper did them, and not the image.**
+- **Restart.** Data stays after a restart, or a stop and start, on the same volume.
+- **Sidecar.** A second container in the same app connects with a password.
+- **Backups** go to Bunny Storage, encrypted. Writes continue while the container cannot reach the storage.
+- **Restore of a lost volume,** a moment, or a copy. The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval).
+- **Update** from `e8159a0` and back, without load. With backups, the database was away for 34 to 36 seconds.
+- **Access from outside over IPv4,** with TLS, a password, and a [list of addresses](docs/outside.md).
 
-Tested on Magic Containers, with some MB of test data and the new image:
+Tested only in part:
 
-- **Restore of a lost volume.** The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval).
-- **Access from outside over IPv4,** with TLS, a password, and a [list of addresses](docs/outside.md). IPv6 passed only local tests.
+- **Restore of 10 GB.** Our test helper did it, and not the image.
+- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the same code passed, but it ran on a local computer. Above 100 GB of backups, it does not work, and the storage grows.
+- **Automatic certificate.** It passed with the test directory of Let's Encrypt. No test has a renewal.
 
-Passed only local tests:
-
-- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. Above 100 GB of backups, it does not work, and the storage grows.
-- **Update to a different image.**
-
-The [test evidence](docs/release-gates.md#evidence-ledger) has the exact scope of each result.
+[What is supported](docs/support.md) has the proof and the limits of each part. The [test evidence](docs/release-gates.md#evidence-ledger) has the runs.
 
 ## Sidecar or standalone?
 
@@ -39,14 +37,14 @@ Use standalone only if the database must be apart from your app. Clients then ne
 
 ## Quick start
 
-The target is five minutes, after you have the items below. In four tests in Frankfurt, the first query worked less than 40 seconds after step 1. The first backup was complete in less than one minute. A script filled in the values, so add your own time for step 2.
+The target is five minutes, after you have the items below. In four tests in Frankfurt, the first query worked 22 to 35 seconds after step 1. The first backup was complete after 28 to 53 seconds. A script filled in the values, so add your own time for step 2.
 
 You need:
 
 - a bunny.net account with Magic Containers, and approval for the cost of the app, the volume, and the storage;
 - Bunny CLI 0.22.0, with a login;
 - a copy of this repository;
-- the tag and digest of the private test image, from the run in the [test evidence](docs/release-gates.md#evidence-ledger);
+- the tag and digest of the private candidate image, from its run of "Verify": see [Private release](docs/private-release.md);
 - [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
 - an [empty storage zone with S3](docs/magic-containers.md#storage-zone), only for this database.
 
@@ -141,7 +139,7 @@ Enter the password of `app` from your password manager. Do not give your app the
 ## Limits
 
 - **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. There is no failover.
-- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
+- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Three crash tests lost up to [25 seconds of writes](docs/restore.md#what-you-can-lose). During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
 - **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
 - **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](docs/versioning.md).
 - **The container must start as root.** Postgres itself does not run as root.
@@ -160,6 +158,7 @@ docker exec -it db psql -U postgres
 
 ## Guides
 
+- [What is supported](docs/support.md): what is tested, and what does not work?
 - [Deploy on Magic Containers](docs/magic-containers.md): how do I deploy, connect, and change it?
 - [Backups](docs/backups.md): is my data safe now?
 - [Backup ID](docs/backup-identity.md): what do I do with a new app, or a copy?

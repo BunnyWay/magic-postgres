@@ -89,18 +89,19 @@ The copy has the same S3 key, and this key can also write to the original. A cop
 
 ## What is tested
 
-"Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is the old test image `e8159a0`, in the region DE, on 25 December 2026. **No newer image ran there yet.**
+"Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is the candidate image `f9a7b1613b1c`, in the region DE, on 25 December 2026. "Old image" is `e8159a0`, at the same place.
 
 | Case | Local | Magic Containers |
 |---|---|---|
 | Only the app ID: the place has this ID | Passed | Passed |
-| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed |
-| `BACKUP_NAME` | Passed | Passed in the controlled drills |
+| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed with the old image |
+| `BACKUP_NAME` | Passed | Passed |
 | No name and no app ID: `MP101` | Passed | Not tested |
 | New app, old volume, old backup ID: same place | Passed | Not tested |
-| New app, empty volume, old backup ID: refused, S3 unchanged | Passed | Refused with `MP401` of the old image, see `MC-NATIVE-EMPTY-GUARD` in [Release gates](release-gates.md) |
-| The restore after this refusal, with an approval | Passed | **Not tested** |
+| New app, empty volume, old backup ID: refused, S3 unchanged | Passed | Passed, with `MP420` |
+| The restore after this refusal, with an approval | Passed | Passed, see [Restore](restore.md#how-long-it-takes) |
 | New app, empty volume, no name: new empty database, with `MP321` | Passed | Not tested |
-| Copy with a `BACKUP_NAME`, or only with the ID of its own app | Passed | Not tested |
+| Copy with a `BACKUP_NAME` | Passed | Passed |
+| Copy only with the ID of its own app | Passed | Not tested |
 | Two copies with the same `BACKUP_NAME` | Not tested | Not tested |
 | Two databases in one app | Not tested | Not tested |
