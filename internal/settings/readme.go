@@ -14,7 +14,7 @@ const (
 func Table() string {
 	var b strings.Builder
 	b.WriteString("| Setting | Default | Description |\n|---|---|---|\n")
-	for _, s := range All {
+	for _, s := range customer() {
 		def := s.DefaultText
 		if s.Default != "" {
 			def = "`" + s.Default + "`"
@@ -29,10 +29,15 @@ func Table() string {
 
 // UpdateReadme replaces the generated table in the README text.
 func UpdateReadme(readme string) (string, error) {
-	before, rest, ok1 := strings.Cut(readme, tableStart)
-	_, after, ok2 := strings.Cut(rest, tableEnd)
+	return replace(readme, tableStart, "\n"+Table()+"\n", tableEnd)
+}
+
+// replace writes a new text between two lines of a file.
+func replace(file, start, text, end string) (string, error) {
+	before, rest, ok1 := strings.Cut(file, start)
+	_, after, ok2 := strings.Cut(rest, end)
 	if !ok1 || !ok2 {
-		return "", fmt.Errorf("the README does not contain the lines %q and %q", tableStart, tableEnd)
+		return "", fmt.Errorf("the file does not contain the lines %q and %q", start, end)
 	}
-	return before + tableStart + "\n\n" + Table() + "\n" + tableEnd + after, nil
+	return before + start + "\n" + text + end + after, nil
 }

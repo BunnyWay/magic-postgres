@@ -188,7 +188,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 - **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
 - **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
 - **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs `RESTORE_APPROVAL`. Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
-- **Only with an Anycast endpoint:** `TLS_DOMAIN` and `ACME_DIRECTORY`. The [automatic certificate](docs/outside.md#certificate) needs none of them.
+- **Only with an Anycast endpoint:** `TLS_DOMAIN`. The [automatic certificate](docs/outside.md#certificate) does not need it.
 
 <details>
 <summary>All settings of the current source</summary>
@@ -216,7 +216,6 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `ACME_DIRECTORY` | `https://acme-v02.api.letsencrypt.org/directory` | The authority for the automatic certificate. Change it only for a test. The image accepts the terms of the authority for you. |
 | `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
 | `SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |

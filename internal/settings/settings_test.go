@@ -26,6 +26,10 @@ func TestNoSettings(t *testing.T) {
 
 func TestDefaultsAreValid(t *testing.T) {
 	for _, s := range All {
+		// Each user of the image can read its ENV.
+		if s.Secret && s.Default != "" {
+			t.Errorf("the secret %s has a default", s.Name)
+		}
 		if s.Default != "" && s.check != nil {
 			if wrong := s.check(s.Default); wrong != "" {
 				t.Errorf("default of %s %s", s.Name, wrong)

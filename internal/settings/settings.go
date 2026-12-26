@@ -1,8 +1,10 @@
 // Package settings is the single source of all customer settings.
 //
-// The README table, the check at start, and the dashboard template all come
-// from All. To add a setting, add one entry there and run "make generate".
+// The README table, ENV in the Dockerfile, and the check at start all come from
+// All. To add a setting, add one entry there and run "make generate".
 package settings
+
+import "slices"
 
 // groups are the starts of names that only this image uses. An unknown name in
 // a group is probably a typing error, or a setting of a different tool.
@@ -20,6 +22,9 @@ type Setting struct {
 	Help string
 	// Secret values never appear in logs, problems, or documentation.
 	Secret bool
+	// Test marks a setting that only tests use. The README table and ENV do not
+	// have it.
+	Test bool
 	// check returns what is wrong with a value, or an empty string.
 	check func(value string) string
 }
@@ -94,8 +99,8 @@ var All = []Setting{
 		Help: "Your own TLS certificate, in PEM format. It replaces the automatic one."},
 	{Name: TLSKey, Secret: true, check: pemBlock,
 		Help: "The private key of your certificate, in PEM format."},
-	{Name: ACMEDirectory, Default: "https://acme-v02.api.letsencrypt.org/directory", check: directory,
-		Help: "The authority for the automatic certificate. Change it only for a test. The image accepts the terms of the authority for you."},
+	{Name: ACMEDirectory, Default: "https://acme-v02.api.letsencrypt.org/directory", Test: true, check: directory,
+		Help: "The authority for the automatic certificate."},
 
 	{Name: WebhookURL, Secret: true, check: webhook,
 		Help: "Receives the alerts. It must be a public address with `https://`."},
@@ -103,6 +108,11 @@ var All = []Setting{
 		Help: "The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database."},
 	{Name: PostgresConfig,
 		Help: "Extra lines for `postgresql.conf`."},
+}
+
+// customer lists the settings that a customer uses, in the same order.
+func customer() []Setting {
+	return slices.DeleteFunc(slices.Clone(All), func(s Setting) bool { return s.Test })
 }
 
 func find(name string) (Setting, bool) {

@@ -25,6 +25,6 @@ local:
 psql:
 	docker compose run --rm app
 
-# Writes the settings table into the README.
+# Writes the settings into the README and the Dockerfile.
 generate:
 	go run ./tools/generate
