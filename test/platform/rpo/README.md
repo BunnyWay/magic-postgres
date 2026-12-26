@@ -2,15 +2,13 @@
 
 How many confirmed writes does a sudden end of Postgres cost? The limit is 1 minute.
 
-**State: 3 runs passed on Magic Containers with the candidate `10e3089`** (`sha256:f9a7b161…`), on 25 December 2026 in region DE. The two runs with the old image `e8159a0` are only a rehearsal.
+**State: 3 runs passed on Magic Containers in region DE, with an earlier build of the image.** No order was uncertain.
 
-| Run | Image | One order each | `-hold-seconds` | Lost window | Confirmed | Lost | Uncertain |
-|---|---|---|---|---|---|---|---|
-| `25acb416` | `10e3089` | 3 s | 0 | 25.2 s | 54 | 9 | 0 |
-| `f2a8cedb` | `10e3089` | 3 s | 4 | 0.1 s | 56 | 1 | 0 |
-| `bedd3e7f` | `10e3089` | 200 ms | 10 | 4.9 s | 836 | 25 | 0 |
-| `484193aa` | `e8159a0` | 200 ms | 0 | 6.4 s | 786 | 32 | 0 |
-| `e47c0081` | `e8159a0` | 3 s | 0 | 25.8 s | 54 | 9 | 0 |
+| One order each | `-hold-seconds` | Lost window | Confirmed | Lost |
+|---|---|---|---|---|
+| 3 s | 0 | 25.2 s | 54 | 9 |
+| 3 s | 4 | 0.1 s | 56 | 1 |
+| 200 ms | 10 | 4.9 s | 836 | 25 |
 
 Do not read the difference as an effect of the rate. The loss depends on the moment of the crash between two uploads: a crash 5 seconds later changed it from 25.2 s to 0.1 s.
 
@@ -32,10 +30,10 @@ go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the e
 
 ```sh
 up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1"    # a new folder for each run
-/tmp/rpo plan -profile default -registry 1249 -image IMAGE -allowance-usd 5    # starts nothing
+/tmp/rpo plan -profile default -registry REGISTRY_ID -image IMAGE -allowance-usd 5    # starts nothing
 
 /tmp/rpo run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249 -image IMAGE -allowance-usd 5
+  -profile default -registry REGISTRY_ID -image IMAGE -allowance-usd 5
 
 /tmp/rpo cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"    # only after a dead run
 ```
@@ -89,13 +87,13 @@ The list is `Blockers` in `interrupt.go`, and it is empty. Add a line if a check
 
 ## Facts of the platform
 
-Measured on 25 December 2026 in region DE, with the CLI 0.22.0 and the image `e8159a0` (`sha256:21dd4f0c…`). These are measurements, and no promise of the Magic Containers team. `EXEC` is `bunny apps exec --id APP --pod POD --container db --`.
+Measured in region DE, with the CLI 0.22.0 and an earlier build of the image. These are measurements, and no promise. `EXEC` is `bunny apps exec --id APP --pod POD --container db --`.
 
 | Question | Command | Result |
 |---|---|---|
 | Do SIGSTOP and SIGKILL work? | `EXEC bash -c "$CrashScript"` | Yes. `killed=yes` after 1 second. `LookScript`: `in_production`, main program `T`, 0 processes of Postgres. |
 | Does the platform keep the frozen container? | `LookScript`, 12 times in 633 s | Yes. Same pod, same start, same checkpoint, same newest change file in S3. The app stays `active`. It has no health probe. |
-| How long does one order need? | 50 times `EXEC bash -c "psql … insert"` | All 50 confirmed. Median 1.97 s, p95 3.27 s, **maximum 5.34 s**. About 0.4 s of this is the guard of the test computer. The computer was busy. |
+| How long does one order need? | 50 times `EXEC bash -c "psql … insert"` | All 50 confirmed. Median 1.97 s, p95 3.27 s, **maximum 5.34 s**. About 0.4 s of this is from the test computer, which was busy. |
 | Can one command stream the orders? | One `EXEC` with a loop into one `psql`, 300 s | Yes. 1,472 orders in the correct order. The longest pause was 0.30 s. An answer needed 0.12 s at most. |
 | Does a command get input? | `EXEC bash -c 'read -t 6 x'` with a pipe | No. Nothing arrived. So the orders must come from the container. |
 | How long is the stop? | Heartbeat of a frozen container during `apps undeploy`, 2 times | SIGKILL comes **30.0 s** after SIGTERM (±0.3 s). The API shows `terminationGracePeriodSeconds: 30`. |
@@ -124,7 +122,7 @@ The driver is [loss.go](../../manualrestore/host/loss.go), a variant of the [dri
 
 All commands go through the gate of the drill. It permits only exact commands and scripts, with the IDs from the ledger. The writer and the crash can start one time, and the crash only for the database of the run. The source can be deleted only after the crash.
 
-The limits are 60 minutes for the test, 60 for the cleanup, and 5 USD for the run.
+The limits are 60 minutes for the test, and 60 for the cleanup. `-allowance-usd` is 5 at most.
 
 ## Files of a run
 
@@ -147,7 +145,7 @@ They are in the folder `evidence` of the run. No file has a secret: the driver c
 ## Not proven
 
 - **The largest possible loss.** Each run is one moment between two uploads, and no upper limit. No run hit the last seconds before an upload.
-- **A newer image** than `10e3089`.
+- **A different image.** The runs used one earlier build.
 - **A pause above 3 seconds between two orders.** The checker refuses a pause above 5 seconds.
-- **The real cost.** 5 USD is an allowance, and nobody measured the cost.
+- **The real cost.** `-allowance-usd` is a guess, and nobody measured the cost.
 - **The facts in `evidence.json`.** The checker compares them, but it trusts the runner that wrote them.
