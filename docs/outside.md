@@ -63,10 +63,10 @@ It needs `ALLOWED_IPS`, a volume at `/var/lib/postgresql`, and all of these:
 
 Then read the address with `bunny apps endpoints list`, and add the settings. Without them, nobody outside can connect.
 
-- **The first certificate can be late.** In the test, it came 53 seconds after the settings. But the address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after 15 to 19 minutes. A test of an earlier image got its certificate this way. Do not restart the container: that does not help.
+- **The first certificate can be late.** In the test, it came 53 seconds after the settings. But the address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after about 2 minutes. Only local tests have this short pause. After a second failure, the image waits 30 minutes or more. Do not restart the container: that does not help.
 - **For a test with staging**, put the staging root certificates of Let's Encrypt into a folder on the volume, and set `SSL_CERT_DIR` to it. Without them, the image refuses the certificate, and waits at least 34 hours.
 - Before the first certificate, and after the end of the last one, only your app can connect. It needs TLS. The self-signed certificate never opens the database here.
-- After a failure, the image waits 15 minutes, then longer, up to 6 hours. It waits up to 60 hours if the authority asks for it, or if nobody can use the certificate.
+- After any other failure, the image waits 15 minutes, then longer, up to 6 hours. It waits up to 60 hours if the authority asks for it, or if nobody can use the certificate.
 - A restart does not make the pause shorter. A different authority, name, address, or profile does.
 - The account key is in the folder `.acme` next to the database folder. It is not in a backup.
 
