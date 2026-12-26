@@ -30,8 +30,6 @@ type Config struct {
 	Minutes int
 	// Allowance is a careful guess for this run, and never a measured cost.
 	Allowance float64
-	// Outside is the sum for all runs that are not in the same root folder.
-	Outside *float64
 }
 
 const (
@@ -75,7 +73,7 @@ func (c Config) parts(apps int) []reliability.Config {
 	list := make([]reliability.Config, apps)
 	for i := range list {
 		list[i] = reliability.Config{Track: reliability.Persistence, Profile: c.Profile, Image: c.Image, Registry: c.Registry,
-			Minutes: c.Minutes, Allowance: c.Allowance / float64(apps), Outside: c.Outside}
+			Minutes: c.Minutes, Allowance: c.Allowance / float64(apps)}
 	}
 	list[0].Track = reliability.S3Outage
 	return list
@@ -143,28 +141,13 @@ func ledgers(root string) (map[string]*reliability.Ledger, error) {
 		}
 		dir := filepath.Join(root, e.Name())
 		if list[dir], err = loadLedger(dir); err != nil {
-			return nil, err // An unknown run has an unknown cost.
+			return nil, err // An unknown run can be open.
 		}
 	}
 	return list, nil
 }
 
-// spent is the sum of the allowances of all runs in the folders, also of closed ones.
-func spent(dirs ...string) (sum float64, err error) {
-	for _, dir := range dirs {
-		old, err := ledgers(dir)
-		if err != nil {
-			return 0, err
-		}
-		for _, l := range old {
-			sum += l.Config.Allowance
-		}
-	}
-	return sum, nil
-}
-
-// reserve makes the folders of all apps before anything exists on the platform. The
-// allowances of all runs in root count, also of closed ones.
+// reserve makes the folders of all apps before anything exists on the platform.
 func (d *Driver) reserve(root string, c Config, apps int) error {
 	if err := safeRoot(root, d.Class); err != nil {
 		return err
@@ -178,19 +161,11 @@ func (d *Driver) reserve(root string, c Config, apps int) error {
 	if err != nil {
 		return err
 	}
-	sum, err := spent(append(groupDirs(root), root)...)
-	if err != nil {
-		return err
-	}
-	sum += *c.Outside + c.Allowance
 	open := 0
 	for _, l := range old {
 		if !l.Closed {
 			open++
 		}
-	}
-	if sum > platform.TotalLimit {
-		return platform.Plain(fmt.Sprintf("all runs together would cost %.2f USD, and the limit is %d USD", sum, platform.TotalLimit))
 	}
 	if open+apps > maxOpen {
 		return platform.Plain(fmt.Sprintf("%d runs are open in this folder, and this run needs %d of %d places", open, apps, maxOpen))
@@ -330,7 +305,7 @@ func Plan(c Config) (string, error) {
 	for _, x := range cases("RUN1") {
 		fmt.Fprintf(&b, "- %s: %s\n", x.name, x.expect)
 	}
-	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc of the guard app. The source has no command:\n%s\n\nNot proven by a pass:\n- %s\n",
-		c.Minutes, c.Allowance, *c.Outside, text, strings.Join(NotProven, "\n- "))
+	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc of the guard app. The source has no command:\n%s\n\nNot proven by a pass:\n- %s\n",
+		c.Minutes, c.Allowance, text, strings.Join(NotProven, "\n- "))
 	return b.String(), nil
 }

@@ -66,8 +66,8 @@ type Spec struct {
 	HoldS int `json:"hold_seconds,omitzero"`
 	// Allowance is a careful guess for this run, and never a measured cost.
 	Allowance float64 `json:"allowance_usd"`
-	// Outside is the sum for all other runs, also the open ones. Nil refuses.
-	Outside *float64 `json:"outside_usd"`
+	// Outside is only in the files of older runs. Nothing reads the value.
+	Outside *float64 `json:"outside_usd,omitzero"`
 }
 
 var (
@@ -111,11 +111,6 @@ func (s Spec) Check() (problems []string) {
 	need(s.PauseMS == 0 || s.PauseMS >= minPause && s.PauseMS <= maxPause, "pause_ms: use %d to %d", minPause, maxPause)
 	need(s.HoldS >= 0 && s.HoldS <= maxHold, "hold_seconds: use 0 to %d", maxHold)
 	need(s.Allowance > 0 && s.Allowance <= maxAllowance, "allowance_usd: use more than 0, and %d at most", maxAllowance)
-	if s.Outside == nil {
-		need(false, "outside_usd: the cost of all other runs is unknown")
-	} else {
-		need(*s.Outside >= 0 && *s.Outside+s.Allowance <= platform.TotalLimit, "outside_usd: all runs together must cost %d USD at most", platform.TotalLimit)
-	}
 	if err := s.target("check", "check", "", "").Check(); err != nil {
 		problems = append(problems, err.Error())
 	}

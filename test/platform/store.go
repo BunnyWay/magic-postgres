@@ -17,8 +17,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
-// Folder has all runs. Only one of them can be open, so the runs share one
-// budget.
+// Folder has all runs. Only one of them can be open.
 type Folder struct {
 	Dir string
 	// Now is the clock. If it is nil, then it is the clock of this computer.
@@ -149,48 +148,13 @@ func (f Folder) Last() (*Session, error) {
 	return sessions[last], nil
 }
 
-// inherit compares an amount with all runs of the folder, also the open one.
-// reserved is what they can still add to a bill. Allocations already have it.
-func (f Folder) inherit(runs []*Run, spend Spend, now time.Time) (reserved float64, problems []string) {
-	if spend.USD == nil {
-		return 0, nil // The check of the amount refuses it.
-	}
-	least := 0.0
-	for _, r := range runs {
-		if spend.Basis == scale.SpentAllocated {
-			least = max(least, r.committed(now))
-			continue
-		}
-		if r.Closed.IsZero() || now.Sub(r.Closed) < billingDelay {
-			reserved += r.allocation(now)
-		}
-		if m := r.newest(scale.SpentMeasured); m != nil {
-			least = max(least, *m.USD)
-		}
-	}
-	if *spend.USD < least {
-		problems = append(problems, fmt.Sprintf("spent: the runs in this folder already have %.2f USD, %s. Give this amount or more", least, spend.Basis))
-	}
-	return reserved, problems
-}
-
-func (f Folder) preflight(spec Spec, spend Spend, runs []*Run, now time.Time) (reserved float64, problems []string) {
-	reserved, problems = f.inherit(runs, spend, now)
-	return reserved, append(problems, spec.Preflight(now, spend, reserved)...)
-}
-
 // Preflight checks a new run, and writes nothing.
-func (f Folder) Preflight(spec Spec, spend Spend) (problems []string, _ error) {
-	_, runs, err := f.runs()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	_, problems = f.preflight(spec, spend, runs, f.clock()())
-	return problems, nil
+func (f Folder) Preflight(spec Spec, spend *Spend) []string {
+	return spec.Preflight(f.clock()(), spend)
 }
 
 // Start checks everything, and creates only files. The run appears in one step.
-func (f Folder) Start(spec Spec, spend Spend, simulated bool) (*Session, error) {
+func (f Folder) Start(spec Spec, spend *Spend, simulated bool) (*Session, error) {
 	if err := outside(f.Dir); err != nil {
 		return nil, err
 	}
@@ -215,16 +179,17 @@ func (f Folder) Start(spec Spec, spend Spend, simulated bool) (*Session, error) 
 		}
 	}
 	now := f.clock()()
-	reserved, problems := f.preflight(spec, spend, runs, now)
-	if len(problems) > 0 {
+	if problems := spec.Preflight(now, spend); len(problems) > 0 {
 		return nil, fmt.Errorf("the run is refused:\n- %s", strings.Join(problems, "\n- "))
 	}
 	hours := func(h float64) time.Duration { return time.Duration(h * float64(time.Hour)) }
 	r := &Run{
 		ID:        "mpv-" + now.UTC().Format("20060102-150405") + "-" + strings.ToLower(rand.Text()[:6]),
-		Simulated: simulated, Spec: spec, Reserved: reserved, Started: now,
+		Simulated: simulated, Spec: spec, Started: now,
 		WorkUntil: now.Add(hours(spec.WorkHours)), CleanupUntil: now.Add(hours(spec.WorkHours + spec.CleanupHours)),
-		Spend: []Spend{spend},
+	}
+	if spend != nil {
+		r.Spend = []Spend{*spend}
 	}
 	r.Estimate, _ = spec.Cost(spec.WorkHours + spec.CleanupHours)
 
@@ -233,7 +198,7 @@ func (f Folder) Start(spec Spec, spend Spend, simulated bool) (*Session, error) 
 		return nil, err
 	}
 	if spec.Template == Scale {
-		report, err := scale.NewReport(filepath.Join(work, "scale"), spec.scale(spend, reserved))
+		report, err := scale.NewReport(filepath.Join(work, "scale"), spec.scale())
 		if err != nil {
 			return nil, err
 		}
@@ -264,8 +229,8 @@ func (s *Session) Read() (*Run, error) {
 	if err := Decode(text, r); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.path(), err)
 	}
-	unknown := func(s Spend) bool { return s.USD == nil || s.Basis == "" }
-	if r.ID != filepath.Base(s.dir) || len(r.Spend) == 0 || slices.ContainsFunc(r.Spend, unknown) || !r.CleanupUntil.After(r.Started) {
+	unknown := func(s Spend) bool { return s.USD == nil }
+	if r.ID != filepath.Base(s.dir) || slices.ContainsFunc(r.Spend, unknown) || !r.CleanupUntil.After(r.Started) {
 		return nil, fmt.Errorf("%s: this is not a complete run", s.path())
 	}
 	return r, nil
@@ -331,13 +296,10 @@ func (s *Session) Costs() ([]string, error) {
 	}
 	now := s.now()
 	lines := []string{fmt.Sprintf("this run: at most %.2f USD, %s", r.allocation(now), r.Spec.Origin())}
-	if a := r.newest(scale.SpentAllocated); a != nil {
-		lines = append(lines, fmt.Sprintf("other runs: %.2f USD, allocated and not measured (%s)", *a.USD, a.Source))
+	if b := r.bill(); b != nil {
+		lines = append(lines, fmt.Sprintf("bill of the account: %.2f USD, measured at %s (%s)", *b.USD, b.At.UTC().Format(time.RFC3339), b.Source))
 	}
-	if m := r.newest(scale.SpentMeasured); m != nil {
-		lines = append(lines, fmt.Sprintf("all runs: %.2f USD, measured at %s (%s)", *m.USD, m.At.UTC().Format(time.RFC3339), m.Source))
-	}
-	return append(lines, fmt.Sprintf("all runs together: at most %.2f of %d USD. The next run starts with this amount", r.committed(now), TotalLimit)), nil
+	return lines, nil
 }
 
 // Origin tells where the estimate comes from.
@@ -348,7 +310,7 @@ func (s Spec) Origin() string {
 	return fmt.Sprintf("calculated from the prices (%s)", s.Prices.Source)
 }
 
-// RecordSpend records a new amount, measured or allocated.
+// RecordSpend records a new look at the bill.
 func (s *Session) RecordSpend(spend Spend) error {
 	return s.update(func(r *Run, now time.Time) error { return r.recordSpend(spend, now) })
 }

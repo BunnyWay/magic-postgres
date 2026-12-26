@@ -19,8 +19,7 @@ import (
 )
 
 func config() Config {
-	usd := 340.0
-	return Config{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2, Outside: &usd,
+	return Config{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 }
 
@@ -237,11 +236,6 @@ func TestReserve(t *testing.T) {
 	if err := driver(newFake()).reserve(dir, config(), 2); err == nil || !strings.Contains(err.Error(), "open") {
 		t.Errorf("a run too many: %v", err)
 	}
-	c, usd := config(), 497.0
-	c.Outside = &usd
-	if err := driver(newFake()).reserve(dir, c, 2); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
-		t.Errorf("above the limit: %v", err)
-	}
 	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
 	if safeRoot(dir, reliability.ClassPlatform) == nil {
 		t.Error("a folder below .env")
@@ -249,7 +243,6 @@ func TestReserve(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"minutes":   func(c *Config) { c.Minutes = 46 },
 		"allowance": func(c *Config) { c.Allowance = 0 },
-		"outside":   func(c *Config) { c.Outside = nil },
 		"image":     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
 		"tag only":  func(c *Config) { c.Image = platform.Repository + ":latest" },
 	} {

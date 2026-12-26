@@ -22,9 +22,9 @@ go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 track=persistence    # or s3-outage, or sidecar
 
-"$up/reliability" plan -track $track -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 60
+"$up/reliability" plan -track $track -profile default -registry 1249 -image $image -allowance-usd 2
 
-"$up/reliability" run -track $track -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 60 \
+"$up/reliability" run -track $track -profile default -registry 1249 -image $image -allowance-usd 2 \
   -minutes 45 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with NOT REMOVED. You can repeat it.
@@ -32,7 +32,6 @@ track=persistence    # or s3-outage, or sidecar
 ```
 
 - Start each track in its own `tmux` window, some seconds apart. Three runs can be open in one root folder.
-- `-outside-usd` is the sum for all runs outside of the root folder, also the open ones. 60 is 35 for the earlier runs, and 25 for the 10 GB restore. The runs in the root folder count automatically. The limit for all is 500 USD.
 - A run needs up to 45 minutes, and then up to 60 for the cleanup. Ctrl-C starts the cleanup.
 - `-cleanup-minutes` changes the limit of the cleanup, also for `cleanup`.
 - The result is `evidence/summary.json` in the folder of the run.
@@ -41,12 +40,11 @@ track=persistence    # or s3-outage, or sidecar
 
 ### Soak of 24 hours
 
-Set `image` to the candidate, and `outside` to the cost of all other runs. The rehearsal used 400. Look at the plan first: use `plan` with the options before `-root`.
+Set `image` to the candidate. Look at the plan first: use `plan` with the options before `-root`.
 
 ```sh
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-outside=400
-"$up/reliability" run -track soak -profile default -registry 1249 -image $image -allowance-usd 5 -outside-usd $outside \
+"$up/reliability" run -track soak -profile default -registry 1249 -image $image -allowance-usd 5 \
   -load-minutes 1440 -minutes 1620 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" -cleanup-minutes 120
 
 # Only if it died, or ended with NOT REMOVED. You can repeat it.

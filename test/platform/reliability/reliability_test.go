@@ -1,6 +1,7 @@
 package reliability
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"io/fs"
@@ -20,8 +21,7 @@ import (
 var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
-	usd := 60.0
-	c := Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2, Outside: &usd,
+	c := Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 	if t == Soak {
 		c.Load = 1
@@ -261,7 +261,7 @@ func TestKilled(t *testing.T) {
 	}
 }
 
-func TestBudget(t *testing.T) {
+func TestOpenRuns(t *testing.T) {
 	dir := root(t)
 	for range maxOpen {
 		if _, _, err := reserve(dir, config(Persistence), "simulated"); err != nil {
@@ -271,22 +271,24 @@ func TestBudget(t *testing.T) {
 	if _, _, err := reserve(dir, config(Sidecar), "simulated"); err == nil || !strings.Contains(err.Error(), "open") {
 		t.Errorf("a run too many: %v", err)
 	}
-	// A closed run still counts with its allowance.
+	// The cost of closed runs never stops a new one.
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if l, err := loadLedger(filepath.Join(dir, e.Name())); err == nil {
 			l.Closed = true
 			l.save(filepath.Join(dir, e.Name()))
+			// Older tools wrote one more field.
+			path := filepath.Join(dir, e.Name(), ledgerFile)
+			text, _ := os.ReadFile(path)
+			os.WriteFile(path, bytes.Replace(text, []byte(`"allowance_usd"`), []byte(`"outside_usd": 400, "allowance_usd"`), 1), 0o600)
 		}
 	}
-	c, usd := config(Sidecar), 493.0
-	c.Outside = &usd
-	if _, _, err := reserve(dir, c, "simulated"); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
-		t.Errorf("above the limit: %v", err)
+	if _, _, err := reserve(dir, config(Sidecar), "simulated"); err != nil {
+		t.Errorf("after closed runs: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, entries[0].Name(), ledgerFile), []byte("{}"), 0o600)
 	if _, _, err := reserve(dir, config(Sidecar), "simulated"); err == nil {
-		t.Error("an unknown cost")
+		t.Error("an unknown run")
 	}
 }
 
@@ -299,7 +301,6 @@ func TestRefusedConfig(t *testing.T) {
 		"long load": func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
 		"no time":   func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
 		"allowance": func(c *Config) { c.Allowance = 0 },
-		"outside":   func(c *Config) { c.Outside = nil },
 		"tag only":  func(c *Config) { c.Image = platform.Repository + ":latest" },
 		"image":     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
 		"profile":   func(c *Config) { c.Profile = "--api-key" },

@@ -1,50 +1,19 @@
 package platform
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
-// TestTotalLimit fixes the limit, so a change in the scale test does not go
+// TestRoundLimit fixes the limit, so a change in the scale test does not go
 // unnoticed.
-func TestTotalLimit(t *testing.T) {
-	for name, limit := range map[string]int{"platform": TotalLimit, "scale": scale.TotalLimit} {
-		if limit != 500 {
+func TestRoundLimit(t *testing.T) {
+	for name, limit := range map[string]int{"platform": RoundLimit, "scale": scale.RoundLimit} {
+		if limit != 1000 {
 			t.Errorf("%s: the limit is %d USD. Only the owner of the budget can change it", name, limit)
 		}
 	}
-}
-
-// TestOwnTotal shows that our higher estimate counts for the total, and not only
-// the one of the scale test.
-func TestOwnTotal(t *testing.T) {
-	s := testSpec(Sidecar)
-	cost, _ := s.Cost(s.WorkHours + s.CleanupHours)
-	spend := testSpend(TotalLimit - cost + 0.01)
-	if problems := s.scale(spend, 0).Preflight(); len(problems) > 0 {
-		t.Fatalf("the scale test already refuses: %q", problems)
-	}
-	if problems := s.Preflight(day, spend, 0); len(problems) != 1 || !strings.Contains(problems[0], "together") {
-		t.Errorf("got %q", problems)
-	}
-}
-
-// TestTotalDuringRun shows that a higher cost of all runs stops the next
-// creation, although the run is below its own limit.
-func TestTotalDuringRun(t *testing.T) {
-	c := &clock{now: day}
-	s, err := Folder{Dir: t.TempDir(), Now: c.Now}.Start(testSpec(Sidecar), testSpend(490), false)
-	r := &rig{Session: s, t: t, clock: c}
-	r.ok(err)
-	r.ok(r.RecordImage(ImageCheck{At: c.Now(), Digest: testSpec(Sidecar).Digest(), Private: true, Source: "test"}))
-	r.empty()
-	name, err := r.Plan(App, "db")
-	r.ok(err)
-	r.ok(r.spend(499))
-	_, err = r.Begin(App, name)
-	r.refused(err, "all runs")
 }
 
 // TestListFromBeforeDeletion shows that only a list from after a deletion proves

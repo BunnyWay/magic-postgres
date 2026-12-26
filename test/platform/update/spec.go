@@ -35,13 +35,12 @@ const (
 
 // Spec is what the operator selects. It has no field for a secret.
 type Spec struct {
-	Profile   string   `json:"profile"`
-	Registry  string   `json:"registry"`
-	Minutes   int      `json:"minutes"`
-	Allowance float64  `json:"allowance_usd"`
-	Outside   *float64 `json:"outside_usd"`
-	Initial   Image    `json:"initial"`
-	Target    Image    `json:"target"`
+	Profile   string  `json:"profile"`
+	Registry  string  `json:"registry"`
+	Minutes   int     `json:"minutes"`
+	Allowance float64 `json:"allowance_usd"`
+	Initial   Image   `json:"initial"`
+	Target    Image   `json:"target"`
 	// Rollback must be the complete name of the initial image. It has no default.
 	Rollback string `json:"rollback"`
 	// Backups selects the case with backups in an own zone, and with an app in the same
@@ -111,7 +110,7 @@ func (s Spec) config(i Image) reliability.Config {
 		track = reliability.S3Outage // The one with a zone.
 	}
 	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
-		Minutes: s.Minutes, Allowance: s.Allowance, Outside: s.Outside}
+		Minutes: s.Minutes, Allowance: s.Allowance}
 }
 
 // Check proves both images apart from each other, and returns all problems. A
@@ -275,8 +274,8 @@ func (s Spec) Plan(now time.Time) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("Dry run of the case "+s.name()+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
-		"Limits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
-		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, *s.Outside, text, strings.Join(s.notProven(), "\n- ")), nil
+		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
+		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, text, strings.Join(s.notProven(), "\n- ")), nil
 }
 
 // ledger uses the exact names of the package reliability: its cleanup accepts no others.

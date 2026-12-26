@@ -8,15 +8,13 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 // ErrPaused means that the run waits for a person, and keeps its resources.
 var ErrPaused = errors.New("the run is paused. Its resources still cost money")
 
-// Meter reads the bill of all test runs since the first one. A run that started
-// with an allocation does not need it.
+// Meter reads the bill of the account. A run that started without a bill does not
+// need it.
 type Meter interface {
 	Spent(ctx context.Context) (Spend, error)
 }
@@ -168,12 +166,12 @@ func (s *Session) listAll(ctx context.Context, d Deps) error {
 }
 
 func (s *Session) measure(ctx context.Context, d Deps) error {
-	if d.Meter == nil {
-		r, err := s.Read()
-		if err == nil && r.newest(scale.SpentAllocated) == nil {
-			err = errors.New("cost: the run started with a measured cost, and nobody can measure it now")
-		}
+	r, err := s.Read()
+	if err != nil || r.bill() == nil {
 		return err
+	}
+	if d.Meter == nil {
+		return errors.New("cost: the run started with a bill, and nobody can read it now")
 	}
 	spend, err := limited(ctx, d.Meter.Spent)
 	if err != nil {

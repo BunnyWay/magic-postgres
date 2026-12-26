@@ -34,17 +34,16 @@ go build -o "$up/recoveryguard" ./test/platform/recoveryguard/cmd/recoveryguard
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 
 "$up/recoveryguard" help
-"$up/recoveryguard" plan -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 340    # starts nothing
+"$up/recoveryguard" plan -profile default -registry 1249 -image $image -allowance-usd 2    # starts nothing
 
 # This creates resources that cost money.
-"$up/recoveryguard" run -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 340 \
+"$up/recoveryguard" run -profile default -registry 1249 -image $image -allowance-usd 2 \
   -minutes 30 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. The first line of the run shows both folders, with the source first.
 "$up/recoveryguard" cleanup -dir "$up/runs/GUARD" -dir "$up/runs/SOURCE" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
-- `-outside-usd` is the sum for all runs outside of the root folder. 340 is 70 for the earlier runs, and 270 for the 80 GB run. Add each later run.
 - The run needs two of the three places for open runs in the root folder.
 - The test has 30 minutes. The cleanup has up to 60 more for each app. Ctrl-C starts the cleanup.
 - Exit code 0 is a pass, 1 a failure, and 2 a wrong option.

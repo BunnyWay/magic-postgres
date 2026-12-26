@@ -46,8 +46,7 @@ func canary(s Spec, class string) reliability.Summary {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	usd := 60.0
-	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 30, Allowance: 2, Outside: &usd,
+	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 30, Allowance: 2,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32),
 		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)}}
 	return proven(t, s, canary(s, simulated))
@@ -448,25 +447,24 @@ func TestCheck(t *testing.T) {
 		change func(*Spec)
 		want   string
 	}{
-		"no choice":           {func(s *Spec) { s.Publish = "" }, "publish"},
-		"cdn":                 {func(s *Spec) { s.Publish = "cdn" }, "publish"},
-		"no address":          {func(s *Spec) { s.Allow = "" }, "allow"},
-		"everybody":           {func(s *Spec) { s.Allow = "0.0.0.0/0" }, "allow"},
-		"range":               {func(s *Spec) { s.Allow = "9.9.9.0/24" }, "allow"},
-		"two addresses":       {func(s *Spec) { s.Allow = "9.9.9.9,8.8.8.8" }, "allow"},
-		"private address":     {func(s *Spec) { s.Allow = "192.168.1.2" }, "allow"},
-		"loopback":            {func(s *Spec) { s.Allow = "127.0.0.1" }, "allow"},
-		"IPv6":                {func(s *Spec) { s.Allow = "2606:4700::1" }, "allow"},
-		"no help":             {func(s *Spec) { s.Help = Help{} }, "help"},
-		"other help":          {func(s *Spec) { s.Help.Add = write(t, strings.ReplaceAll(addHelp, "--public-port", "--port")) }, "--public-port"},
-		"long wait":           {func(s *Spec) { s.Witness = 20 }, "witness_minutes"},
-		"no canary":           {func(s *Spec) { s.Canary = "" }, "canary"},
-		"canary class":        {other(func(c *reliability.Summary) { c.Class = reliability.ClassPlatform }), "stay apart"},
-		"failed canary":       {other(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
-		"open canary":         {other(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
-		"canary of an image":  {func(s *Spec) { s.Image = strings.ReplaceAll(s.Image, "ab", "cd") }, "different image"},
-		"no digest":           {func(s *Spec) { s.Image = platform.Repository + ":latest" }, "image"},
-		"unknown other costs": {func(s *Spec) { s.Outside = nil }, "cost"},
+		"no choice":          {func(s *Spec) { s.Publish = "" }, "publish"},
+		"cdn":                {func(s *Spec) { s.Publish = "cdn" }, "publish"},
+		"no address":         {func(s *Spec) { s.Allow = "" }, "allow"},
+		"everybody":          {func(s *Spec) { s.Allow = "0.0.0.0/0" }, "allow"},
+		"range":              {func(s *Spec) { s.Allow = "9.9.9.0/24" }, "allow"},
+		"two addresses":      {func(s *Spec) { s.Allow = "9.9.9.9,8.8.8.8" }, "allow"},
+		"private address":    {func(s *Spec) { s.Allow = "192.168.1.2" }, "allow"},
+		"loopback":           {func(s *Spec) { s.Allow = "127.0.0.1" }, "allow"},
+		"IPv6":               {func(s *Spec) { s.Allow = "2606:4700::1" }, "allow"},
+		"no help":            {func(s *Spec) { s.Help = Help{} }, "help"},
+		"other help":         {func(s *Spec) { s.Help.Add = write(t, strings.ReplaceAll(addHelp, "--public-port", "--port")) }, "--public-port"},
+		"long wait":          {func(s *Spec) { s.Witness = 20 }, "witness_minutes"},
+		"no canary":          {func(s *Spec) { s.Canary = "" }, "canary"},
+		"canary class":       {other(func(c *reliability.Summary) { c.Class = reliability.ClassPlatform }), "stay apart"},
+		"failed canary":      {other(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
+		"open canary":        {other(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
+		"canary of an image": {func(s *Spec) { s.Image = strings.ReplaceAll(s.Image, "ab", "cd") }, "different image"},
+		"no digest":          {func(s *Spec) { s.Image = platform.Repository + ":latest" }, "image"},
 	} {
 		s := good
 		x.change(&s)

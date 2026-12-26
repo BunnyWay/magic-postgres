@@ -19,7 +19,7 @@ import (
 
 const usage = `retention plan -spec FILE
       Checks all inputs, and shows the plan. Starts nothing.
-retention run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -outside-usd N [-image NAME@sha256:DIGEST] [-passphrase] [-repo .]
+retention run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P [-image NAME@sha256:DIGEST] [-passphrase] [-repo .]
       Creates one storage zone, does the test in it with local containers, and removes it.
       Without -image, it builds the project. With -passphrase, the backups are encrypted.
 retention cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile P
@@ -77,7 +77,6 @@ func run(args []string, out, problems io.Writer) int {
 		flags.StringVar(&l.image, "image", "", "image with a digest")
 		flags.BoolVar(&l.encrypted, "passphrase", false, "encrypt the backups")
 		flags.StringVar(&l.repo, "repo", ".", "this repository")
-		flags.Float64Var(&l.outside, "outside-usd", -1, "sum for all other runs, also the open ones")
 		if !parsed() {
 			return wrong()
 		}

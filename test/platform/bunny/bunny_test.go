@@ -369,13 +369,13 @@ func TestCancel(t *testing.T) {
 func TestSession(t *testing.T) {
 	r, dir := install(t, answers{Out: `[{"id": "foreign-id-1", "name": "production", "status": "active"}]`, Err: notice})
 	p := fake.New(time.Now())
-	spec, spend, err := p.Practical(platform.Sidecar)
+	spec, err := p.Practical(platform.Sidecar)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec.Profile, spend.Source = profile, "test"
+	spec.Profile = profile
 	folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
-	s, err := folder.Start(spec, spend, false)
+	s, err := folder.Start(spec, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

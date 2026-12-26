@@ -226,7 +226,7 @@ func TestSmoke(t *testing.T) {
 const platform = `{"size": "128MiB", "disposable": true, "region": "DE", "runtime": "magic-containers",
 	"image": "registry.example/magic-postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	"source_volume": "1GB", "restore_volume": "1GB", "volume_speed": "10MB", "max_hours": 2,
-	"budget": {"currency": "USD", "limit": 5, "spent": 0,
+	"budget": {"currency": "USD", "limit": 5,
 		"volume_gb_hour": 0.0002, "storage_gb_hour": 0.0001, "compute_hour": 0.1, "transfer_gb": 0.01}}`
 
 // specFile returns a file with a specification.
@@ -319,17 +319,12 @@ func TestLocalOnly(t *testing.T) {
 func TestCostLabels(t *testing.T) {
 	const prices = `"volume_gb_hour": 0.0002, "storage_gb_hour": 0.0001, "compute_hour": 0.1, "transfer_gb": 0.01`
 	for name, c := range map[string]struct {
-		budget, basis string
-		want          []string
+		budget, basis, want string
 	}{
-		"prices": {`"spent": 0, ` + prices, "prices",
-			[]string{"USD, calculated from the prices", "earlier runs: 0.00 USD, origin not stated"}},
-		"measured": {`"spent": 12.5, "spent_basis": "measured", "spent_source": "billing page", ` + prices, "prices",
-			[]string{"calculated from the prices", "earlier runs: 12.50 USD, measured (billing page)"}},
-		"allowance": {`"spent": 12.5, "spent_basis": "allocated", "spent_source": "runs 1 and 2", "allowance": {"usd": 4, "source": "similar app"}`, "allowance",
-			[]string{"at most 4.00 USD, an allowance and not a calculation (similar app)", "earlier runs: 12.50 USD, allocated and not measured (runs 1 and 2)"}},
+		"prices":    {prices, "prices", "USD, calculated from the prices"},
+		"allowance": {`"allowance": {"usd": 4, "source": "similar app"}`, "allowance", "at most 4.00 USD, an allowance and not a calculation (similar app)"},
 	} {
-		before, _, _ := strings.Cut(platform, `"spent"`)
+		before, _, _ := strings.Cut(platform, `"volume_gb_hour"`)
 		dir := t.TempDir()
 		var out bytes.Buffer
 		if err := run(t.Context(), []string{"preflight", "-dir", dir, "-spec", specFile(t, before+c.budget+"}}")}, "", nil, &out); err != nil {
@@ -351,10 +346,8 @@ func TestCostLabels(t *testing.T) {
 		if err := run(t.Context(), []string{"report", "-dir", dir}, "", nil, &out); err == nil {
 			t.Errorf("%s: an empty run passes", name)
 		}
-		for _, want := range c.want {
-			if !strings.Contains(preflight, want) || !strings.Contains(out.String(), want) {
-				t.Errorf("%s: no %q in\n%s\nor in\n%s", name, want, preflight, &out)
-			}
+		if !strings.Contains(preflight, c.want) || !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: no %q in\n%s\nor in\n%s", name, c.want, preflight, &out)
 		}
 	}
 }

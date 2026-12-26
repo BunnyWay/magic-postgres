@@ -17,10 +17,8 @@ func TestCodes(t *testing.T) {
 		{"plan", 2, "retention plan"},
 		{"plan -spec /does/not/exist", 1, "no such file"},
 		{"run -spec FILE", 2, "retention run"},
-		{"run -dir /new -profile default", 1, "-outside-usd"},
-		{"run -dir /new -profile default -outside-usd 499.5", 1, "500 at most"},
-		{"run -dir /new -profile default -outside-usd 400 -image postgres:19", 1, "needs a digest"},
-		{"run -dir new -profile default -outside-usd 400", 1, "absolute path"},
+		{"run -dir /new -profile default -image postgres:19", 1, "needs a digest"},
+		{"run -dir new -profile default", 1, "absolute path"},
 		{"cleanup -dir /does/not/exist", 1, "no such file"},
 	} {
 		var out, problems bytes.Buffer

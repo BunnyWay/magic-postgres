@@ -35,7 +35,7 @@ func (s Spec) Steps() (steps []string) {
 	say("Verify the image: read the manifest, compare its digest, and prove that the package is private")
 	call("List what exists already. The run never changes it", ListApps, app)
 	call("The same for the zones", ListZones, zone)
-	say("Check the cost of all runs again, directly before each creation: the bill, or the allocations")
+	say("Check the cost of the run again, directly before each creation")
 	call("Save the name, then create the zone", CreateZone, zone)
 	call("Read it back", ListZones, zone)
 	say("Save the names of the app, complete a file from the folder templates, and compare it with the plan. The command is config")

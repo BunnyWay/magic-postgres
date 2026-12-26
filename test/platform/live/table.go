@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // Row is one run in the table.
@@ -20,15 +22,10 @@ type Row struct {
 	Tries int
 	// Note tells why there is no pass.
 	Note string
-	// Needed is false only for a large restore that the values do not ask for.
-	Needed bool
 }
 
 func (r Row) result() string {
-	switch {
-	case !r.Needed:
-		return "not necessary"
-	case r.Last == nil:
+	if r.Last == nil {
 		return "missing"
 	}
 	return r.Last.Result
@@ -38,13 +35,13 @@ func (r Row) result() string {
 type Report struct {
 	Config Config
 	Rows   []Row
-	// USD is the allowance of all attempts in the root folder, also for other images.
+	// USD is the allowance of all attempts with this image. Together they are one round.
 	USD float64
 	// Left has attempts without the proof that their resources are gone.
 	Left []string
 }
 
-// Verdict is pass only if each necessary run passed with exactly this digest, and if
+// Verdict is pass only if each run passed with exactly this digest, and if
 // nothing is left. A missing result is never a pass.
 func (r Report) Verdict() string {
 	verdict := passed
@@ -52,7 +49,7 @@ func (r Report) Verdict() string {
 		if row.result() == failed {
 			return failed
 		}
-		if row.Needed && row.result() != passed {
+		if row.result() != passed {
 			verdict = "open"
 		}
 	}
@@ -62,10 +59,10 @@ func (r Report) Verdict() string {
 	return verdict
 }
 
-// open is the cost of the necessary runs without a pass.
+// open is the cost of the runs without a pass.
 func (r Report) open(chosen []*Run) (sum float64) {
 	for _, row := range r.Rows {
-		if row.Needed && row.result() != passed && slices.Contains(chosen, row.Run) && (row.Run.Option == "" || slices.Contains(r.Config.Options, row.Run.Option)) {
+		if row.result() != passed && slices.Contains(chosen, row.Run) && (row.Run.Option == "" || slices.Contains(r.Config.Options, row.Run.Option)) {
 			sum += row.Run.USD
 		}
 	}
@@ -75,16 +72,17 @@ func (r Report) open(chosen []*Run) (sum float64) {
 // Table reads all results. It starts nothing.
 func (c Config) Table(runs []*Run) (Report, error) {
 	report := Report{Config: c}
-	last := map[string]*Attempt{}
 	for _, r := range runs {
 		list, err := c.attempts(r.Key)
 		if err != nil {
 			return Report{}, err
 		}
-		row := Row{Run: r, Last: c.latest(r, list), Needed: true}
+		row := Row{Run: r, Last: c.latest(r, list)}
 		other := false
 		for _, a := range list {
-			report.USD += a.USD
+			if digest(a.Image) == digest(c.Image) {
+				report.USD += a.USD
+			}
 			if a.Gone == "" {
 				report.Left = append(report.Left, fmt.Sprintf("%s, %s", r.Key, a.dir))
 			}
@@ -94,22 +92,12 @@ func (c Config) Table(runs []*Run) (Report, error) {
 				other = true
 			}
 		}
-		if key := r.OnlyIfLarger; key != "" {
-			from := runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == key })]
-			why := []string(nil)
-			if a := last[key]; a != nil && a.Result == passed {
-				why = from.over(a.Values, forLarger)
-			}
-			row.Needed = len(why) > 0
-			row.Note = "necessary, because of " + key + ": " + strings.Join(why, "; ")
-		}
-		last[r.Key] = row.Last
 		switch {
 		case row.Last != nil && row.Last.Result != passed:
 			row.Note = strings.Join(row.Last.Problems, "; ")
 		case row.Last == nil && r.Option != "":
 			row.Note = "needs the option -" + r.Option
-		case row.Last == nil && other && row.Note == "":
+		case row.Last == nil && other:
 			row.Note = "the only results are for different images"
 		}
 		report.Rows = append(report.Rows, row)
@@ -119,8 +107,9 @@ func (c Config) Table(runs []*Run) (Report, error) {
 
 // Text is the table for a person.
 func (r Report) Text() string {
+	r.Rows = slices.SortedStableFunc(slices.Values(r.Rows), func(a, b Row) int { return strings.Compare(a.Run.Key, b.Run.Key) })
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Live tests of %s\n\nCommit `%s`. Verdict: **%s**. Allowance of all attempts: %s USD.\n\n", digest(r.Config.Image), r.Config.Commit, r.Verdict(), short(r.USD))
+	fmt.Fprintf(&b, "# Live tests of %s\n\nCommit `%s`. Verdict: **%s**. Allowance of this round: %s USD.\n\n", digest(r.Config.Image), r.Config.Commit, r.Verdict(), short(r.USD))
 	b.WriteString("| Test | Gate | Result | Measured | Digest | Ended (UTC) | Minutes | Resources gone | Evidence |\n|---|---|---|---|---|---|---|---|---|\n")
 	for _, row := range r.Rows {
 		sum, ended, minutes, gone, evidence, values := "", "", "", "", "", []string{}
@@ -157,7 +146,7 @@ func (r Report) Text() string {
 	}
 	b.WriteString("\n")
 	for _, row := range r.Rows {
-		if !row.Needed || row.result() == passed {
+		if row.result() == passed {
 			continue
 		}
 		fmt.Fprintf(&b, "- **%s: %s.** %s\n", row.Run.Key, row.result(), row.Note)
@@ -197,16 +186,16 @@ func (c Config) Plan(runs []*Run) (string, error) {
 			how += ", only with -" + r.Option
 		}
 		begin := 0
-		for _, key := range slices.Concat(r.Needs, r.After) {
+		for _, key := range r.Needs {
 			begin = max(begin, end[key])
 		}
-		if end[r.Key] = begin + r.Minutes; row.Needed && len(r.ByHand) == 0 {
+		if end[r.Key] = begin + r.Minutes; len(r.ByHand) == 0 {
 			longest = max(longest, end[r.Key])
 		}
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s |\n", r.Key, state, r.Minutes, short(r.USD), strings.Join(slices.Concat(r.Needs, r.After), ", "), how)
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s |\n", r.Key, state, r.Minutes, short(r.USD), strings.Join(r.Needs, ", "), how)
 	}
-	fmt.Fprintf(&b, "\nOpen: %s USD. Allocated before: %s USD. Limit: %s USD. The commands need %d minutes at least.\n",
-		short(report.open(chosen)), short(report.USD), short(c.Limit), longest)
+	fmt.Fprintf(&b, "\nOpen: %s USD. This round has %s USD already, and its limit is %d USD. The commands need %d minutes at least.\n",
+		short(report.open(chosen)), short(report.USD), platform.RoundLimit, longest)
 	return b.String(), nil
 }
 
@@ -238,13 +227,12 @@ func (c Config) Record(runs []*Run, key, result string, values []Measured, evide
 		}
 	}
 	now := time.Now().UTC()
-	a := &Attempt{Key: key, Image: c.Image, Commit: c.Commit, Began: now, Ended: now, USD: r.USD, Result: result, Gone: gone, Evidence: evidence, Values: values, Problems: r.over(values, forPass)}
+	a := &Attempt{Key: key, Image: c.Image, Commit: c.Commit, Profile: c.Profile, Registry: c.Registry, Began: now, Ended: now, USD: r.USD, Result: result, Gone: gone, Evidence: evidence, Values: values, Problems: r.over(values)}
 	if len(a.Problems) > 0 {
 		a.Result = failed
 	}
 	if err := os.MkdirAll(c.Root, 0o700); err != nil {
 		return err
 	}
-	_, err := c.add(runs, a)
-	return err
+	return c.add(runs, a)
 }

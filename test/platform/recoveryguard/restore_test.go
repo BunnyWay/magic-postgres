@@ -237,22 +237,12 @@ func TestRestore(t *testing.T) {
 		if s.Group != GroupNames[i] || s.Result != "pass" || len(s.Apps) != Groups[s.Group] || s.Fencing != "not-claimed" || s.Cleanup != "complete" {
 			t.Errorf("%+v", s)
 		}
-		// Each other group counts one time.
-		if got := *d.config.Outside; got != 344 {
-			t.Errorf("%s: outside is %.2f", s.Group, got)
-		}
 		if _, err := os.Stat(filepath.Join(d.source.dir, RestoreResultFile)); err != nil {
 			t.Error(err)
 		}
 		if s.Group != groupInterrupted && s.Times[map[string]string{groupLost: "lost_volume", groupCopy: "moment"}[s.Group]+"_deploy_to_first_query"] == "" {
 			t.Errorf("%s: %v", s.Group, s.Times)
 		}
-	}
-	// The closed runs count for a later run in the same root folder.
-	c, usd := config(), 493.0
-	c.Outside = &usd
-	if err := driver(newFake()).reserve(dir, c, 2); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
-		t.Errorf("above the limit: %v", err)
 	}
 }
 

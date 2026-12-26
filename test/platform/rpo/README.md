@@ -28,14 +28,14 @@ go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the e
 
 ## The live run
 
-`IMAGE` is the private candidate, `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST`. `-outside-usd` is the allocation for all other runs: 400 on 25 December 2026. Add 5 for each earlier run of this test.
+`IMAGE` is the private candidate, `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST`.
 
 ```sh
 up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1"    # a new folder for each run
-/tmp/rpo plan -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 400    # starts nothing
+/tmp/rpo plan -profile default -registry 1249 -image IMAGE -allowance-usd 5    # starts nothing
 
 /tmp/rpo run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249 -image IMAGE -allowance-usd 5 -outside-usd 400
+  -profile default -registry 1249 -image IMAGE -allowance-usd 5
 
 /tmp/rpo cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"    # only after a dead run
 ```
@@ -124,7 +124,7 @@ The driver is [loss.go](../../manualrestore/host/loss.go), a variant of the [dri
 
 All commands go through the gate of the drill. It permits only exact commands and scripts, with the IDs from the ledger. The writer and the crash can start one time, and the crash only for the database of the run. The source can be deleted only after the crash.
 
-The limits are 60 minutes for the test, 60 for the cleanup, 5 USD for the run, and 500 USD for all runs.
+The limits are 60 minutes for the test, 60 for the cleanup, and 5 USD for the run.
 
 ## Files of a run
 

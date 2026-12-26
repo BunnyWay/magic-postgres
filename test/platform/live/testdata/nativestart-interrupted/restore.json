@@ -1,0 +1,10 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "image": "IMAGE",
+ "group": "interrupted",
+ "times": {
+  "poll_seconds": "5.0"
+ }
+}

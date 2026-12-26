@@ -1,0 +1,12 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "image": "IMAGE",
+ "group": "lost",
+ "times": {
+  "lost_volume_approval_to_first_query": "49.6",
+  "lost_volume_deploy_to_first_query": "86.2",
+  "poll_seconds": "5.0"
+ }
+}

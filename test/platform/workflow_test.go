@@ -36,7 +36,7 @@ func start(t *testing.T, template platform.Template) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := folder.Start(spec, spend, true)
+	s, err := folder.Start(spec, &spend, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +114,12 @@ func TestCanary(t *testing.T) {
 func practical(t *testing.T, template platform.Template) (*rig, platform.Deps) {
 	t.Helper()
 	p := fake.New(time.Now())
-	spec, spend, err := p.Practical(template)
+	spec, err := p.Practical(template)
 	if err != nil {
 		t.Fatal(err)
 	}
 	folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
-	s, err := folder.Start(spec, spend, true)
+	s, err := folder.Start(spec, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestPractical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Join(report.Costs(), "\n"); !strings.Contains(lines, "an allowance") || !strings.Contains(lines, "allocated and not measured") {
+	if lines := strings.Join(report.Costs(), "\n"); !strings.Contains(lines, "an allowance and not a calculation") {
 		t.Errorf("the scale test shows a different origin:\n%s", lines)
 	}
 	r.fake.Advance(100 * time.Hour)
@@ -455,12 +455,12 @@ func TestRealRunNeedsConfig(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := fake.New(time.Now())
-			spec, spend, err := p.Practical(platform.Sidecar)
+			spec, err := p.Practical(platform.Sidecar)
 			if err != nil {
 				t.Fatal(err)
 			}
 			folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
-			s, err := folder.Start(spec, spend, false)
+			s, err := folder.Start(spec, nil, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,0 +1,62 @@
+{
+ "result": "pass",
+ "class": "manual-remote-storage",
+ "cleanup": "complete",
+ "ledger": {
+  "config": {
+   "image": "IMAGE"
+  }
+ },
+ "scale": {
+  "report": "scale-20261225-082710-nss323",
+  "target": "10000000000B",
+  "data": "10041604639B",
+  "backup": "9586278016B",
+  "backup_label": "20261225-082744F_20261225-092749I",
+  "source_volume": {
+   "volume": "29348737024B",
+   "first_used": "34209792B",
+   "most_used": "10129862656B",
+   "least_free": "17702100992B",
+   "most_wal": "80740726B",
+   "most_waiting_files": 26,
+   "looks": 2665,
+   "longest_pause_seconds": 5,
+   "began": "2026-12-25T08:28:11Z",
+   "ended": "2026-12-25T10:01:36Z"
+  },
+  "destination_volume": {
+   "volume": "29348737024B",
+   "first_used": "32739328B",
+   "most_used": "10806464512B",
+   "least_free": "17025499136B",
+   "most_wal": "723517482B",
+   "most_waiting_files": 0,
+   "looks": 544,
+   "longest_pause_seconds": 106,
+   "began": "2026-12-25T10:04:42Z",
+   "ended": "2026-12-25T10:37:58Z"
+  },
+  "wal_after_backup": "700704744B",
+  "seconds": {
+   "load": 3505.328,
+   "archive": 0.826,
+   "backup": 816,
+   "load_after_backup": 194.871,
+   "source_stop": 124.636806644,
+   "transfer": 995.421,
+   "replay": 152.715,
+   "destination_start": 56.963560542,
+   "ready_after_stop": 1420.527732264
+  },
+  "orders_confirmed": 30,
+  "orders_uncertain": 0,
+  "orders_missing": 0,
+  "integrity": "good",
+  "rpo": "not-measured",
+  "rpo_reason": "the source stopped cleanly, and no volume was lost. A measurement needs a writer outside of the source that runs until a sudden loss",
+  "not_proven": [
+   "the loss of writes is not measured"
+  ]
+ }
+}

@@ -6,7 +6,7 @@ One command does all live tests of a release on one image. It starts the tools o
 
 **State: tested with stand-ins only.** Each tool ran live alone, but nobody ran the complete command yet. The script for the second computer of `tls` is new too.
 
-[`live/tests.json`](live/tests.json) is the list: 11 tests with their runs, gate, command, needs, usual time, and cost.
+[`live/tests`](live/tests) is the list. Each test is one file, with its runs, gate, command, needs, usual time, and cost. **The tests check the logic, and not the speed.**
 
 ```sh
 go build -o /tmp/live ./test/platform/live/cmd/live
@@ -14,8 +14,9 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
   -previous ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST        # the last good image, for the update
   -commit COMMIT                                                               # 40 characters, from the summary of "Verify"
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
-  -spent-usd N                                                                 # the sum of all runs before this release
-  -limit-usd 120)                                                              # for this release
+  -profile PROFILE                                                             # of the CLI
+  -registry ID                                                                 # from "bunny apps registries list": it can read the image
+  -public-registry ID)                                                         # from the same list: DockerHub Public
 
 /tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
 /tmp/live run "${options[@]}" -accept-staging-terms
@@ -26,10 +27,10 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 
 | Subject | Value |
 |---|---|
-| Order | The order of the list. First `update/persistence`: `update`, `tls`, and `staging-certificate` need its result. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
+| Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
 | Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 2 hours more. |
-| Cost | An allowance of 92 USD. A large restore adds 270 USD. |
-| Limit | Each attempt counts, also a failed one. With `-spent-usd`, the tools permit 500 USD at most. |
+| Cost | `plan` shows it. It is an allowance, and never a measured cost. |
+| Limit | 1000 USD for one round. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
 ### Verdict
 
@@ -57,47 +58,43 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 The table shows the exact steps of each open run by hand. Save the result with its files:
 
 ```sh
-/tmp/live record "${options[@]}" -only quick-start/readme -result pass \
-  -evidence FILE -gone FILE -value first_query_s=24 -value first_backup_s=35
+/tmp/live record "${options[@]}" -only load/load-and-replay -result pass \
+  -evidence FILE -gone FILE -value archive_delay_s=2 -value stop_s=5 -value missing_rows=0
 ```
 
 `-gone` is the proof that all resources are gone. A value above its limit makes the result a failure.
 
-| Run | Missing for a command |
-|---|---|
-| `soak/samples` | Accepted limits for the growth of the memory, and for errors in the log |
-| `basic/no-volume` | A track without a volume in `reliability` |
-| `retention/default-days`, `quick-start/readme` | A script that takes the commands from the text of the README |
-| `load/load-and-replay` | The driver, in the repository and with tests |
-| `restore-size/80gb` | Nothing. The cost needs the signature of a person. |
+The table also shows what a command for the run still needs.
 
-### Restore above 10 GB
+### Add a test
 
-Necessary only if `restore-size/10gb` is worse than the last large run, for each GB:
+1. Write `live/tests/NAME.json`. `name` in the file must be `NAME`. Take a different file as the example, and read the fields in [`live/list.go`](live/list.go).
+2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the previous one with `PREVIOUS`, and the value of an option with `{-option}`. Remove IDs and secrets.
+3. Run `go test ./test/platform/live/...`. It does the complete list with stand-ins. It needs no network and no Docker.
 
-- backup, copy, or replay needs more than 10% more time;
-- the peak use of a volume is more than 2% higher.
+No other file needs a change. To remove or rename a run, change `TestList` too. These rules apply:
 
-The limits are `larger_above` in the list. They still come from the 10 GB run of `e8159a0`, not from its 80 GB run. After each large run, write its values there. The table then names `restore-size/80gb` as missing, or as not necessary.
-
-### Change the list
-
-A test fails if a run has no command and no steps by hand. A run with a command also needs a cleanup, and evidence with the digest. After a change, run `go test ./test/platform/live/...`. It needs no network and no Docker.
+- A run has a command, or steps by hand and the reason in `missing`. A command also needs a cleanup, and evidence with the digest.
+- `expect` must also show that the tool did the correct case, for example its `track`.
+- `needs` has the runs that must pass first. All others can run at the same time.
+- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, and 60 seconds for the archive.
+- Make a run as short as its check permits.
+- Write no profile, no ID, and no other data of an account. `{common}` and `{start}` have the options of the command.
 
 ## Tools
 
-| Folder | Tests |
+| Folder | Runs of the list |
 |---|---|
-| [reliability](reliability/README.md) | `update/persistence`, `soak`, `basic/sidecar`, `basic/s3-outage` |
-| [recoveryguard](recoveryguard/README.md) | `basic/guard` |
-| [nativestart](recoveryguard/NATIVE.md) | `basic/native-guard`, `restore` |
-| [update](update/README.md) | `update` |
-| [rpo](rpo/README.md) | `crash` |
-| [tls](tls/README.md) | `tls`, `staging-certificate` |
-| [retention](retention/README.md) | `retention` |
-| [drill](../manualrestore/host/README.md) | `restore-size` |
+| [reliability](reliability/README.md) | Restart, sidecar, outage of S3, and soak |
+| [recoveryguard](recoveryguard/README.md) | Guard of an empty volume |
+| [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, and the restore by the image |
+| [update](update/README.md) | Update and rollback |
+| [rpo](rpo/README.md) | Crash |
+| [tls](tls/README.md) | Access from outside, and the staging certificate |
+| [retention](retention/README.md) | Deletion of old backups |
+| [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |
 
-All use the fixed total limit and the image rule of this package. Their READMEs show what passed live, and for which digest.
+All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live, and for which digest.
 
 # The tool `platform`
 
@@ -116,7 +113,7 @@ go run ./test/platform/cmd/platform simulate -dir /tmp/simulation
 |---|---|
 | Profile | Explicit in the specification. Each command contains it. For the internal account, write `default`. |
 | Image | Only `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:...`. The tool calculates the digest from the manifest. A public package stops the run. |
-| Cost | All runs together cost 500 USD at most, at each size, with the runs of `test/scale`. An unknown cost refuses. |
+| Cost | The estimate of a run must fit into its limit, and into 1000 USD. An unknown cost refuses. Other runs do not count. |
 | Size | One volume for each app, with 1 to 100 whole GB, like in the folder `templates` |
 | Time | No creation after `work_hours`. `cleanup_hours` is reserved, and is part of the cost. The cleanup also works later. |
 | Names | The name is on the disk before the creation starts. Each name is for one creation only. |
@@ -128,9 +125,7 @@ go run ./test/platform/cmd/platform simulate -dir /tmp/simulation
 
 ## Cost
 
-There are two amounts: the estimate of this run, and the cost of all other runs. Each has its origin, and the evidence keeps an estimate apart from a bill.
-
-### This run
+The evidence keeps an estimate apart from a bill.
 
 **An allowance** is a careful guess for the whole run, with the cleanup. The examples use it. It is enough, and exact prices are not necessary:
 
@@ -146,19 +141,7 @@ It replaces only prices, and never a size or a time limit. If you know some pric
 - S3 stores 4 times the data, and 8 times the data goes to S3 and back;
 - each size and time is rounded up, and one hour is added.
 
-### All other runs
-
-| `-basis` | `-usd` | Good for |
-|---|---|---|
-| `allocated` | The sum of the estimates of **all other** runs since the first one, also of the open ones, and of those in other folders | 24 hours |
-| `measured` | The bill of **all** runs since the first one, and not of one month | 1 hour |
-
-- **First run:** `-usd 0 -basis allocated -source "No earlier run."`
-- **Next runs:** `status` shows the amount to start with. The tool refuses less, but it knows only the runs in its folder. Add the others yourself.
-- **If a different run starts meanwhile,** record the new sum with `spend`. Each creation compares it with the limit.
-- **An allocation never expires,** and only a bill can replace it. For a new run with `measured`, the open run and the runs of the last 48 hours still count with their estimate, because the bill can be late.
-- **A late cleanup** takes more from the total: the estimate grows with the time.
-- A bill in a run with `allocated` is only one more lower limit. The cleanup never needs a cost.
+**A bill is optional.** Start with the bill of the account, and record it again with `spend`. Only its growth counts for this run. `status` and `evidence` show it as measured. A creation then needs a bill from the last hour. The cleanup never needs a cost.
 
 ## Record a run by hand
 
@@ -166,8 +149,8 @@ It replaces only prices, and never a size or a time limit. If you know some pric
 
 | Step | Command |
 |---|---|
-| Copy `examples/sidecar.json`, and complete it. Then check it. | `dry-run -spec F -usd 0 -basis allocated -at T -source "..."` |
-| Start | `start`, with the same options |
+| Copy `examples/sidecar.json`, and complete it. Then check it. | `dry-run -spec F` |
+| Start. With a bill, add `-usd N -at T -source "..."`. | `start -spec F` |
 | Verify the image | `image -manifest F -anonymous-status 401 -source "..."` |
 | Record what exists: apps, then zones | `list -file F` |
 | Save a name | `plan -kind app -role db` |
@@ -176,9 +159,9 @@ It replaces only prices, and never a size or a time limit. If you know some pric
 | After it: apps, then the volumes of the app | `list -file F` |
 | Record the limits and the image | `facts -file F` |
 | Record a case | `case -name NAME -app ID -result pass -at T -source "..." -output F` |
-| If the cost of the other runs changed | `spend -usd 12 -basis allocated -at T -source "..."` |
+| A new bill, only if the run started with one | `spend -usd 12 -at T -source "..."` |
 | Before each deletion: volume, app, zone | `delete -kind volume -id ID`, then `list -file F` |
-| End. `spend` only for a run that started with `measured`. | `close`, `spend`, and `evidence` |
+| End. `spend` only for a run that started with a bill. | `close`, `spend`, and `evidence` |
 
 `status` shows the run at any time.
 
@@ -209,7 +192,7 @@ The files are in our own format, because the format of the CLI is unknown:
 
 ### Pause
 
-`pause` stops new creations. **The resources, the cost, and the time limit continue.** `resume` needs a new image check, complete lists, and a new bill if the run has no allocation. It refuses after the time limit.
+`pause` stops new creations. **The resources, the cost, and the time limit continue.** `resume` needs a new image check, complete lists, and a new bill if the run started with one. It refuses after the time limit.
 
 ## Scale test
 
@@ -249,10 +232,10 @@ The most important parts:
 2. **Complete lists:** find out if a list has pages. Without this, no cleanup has a proof.
 3. **`bunny.jsonc`:** the first two templates work on the platform, but this tool did not deploy them. The canary used a smaller file. The live wiring must run `config` and `templates/check.sh` before `begin`.
 4. **Name of the volume:** the platform keeps `postgres-data`, but the plan of a run expects the name of the app with `-data`. So a real volume counts as not planned.
-5. **Cost:** nothing, for a run with `allocated`. For a bill, implement `Meter`, because the CLI has no command for it.
+5. **Cost:** nothing, for a run without a bill. For a bill, implement `Meter`, because the CLI has no command for it.
 6. **Cases:** implement `Checker`.
 
-The waiting times (15 minutes for lists, 48 hours for the bill) are assumptions.
+The waiting time of 15 minutes for lists is an assumption.
 
 After an update of the CLI, run `testdata/record-help.sh`, change `HelpVersion`, and run the tests.
 

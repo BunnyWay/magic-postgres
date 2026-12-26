@@ -1,15 +1,18 @@
-// Package live starts all live tests of a release on one candidate image. tests.json is
-// the list. Each test is an existing tool, or has steps for a person. This package only
-// starts the tools, reads their evidence, and makes one table. The guide is
-// test/platform/README.md.
+// Package live starts all live tests of a release on one candidate image. The folder tests
+// is the list, with one file for each test. Each test is an existing tool, or has steps for
+// a person. This package only starts the tools, reads their evidence, and makes one table.
+// The guide is test/platform/README.md.
 package live
 
 import (
 	"bytes"
-	_ "embed"
+	"cmp"
+	"embed"
 	"encoding/json/v2"
 	"fmt"
+	"io/fs"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,8 +21,8 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
-//go:embed tests.json
-var data []byte
+//go:embed tests/*.json
+var files embed.FS
 
 // Test is one line of the list of a release.
 type Test struct {
@@ -41,13 +44,10 @@ type Run struct {
 	// Minutes is the usual time. USD is the allowance, and never a measured cost.
 	Minutes int     `json:"minutes"`
 	USD     float64 `json:"usd"`
-	// Needs are runs that must pass first. After are runs that must only end first.
+	// Needs are runs that must pass first.
 	Needs []string `json:"needs,omitzero"`
-	After []string `json:"after,omitzero"`
 	// Option is the option of the command that permits this run.
 	Option string `json:"option,omitzero"`
-	// OnlyIfLarger is a run with values that decide if this one is necessary.
-	OnlyIfLarger string `json:"only_if_larger,omitzero"`
 
 	// Command and Cleanup are split at spaces, and then get their values. No shell reads them.
 	Command string `json:"command,omitzero"`
@@ -65,56 +65,91 @@ type Run struct {
 	Values []Value `json:"values,omitzero"`
 }
 
-// Value is one measured number. It is Path / Per * Factor. A star in Path takes the
-// largest of all.
+// Value is one measured number. It is Path * Factor. A star in Path takes the largest of
+// all.
 type Value struct {
 	Name   string  `json:"name"`
 	Path   string  `json:"path,omitzero"`
-	Per    string  `json:"per,omitzero"`
 	Factor float64 `json:"factor,omitzero"`
-	// Max is the limit for a pass. LargerAbove makes the run with OnlyIfLarger necessary.
-	Max         *float64 `json:"max,omitzero"`
-	LargerAbove *float64 `json:"larger_above,omitzero"`
+	// Max is the limit for a pass. A time has one only if a longer time breaks a promise.
+	Max *float64 `json:"max,omitzero"`
 }
 
-// List returns the runs in the order of tests.json.
-func List() ([]*Run, error) { return parse(data) }
+// List returns the runs in the order of their start.
+func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "usd", "outside", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start"}
-	place  = regexp.MustCompile(`\{([a-z]+)(?::([a-z0-9/-]+))?\}`)
+	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start"}
+	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 
-func parse(text []byte) (runs []*Run, err error) {
-	var tests []Test
-	if err := json.Unmarshal(text, &tests, json.RejectUnknownMembers(true)); err != nil {
-		return nil, fmt.Errorf("tests.json: %w", err)
+func load(from fs.FS) (runs []*Run, err error) {
+	names, err := fs.Glob(from, "tests/*.json")
+	if err != nil {
+		return nil, err
 	}
 	known := map[string]*Run{}
-	for _, t := range tests {
+	for _, name := range names {
+		text, err := fs.ReadFile(from, name)
+		if err != nil {
+			return nil, err
+		}
+		var t Test
+		if err := json.Unmarshal(text, &t, json.RejectUnknownMembers(true)); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if t.Name+".json" != path.Base(name) {
+			return nil, fmt.Errorf("%s: the test and its file need the same name", name)
+		}
 		for _, r := range t.Runs {
-			r.Key, r.Gate = t.Name+"/"+r.Name, t.Gate
-			if problem := r.problem(known); problem != "" {
-				return nil, fmt.Errorf("tests.json: %s: %s", r.Key, problem)
+			if r.Key, r.Gate = t.Name+"/"+r.Name, t.Gate; known[r.Key] != nil {
+				return nil, fmt.Errorf("%s: two runs have the name %s", name, r.Name)
 			}
 			known[r.Key] = r
 			runs = append(runs, r)
 		}
 	}
+	for _, r := range runs {
+		if problem := r.problem(known); problem != "" {
+			return nil, fmt.Errorf("%s: %s", r.Key, problem)
+		}
+	}
+	minutes := map[*Run]int{}
+	for _, r := range runs {
+		if minutes[r], err = chain(runs, r, nil); err != nil {
+			return nil, err
+		}
+	}
+	// The longest chain starts first. So a run is always after the ones that it needs.
+	slices.SortStableFunc(runs, func(a, b *Run) int { return cmp.Compare(minutes[b], minutes[a]) })
 	return runs, nil
 }
 
-func (r *Run) problem(known map[string]*Run) string {
-	if known[r.Key] != nil || r.Name == "" || r.Minutes <= 0 || r.USD < 0 || r.Gate < 1 || r.Gate > 6 {
-		return "it needs a new name, a gate, a time and a cost"
+// chain is the time from the start of a run to the end of the last one that waits for it.
+func chain(runs []*Run, r *Run, before []*Run) (longest int, err error) {
+	if slices.Contains(before, r) {
+		return 0, fmt.Errorf("%s waits for itself", r.Key)
 	}
-	for _, key := range slices.Concat(r.Needs, r.After) {
-		if known[key] == nil || known[key].Command == "" {
-			return key + " must be an earlier run with a command"
+	for _, next := range runs {
+		if slices.Contains(next.Needs, r.Key) {
+			minutes, err := chain(runs, next, append(before, r))
+			if err != nil {
+				return 0, err
+			}
+			longest = max(longest, minutes)
 		}
 	}
-	if key := r.OnlyIfLarger; key != "" && (known[key] == nil || !slices.ContainsFunc(known[key].Values, func(v Value) bool { return v.LargerAbove != nil })) {
-		return key + " has no value that decides about it"
+	return longest + r.Minutes, nil
+}
+
+func (r *Run) problem(known map[string]*Run) string {
+	if r.Name == "" || r.Minutes <= 0 || r.USD < 0 || r.Gate < 1 || r.Gate > 6 {
+		return "it needs a name, a gate, a time and a cost"
+	}
+	for _, key := range r.Needs {
+		if known[key] == nil || known[key].Command == "" {
+			return key + " must be a run with a command"
+		}
 	}
 	switch {
 	case (r.Command == "") == (len(r.ByHand) == 0):
@@ -150,20 +185,17 @@ type Measured struct {
 	Value float64 `json:"value"`
 }
 
-// over returns the names of the values above a limit.
-func (r *Run) over(got []Measured, limit func(Value) *float64) (names []string) {
+// over returns the names of the values above their limit.
+func (r *Run) over(got []Measured) (names []string) {
 	for _, v := range r.Values {
 		for _, m := range got {
-			if max := limit(v); m.Name == v.Name && max != nil && !(m.Value <= *max) {
-				names = append(names, fmt.Sprintf("%s %s, limit %s", m.Name, short(m.Value), short(*max)))
+			if m.Name == v.Name && v.Max != nil && !(m.Value <= *v.Max) {
+				names = append(names, fmt.Sprintf("%s %s, limit %s", m.Name, short(m.Value), short(*v.Max)))
 			}
 		}
 	}
 	return names
 }
-
-func forPass(v Value) *float64   { return v.Max }
-func forLarger(v Value) *float64 { return v.LargerAbove }
 
 func short(f float64) string {
 	return strconv.FormatFloat(f, 'f', map[bool]int{true: 0, false: 3}[f == float64(int64(f))], 64)
@@ -200,20 +232,16 @@ func (r *Run) read(text []byte, image, previous string) (got []Measured, gone bo
 	}
 	for _, v := range r.Values {
 		value, ok := largest(find(doc, v.Path))
-		if v.Per != "" && ok {
-			per, known := largest(find(doc, v.Per))
-			value, ok = value/per, known && per > 0
-		}
 		if v.Factor != 0 {
 			value *= v.Factor
 		}
 		if ok {
 			got = append(got, Measured{v.Name, value})
-		} else if v.Max != nil || v.LargerAbove != nil {
+		} else if v.Max != nil {
 			problems = append(problems, v.Name+" is not in the evidence")
 		}
 	}
-	return got, gone, append(problems, r.over(got, forPass)...)
+	return got, gone, append(problems, r.over(got)...)
 }
 
 // find returns all values at a path such as changes.*.seconds.

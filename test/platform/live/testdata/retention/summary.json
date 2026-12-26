@@ -1,0 +1,24 @@
+{
+ "result": "pass",
+ "uncommitted_changes": false,
+ "image": "IMAGE",
+ "encrypted": false,
+ "needs": {
+  "R2": {
+   "result": "pass",
+   "detail": "zone mpg-ret-example with the ID 1: 3 lists one after the other have neither"
+  },
+  "R3": {
+   "result": "pass",
+   "detail": "the gate refused to delete a kept file, and got 23 requests to delete old files"
+  },
+  "R4": {
+   "result": "pass",
+   "detail": "8 of 8 tests pass 10 times, and their files are gone: true"
+  },
+  "R5": {
+   "result": "pass",
+   "detail": "2 of 2 points pass, each with 6 restores and an empty zone"
+  }
+ }
+}

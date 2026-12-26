@@ -39,11 +39,10 @@ func manifestOf(config string) []byte {
 
 // canary is an invented result of the package reliability.
 func canary(i Image, run, class string) reliability.Summary {
-	usd := 60.0
 	return reliability.Summary{Result: "pass", Track: reliability.Persistence, Class: class, Cleanup: "complete",
 		Passed: []reliability.Step{{Name: "Write rows"}},
 		Ledger: &reliability.Ledger{Run: run, Class: class, Closed: true,
-			Config: reliability.Config{Track: reliability.Persistence, Profile: "SIMULATED", Registry: "1249", Image: i.Name, Minutes: 45, Allowance: 2, Outside: &usd},
+			Config: reliability.Config{Track: reliability.Persistence, Profile: "SIMULATED", Registry: "1249", Image: i.Name, Minutes: 45, Allowance: 2},
 			App:    &reliability.Resource{Kind: platform.App, State: reliability.Gone, ID: "SIM", Volume: "volume"}}}
 }
 
@@ -66,8 +65,7 @@ func proof(t *testing.T, s reliability.Summary) string {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	usd := 60.0
-	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2, Outside: &usd,
+	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
 		Initial: image(t, "one", manifestOf("one"), "00000001"), Target: image(t, "two", manifestOf("two"), "00000002")}
 	s.Rollback = s.Initial.Name
 	return s
@@ -147,7 +145,7 @@ func updateAndRollback(t *testing.T, c Spec) {
 	var s Summary
 	steps, downtime := 6, 0.0
 	if c.Backups {
-		steps, downtime = 11, 29
+		steps, downtime = 10, 29
 	}
 	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.name() || s.Cleanup != "complete" || s.Class != simulated || len(s.Changes) != 2 || len(s.Passed) != steps {
 		t.Fatalf("%s", text)
@@ -211,7 +209,6 @@ func faults(t *testing.T, c Spec) {
 		{"gap", 3, "status Protected"},
 		{"silent app", 1, "app in the same pod"},
 		{"no app after the change", 2, "before and after the change"},
-		{"long downtime", 3, "the downtime is 120.1 seconds"},
 	} {
 		if !c.Backups && slices.Contains(onlyBackups, x.fault) {
 			continue
@@ -231,7 +228,7 @@ func faults(t *testing.T, c Spec) {
 }
 
 // onlyBackups are the faults that the case without backups cannot see.
-var onlyBackups = []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change", "long downtime"}
+var onlyBackups = []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change"}
 
 // TestNotProvenCleanup shows that an unknown volume or a remaining app keeps the run
 // open.
@@ -434,7 +431,6 @@ func TestRefusedProofs(t *testing.T) {
 		"other track":     {with(func(c *reliability.Summary) { c.Track = reliability.Sidecar }), "not from a persistence run"},
 		"other registry":  {with(func(c *reliability.Summary) { c.Ledger.Config.Registry = "7" }), "registry"},
 		"other class":     {with(func(c *reliability.Summary) { c.Class = "local-image" }), "class"},
-		"unknown spend":   {func(s *Spec) { s.Outside = nil }, "cost"},
 		"option as value": {func(s *Spec) { s.Profile = "--api-key" }, "target"},
 	} {
 		s := good
@@ -452,7 +448,7 @@ func TestRefusedProofs(t *testing.T) {
 	}
 }
 
-func TestSharedBudget(t *testing.T) {
+func TestOpenRuns(t *testing.T) {
 	dir, s := root(t), spec(t)
 	for range maxOpen {
 		if _, _, err := reserve(dir, s, simulated); err != nil {
@@ -469,10 +465,8 @@ func TestSharedBudget(t *testing.T) {
 			save(filepath.Join(dir, e.Name(), ledgerFile), l)
 		}
 	}
-	usd := 493.0
-	s.Outside = &usd
-	if _, _, err := reserve(dir, s, simulated); err == nil || !strings.Contains(err.Error(), "501.00 USD") {
-		t.Errorf("above the limit: %v", err)
+	if _, _, err := reserve(dir, s, simulated); err != nil {
+		t.Errorf("after closed runs: %v", err)
 	}
 	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
 	if safeRoot(dir, reliability.ClassPlatform) == nil {

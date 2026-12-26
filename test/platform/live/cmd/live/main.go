@@ -26,7 +26,8 @@ live run    OPTIONS   Starts all tests that did not pass yet. This costs money, 
 live table  OPTIONS   Shows the results. Starts nothing.
 live record OPTIONS -only TEST/RUN -result pass|fail -evidence FILE -gone FILE [-value NAME=NUMBER]...
                       Saves the result of a test by hand.
-OPTIONS: -image NAME:TAG@sha256:DIGEST -previous NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER -spent-usd N -limit-usd N
+OPTIONS: -image NAME:TAG@sha256:DIGEST -previous NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
+         -profile NAME -registry ID -public-registry ID
          [-only TEST[/RUN],...] [-parallel 4] [-accept-staging-terms] [-cli PATH] [-home PATH] [-repo .]
 The code is 0 if the verdict is pass, 1 for a failure, 2 for a wrong command, and 3 if a result is missing.
 `
@@ -49,8 +50,9 @@ func run(args []string, out, problems io.Writer) int {
 	flags.StringVar(&c.Previous, "previous", "", "")
 	flags.StringVar(&c.Commit, "commit", "", "")
 	flags.StringVar(&c.Root, "root", "", "")
-	flags.Float64Var(&c.Spent, "spent-usd", -1, "")
-	flags.Float64Var(&c.Limit, "limit-usd", 0, "")
+	flags.StringVar(&c.Profile, "profile", "", "")
+	flags.StringVar(&c.Registry, "registry", "", "")
+	flags.StringVar(&c.PublicRegistry, "public-registry", "", "")
 	flags.IntVar(&c.Parallel, "parallel", 4, "")
 	flags.StringVar(&c.CLI, "cli", "", "")
 	flags.StringVar(&c.Home, "home", os.Getenv("HOME"), "")

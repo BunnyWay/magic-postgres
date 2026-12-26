@@ -17,20 +17,19 @@ import (
 	"time"
 )
 
-// The stand-ins are this test program with a different name. A tool gives the recorded
-// evidence of its last live run, with the image that it got.
-var tools = []string{"reliability", "recoveryguard", "nativestart", "rpo", "drill", "retention", "tls", "update"}
+// The stand-ins are this test program with a different name. A tool gives the evidence in
+// testdata, with the image that it got. It is from the last live run of this tool.
 
 func TestMain(m *testing.M) {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	switch {
-	case slices.Contains(tools, name):
-		os.Exit(tool(name, args))
 	case name == "bunny":
 		os.Exit(bunny(args))
 	case name == "curl":
 		fmt.Print(map[bool]string{true: "401", false: "1.1.1.1"}[strings.Contains(strings.Join(args, " "), "ghcr.io")])
 		os.Exit(0)
+	case filepath.Base(filepath.Dir(os.Args[0])) == "bin" && os.Getenv("STANDIN") != "":
+		os.Exit(tool(name, args))
 	case name == "live-process":
 		c := Config{Out: os.Stdout, Poll: 50 * time.Millisecond}
 		if err := json.Unmarshal([]byte(args[0]), &c); err != nil {
@@ -92,22 +91,9 @@ func tool(name string, args []string) int {
 		must(0, json.Unmarshal(must(os.ReadFile(path)), &spec))
 		image, _ = spec["image"].(string)
 	}
-	previous, recorded := "", name
-	switch name {
-	case "reliability":
-		recorded += " " + option("-track")
-	case "nativestart":
-		recorded += " " + args[0]
-		if group := option("-group"); group != "" {
-			recorded = name + " " + group
-		}
-	case "update":
-		recorded += map[bool]string{true: " backups", false: " plain"}[slices.Contains(args, "-backups")]
-		image, previous = spec["target"].(map[string]any)["image"].(string), spec["rollback"].(string)
-	case "tls":
-		if args[0] == "acme" {
-			recorded += " acme"
-		}
+	previous, _ := spec["rollback"].(string)
+	if target, ok := spec["target"].(map[string]any); ok {
+		image, _ = target["image"].(string)
 	}
 	for _, canary := range regexp.MustCompile(`"[^"]+/summary\.json"`).FindAllString(string(must(json.Marshal(spec))), -1) {
 		must(os.Stat(strings.Trim(canary, `"`))) // The proof of the persistence run.
@@ -143,19 +129,30 @@ func tool(name string, args []string) int {
 		}
 		must(os.Stat(filepath.Join(dir, "witness", "answer.json")))
 	}
-	var evidence map[string]any
-	must(0, json.Unmarshal(must(os.ReadFile(filepath.Join(os.Getenv("STANDIN"), "evidence.json"))), &evidence))
-	text := string(must(json.Marshal(evidence[recorded])))
-	text = strings.NewReplacer("IMAGE", image, "PREVIOUS", previous).Replace(text)
-	if option("-passphrase") != "" {
-		text = strings.Replace(text, `"encrypted":false`, `"encrypted":true`, 1)
-	}
-	file := map[string]string{"recoveryguard": "recoveryguard", "update": "update", "tls": "tls", "tls acme": "acme", "nativestart run": "nativestart"}[strings.TrimSuffix(strings.TrimSuffix(recorded, " plain"), " backups")]
-	if file == "" {
-		file = map[bool]string{true: "restore", false: "summary"}[name == "nativestart"]
-	}
-	put(filepath.Join(dir, "evidence", file+".json"), text)
+	source := recorded(name, args)
+	put(filepath.Join(os.Getenv("STANDIN"), "used", filepath.Base(filepath.Dir(source))), "")
+	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous).Replace(string(must(os.ReadFile(source))))
+	text = regexp.MustCompile(`\{(-[a-z-]+)\}`).ReplaceAllStringFunc(text, func(s string) string { return option(strings.Trim(s, "{}")) })
+	put(filepath.Join(dir, "evidence", filepath.Base(source)), text)
 	return 0
+}
+
+// recorded returns the file in testdata/TOOL-WORD, or in testdata/TOOL. WORD is an option or
+// a value of the command. So only the command decides about the evidence, and not the run.
+func recorded(tool string, args []string) string {
+	folders := []string{}
+	for _, word := range args {
+		folders = append(folders, tool+"-"+strings.TrimLeft(word, "-"))
+	}
+	for _, folder := range append(folders, tool) {
+		if strings.Contains(folder, "/") {
+			continue
+		}
+		if found, _ := filepath.Glob(filepath.Join(os.Getenv("STANDIN"), "testdata", folder, "*.json")); len(found) == 1 {
+			return found[0]
+		}
+	}
+	panic("no evidence in testdata for " + tool)
 }
 
 // mode is what a test wants from one run.
@@ -229,11 +226,20 @@ func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	r.Config = Config{Image: name("19.0-v2.rc1", "a"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
-		Root: filepath.Join(home, "root"), Spent: 100, Limit: 200, Parallel: 4, Options: []string{"accept-staging-terms"},
+		Root: filepath.Join(home, "root"), Profile: "test", Registry: "42", PublicRegistry: "7", Parallel: 4, Options: []string{"accept-staging-terms"},
 		CLI: filepath.Join(home, "path", "bunny"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())
-	for _, tool := range append([]string{"bunny"}, tools...) {
-		put(filepath.Join(home, "bin", "x"), "")
+	commands := string(must(os.ReadFile("start.sh")))
+	for _, run := range must(List()) {
+		commands += run.Command + run.Cleanup
+	}
+	tools := []string{"bunny"}
+	for _, m := range regexp.MustCompile(`(?:\{bin\}|\$bin)/([a-z]+)`).FindAllStringSubmatch(commands, -1) {
+		tools = append(tools, m[1])
+	}
+	put(filepath.Join(home, "bin", "x"), "")
+	slices.Sort(tools)
+	for _, tool := range slices.Compact(tools) {
 		must(0, os.Symlink(self, filepath.Join(home, "bin", tool)))
 	}
 	put(filepath.Join(home, "path", "x"), "")
@@ -243,7 +249,7 @@ func newRig(t *testing.T) *rig {
 [[ "$*" != "apps exec --id w1 --pod p1 "*" printf "* ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/}"
 exec "$STANDIN/bin/bunny" "$@"
 `), 0o700))
-	put(filepath.Join(home, "evidence.json"), string(must(os.ReadFile("testdata/evidence.json"))))
+	must(0, os.CopyFS(filepath.Join(home, "testdata"), os.DirFS("testdata")))
 	t.Setenv("STANDIN", home)
 	t.Setenv("LIVE_PAUSE", "0.05")
 	t.Setenv("PATH", filepath.Join(home, "path")+":"+os.Getenv("PATH"))
@@ -274,7 +280,7 @@ func (r *rig) byHand() {
 	proof := filepath.Join(r.home, "proof")
 	put(proof, "proof")
 	for _, run := range must(List()) {
-		if len(run.ByHand) == 0 || run.OnlyIfLarger != "" {
+		if len(run.ByHand) == 0 {
 			continue
 		}
 		var values []Measured

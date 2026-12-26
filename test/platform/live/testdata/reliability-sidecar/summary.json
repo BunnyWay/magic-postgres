@@ -1,0 +1,14 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "sidecar",
+ "ledger": {
+  "config": {
+   "track": "sidecar",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 2
+  }
+ }
+}

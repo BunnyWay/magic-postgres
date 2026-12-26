@@ -72,10 +72,9 @@ var Config = host.Config{Profile: "SIMULATED", Registry: "1249", GB: 2,
 // Large returns the smallest specification of a large run: two chunks, so 75 MB. Its
 // amounts are invented.
 func Large() scale.Spec {
-	spent := 0.0
 	return scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: "DE", Runtime: "magic-containers", Image: Config.Image,
 		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1,
-		Budget: &scale.Budget{Currency: "USD", Limit: 1, Spent: &spent, SpentBasis: scale.SpentAllocated, SpentSource: "Invented for a test",
+		Budget: &scale.Budget{Currency: "USD", Limit: 1,
 			Allowance: &scale.Allowance{USD: 1, Source: "Invented for a test"}}}
 }
 
@@ -633,6 +632,7 @@ func (p *Platform) crash(a *App, script string) (string, bool) {
 	switch {
 	case strings.Contains(script, end):
 		a.Crashed = p.Faults.Loss != "no crash"
+		time.Sleep(200 * time.Millisecond) // The last order of the writer arrives before the answer.
 		out = "killed=yes\n"
 	case strings.Contains(script, rpo.LookScript):
 		keeper, alive, last := "T", 0, LastFile

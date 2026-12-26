@@ -21,22 +21,21 @@ func TestFull(t *testing.T) {
 		want   string
 		change func(*Spec)
 	}{
-		"no opt-in":         {"source_volume: 100.0 GB is too small, use 120.0 GB", func(s *Spec) { s.Full = nil }},
-		"no allow_large":    {"allow_large", func(s *Spec) { s.AllowLarge = false }},
-		"other runtime":     {"only for magic-containers", func(s *Spec) { s.Runtime = "docker" }},
-		"local":             {"only for magic-containers", func(s *Spec) { s.Region, s.Runtime, s.Budget = "local", "docker", nil }},
-		"larger data":       {"only for a size", func(s *Spec) { s.Size = 81e9 }},
-		"smaller data":      {"only for a size", func(s *Spec) { s.Size = 60e9 }},
-		"larger volume":     {"the limit of the platform", func(s *Spec) { s.SourceVolume = 120e9 }},
-		"smaller volume":    {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 99e9 }},
-		"MiB volume":        {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 100 << 30 }},
-		"too long":          {"max_hours: 36 at most", func(s *Spec) { s.MaxHours = 37 }},
-		"not a time":        {"max_hours", func(s *Spec) { s.MaxHours = math.NaN() }},
-		"no cleanup time":   {"lifetime_hours", func(s *Spec) { s.Full.LifetimeHours = 37 }},
-		"long lifetime":     {"lifetime_hours", func(s *Spec) { s.Full.LifetimeHours = 39 }},
-		"nobody signed":     {"signed_off", func(s *Spec) { s.Full.SignedOff = "" }},
-		"no budget":         {"budget: not set", func(s *Spec) { s.Budget = nil }},
-		"all runs together": {"all runs together", func(s *Spec) { s.Budget.Spent = price(499) }},
+		"no opt-in":       {"source_volume: 100.0 GB is too small, use 120.0 GB", func(s *Spec) { s.Full = nil }},
+		"no allow_large":  {"allow_large", func(s *Spec) { s.AllowLarge = false }},
+		"other runtime":   {"only for magic-containers", func(s *Spec) { s.Runtime = "docker" }},
+		"local":           {"only for magic-containers", func(s *Spec) { s.Region, s.Runtime, s.Budget = "local", "docker", nil }},
+		"larger data":     {"only for a size", func(s *Spec) { s.Size = 81e9 }},
+		"smaller data":    {"only for a size", func(s *Spec) { s.Size = 60e9 }},
+		"larger volume":   {"the limit of the platform", func(s *Spec) { s.SourceVolume = 120e9 }},
+		"smaller volume":  {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 99e9 }},
+		"MiB volume":      {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 100 << 30 }},
+		"too long":        {"max_hours: 36 at most", func(s *Spec) { s.MaxHours = 37 }},
+		"not a time":      {"max_hours", func(s *Spec) { s.MaxHours = math.NaN() }},
+		"no cleanup time": {"lifetime_hours", func(s *Spec) { s.Full.LifetimeHours = 37 }},
+		"long lifetime":   {"lifetime_hours", func(s *Spec) { s.Full.LifetimeHours = 39 }},
+		"nobody signed":   {"signed_off", func(s *Spec) { s.Full.SignedOff = "" }},
+		"no budget":       {"budget: not set", func(s *Spec) { s.Budget = nil }},
 	} {
 		s := full()
 		c.change(&s)

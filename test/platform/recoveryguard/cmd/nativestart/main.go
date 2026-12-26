@@ -22,7 +22,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `nativestart plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 30]
+const usage = `nativestart plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-minutes 30]
       Dry run: shows the names, the searches, and the settings. Starts nothing.
 nativestart run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one zone and two private apps, reads their logs, and removes everything.
@@ -75,14 +75,6 @@ func run(args []string, out, problems io.Writer) int {
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.IntVar(&c.Minutes, "minutes", minutes, "time limit of the test, without the cleanup")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run, or for each group")
-		flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
-			var usd float64
-			if _, err := fmt.Sscan(s, &usd); err != nil {
-				return err
-			}
-			c.Outside = &usd
-			return nil
-		})
 	}
 	if !dry {
 		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")

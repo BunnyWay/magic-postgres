@@ -30,13 +30,13 @@ func testSpec(template Template) Spec {
 	}
 }
 
-func testSpend(v float64) Spend {
-	return Spend{USD: &v, Basis: scale.SpentMeasured, At: day.Add(-time.Minute), Source: "invented for a test"}
+func testSpend(v float64) *Spend {
+	return &Spend{USD: &v, At: day.Add(-time.Minute), Source: "invented for a test"}
 }
 
 func TestPreflight(t *testing.T) {
 	for _, template := range []Template{Sidecar, Standalone, Scale} {
-		if problems := testSpec(template).Preflight(day, testSpend(1), 0); len(problems) > 0 {
+		if problems := testSpec(template).Preflight(day, testSpend(1)); len(problems) > 0 {
 			t.Errorf("%s: %q", template, problems)
 		}
 	}
@@ -68,7 +68,7 @@ func TestPreflight(t *testing.T) {
 		"no reserve":        {func(s *Spec) { s.CleanupHours = 0 }, "cleanup_hours"},
 		"NaN reserve":       {func(s *Spec) { s.CleanupHours = math.NaN() }, "cleanup_hours"},
 		"no limit":          {func(s *Spec) { s.Limit = 0 }, "limit_usd"},
-		"large limit":       {func(s *Spec) { s.Limit = 500.01 }, "limit_usd"},
+		"large limit":       {func(s *Spec) { s.Limit = 1000.01 }, "limit_usd"},
 		"NaN limit":         {func(s *Spec) { s.Limit = math.NaN() }, "limit_usd"},
 		"low limit":         {func(s *Spec) { s.Limit = 1 }, "estimate"},
 		"no price":          {func(s *Spec) { s.Prices.VolumeGBHour = nil }, "volume_gb_hour"},
@@ -82,19 +82,20 @@ func TestPreflight(t *testing.T) {
 	} {
 		s := testSpec(Standalone)
 		c.change(&s)
-		if problems := s.Preflight(day, testSpend(1), 0); !strings.Contains(strings.Join(problems, "\n"), c.want) {
+		if problems := s.Preflight(day, testSpend(1)); !strings.Contains(strings.Join(problems, "\n"), c.want) {
 			t.Errorf("%s: want %q, got %q", name, c.want, problems)
 		}
 	}
 
 	free := testSpec(Sidecar)
 	free.Prices.EndpointHour, free.Prices.Free = usd(0), map[string]string{"endpoint_hour": "no public endpoint"}
-	if problems := free.Preflight(day, testSpend(1), 0); len(problems) > 0 {
+	if problems := free.Preflight(day, testSpend(1)); len(problems) > 0 {
 		t.Errorf("free endpoint: %q", problems)
 	}
 }
 
-// TestSpendIsMeasured shows that an unknown or old cost refuses at each size.
+// TestSpendIsMeasured shows that an unknown or old bill refuses at each size, and that
+// a high one of earlier rounds does not.
 func TestSpendIsMeasured(t *testing.T) {
 	old := testSpend(1)
 	old.At = day.Add(-2 * time.Hour)
@@ -102,23 +103,19 @@ func TestSpendIsMeasured(t *testing.T) {
 	future.At = day.Add(time.Hour)
 	unnamed := testSpend(1)
 	unnamed.Source = ""
-	for name, spend := range map[string]Spend{
+	for name, spend := range map[string]*Spend{
 		"empty": {}, "unknown": {At: day, Source: "x"}, "old": old, "future": future, "no source": unnamed,
-		"negative": testSpend(-1), "NaN": testSpend(math.NaN()), "infinite": testSpend(math.Inf(1)), "above the limit": testSpend(500),
+		"negative": testSpend(-1), "NaN": testSpend(math.NaN()), "infinite": testSpend(math.Inf(1)),
 	} {
 		for _, s := range sizes(testSpec(Scale)) {
 			data := s.Data
-			if problems := s.Preflight(day, testSpend(1), 0); len(problems) > 0 {
+			if problems := s.Preflight(day, testSpend(100_000)); len(problems) > 0 {
 				t.Fatalf("%v: %q", data, problems)
 			}
-			if problems := s.Preflight(day, spend, 0); len(problems) == 0 {
+			if problems := s.Preflight(day, spend); len(problems) == 0 {
 				t.Errorf("%s, %v: no problem", name, data)
 			}
 		}
-	}
-	// The other runs count too.
-	if problems := testSpec(Sidecar).Preflight(day, testSpend(490), 9.9); !strings.Contains(strings.Join(problems, "\n"), "together") {
-		t.Errorf("reserved: %q", problems)
 	}
 }
 
@@ -132,7 +129,7 @@ func TestCostIsConservative(t *testing.T) {
 		s.WorkHours = 0.1 + random.Float64()*150
 		s.CleanupHours = minCleanupHours + random.Float64()*5
 		ours, ok := s.Cost(s.WorkHours + s.CleanupHours)
-		theirs := s.scale(testSpend(1), 0).Estimate()
+		theirs := s.scale().Estimate()
 		if !ok || theirs.Cost == nil {
 			t.Fatal("unknown cost")
 		}
@@ -170,7 +167,7 @@ func TestExamplesRefuse(t *testing.T) {
 		if err != nil || s.Template != template {
 			t.Fatalf("%s: %q, %v", template, s.Template, err)
 		}
-		problems := strings.Join(s.Preflight(day, testSpend(1), 0), "\n")
+		problems := strings.Join(s.Preflight(day, testSpend(1)), "\n")
 		for _, want := range []string{"profile", "image", "disposable", "allowance"} {
 			if !strings.Contains(problems, want) {
 				t.Errorf("%s: the example has no problem with %s:\n%s", template, want, problems)

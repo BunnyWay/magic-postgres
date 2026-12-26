@@ -14,7 +14,7 @@ func TestCodes(t *testing.T) {
 	image := platform.Repository + ":19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	with := func(command string, more ...string) []string {
 		return append([]string{command, "-image", image, "-previous", platform.Repository + ":19.0-v1@sha256:" + strings.Repeat("cd", 32),
-			"-commit", commit, "-root", root, "-spent-usd", "100", "-limit-usd", "100"}, more...)
+			"-commit", commit, "-root", root, "-profile", "test", "-registry", "42", "-public-registry", "7"}, more...)
 	}
 	for name, x := range map[string]struct {
 		args []string
@@ -28,7 +28,8 @@ func TestCodes(t *testing.T) {
 		"plan of one":       {with("plan", "-only", "tls"), 0, "| tls/outside |"},
 		"no such test":      {with("plan", "-only", "x"), 1, "no test has the name"},
 		"no digest":         {with("run", "-image", platform.Repository+":19.0-v2.rc1"), 1, "DIGEST"},
-		"unknown cost":      {with("run", "-spent-usd", "-1"), 1, "must be known"},
+		"no profile":        {with("run", "-profile", ""), 1, "the profile needs a name"},
+		"no registry":       {with("run", "-registry", "ghcr"), 1, "each registry a number"},
 		"no production":     {with("run", "-accept-production-terms"), 2, "live plan"},
 		"no results":        {with("table"), 3, "verdict=open"},
 		"record, no run":    {with("record", "-result", "pass"), 1, "needs -only"},

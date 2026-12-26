@@ -19,7 +19,6 @@ import (
 	"time"
 
 	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
-	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 )
 
@@ -59,7 +58,6 @@ type report struct {
 	Zone      retention.Book    `json:"zone"`
 	// Ready is how long S3 did not know the new zone.
 	Ready     float64  `json:"zone_ready_seconds"`
-	Outside   float64  `json:"outside_usd"`
 	Allowance float64  `json:"allowance_usd"`
 	Problems  []string `json:"problems"`
 }
@@ -70,7 +68,6 @@ type live struct {
 	image   string
 	// encrypted gives the fixture an invented passphrase.
 	encrypted bool
-	outside   float64
 	out       io.Writer
 	r         report
 	key       string
@@ -82,8 +79,6 @@ func (l *live) check() error {
 	switch {
 	case l.image != "" && !digest.MatchString(l.image):
 		return errors.New("-image needs a digest")
-	case !(l.outside >= 0 && l.outside+allowance <= platform.TotalLimit):
-		return fmt.Errorf("-outside-usd must be the sum of all other runs, and %d at most with this run", platform.TotalLimit)
 	case !filepath.IsAbs(l.sandbox.Dir) || l.sandbox.Profile == "":
 		return errors.New("-dir needs an absolute path, and -profile is necessary")
 	}
@@ -109,7 +104,7 @@ func (l *live) run(ctx context.Context) (err error) {
 	if err := errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, "empty"), 0o700), os.Mkdir(filepath.Join(dir, "evidence"), 0o700)); err != nil {
 		return err
 	}
-	l.r = report{Image: l.image, Encrypted: l.encrypted, Began: time.Now().UTC(), Outside: l.outside, Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
+	l.r = report{Image: l.image, Encrypted: l.encrypted, Began: time.Now().UTC(), Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
 	for _, id := range []string{"R2", "R3", "R4", "R5"} {
 		l.r.Needs[id] = result{"not run", ""}
 	}

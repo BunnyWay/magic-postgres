@@ -1,0 +1,15 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "image": "IMAGE",
+ "denial_from_second_computer": "not-tested",
+ "endpoint_end": "removed",
+ "passed_steps": [
+  {
+   "facts": {
+    "seconds": "53"
+   }
+  }
+ ]
+}

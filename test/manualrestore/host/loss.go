@@ -63,8 +63,8 @@ func (c Config) checkLoss() error {
 
 func (c Config) lossPlan() string {
 	return fmt.Sprintf("Crash test:\n- one order each %v. The orders run %v and %v more, and then Postgres ends without a warning\n- %v later, nothing may have changed. Then the source is removed\n"+
-		"- time: %d minutes, and then %d for the cleanup\n- allowance: %.2f USD, and %.2f USD for all other runs\n",
-		c.Loss.Pause(), Normal.Write, c.Loss.Hold(), Normal.Settle, c.Loss.Minutes, c.Loss.Cleanup, c.Loss.Allowance, *c.Loss.Outside)
+		"- time: %d minutes, and then %d for the cleanup\n- allowance: %.2f USD\n",
+		c.Loss.Pause(), Normal.Write, c.Loss.Hold(), Normal.Settle, c.Loss.Minutes, c.Loss.Cleanup, c.Loss.Allowance)
 }
 
 // lossFiles returns the files of the package scale for one container.

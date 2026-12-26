@@ -82,9 +82,9 @@ const (
 
 	// maxRunHours is the largest time limit of a run.
 	maxRunHours = 7 * 24
-	// TotalLimit is the most that all runs together can cost, in USD. It is
-	// stronger than the limit of a single run.
-	TotalLimit = 500
+	// RoundLimit is the most that one complete round of live tests can cost, in USD.
+	// Earlier rounds do not count.
+	RoundLimit = 1000
 )
 
 // imageName is a name with a complete digest. It refuses a placeholder.
@@ -127,16 +127,10 @@ type Spec struct {
 // Budget has the current prices, or an allowance for the whole run. The operator
 // gives them before the run, so no price in the code becomes old.
 type Budget struct {
-	// Currency is always USD, because TotalLimit has this currency.
+	// Currency is always USD, because RoundLimit has this currency.
 	Currency string `json:"currency"`
-	// Limit is for this run. Spent is for all earlier runs, also the open ones.
-	Limit float64  `json:"limit"`
-	Spent *float64 `json:"spent"`
-	// SpentBasis and SpentSource tell where Spent comes from. They are necessary
-	// with an allowance. Without them, the output says that the origin is not
-	// stated.
-	SpentBasis  SpentBasis `json:"spent_basis,omitempty"`
-	SpentSource string     `json:"spent_source,omitempty"`
+	// Limit is for this run.
+	Limit float64 `json:"limit"`
 
 	// Allowance replaces the prices that are unknown.
 	Allowance *Allowance `json:"allowance,omitempty"`
@@ -150,16 +144,6 @@ type Budget struct {
 	// price. A zero without a reason is a price that nobody filled in.
 	Free map[string]string `json:"free,omitempty"`
 }
-
-// SpentBasis is the kind of the amount in Spent.
-type SpentBasis string
-
-const (
-	// SpentMeasured is a cost that somebody read on the platform.
-	SpentMeasured SpentBasis = "measured"
-	// SpentAllocated is the sum of the estimates of all earlier runs.
-	SpentAllocated SpentBasis = "allocated"
-)
 
 // Allowance is a careful guess of the cost of the whole run, with its cleanup.
 // It is for a run without exact prices, and it is never a measured cost.
@@ -354,8 +338,8 @@ func (b *Budget) problems(estimate Estimate, priced float64, complete bool) (pro
 		reason, free := b.Free[p.name]
 		switch {
 		case p.value == nil && b.Allowance != nil && !free:
-		// No real price per hour or GB is above the limit for all runs.
-		case p.value == nil || !(*p.value >= 0 && *p.value <= TotalLimit):
+		// No real price per hour or GB is above the limit for a round.
+		case p.value == nil || !(*p.value >= 0 && *p.value <= RoundLimit):
 			add("%s is not a price", p.name)
 			complete = false
 		case *p.value == 0 && strings.TrimSpace(reason) == "":
@@ -371,8 +355,8 @@ func (b *Budget) problems(estimate Estimate, priced float64, complete bool) (pro
 		}
 	}
 	if a := b.Allowance; a != nil {
-		if !(a.USD > 0 && a.USD <= TotalLimit) {
-			add("allowance: usd is not between 0 and %d USD", TotalLimit)
+		if !(a.USD > 0 && a.USD <= RoundLimit) {
+			add("allowance: usd is not between 0 and %d USD", RoundLimit)
 			complete = false
 		} else if complete && !(priced <= a.USD) {
 			add("allowance: the known prices alone give %.2f USD, and the allowance is %.2f USD", priced, a.USD)
@@ -381,22 +365,10 @@ func (b *Budget) problems(estimate Estimate, priced float64, complete bool) (pro
 			add("allowance: source: tell in one line where the amount comes from")
 		}
 	}
-	if !(b.Limit > 0 && b.Limit <= TotalLimit) {
-		add("limit is not between 0 and %d USD", TotalLimit)
+	if !(b.Limit > 0 && b.Limit <= RoundLimit) {
+		add("limit is not between 0 and %d USD", RoundLimit)
 	} else if complete && !(*estimate.Cost <= b.Limit) {
 		add("the estimate is %.2f USD, and the limit is %.2f USD", *estimate.Cost, b.Limit)
-	}
-	if b.Spent == nil || !(*b.Spent >= 0 && *b.Spent <= math.MaxFloat64) {
-		add("spent is not set. Give the measured cost of all earlier runs, or the sum of their estimates")
-	} else if complete && !(*b.Spent+*estimate.Cost <= TotalLimit) {
-		add("all runs together would cost %.2f USD, and the limit is %d USD", *b.Spent+*estimate.Cost, TotalLimit)
-	}
-	stated := b.SpentBasis != "" || b.SpentSource != "" || b.Allowance != nil
-	if stated && b.SpentBasis != SpentMeasured && b.SpentBasis != SpentAllocated {
-		add("spent_basis: use %s or %s", SpentMeasured, SpentAllocated)
-	}
-	if stated && !printable(b.SpentSource) {
-		add("spent_source: tell in one line where the amount comes from")
 	}
 	return problems
 }
