@@ -78,7 +78,7 @@ Necessary only if `restore-size/10gb` is worse than the last large run, for each
 - backup, copy, or replay needs more than 10% more time;
 - the peak use of a volume is more than 2% higher.
 
-The limits are `larger_above` in the list. They come from the 10 GB run of `e8159a0`, because the 80 GB run has no result yet. After each large run, write its values there. The table then names `restore-size/80gb` as missing, or as not necessary.
+The limits are `larger_above` in the list. They still come from the 10 GB run of `e8159a0`, not from its 80 GB run. After each large run, write its values there. The table then names `restore-size/80gb` as missing, or as not necessary.
 
 ### Change the list
 
