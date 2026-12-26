@@ -367,6 +367,8 @@ func TestJobAnswers(t *testing.T) {
 		reason string
 		stops  int
 	}{
+		"copy without answer":     {fake.Faults{Lose: n("recover.sh.b64", 2)}, "", 0},
+		"copy with a cut answer":  {fake.Faults{Cut: n("job.sh.b64", 2)}, "", 0},
 		"start without answer":    {fake.Faults{Lose: n("job.sh start", 3)}, "", 0},
 		"start with a cut answer": {fake.Faults{Cut: n("job.sh start", 3)}, "", 0},
 		"start without effect":    {fake.Faults{Drop: n("job.sh start pitr", 1)}, "the job pitr did not start, and it must not start again", 1},

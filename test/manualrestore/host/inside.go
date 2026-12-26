@@ -80,11 +80,18 @@ func (d *Driver) why(text string) string {
 	return ""
 }
 
-// put copies a file in small parts, and compares its sum.
+// put copies a file in small parts, and compares its sum. If a part has no answer, it
+// starts again with the first part: this part empties the file.
 func (d *Driver) put(ctx context.Context, r *Resource, name string, content []byte) error {
 	if d.leaks(string(content)) {
 		return stop("a secret must not be in a copied file")
 	}
+	return d.steady(ctx, d.Time.Ready, "copy of "+name, func() (bool, error) {
+		return true, d.putOnce(ctx, r, name, content)
+	})
+}
+
+func (d *Driver) putOnce(ctx context.Context, r *Resource, name string, content []byte) error {
 	text := base64.StdEncoding.EncodeToString(content)
 	parts := slices.Collect(slices.Chunk([]byte(text), piece))
 	for i, part := range parts {

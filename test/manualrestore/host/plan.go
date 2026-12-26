@@ -41,7 +41,8 @@ type Config struct {
 }
 
 const (
-	// region is the only region with a recorded canary, and with S3.
+	// region has the zone, because the tier ssd exists only there. The apps are there
+	// too, but see Config.appRegion.
 	region     = "DE"
 	s3Host     = "de-s3.storage.bunnycdn.com"
 	tier       = "ssd"
@@ -66,10 +67,19 @@ func (c Config) Check() error {
 	return c.target(Resource{ID: "check", Name: "check"}).Check()
 }
 
+// appRegion is the region of both apps. Only the run with up to 10 GB can use a
+// different one, so that it does not disturb a run in DE. The zone stays in DE.
+func (c Config) appRegion() string {
+	if c.Scale != nil {
+		return c.Scale.Region
+	}
+	return region
+}
+
 // target describes the exact private app that must run.
 func (c Config) target(r Resource) platform.Target {
 	return platform.Target{
-		Profile: c.Profile, App: r.ID, Name: r.Name, Region: region, Pod: r.Pod,
+		Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.appRegion(), Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: container, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: c.GB},
 	}
@@ -141,7 +151,7 @@ type (
 // an empty list of endpoints. A secret is only the name of a line in .env.
 func (c Config) app(name string, env map[string]string) ([]byte, error) {
 	return json.Marshal(appFile{"2026-05-11", appBody{
-		Name: name, Regions: []string{region}, Scaling: map[string]int{"min": 1, "max": 1},
+		Name: name, Regions: []string{c.appRegion()}, Scaling: map[string]int{"min": 1, "max": 1},
 		Containers: map[string]containerBody{container: {
 			Image: c.Image, Registry: c.Registry, Env: env, Endpoints: []string{},
 			Volumes: []volumeBody{{volumeName, "/var/lib/postgresql", c.GB}},

@@ -52,6 +52,7 @@ func good(t *testing.T, d *host.Driver, s host.Summary, err error) {
 func TestScale(t *testing.T) {
 	t.Parallel()
 	p, d := startLarge(t)
+	d.Config.Scale.Region = "NY" // The stand-in still wants the zone in DE.
 	s, err := d.Run(t.Context())
 	good(t, d, s, err)
 	clean(t, p, d.Dir)

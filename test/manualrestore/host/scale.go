@@ -58,7 +58,10 @@ var scaleLimits = map[string]time.Duration{
 	checkSourceJob: 100 * time.Minute, "latest": 200 * time.Minute, checkCopyJob: 100 * time.Minute,
 }
 
-var seed = regexp.MustCompile(`^[a-z0-9-]{1,32}\z`)
+var (
+	seed          = regexp.MustCompile(`^[a-z0-9-]{1,32}\z`)
+	appRegionCode = regexp.MustCompile(`^[A-Z]{2,3}\z`)
+)
 
 // checkScale reports all problems at once.
 func (c Config) checkScale() error {
@@ -71,7 +74,8 @@ func (c Config) checkScale() error {
 	}
 	add(s.Layout().Chunks < 2, "size: the run needs two chunks, so 75 MB")
 	add(!seed.MatchString(s.Seed), "seed: use small letters and numbers")
-	add(s.Region != region || s.Runtime != runtime, "region and runtime: only %s and %s", region, runtime)
+	add(s.Runtime != runtime, "runtime: only %s", runtime)
+	add(!appRegionCode.MatchString(s.Region) || c.full() && s.Region != region, "region: use a code such as %s, and only %s for 80 GB", region, region)
 	add(s.Image != c.Image, "image: not the one of the apps")
 	add(s.SourceVolume != scale.Bytes(c.GB)*1e9 || s.RestoreVolume != s.SourceVolume, "source_volume and restore_volume: use the same number of whole GB")
 	if c.full() {

@@ -92,6 +92,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 | Limit | Value |
 |---|---|
 | Data | 10 GB |
+| Region | `region` is only for the apps. The zone is always in DE, because the SSD tier exists only there. |
 | Volumes | 2, with the same size: 3 times the data at least, and 40 GB at most |
 | Time | `max_hours`, 12 at most, and then 60 minutes for the cleanup |
 | Budget | 25 USD for the run, and 500 USD for all runs. This is an estimate, and never a measured cost. |
