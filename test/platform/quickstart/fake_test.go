@@ -1,0 +1,330 @@
+package quickstart
+
+import (
+	"bufio"
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// The stand-in for the CLI is this test program. One file has the account of bunny.net.
+
+const fakeVersion = "0.25.1"
+
+type fakeApp struct {
+	ID, Name, Image, Registry string
+	Env                       map[string]map[string]string // Of each container.
+	App, Admin                string                       // The passwords in the database.
+	Database                  bool                         // The database "app" exists.
+	Looks                     int
+}
+
+type account struct {
+	Apps  map[string]*fakeApp
+	Zones map[string]string // The name and the key.
+	Calls []string
+}
+
+func TestMain(m *testing.M) {
+	if home := os.Getenv("STANDIN"); home != "" {
+		os.Exit(bunny(home, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// change reads the account, and saves it after do.
+func change(home string, do func(*account)) *account {
+	lock := must(os.OpenFile(filepath.Join(home, "lock"), os.O_CREATE|os.O_RDWR, 0o600))
+	defer lock.Close()
+	must(0, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+	a := &account{Apps: map[string]*fakeApp{}, Zones: map[string]string{}}
+	path := filepath.Join(home, "account.json")
+	if text, err := os.ReadFile(path); err == nil {
+		must(0, json.Unmarshal(text, a))
+	}
+	do(a)
+	must(0, os.WriteFile(path, must(json.Marshal(a)), 0o600))
+	return a
+}
+
+func variables(path string) map[string]string {
+	values := map[string]string{}
+	for line := range strings.Lines(string(must(os.ReadFile(path)))) {
+		if name, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(line, "#") {
+			values[name] = value
+		}
+	}
+	return values
+}
+
+func bunny(home string, args []string) (code int) {
+	mode := ""
+	if text, err := os.ReadFile(filepath.Join(home, "mode")); err == nil {
+		mode = string(text)
+	}
+	if i := slices.Index(args, "--profile"); i >= 0 {
+		if args[i+1] != "test" {
+			fmt.Println(`{"error":"Profile not found."}`)
+			return 0
+		}
+		args = slices.Delete(slices.Clone(args), i, i+2)
+	}
+	all := strings.Join(args, " ")
+	if all != "--version" && os.Getenv("HOME") != home {
+		fmt.Println("no login")
+		return 1
+	}
+	option := func(name string) string {
+		if i := slices.Index(args, name); i >= 0 {
+			return args[i+1]
+		}
+		return ""
+	}
+	is := func(words string) bool { return strings.HasPrefix(all+" ", words+" ") }
+	fail := func(text string) int { fmt.Fprintln(os.Stderr, "✖", text); return 1 }
+	print := func(v any) int { fmt.Println(string(must(json.Marshal(v)))); return 0 }
+	if first, rest, _ := strings.Cut(mode, ":"); first == "fail" && is(rest) {
+		change(home, func(a *account) { a.Calls = append(a.Calls, all) })
+		return fail("an unexpected error")
+	}
+	var link struct{ ID string }
+	if text, err := os.ReadFile(".bunny/app.json"); err == nil {
+		must(0, json.Unmarshal(text, &link, json.MatchCaseInsensitiveNames(true)))
+	}
+	change(home, func(a *account) {
+		a.Calls = append(a.Calls, all)
+		id := option("--id")
+		if id == "" {
+			id = link.ID
+		}
+		app := a.Apps[id]
+		switch {
+		case all == "--version":
+			fmt.Println(map[bool]string{true: "0.22.0", false: fakeVersion}[mode == "old"] + " linux-x64")
+		case is("apps registries list"):
+			print([]any{map[string]any{"id": 7, "hostname": "docker.io", "username": nil, "public": true}, map[string]any{"id": 42, "hostname": "ghcr.io", "username": "robot", "public": false}})
+		case is("apps list"):
+			list := []any{map[string]string{"id": "foreign", "name": "production", "status": "active"}}
+			for _, x := range a.Apps {
+				list = append(list, map[string]string{"id": x.ID, "name": x.Name, "status": "active"})
+			}
+			print(list)
+		case is("storage zones list"):
+			list := []any{map[string]any{"Id": 1, "Name": "production", "Region": "DE", "Password": "foreign-key"}}
+			for name := range a.Zones {
+				list = append(list, map[string]any{"Id": 100 + len(name), "Name": name, "Region": "DE"})
+			}
+			print(list)
+		case is("storage zones create"):
+			a.Zones[args[3]] = "key-" + strings.Repeat("0a1b", 8)
+			fmt.Println("created, with the password", a.Zones[args[3]])
+		case is("storage zones credentials"):
+			fmt.Printf("Endpoint           https://de-s3.example.com\nRegion             de\nAccess Key ID      %s\nSecret Access Key  %s\n", args[3], a.Zones[args[3]])
+		case is("storage zones delete"):
+			for name := range a.Zones {
+				if fmt.Sprint(100+len(name)) == args[3] && len(a.Apps) == 0 {
+					delete(a.Zones, name)
+				}
+			}
+		case is("apps volumes list"):
+			list := []any{}
+			if app != nil {
+				list = append(list, map[string]string{"id": "v-" + id})
+			}
+			print(list)
+		case is("api GET"):
+			if app := a.Apps[filepath.Base(args[2])]; app != nil {
+				print(map[string]string{"id": app.ID})
+			} else {
+				print(map[string]any{"status": 404, "error": map[string]any{"title": "Not Found", "status": 404, "instance": "/v3/apps/" + filepath.Base(args[2])}})
+				code = 1
+			}
+		case is("apps delete"):
+			if mode != "left" {
+				delete(a.Apps, id)
+			}
+		case is("apps deploy"):
+			code = deploy(a, slices.Contains(args, "--dry-run"))
+		case app == nil:
+			code = fail("no app")
+		case is("apps env set"):
+			app.Env[option("--container")][args[3]] = args[4]
+		case is("apps env remove"):
+			delete(app.Env[option("--container")], args[3])
+		case is("apps env push"):
+			if info := must(os.Stat(args[3])); info.Mode().Perm() != 0o600 {
+				panic("the file with a secret is open for others")
+			}
+			for name, value := range variables(args[3]) {
+				if !slices.Contains(args, "--dry-run") {
+					app.Env[option("--container")][name] = value
+				}
+			}
+			if password := app.Env["db"]["POSTGRES_PASSWORD"]; password != "" {
+				app.Admin = password // The new container has started.
+			}
+		case is("apps console") && !slices.Contains(args, "--"):
+			code = shell(app)
+		case is("apps console"):
+			inside := args[slices.Index(args, "--")+1:]
+			if app.Looks++; app.Looks < 3 || mode == "slow" {
+				code = fail("Container db not found")
+				return
+			}
+			code = command(app, option("--container"), strings.Join(inside, " "), mode)
+		default:
+			code = fail("unknown command")
+		}
+	})
+	if mode == "wait" && is("apps deploy --container") {
+		must(0, os.WriteFile(filepath.Join(home, "deployed"), nil, 0o600))
+	}
+	return code
+}
+
+func deploy(a *account, dry bool) int {
+	text := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAll(must(os.ReadFile("bunny.jsonc")), nil)
+	var file struct {
+		App struct {
+			Name       string
+			Containers map[string]struct {
+				Image, Registry string
+				Env             map[string]string
+				Volumes         []struct{ Size int }
+			}
+		}
+	}
+	if err := json.Unmarshal(text, &file, json.MatchCaseInsensitiveNames(true)); err != nil {
+		fmt.Println("An unexpected error")
+		return 1
+	}
+	if dry {
+		fmt.Println("Dry run complete.")
+		return 0
+	}
+	x := &fakeApp{ID: "id-" + file.App.Name, Name: file.App.Name, Env: map[string]map[string]string{}}
+	x.Image, x.Registry = file.App.Containers["db"].Image, file.App.Containers["db"].Registry
+	secrets := variables(".env")
+	for name, c := range file.App.Containers {
+		x.Env[name] = map[string]string{}
+		for key, value := range c.Env {
+			if secret, ok := secrets[value]; ok {
+				value = secret
+			}
+			x.Env[name][key] = value
+		}
+	}
+	if key, ok := a.Zones[x.Env["db"]["S3_BUCKET"]]; !ok || key != x.Env["db"]["S3_SECRET_KEY"] || x.Env["db"]["S3_ENDPOINT"] != "https://de-s3.example.com" {
+		fmt.Println("the zone is wrong")
+		return 1
+	}
+	x.Admin = x.Env["db"]["POSTGRES_PASSWORD"]
+	a.Apps[x.ID] = x
+	must(0, os.MkdirAll(".bunny", 0o700))
+	must(0, os.WriteFile(".bunny/app.json", must(json.Marshal(map[string]string{"id": x.ID})), 0o600))
+	return 0
+}
+
+// command answers a command in a container.
+func command(x *fakeApp, container, line, mode string) int {
+	switch {
+	case container == "db" && line == "magic-postgres status":
+		days, last, state := x.Env["db"]["BACKUP_DAYS"], "20261226-101010F, from 2026-12-26T10:10:12Z", "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL."
+		if days == "" {
+			days = "14"
+		}
+		if x.Looks < 6 {
+			last, state = "none", "AT RISK. Read the lines below, and the log."
+		}
+		deletion := "on, for backups older than BACKUP_DAYS (" + days + "). MP318 in the log tells if old ones stay."
+		if mode == "no-days" {
+			deletion = "on, for backups older than BACKUP_DAYS. MP318 in the log tells if old ones stay."
+		}
+		fmt.Printf("Database       running\nProtection     %s\nStorage zone   %s\nBackup ID      %s\nLast backup    %s\nDeletion       %s\n", state, x.Env["db"]["S3_BUCKET"], x.ID, last, deletion)
+	case container == "db" && strings.Contains(line, "select version()"):
+		fmt.Println(" PostgreSQL 19.0 on x86_64-pc-linux-gnu")
+	case container == "app" && strings.Contains(line, "$DATABASE_URL"):
+		if !x.Database || x.Env["app"]["DATABASE_URL"] != "postgres://app:"+x.App+"@localhost:5432/app" {
+			fmt.Println("FATAL:  password authentication failed")
+			return 2
+		}
+		fmt.Println("app")
+	default:
+		fmt.Println("unknown command")
+		return 127
+	}
+	return 0
+}
+
+// shell is an interactive console, with a shell, psql, and the two questions for a password.
+func shell(x *fakeApp) int {
+	if _, err := os.Stdin.Stat(); err != nil || must(os.Readlink("/proc/self/fd/0"))[:9] != "/dev/pts/" {
+		fmt.Println("apps console needs an interactive terminal.")
+		return 1
+	}
+	in := bufio.NewReader(os.Stdin)
+	ask := func(prompt string) (string, bool) {
+		fmt.Print(prompt)
+		line, err := in.ReadString('\n')
+		return strings.TrimSpace(line), err == nil
+	}
+	login := regexp.MustCompile(`^psql -h localhost -U (app|postgres) -d (app|postgres)$`)
+	for {
+		line, ok := ask("\x1b[?2004h# ")
+		if !ok {
+			return 0
+		}
+		prompt := "postgres=# "
+		if m := login.FindStringSubmatch(line); m != nil {
+			password, _ := ask("Password for user " + m[1] + ": ")
+			if password != map[string]string{"app": x.App, "postgres": x.Admin}[m[1]] || password == "" {
+				fmt.Printf("psql: error: FATAL:  password authentication failed for user %q\n", m[1])
+				continue
+			}
+			prompt = m[2] + "=> "
+		} else if line != "psql -U postgres" {
+			fmt.Println("sh: not found")
+			continue
+		}
+		role := x.App != ""
+		for {
+			line, ok := ask(prompt)
+			if !ok {
+				break
+			}
+			switch line {
+			case "create role app login;":
+				role = true
+				fmt.Println("CREATE ROLE")
+			case "create database app owner app;":
+				if x.Database = role; role {
+					fmt.Println("CREATE DATABASE")
+				} else {
+					fmt.Println("ERROR:  role \"app\" does not exist")
+				}
+			case `\password app`:
+				one, _ := ask("Enter new password for user \"app\": ")
+				two, _ := ask("Enter it again: ")
+				if one == two {
+					x.App = one
+				}
+			default:
+				fmt.Println("ERROR:  syntax error")
+			}
+		}
+		fmt.Println()
+	}
+}

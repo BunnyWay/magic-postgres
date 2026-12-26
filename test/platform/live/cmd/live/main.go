@@ -28,7 +28,9 @@ live record OPTIONS -only TEST/RUN -result pass|fail -evidence FILE -gone FILE [
                       Saves the result of a test by hand.
 OPTIONS: -image NAME:TAG@sha256:DIGEST -previous NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
          -profile NAME -registry ID -public-registry ID
-         [-only TEST[/RUN],...] [-parallel 4] [-accept-staging-terms] [-cli PATH] [-home PATH] [-repo .]
+         [-only TEST[/RUN],...] [-parallel 4] [-accept-staging-terms] [-cli PATH] [-readme-cli PATH] [-home PATH] [-repo .]
+-image can also be bunnyway/magic-postgres:TAG@sha256:DIGEST, but only with -only quick-start,retention/default-days.
+-readme-cli is the CLI with the version that the README names. The runs with its commands need it.
 The code is 0 if the verdict is pass, 1 for a failure, 2 for a wrong command, and 3 if a result is missing.
 `
 
@@ -55,6 +57,7 @@ func run(args []string, out, problems io.Writer) int {
 	flags.StringVar(&c.PublicRegistry, "public-registry", "", "")
 	flags.IntVar(&c.Parallel, "parallel", 4, "")
 	flags.StringVar(&c.CLI, "cli", "", "")
+	flags.StringVar(&c.ReadmeCLI, "readme-cli", "", "")
 	flags.StringVar(&c.Home, "home", os.Getenv("HOME"), "")
 	flags.StringVar(&c.Repo, "repo", ".", "")
 	flags.Func("only", "", func(s string) error { c.Only = append(c.Only, strings.Split(s, ",")...); return nil })
@@ -81,6 +84,9 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	if *staging {
 		c.Options = append(c.Options, "accept-staging-terms")
+	}
+	if c.ReadmeCLI != "" {
+		c.Options = append(c.Options, "readme-cli")
 	}
 	runs, err := live.List()
 	if err != nil {
@@ -119,8 +125,8 @@ func run(args []string, out, problems io.Writer) int {
 		if c.CLI == "" {
 			c.CLI, err = exec.LookPath("bunny")
 		}
-		if err != nil || !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.Home) {
-			return fail(errors.New("-cli and -home need absolute paths"))
+		if err != nil || !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.Home) || c.ReadmeCLI != "" && !filepath.IsAbs(c.ReadmeCLI) {
+			return fail(errors.New("-cli, -readme-cli and -home need absolute paths"))
 		}
 		report, err = c.Start(ctx, runs)
 	}

@@ -1,10 +1,10 @@
-{"name": "quick-start", "gate": 3, "about": "The quick start of the README, exactly as written", "runs": [
-  {"name": "readme", "cases": ["MC-QUICKSTART"], "minutes": 30, "usd": 2,
-   "by_hand": [
-     "Do the sections 'Quick start' and 'Check that it works' of README.md exactly as written, with the image of the release. Correct nothing in silence: each step that does not work is a failure of the text.",
-     "Do it one time with templates/sidecar/app.template.jsonc, and one time with templates/standalone/app.template.jsonc. Use names with mpg-, and a new empty zone for each app.",
-     "Do 'Connect your app' of README.md, and 'Change something later' of docs/magic-containers.md.",
-     "Wait for the first good query, and then for the status Protected.",
-     "Delete the apps and the zones. For each ID, bunny api GET /mc/apps/ID must give 404, and the volume list must be empty. The zones must not be in the list. Delete the local files with secrets."],
-   "missing": "A script that takes the commands from the text of the README. A script with its own copy of the steps does not prove the text."}
+{"name": "quick-start", "gate": 3, "about": "The quick start, with the commands from the text of the README", "runs": [
+  {"name": "readme", "cases": ["MC-QUICKSTART"], "minutes": 20, "usd": 2, "option": "readme-cli",
+   "command": "{bin}/quickstart run -dir {runs}/run {readme}",
+   "cleanup": "{bin}/quickstart cleanup -dir {dir} -cli {readme_cli} -home {home} -profile {profile}",
+   "file": "run/evidence/summary.json",
+   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.sidecar.result": "pass", "apps.standalone.result": "pass"}, "gone": "cleanup",
+   "values": [
+     {"name": "sidecar_first_query_s", "path": "apps.sidecar.first_query_s", "max": 300}, {"name": "sidecar_first_backup_s", "path": "apps.sidecar.first_backup_s"},
+     {"name": "standalone_first_query_s", "path": "apps.standalone.first_query_s", "max": 300}, {"name": "standalone_first_backup_s", "path": "apps.standalone.first_backup_s"}]}
 ]}

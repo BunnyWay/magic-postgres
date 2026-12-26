@@ -69,8 +69,8 @@ func TestList(t *testing.T) {
 func TestComplete(t *testing.T) {
 	r := newRig(t)
 	report := r.start(t.Context())
-	r.want(report, "open", map[string]string{"load/load-and-replay": "missing", "quick-start/readme": "missing"})
-	if text := report.Text(); !strings.Contains(text, "**quick-start/readme: missing.**") || !strings.Contains(text, "Missing for a command: A script") {
+	r.want(report, "open", map[string]string{"load/load-and-replay": "missing", "quick-start/readme": passed})
+	if text := report.Text(); !strings.Contains(text, "**load/load-and-replay: missing.**") || !strings.Contains(text, "Missing for a command: ") {
 		t.Errorf("the table does not name the tests by hand:\n%s", text)
 	}
 	calls := r.calls()
@@ -181,6 +181,78 @@ func TestDifferentDigest(t *testing.T) {
 	r.want(report, failed, map[string]string{"basic/sidecar": failed, "crash/fast": passed})
 	if !strings.Contains(report.Text(), "ledger.config.image has a different digest") {
 		t.Errorf("got\n%s", report.Text())
+	}
+}
+
+// TestPublicImage does the two runs of the README with the image on Docker Hub. It can have the
+// digest of the candidate, but the result of the candidate does not count for it.
+func TestPublicImage(t *testing.T) {
+	r := newRig(t)
+	r.Only = []string{"quick-start", "retention/default-days"}
+	results := map[string]string{"quick-start/readme": passed, "retention/default-days": passed}
+	r.want(r.start(t.Context()), "open", results)
+	r.calls()
+	r.Image = strings.Replace(r.Image, platform.Repository, "bunnyway/magic-postgres", 1)
+	r.want(r.start(t.Context()), "open", results)
+	calls := r.calls()
+	for _, want := range []string{"start quick-start-readme", "start retention-default-days"} {
+		if !slices.Contains(calls, want) {
+			t.Errorf("%q is missing in %q", want, calls)
+		}
+	}
+	for _, only := range [][]string{nil, {"basic"}, {"quick-start", "tls"}} {
+		r.Only = only
+		if _, err := r.Start(t.Context(), must(List())); err == nil || !strings.Contains(err.Error(), "only the runs with the commands of the README") {
+			t.Errorf("%q: got %v", only, err)
+		}
+	}
+	if calls := r.calls(); calls[0] != "" {
+		t.Errorf("started: %q", calls)
+	}
+	r.Previous = r.Image
+	if r.Check() == nil {
+		t.Error("the previous image must be a candidate")
+	}
+}
+
+// TestChangedReadme changes the README, but not the image. Only the runs with its commands start again.
+func TestChangedReadme(t *testing.T) {
+	r := newRig(t)
+	repo := filepath.Join(r.home, "repo")
+	for _, name := range []string{"README.md", "docs/magic-containers.md"} {
+		put(filepath.Join(repo, name), string(must(os.ReadFile(filepath.Join(r.Repo, name)))))
+	}
+	must(0, os.CopyFS(filepath.Join(repo, "templates"), os.DirFS(filepath.Join(r.Repo, "templates"))))
+	r.Repo, r.Only = repo, []string{"quick-start", "retention/default-days", "crash/fast"}
+	results := map[string]string{"quick-start/readme": passed, "retention/default-days": passed, "crash/fast": passed}
+	r.want(r.start(t.Context()), "open", results)
+	r.calls()
+	r.start(t.Context())
+	if calls := r.calls(); calls[0] != "" {
+		t.Errorf("the same text started %q", calls)
+	}
+	for _, name := range []string{"README.md", "docs/magic-containers.md", "templates/check.sh", "templates/standalone/env.template"} {
+		path := filepath.Join(repo, name)
+		put(path, string(must(os.ReadFile(path)))+"\nnew\n")
+		report := must(r.Table(must(List())))
+		r.want(report, "open", map[string]string{"quick-start/readme": "missing", "retention/default-days": "missing", "crash/fast": passed})
+		if !strings.Contains(report.Text(), "a different text of the README") {
+			t.Errorf("%s: the table does not tell the reason", name)
+		}
+		r.want(r.start(t.Context()), "open", results)
+		calls := r.calls()
+		slices.Sort(calls)
+		if want := []string{"end quick-start-readme", "end retention-default-days", "start quick-start-readme", "start retention-default-days"}; !slices.Equal(calls, want) {
+			t.Errorf("%s: started %q", name, calls)
+		}
+	}
+	// The tool used a different text than the live command saw.
+	put(filepath.Join(repo, "README.md"), "different")
+	r.mode("quick-start-readme", "text")
+	r.want(r.start(t.Context()), failed, map[string]string{"quick-start/readme": failed, "retention/default-days": passed})
+	must(0, os.Remove(filepath.Join(repo, "README.md")))
+	if report := must(r.Table(must(List()))); report.Verdict() != "open" || !strings.Contains(report.Text(), "Select the repository with -repo") {
+		t.Errorf("without a README: got\n%s", report.Text())
 	}
 }
 
