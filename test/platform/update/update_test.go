@@ -65,18 +65,18 @@ func proof(t *testing.T, s reliability.Summary) string {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
+	s := Spec{Case: Plain, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
 		Initial: image(t, "one", manifestOf("one"), "00000001"), Target: image(t, "two", manifestOf("two"), "00000002")}
 	s.Rollback = s.Initial.Name
 	return s
 }
 
-// cases runs a test for both cases.
+// cases runs a test for all cases.
 func cases(t *testing.T, do func(t *testing.T, c Spec)) {
-	for _, backups := range []bool{false, true} {
+	for _, name := range Cases {
 		c := spec(t)
-		c.Backups = backups
-		t.Run(c.name(), func(t *testing.T) { do(t, c) })
+		c.Case = name
+		t.Run(name, func(t *testing.T) { do(t, c) })
 	}
 }
 
@@ -135,6 +135,9 @@ func clean(t *testing.T, f *fake, d *Driver) {
 func TestUpdateAndRollback(t *testing.T) { cases(t, updateAndRollback) }
 
 func updateAndRollback(t *testing.T, c Spec) {
+	if c.Case == Outages || c.Case == Crashes {
+		t.Skip("TestCrashes has this case")
+	}
 	f := newFake()
 	d := driver(f)
 	if _, err := d.Run(t.Context(), root(t), c); err != nil {
@@ -144,10 +147,10 @@ func updateAndRollback(t *testing.T, c Spec) {
 	text, _ := os.ReadFile(filepath.Join(d.dir, ResultFile))
 	var s Summary
 	steps, downtime := 6, 0.0
-	if c.Backups {
+	if c.backups() {
 		steps, downtime = 10, 29
 	}
-	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.name() || s.Cleanup != "complete" || s.Class != simulated || len(s.Changes) != 2 || len(s.Passed) != steps {
+	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.Case || s.Cleanup != "complete" || s.Class != simulated || len(s.Changes) != 2 || len(s.Passed) != steps {
 		t.Fatalf("%s", text)
 	}
 	update, rollback := s.Changes[0], s.Changes[1]
@@ -169,8 +172,48 @@ func updateAndRollback(t *testing.T, c Spec) {
 			backups[name] = true
 		}
 	}
-	if c.Backups != (len(backups) == 3) {
+	if c.backups() != (len(backups) == 3) {
 		t.Errorf("new backups: %v", backups)
+	}
+}
+
+func TestCrashes(t *testing.T) {
+	for name, want := range map[string]struct {
+		crashes, changes, waits int
+		rollback                bool
+		log                     LogCount // After the last start.
+	}{
+		Outages: {1, 1, 2, false, LogCount{"crash in the outage", "counted", 3, 3, 1, 1, 0}},
+		Crashes: {3, 2, 0, true, LogCount{"rollback", "counted", 4, 4, 0, 3, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c := newFake(), spec(t)
+			c.Case = name
+			d := driver(f)
+			s, err := d.Run(t.Context(), root(t), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clean(t, f, d)
+			if s.Result != "pass" || s.Case != name || len(s.Crashes) != want.crashes || len(s.Changes) != want.changes || (s.Rollback != "") != want.rollback ||
+				s.Logs[len(s.Logs)-1] != want.log {
+				t.Errorf("%+v", s)
+			}
+			for _, x := range s.Crashes {
+				if x.Cluster != "in_production" || x.Confirmed != 7 || x.Kept != 7 || x.After.Started <= x.Before.Started || x.After.Volume != x.Before.Volume {
+					t.Errorf("%+v", x)
+				}
+			}
+			waits := 0
+			for _, call := range f.calls {
+				if strings.Contains(call, "test-s3-is-closed") && strings.Contains(call, "touch ") {
+					waits++
+				}
+			}
+			if waits != want.waits {
+				t.Errorf("%d outages", waits)
+			}
+		})
 	}
 }
 
@@ -209,8 +252,17 @@ func faults(t *testing.T, c Spec) {
 		{"gap", 3, "status Protected"},
 		{"silent app", 1, "app in the same pod"},
 		{"no app after the change", 2, "before and after the change"},
+		{"lost in the crash", 1, "ROWS ARE LOST"},
+		{"lost confirmed row", 1, "CONFIRMED ROWS OF THE APP ARE LOST"},
+		{"other row for a lost one", 1, "CONFIRMED ROWS OF THE APP ARE LOST"},
+		{"no crash", 1, "this was no crash"},
+		{"no new start", 2, "did not start again"},
+		{"no wait", 2, "waits for S3"},
+		{"open again", 2, "S3 is open"},
+		{"file missing", 2, "MISSING IN S3"},
 	} {
-		if !c.Backups && slices.Contains(onlyBackups, x.fault) {
+		only, ok := onlyIn[x.fault]
+		if ok && !slices.Contains(only, c.Case) || x.at == 3 && c.Case == Outages {
 			continue
 		}
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
@@ -227,8 +279,15 @@ func faults(t *testing.T, c Spec) {
 	}
 }
 
-// onlyBackups are the faults that the case without backups cannot see.
-var onlyBackups = []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change"}
+// onlyIn has the faults that only some cases can see.
+var onlyIn = func() map[string][]string {
+	m := map[string][]string{"same content": {Plain, Backups, Crashes}, "no new start": {Crashes}, "lost in the crash": {Outages, Crashes}, "lost confirmed row": {Outages, Crashes}, "other row for a lost one": {Outages, Crashes}, "no crash": {Outages, Crashes},
+		"no wait": {Outages}, "open again": {Outages}, "file missing": {Outages}}
+	for _, name := range []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change"} {
+		m[name] = []string{Backups, Outages, Crashes}
+	}
+	return m
+}()
 
 // TestNotProvenCleanup shows that an unknown volume or a remaining app keeps the run
 // open.
@@ -250,7 +309,7 @@ func TestNotProvenCleanup(t *testing.T) {
 			f.fault, f.at = x.fault, x.at
 			d := driver(f)
 			c := spec(t)
-			c.Backups = true
+			c.Case = Backups
 			s, err := d.Run(t.Context(), root(t), c)
 			if err == nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), x.want) {
 				t.Fatalf("%s %v", s.Cleanup, err)

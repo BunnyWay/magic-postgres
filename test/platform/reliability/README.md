@@ -85,7 +85,8 @@ Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirm
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
 | Clean stop (`MP215`) | `soak` counts it in the log, but the count does not decide |
-| Sudden loss, and a real outage of Bunny Storage | Not tested |
+| Sudden loss | Not in these tracks. [update](../update/README.md) and [rpo](../rpo/README.md) have it |
+| A real outage of Bunny Storage | Not tested |
 
 ## What the tracks need from the platform
 

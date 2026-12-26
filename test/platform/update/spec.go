@@ -43,17 +43,24 @@ type Spec struct {
 	Target    Image   `json:"target"`
 	// Rollback must be the complete name of the initial image. It has no default.
 	Rollback string `json:"rollback"`
-	// Backups selects the case with backups in an own zone, and with an app in the same
-	// pod. It is an option of the command, so both cases can use one file.
-	Backups bool `json:"-"`
+	// Case is an option of the command, so all cases can use one file.
+	Case string `json:"-"`
 }
 
-func (s Spec) name() string {
-	if s.Backups {
-		return "backups"
-	}
-	return "plain"
-}
+// The cases. All except Plain have backups in an own zone, and an app in the same pod.
+const (
+	Plain   = "plain"
+	Backups = "backups"
+	// Outages has an update during an outage of S3, and then a crash during a long one.
+	Outages = "outage"
+	// Crashes has an update and a rollback of a database that crashed, and a restart after a crash.
+	Crashes = "crash"
+)
+
+// Cases has all cases.
+var Cases = []string{Plain, Backups, Outages, Crashes}
+
+func (s Spec) backups() bool { return s.Case != Plain }
 
 // Image is one image with its own proofs.
 type Image struct {
@@ -106,7 +113,7 @@ func readFile(path string) ([]byte, error) {
 // the app, so its cleanup accepts the ledger.
 func (s Spec) config(i Image) reliability.Config {
 	track := reliability.Persistence
-	if s.Backups {
+	if s.backups() {
 		track = reliability.S3Outage // The one with a zone.
 	}
 	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
@@ -118,6 +125,9 @@ func (s Spec) config(i Image) reliability.Config {
 func (s Spec) Check(class string, now time.Time) error {
 	var problems []error
 	add := func(text string) { problems = append(problems, platform.Plain(text)) }
+	if !slices.Contains(Cases, s.Case) {
+		add(fmt.Sprintf("the case must be one of %v", Cases))
+	}
 	if !registryID.MatchString(s.Registry) {
 		add("the registry needs its number from the account")
 	}
@@ -243,7 +253,7 @@ func (s Spec) settings(l *reliability.Ledger, image, endpoint string) ([]byte, e
 	env := object{"POSTGRES_PASSWORD": secretPassword, "BACKUPS": "off"}
 	containers := object{database: object{"image": image, "registry": s.Registry, "endpoints": []string{}, "env": env,
 		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}}}}
-	if s.Backups {
+	if s.backups() {
 		// Like a customer, the run gives no BACKUP_NAME.
 		env["BACKUPS"], env["BACKUP_PASSPHRASE"] = "on", secretPassphrase
 		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, secretKey
@@ -251,13 +261,16 @@ func (s Spec) settings(l *reliability.Ledger, image, endpoint string) ([]byte, e
 			"command": []string{"tini", "--", "bash", "-c", beatScript},
 			"env":     object{"PGHOST": "localhost", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
 	}
+	if s.Case == Outages {
+		containers[database].(object)["command"] = reliability.OutageCommand(endpoint)
+	}
 	return reliability.File(l.App.Name, containers)
 }
 
 // containers are the exact containers that must run with this image of the database.
 func (s Spec) containers(i Image) []platform.TargetContainer {
 	list := []platform.TargetContainer{{Name: database, Image: i.Name, Registry: s.Registry}}
-	if s.Backups {
+	if s.backups() {
 		list = append(list, platform.TargetContainer{Name: client, Image: s.Initial.Name, Registry: s.Registry})
 	}
 	return list
@@ -273,7 +286,7 @@ func (s Spec) Plan(now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Dry run of the case "+s.name()+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
+	return fmt.Sprintf("Dry run of the case "+s.Case+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
 		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, text, strings.Join(s.notProven(), "\n- ")), nil
 }
@@ -283,7 +296,7 @@ func (s Spec) ledger(run, class string) *reliability.Ledger {
 	c := s.config(s.Initial)
 	l := &reliability.Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
 		App: &reliability.Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: reliability.Planned}}
-	if s.Backups {
+	if s.backups() {
 		l.Zone = &reliability.Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: reliability.Planned}
 	}
 	return l

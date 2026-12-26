@@ -94,7 +94,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 | [reliability](reliability/README.md) | Restart, sidecar, outage of S3, and soak |
 | [recoveryguard](recoveryguard/README.md) | Guard of an empty volume |
 | [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, and the restore by the image |
-| [update](update/README.md) | Update and rollback |
+| [update](update/README.md) | Update and rollback, also after a crash and during an outage of S3 |
 | [rpo](rpo/README.md) | Crash |
 | [tls](tls/README.md) | Access from outside, and the staging certificate |
 | [retention](retention/README.md) | Deletion of old backups |

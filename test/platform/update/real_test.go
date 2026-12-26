@@ -7,12 +7,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -119,6 +121,9 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 		}
 		o := docker.Options{Image: images[a.image], Env: file.App.Containers[database].Env, Ports: []string{},
 			Volumes: map[string]string{volume: "/var/lib/postgresql"}}
+		if command := file.App.Containers[database].Command; len(command) > 0 {
+			o.Entrypoint, o.Args = command[0], command[1:]
+		}
 		if p.store != nil {
 			o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.id
 			o.Hosts, o.Files = []string{"de-s3.storage.bunnycdn.com"}, map[string][]byte{caFile: p.store.CA}
@@ -134,12 +139,25 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 			t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", id).Run() })
 		}
 	}
-	p.exec = func(script string) (string, int) { return inContainer(p.db(), script) }
-	p.log = func() (text string) {
-		for _, c := range p.all {
-			text += c.Logs() + "\n"
+	p.exec = func(container, script string) (string, int) {
+		if container == client {
+			out, err := exec.Command("docker", "exec", "-t", app, "bash", "-c", script).CombinedOutput()
+			return string(out), map[bool]int{false: 1}[err == nil]
 		}
-		return text
+		out, code := inContainer(p.db(), script)
+		if strings.Contains(script, rpo.RestartScript) {
+			// The platform starts the same container again. The app stays, but it needs the new network.
+			p.db().Wait(10 * time.Second)
+			p.db().Restart()
+			dockerDo(t, "restart", "-t", "0", app)
+		}
+		return out, code
+	}
+	p.log = func() (pods []string) {
+		for _, c := range p.all {
+			pods = append(pods, c.Logs())
+		}
+		return pods
 	}
 	return p
 }
@@ -155,7 +173,7 @@ func (p *realPlatform) driver(t *testing.T) *Driver {
 	return d
 }
 
-// TestRealImages does the complete run of both cases at the same time, each one with two
+// TestRealImages does the complete run of all cases at the same time, each one with two
 // local images on its own volume. Only the platform and S3 are stand-ins, so it is no
 // evidence for bunny.net.
 func TestRealImages(t *testing.T) {
@@ -166,17 +184,25 @@ func TestRealImages(t *testing.T) {
 		p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
 		d := p.driver(t)
 		s, err := d.Run(t.Context(), root(t), c)
-		if err != nil || s.Result != "pass" || len(s.Changes) != 2 {
+		if err != nil || s.Result != "pass" || len(s.Changes)+len(s.Crashes) < 2 {
 			t.Fatalf("%s %v", s.Result, err)
 		}
 		clean(t, p.fake, d)
-		for i, want := range []LogCount{{"initial", "counted", 1, 1, 0, 0, 0}, {"update", "counted", 2, 2, 1, 0, 0}, {"rollback", "counted", 3, 3, 2, 0, 0}} {
-			if s.Logs[i] != want {
-				t.Errorf("log: %+v", s.Logs[i])
-			}
+		want := []LogCount{{"initial", "counted", 1, 1, 0, 0, 0}, {"update", "counted", 2, 2, 1, 0, 0}, {"rollback", "counted", 3, 3, 2, 0, 0}}
+		switch c.Case {
+		case Outages:
+			want[2] = LogCount{"crash in the outage", "counted", 3, 3, 1, 1, 0}
+		case Crashes:
+			want = []LogCount{want[0], {"update", "counted", 2, 2, 0, 1, 0}, {"crash of the target", "counted", 3, 3, 0, 2, 0}, {"rollback", "counted", 4, 4, 0, 3, 0}}
+		}
+		if !slices.Equal(s.Logs, want) {
+			t.Errorf("log: %+v", s.Logs)
+		}
+		for _, x := range s.Crashes {
+			t.Logf("%s: %d confirmed rows, %d kept", x.Name, x.Confirmed, x.Kept)
 		}
 		for _, x := range s.Changes {
-			if c.Backups != (x.Downtime > 0) || x.Downtime > x.Proven+1 { // The last row can be older than the command.
+			if c.backups() != (x.Downtime > 0) || x.Downtime > x.Proven+1 { // The last row can be older than the command.
 				t.Errorf("%s: %.1fs without the app", x.Name, x.Downtime)
 			}
 			t.Logf("%s: %.1fs, downtime %.1fs\n%+v\n%+v", x.Name, x.Proven, x.Downtime, x.Before, x.After)
@@ -208,11 +234,21 @@ func TestRealFaults(t *testing.T) {
 				t.Errorf("%v %s", err, out)
 			}
 		}, "ROWS ARE LOST"},
+		// The oldest row of the app is lost. A later one without an answer keeps the number equal.
+		"lost confirmed row": {"'kept='", 1, func(p *realPlatform, d *Driver) {
+			if out, err := p.db().Exec("psql", "-Xqc", "with b as (select min(at) as first, max(at) as last, started from update_beats group by started order by started limit 1),"+
+				" lost as (delete from update_beats where at = (select first from b)) insert into update_beats select last + interval '1 ms', started from b"); err != nil {
+				t.Errorf("%v %s", err, out)
+			}
+		}, "CONFIRMED ROWS OF THE APP ARE LOST"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := spec(t)
-			c.Backups = true
+			c.Case = Backups
+			if name == "lost confirmed row" {
+				c.Case = Crashes
+			}
 			p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
 			d := p.driver(t)
 			zone, n := p.hook, 0
@@ -237,7 +273,7 @@ func inside(t *testing.T, c *docker.Container) *Driver {
 	t.Helper()
 	f := newFake()
 	f.apps = append(f.apps, &fakeApp{id: "SIM1"})
-	f.exec = func(script string) (string, int) { return inContainer(c, script) }
+	f.exec = func(_, script string) (string, int) { return inContainer(c, script) }
 	d := driver(f)
 	d.spec, d.dir = spec(t), root(t)
 	d.image = d.spec.Initial

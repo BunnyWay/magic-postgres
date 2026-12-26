@@ -57,10 +57,26 @@ const (
 )
 
 // beatScript is the app in the same pod. Each half a second it opens a connection with
-// the password, and confirms a row with the time and the start of Postgres. The rows are
-// on the volume, so they stay when the platform replaces the pod.
-const beatScript = `while :; do psql -Xq -c "create table if not exists update_beats (at timestamptz not null, started bigint not null)"` +
-	` -c "insert into update_beats values (clock_timestamp(), (extract(epoch from pg_postmaster_start_time()) * 1000000)::bigint)" >/dev/null 2>&1; sleep 0.5; done`
+// the password, and writes a row with the time and the start of Postgres. The rows are
+// on the volume, so they stay when the platform replaces the pod. The app itself keeps a list
+// of the rows that Postgres confirmed. This list is not on the volume.
+const beatScript = `while :; do row=$(psql -XAtq -c "create table if not exists update_beats (at timestamptz not null, started bigint not null)"` +
+	` -c "insert into update_beats values (clock_timestamp(), (extract(epoch from pg_postmaster_start_time()) * 1000000)::bigint)` +
+	` returning started || ' ' || (extract(epoch from at) * 1000000)::bigint" 2>/dev/null) && echo "$row" >>/tmp/confirmed; sleep 0.5; done`
+
+// confirmedScript reads the list of the app: the number of the rows of one start of Postgres,
+// the last one, and the sum of all.
+func confirmedScript(started int64) string {
+	return fmt.Sprintf(`rows=$(awk -v s=%d '$1 == s && NF == 2 { print $2 }' /tmp/confirmed); last=$(tail -n 1 <<<"$rows"); sum=$(md5sum <<<"$rows"); `+
+		`echo "confirmed=$(grep -c . <<<"$rows")"; echo "last=${last:-0}"; echo "sum=${sum%%%% *}"`, started)
+}
+
+// keptScript calculates the same from the database, up to the last confirmed row. A row whose
+// answer was lost in the crash is later, so it cannot hide a lost one.
+func keptScript(started int64, last string) string {
+	return query + fmt.Sprintf(` -c "with b as (select (extract(epoch from at) * 1000000)::bigint as us from update_beats where started = %d)`+
+		` select 'kept=' || count(*) || chr(10) || 'sum=' || coalesce(md5(string_agg(us::text, chr(10) order by us) || chr(10)), 'none') from b where us <= %s"`, started, last)
+}
 
 // aliveScript tells if the app wrote a short time ago.
 const aliveScript = query + ` -c "select 'alive=' || (count(*) > 0) from update_beats where at > clock_timestamp() - interval '10 seconds'"`
@@ -130,15 +146,19 @@ func framed(script string) string {
 	return fmt.Sprintf(`echo "%s"; (set -euo pipefail; %s); echo "@update exit=$?"`, begin, script)
 }
 
-func (d *Driver) head() []string {
-	return []string{"apps", "exec", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", database,
+func (d *Driver) head(container string) []string {
+	return []string{"apps", "exec", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", container,
 		"--profile", d.spec.Profile, "--", "bash", "-c"}
 }
 
-// ask runs a fixed script in the database container. It wants only NAME=VALUE lines,
+// ask runs a fixed script in the database container, and askIn in each one. They want only NAME=VALUE lines,
 // and the marks that prove a complete output. No error has the output.
 func (d *Driver) ask(ctx context.Context, label, script string) (map[string]string, error) {
-	args := append(d.head(), framed(script))
+	return d.askIn(ctx, database, label, script)
+}
+
+func (d *Driver) askIn(ctx context.Context, container, label, script string) (map[string]string, error) {
+	args := append(d.head(container), framed(script))
 	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)

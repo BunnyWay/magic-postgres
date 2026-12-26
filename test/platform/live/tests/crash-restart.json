@@ -1,0 +1,8 @@
+{"name": "crash-restart", "gate": 3, "about": "A crash of Postgres, and then an update, a start on the same volume, and a rollback", "runs": [
+  {"name": "update-and-rollback", "cases": ["MC-CRASH-RESTART", "MC-CRASH-UPDATE-ROLLBACK"], "minutes": 10, "usd": 2,
+   "needs": ["update/persistence", "update/persistence-previous"],
+   "command": "{repo}/test/platform/live/start.sh update case=crash {start} previous={previous} canary={evidence:update/persistence} previous_canary={evidence:update/persistence-previous}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "*/evidence/update.json",
+   "expect": {"result": "pass", "class": "platform", "case": "crash", "target": "{image}", "initial": "{previous}", "rollback": "{previous}", "cleanup": "complete"}, "gone": "cleanup"}
+]}

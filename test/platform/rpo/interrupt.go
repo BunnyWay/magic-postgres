@@ -19,7 +19,7 @@ var refused = map[string]string{
 	"undeploy":   "it can be a clean stop, and the image then uploads all changes",
 	"delete":     "it can be a clean stop, and the image then uploads all changes",
 	"sigterm":    "it is a clean stop, and the image then uploads all changes",
-	"kill-only":  "the container ends and starts again on the same volume, so no write is lost",
+	"kill-only":  "the container ends and starts again on the same volume, so no write is lost. The package update tests this end",
 	"app-status": "the status of an app does not say how Postgres ended",
 }
 
@@ -65,18 +65,31 @@ echo killed=yes
 `, nil
 }
 
+// endLines come last in a look, because the list of the processes must be the newest fact.
+const endLines = `echo "cluster=$(control 'Database cluster state' | tr ' ' _)"
+echo "supervisor=$(state "$keeper")"
+echo "alive=$(alive)"
+`
+
+// EndScript changes nothing, and needs no S3. Look.Crashed judges its three values.
+const EndScript = scriptHead + endLines
+
+// RestartScript ends the frozen main program after CrashScript, so the container ends, and
+// the platform starts it again on the same volume. It never ends a program that works, so
+// it can repeat.
+const RestartScript = scriptHead + `[[ $(state "$keeper") == T ]]
+kill -KILL "$keeper"
+`
+
 // LookScript changes nothing. It reads the end of the database from its files, and
-// the newest change file from S3. The list of the processes comes last.
+// the newest change file from S3.
 const LookScript = scriptHead + `s3=$(cd / && gosu postgres env -i "PATH=$PATH" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main info --output=json |
   grep -oE '"max":"[0-9A-F]{24}"' | tail -n 1 | cut -d '"' -f 4)
-echo "cluster=$(control 'Database cluster state' | tr ' ' _)"
 echo "system_id=$(control 'Database system identifier')"
 echo "checkpoint=$(control 'Latest checkpoint location')"
 echo "s3_last=$s3"
 echo "boot=$(started 1).$(started "$keeper")"
-echo "supervisor=$(state "$keeper")"
-echo "alive=$(alive)"
-echo complete=yes
+` + endLines + `echo complete=yes
 `
 
 // Look is the output of LookScript. At is the time on the clock of the runner after
