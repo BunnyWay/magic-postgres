@@ -1,6 +1,6 @@
 # Comparison of `max_wal_size`
 
-Gives the same load to disposable databases that differ only in the limit for the change files: 64 MB (the value of `initdb`), 256 MB, and 1 GB. It measures, and it changes no product part. The [result on Magic Containers](#result-on-magic-containers-25-december-2026) selected 128 MB.
+Gives the same load to disposable databases that differ only in the limit for the change files: 64 MB (the value of `initdb`), 256 MB, and 1 GB. It measures, and it changes no product part. The [result on Magic Containers](#result-on-magic-containers-25-december-2026) selected 128 MB. A later run compared [`wal_compression` and `checkpoint_timeout`](#wal_compression-and-checkpoint_timeout).
 
 | Command | What it does |
 |---|---|
@@ -269,3 +269,99 @@ Image `sha256:f9a7b161…` with its default settings, gVisor, region SE, a 20 GB
 - **Replay:** 3,034 change files needed 633 seconds, 0.21 seconds each on average. 68 of 3,033 intervals were above the limit of 0.5 seconds, and the longest was 15.5 seconds. The cause is not known.
 
 This is one database on one day. It has no comparison with a different limit, and no crash.
+
+## `wal_compression` and `checkpoint_timeout`
+
+**Decision: both defaults stay.**
+
+| Setting | Decision | Why |
+|---|---|---|
+| `wal_compression` | Keep `off` | In normal operation, p95 and p99 are shorter, but the longest wait is not. Directly after a load, p99 and the longest wait are longer, up to 17.1 seconds. This is above the [documented](../../docs/what-works.md#write-times) 16 seconds. |
+| `checkpoint_timeout` | Keep 5 minutes | No clear effect on the stalls. |
+
+The rule: a default changes only if the stalls are shorter by clearly more than the difference between two equal databases.
+
+The image is the one of the [run above](#one-run-of-the-candidate-25-december-2026), with gVisor, region SE, new 10 GB volumes, and backups on. There were two runs. In each run, each case had 3 new databases. One database of each case ran at the same time, and each round started with a different case. The raw numbers are in [testdata](testdata/settings.json).
+
+| Run | Phase | What it does |
+|---|---|---|
+| 1 | Load | 900,000 rows |
+| 1 | After the load | 50 updates each second, for 5 minutes |
+| 1 | Normal | 50 updates each second, for 17 minutes, after `ANALYZE` and a checkpoint |
+| 2 | Slow | The same load, a checkpoint, and 3 updates each second: 13 minutes as a warm-up, and then 32.5 minutes without a break. The table shows the 32.5 minutes. |
+| 2 | Kill | During updates, about 103 MB after the last checkpoint |
+
+At 50 updates each second, the size of the change files starts each checkpoint before the 5 minutes end. So only the slow phase shows checkpoints that the time starts. With 15 minutes, two of them start and end in this phase.
+
+After the kill, the test compared each confirmed update by the ID of its row, and also the text of the row. The first run also had a kill, but it compared only totals. So the table does not have it.
+
+| Median (smallest to largest) | Defaults | `wal_compression = zstd` | `checkpoint_timeout = 15min` | Both |
+|---|---|---|---|---|
+| Load: seconds | 281 (254 to 289) | 235 (228 to 243) | 258 (258 to 284) | 231 (226 to 237) |
+| Load: change files, MB | 1024 (944 to 1048) | 824 (799 to 825) | 964 (942 to 1024) | 792 (788 to 817) |
+| Load: longest wait for the archive, seconds | 15.2 (14.7 to 15.8) | 16.5 (16.2 to 18.1) | 16.6 (14.8 to 17.9) | 16.4 (15.3 to 17.2) |
+| After the load: p95, ms | 4925 (2732 to 6114) | 4969 (1771 to 8186) | 4932 (1693 to 6221) | 5292 (3728 to 9465) |
+| After the load: p99, ms | 7277 (7245 to 8915) | 12216 (10858 to 15780) | 8374 (6603 to 8470) | 12207 (9074 to 14443) |
+| After the load: longest, ms | 9673 (8711 to 10793) | 14367 (13280 to 17135) | 9592 (8559 to 9971) | 14547 (10776 to 17138) |
+| After the load: change files, MB | 272 (268 to 480) | 199 (155 to 218) | 482 (261 to 483) | 257 (174 to 269) |
+| After the load: checkpoints, by size | 4 (4 to 6) | 3 (2 to 3) | 6 (4 to 7) | 3 (3 to 4) |
+| After the load: checkpoints, by time | 0 | 0 | 0 | 0 |
+| After the load: longest wait for the archive, seconds | 12.1 (11.3 to 12.9) | 15.7 (14.8 to 18.6) | 10.7 (6.3 to 11.5) | 15.8 (13.6 to 16.0) |
+| Normal: p95, ms | 12.3 (9.1 to 13.8) | 2.6 (2.6 to 2.7) | 11.3 (5.5 to 11.9) | 2.9 (2.7 to 3.2) |
+| Normal: p99, ms | 1410 (1331 to 1418) | 984 (885 to 995) | 1355 (1276 to 1414) | 963 (927 to 1015) |
+| Normal: longest, ms | 3091 (3066 to 3099) | 3224 (2864 to 3370) | 2933 (2811 to 2955) | 2833 (2699 to 3406) |
+| Normal: change files, MB | 567 (567 to 572) | 325 | 570 (567 to 573) | 327 (325 to 329) |
+| Normal: checkpoints, by size | 8 | 4 | 8 | 4 |
+| Normal: checkpoints, by time | 0 | 0 | 0 | 0 |
+| Normal: longest wait for the archive, seconds | 3.4 (3 to 9.4) | 6.2 (3.6 to 9.1) | 8.9 (3.8 to 9) | 3.7 (3.3 to 8.7) |
+| Normal: CPU of Postgres, seconds | 47.0 (46.7 to 47.3) | 49.4 (48.9 to 49.5) | 46.7 (45.9 to 47.9) | 47.6 (47.5 to 47.6) |
+| Normal: CPU of the other processes, seconds | 20.8 (19.9 to 24.3) | 11.4 (11.1 to 13.2) | 21.0 (20.5 to 23.6) | 12.5 (11.1 to 12.5) |
+| Slow: p95, ms | 2.3 (2.1 to 2.4) | 2.5 (2.4 to 19.4) | 15.7 (2.2 to 19.3) | 15.7 (2.2 to 16.4) |
+| Slow: p99, ms | 3.7 (2.9 to 14.5) | 15.1 (2.9 to 21.4) | 17.5 (4 to 22.4) | 20.3 (2.7 to 22.9) |
+| Slow: longest, ms | 26.8 (26.5 to 43.2) | 35.5 (32.3 to 65.9) | 38.8 (28.3 to 135) | 45.0 (34.7 to 54.4) |
+| Slow: change files, MB | 102 | 66.1 (66.1 to 66.2) | 85.0 (84.9 to 85.0) | 65.6 (65.4 to 65.8) |
+| Slow: checkpoints, by size | 0 | 0 | 0 | 0 |
+| Slow: checkpoints, by time | 7 | 7 | 3 | 3 |
+| Slow: checkpoints, complete | 6 | 6 | 2 | 2 |
+| Slow: longest wait for the archive, seconds | 1.5 (1.3 to 8.7) | 1.9 (1.4 to 5.4) | 1.6 (1.4 to 1.6) | 1.5 (1.4 to 1.6) |
+| Slow: CPU of Postgres, seconds | 24.4 (24.2 to 24.7) | 23.2 (22.0 to 23.3) | 27.9 (26.9 to 30.9) | 26.8 (25.3 to 27.7) |
+| Slow: CPU of the other processes, seconds | 6.5 (5.8 to 6.5) | 5.3 (4.8 to 5.8) | 5.4 (5.4 to 6.4) | 4.6 (4 to 6.2) |
+| Kill: replay, seconds | 0.41 (0.4 to 0.43) | 0.88 (0.87 to 0.97) | 0.41 (0.4 to 0.42) | 0.9 (0.89 to 0.93) |
+| Kill: start of Postgres to first query, seconds | 0.15 (0.1 to 5.7) | 0.06 (0.05 to 0.14) | 0.11 (0.03 to 0.16) | 0.1 (0.08 to 3.5) |
+| Kill: kill to first query, seconds | 60.3 (31.4 to 66.2) | 36.2 (36.0 to 47.5) | 28.6 (19.1 to 54.8) | 41.9 (38.9 to 55.7) |
+| Confirmed rows that are compared | 15707 (15705 to 15708) | 21474 (21457 to 24572) | 15715 (15706 to 15723) | 21613 (21611 to 21774) |
+| Confirmed rows that are lost | 0 | 0 | 0 | 0 |
+
+"By size" means that `max_wal_size` started the checkpoint. The other processes are those of the image, for example the upload. The test tools are not a part of them.
+
+### What this shows
+
+- **`zstd` makes the change files 43% smaller in normal operation, and 20% smaller during a load.** Postgres used 5% more CPU, and the other processes of the image used 45% less.
+- **`zstd` moves the stalls, and does not remove them.** In normal operation, p99 fell from 1.4 to 1.0 seconds in each round. After a load, all 6 databases with `zstd` had a higher p99 than all 6 without it. Most of them also had fewer checkpoints. A larger `max_wal_size` also gave fewer checkpoints and a higher p99 after a load. This is probably the cause, but no test proves it.
+- **`checkpoint_timeout` does nothing at 50 updates each second.** The size starts each checkpoint there. The longest wait was 0.16 seconds shorter, and two equal databases differ by 0.14 seconds.
+- **If the time starts the checkpoints, there is no stall to remove.** In the slow phase, no update waited longer than 0.14 seconds, with 5 and with 15 minutes. 15 minutes made the change files 17% smaller, and `zstd` 35%.
+- **No confirmed update is lost.** The test compared 226,765 confirmed updates of 12 databases after a kill.
+- **The limits are kept in all cases.** The archive waited 18.6 seconds at most, and the limit is 60. Postgres answered 5.7 seconds after its start at most, and the limit is 60.
+
+### The compression methods
+
+The image has `pglz`, `lz4` and `zstd`. One local run for each, with `runc`, 1 CPU, 1 GB of memory, and no limit for the disk. 15,000 updates after a checkpoint:
+
+| Method | Change files, MB | CPU of the container, seconds |
+|---|---|---|
+| `off` | 191 | 4.9 |
+| `pglz` | 183 | 8.8 |
+| `lz4` | 175 | 5.4 |
+| `zstd` | 111 | 6.6 |
+
+So only `zstd` was in the live cases. The rows contain hexadecimal text. Other data compresses differently.
+
+### What this does not show
+
+- One region, one day, and one kind of load. The four databases of a round were on one computer.
+- A recorder asked Postgres 5 times each second, and the settings that show the times of the I/O were on.
+- `zstd` with a smaller `max_wal_size` was not a case.
+- The CPU during and directly after the load is not in the table. Its counter jumped in some databases.
+- The kill ends only Postgres. Most of the time until the first query is the wait for the platform, and it took up to 66 seconds.
+
+The driver is not in the repository.
