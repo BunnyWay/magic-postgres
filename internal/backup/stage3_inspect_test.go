@@ -41,6 +41,8 @@ func TestNoBackupNeedsProof(t *testing.T) {
 		// The tool cannot use a place where its own folders already exist.
 		"empty folder of the tool": {info(3, "missing stanza data", "", "", ""), "", ok(`{"archive/main/":{"type":"file","size":0}}`), Incomplete, 0},
 		"empty folder below":       {info(3, "missing stanza data", "", "", ""), "", ok(`{"backup/main/x/":{"type":"file","size":0}}`), Incomplete, 0},
+		"own paths, empty":         {info(3, "missing stanza data", "", "", ""), "", ok(`{"archive":{"type":"path"},"archive/main":{"type":"path"},"backup/main":{"type":"path"}}`), Empty, 0},
+		"path below":               {info(3, "missing stanza data", "", "", ""), "", ok(`{"backup":{"type":"path"},"backup/main":{"type":"path"},"backup/main/x":{"type":"path"}}`), Incomplete, 0},
 
 		"listing is only a part": {missing, "backup", ok(`{}`), Unknown, 0},
 		"listing denied":         {missing, "", Output{Exit: 41, Stderr: []byte("HTTP request failed with 403")}, Unknown, FailureDenied},

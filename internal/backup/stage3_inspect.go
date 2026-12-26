@@ -219,9 +219,9 @@ func contents(a answer, l Listing, want Want) Repository {
 // nothing decides when the tool finds no backup.
 func nothing(l Listing) Repository {
 	switch {
-	// The tool refuses to begin in a place that has its own folders, also if
-	// they are empty.
-	case len(l.files) > 0, l.marked("archive/" + Stanza), l.marked("backup/" + Stanza):
+	// The tool refuses to begin if one of its own folders has an entry, also if
+	// this is only an empty folder.
+	case len(l.files) > 0, l.entered("archive/" + Stanza), l.entered("backup/" + Stanza):
 		return Repository{State: Incomplete}
 	case l.covers(""):
 		return Repository{State: Empty}

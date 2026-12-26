@@ -22,6 +22,8 @@ type repo struct {
 	db, archive string
 	backups     []string
 	files       map[string]int64
+	// folders have no file. Bunny S3 keeps them.
+	folders []string
 }
 
 func backupJSON(label, kind, prior string, first, last int) string {
@@ -68,6 +70,9 @@ func (r *repo) answers() (history, listing Output) {
 	var files []string
 	for name, size := range r.files {
 		files = append(files, fmt.Sprintf(`%q:{"type":"file","size":%d}`, name, size))
+	}
+	for _, name := range r.folders {
+		files = append(files, fmt.Sprintf(`%q:{"type":"path"}`, name))
 	}
 	code, message := 0, "ok"
 	if len(r.backups) == 0 {

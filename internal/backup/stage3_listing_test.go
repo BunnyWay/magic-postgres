@@ -42,6 +42,27 @@ func TestListing(t *testing.T) {
 	}
 }
 
+// TestFoldersWithoutFiles has the form of a live answer after a deletion: the tool
+// shows a folder of Bunny S3 as a path, and never as a file.
+func TestFoldersWithoutFiles(t *testing.T) {
+	l := listing(t, "backup", `{
+		".": {"type":"path"},
+		"main": {"type":"path"},
+		"main/20261101-030000F": {"type":"path"},
+		"main/20261101-030000F_20261103-030000I": {"type":"path"},
+		"main/20261101-030000F_20261103-030000I/": {"type":"file","size":0,"time":1},
+		"main/20261108-030000F": {"type":"path"},
+		"main/20261108-030000F/bundle": {"type":"path"},
+		"main/20261108-030000F/bundle/1": {"type":"file","size":0,"time":1},
+		"main/20261108-030000F/pg_data": {"type":"path"},
+		"../20261108-030000F": {"type":"path"}}`)
+	slices.Sort(l.folders)
+	want := []string{"backup/main/20261101-030000F", "backup/main/20261101-030000F_20261103-030000I", "backup/main/20261108-030000F/pg_data"}
+	if !slices.Equal(l.folders, want) {
+		t.Errorf("%v, want %v", l.folders, want)
+	}
+}
+
 func TestListingRefusesUncertainAnswers(t *testing.T) {
 	for name, o := range map[string]Output{
 		"failed":             {Exit: 41, Stdout: []byte(`{}`)},

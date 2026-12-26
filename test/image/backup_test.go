@@ -240,7 +240,7 @@ func TestUnclearPlace(t *testing.T) {
 		"other file":         place + "notes.txt",
 		"only one half":      place + "archive/main/archive.info",
 		"unknown backup":     place + "backup/main/20261201-000000F/bundle/1",
-		"folder without end": place + "archive/main/",
+		"folder without end": place + "archive/main/19-1/",
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := S3(t)
@@ -255,6 +255,22 @@ func TestUnclearPlace(t *testing.T) {
 			Start(t, Options{Volume: volume}).Stop()
 			refusedEverywhere(t, Options{Volume: volume, S3: s}, "REFUSED MP307")
 		})
+	}
+}
+
+// TestEmptyFolders has only the two folders of the backup tool, without an entry. The
+// tool begins there, so the image does it too. With an entry, the tool refuses.
+func TestEmptyFolders(t *testing.T) {
+	s := S3(t)
+	t.Parallel()
+	s.Write(place+"archive/main/", nil)
+	s.Write(place+"backup/main/", nil)
+	d := Start(t, Options{Volume: docker.Volume(t), S3: s})
+	waitFor(t, d, fullDone, 1, time.Minute)
+
+	s.Write("other/repo/archive/main/19-1/", nil)
+	if o := tool(t, d, "stanza-create", "--no-online", "--repo1-path=/other/repo"); o.Exit == 0 || !strings.Contains(string(o.Stderr), "not empty") {
+		t.Errorf("the tool begins in a folder with an entry: exit %d, %s", o.Exit, o.Stderr)
 	}
 }
 
