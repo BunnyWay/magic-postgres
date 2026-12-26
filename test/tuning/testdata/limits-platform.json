@@ -1,7 +1,6 @@
 {
- "started": "2026-12-25T14:06:10Z",
  "machine": {
-  "image": "ghcr.io/bunnyway/magic-postgres-candidate:canary-e8159a0-51665737636@sha256:21dd4f0cb9e0898df1d581646bfd10bd584c9658c3b557fdaf7d6ac5b08f3254",
+  "image": "an earlier version of bunnyway/magic-postgres",
   "memory": "34359738368",
   "cpus": "8.0",
   "device": "Magic Containers, SE, 10 GB volume"

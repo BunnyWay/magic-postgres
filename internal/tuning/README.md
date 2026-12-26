@@ -1,27 +1,27 @@
 # tuning
 
-Recommends Postgres settings. The values are careful assumptions. Nobody measured the profiles on Magic Containers, so do not call them optimal. For the change files, only 64, 128, and 256 MB were compared there.
+Recommends Postgres settings. The values are careful assumptions. Nobody measured the profiles on Magic Containers, so do not call them optimal. Only the [settings for the change files](#change-files-of-a-new-database) were compared there.
 
 - **Active in the image:** only the [limits for the change files of a new database](#change-files-of-a-new-database).
-- **Not active:** the profiles for a CPU and memory budget. No part of the image uses them.
+- **Not active:** the profiles for an amount of CPU and memory. No part of the image uses them.
 
 | Part | Responsibility |
 |---|---|
 | `Detect` | The CPU and memory limits of the cgroup, v1 and v2. A value that it does not understand makes that resource unknown. |
-| `Resolve` | The profile for a budget |
+| `Resolve` | The profile for an amount of CPU and memory |
 | `Render` | The lines for `postgresql.conf` |
 | `Assigned`, `AssignedArgs` | The names that the administrator set |
 | `Fresh`, `InitArgs` | The limits for the change files of a new database, as options for `initdb` |
 | `capture` | A tool for tests: the settings that a running Postgres really uses |
 | `cmd/tuning` | Shows a profile, and writes the evidence |
 
-## Budget
+## CPU and memory for a profile
 
 | Known | Memory for the profile | CPU |
 |---|---|---|
-| Explicit budget | All of it | All of it |
+| Explicit amount | All of it | All of it |
 | Only a quota | **Half**, because the quota can include the app | All of it |
-| Explicit budget above the quota | As with only a quota | The quota |
+| Explicit amount above the quota | As with only a quota | The quota |
 | Nothing | The smallest profile | 1 |
 
 The number of CPUs of the host never counts. The largest profile that fits applies.
@@ -41,7 +41,7 @@ The number of CPUs of the host never counts. The largest profile that fits appli
 | Parallel workers, at most | 0 | 0 | 1 | 2 |
 | `io_max_workers` | 2 | 2 | 4 | 4 |
 
-- In the 1GB column, `shared_buffers`, `wal_buffers`, `work_mem`, `maintenance_work_mem`, `autovacuum_work_mem`, `max_connections`, and the parallel workers come from the research in `plans/gvisor-tuning.md`. All other values are derived.
+- In the 1GB column, `shared_buffers`, `wal_buffers`, `work_mem`, `maintenance_work_mem`, `autovacuum_work_mem`, `max_connections`, and the parallel workers come from research about Postgres in gVisor. All other values are derived.
 - Parallel workers are also below the number of CPUs, so 1 CPU has none.
 - `shared_buffers` stays at 256 MB. A clean stop writes it with 10 MB/s, so it needs up to 27 of the 30 seconds.
 - `max_wal_size` is 1/16 of the volume, 1 GB at most. `min_wal_size` is a quarter of it. Without the size of the volume and of the change files, or on a volume below 2 GB, there is no recommendation.
@@ -63,6 +63,15 @@ It never recommends a value for `fsync`, `full_page_writes`, `synchronous_commit
 - **The reserve stays.** The limit is at most 1/32 of the volume. This is less than half of the free space that the guard for an S3 outage protects. A test compares it with the guard.
 - **128 MB comes from a comparison on Magic Containers.** With 256 MB, the p95 and p99 of the updates were clearly worse. [test/tuning](../../test/tuning/README.md) has the results.
 
+### Defaults of Postgres that stay
+
+The image does not set `wal_compression` or `checkpoint_timeout`. A [comparison on Magic Containers](../../test/tuning/README.md#wal_compression-and-checkpoint_timeout) looked for shorter write stalls:
+
+- **`wal_compression` stays `off`.** With `zstd`, the change files are 43% smaller in normal operation, but the longest wait is not shorter. Directly after a load, it is longer: up to 17.1 seconds, and 10.8 without `zstd`.
+- **`checkpoint_timeout` stays 5 minutes.** 15 minutes had no clear effect on the stalls.
+
+A value in `POSTGRES_CONFIG` wins.
+
 ### In the image
 
 **Active.** The supervisor gives `InitArgs(Fresh(...))` to `initdb` when it creates a database:
@@ -82,7 +91,7 @@ It never recommends a value for `fsync`, `full_page_writes`, `synchronous_commit
 4. **Existing database:** never remove a line. An app can need its 100 connections.
 5. **Restore:** use no profile until the replay is complete. If `max_connections` is lower than in the source, Postgres stops with `insufficient parameter settings`. A test shows this. `hot_standby = off` also prevents it.
 6. **Quota:** call `Detect(os.ReadFile)` once at each start. Log its error, and continue with the limits that it returns.
-7. **Explicit budget:** it needs new settings, and `internal/settings` does not have them yet.
+7. **Explicit amount of CPU and memory:** it needs new settings, and `internal/settings` does not have them yet.
 8. **Check:** `server.Check` must accept the complete configuration before the start. If it fails only with the profile, start without the profile.
 
 Do not activate a profile before the acceptance below.
@@ -96,7 +105,7 @@ TUNING_DSN=... go run ./internal/tuning/cmd/tuning capture -volume 20GB > eviden
 
 `capture` needs an administrator, and changes nothing. It writes the settings in effect and their source, the limits of the cgroup, the kernel, `/dev/shm`, and the differences to the profile. A fixed list of names keeps secrets out. If a setting that protects the data is not on, it fails: do not measure such a database. `timings` is always `not measured`.
 
-### Local result, 24 December 2026
+### Local result
 
 `postgres:19-trixie` (19.0), `runc`, cgroup v2:
 
@@ -107,11 +116,11 @@ TUNING_DSN=... go run ./internal/tuning/cmd/tuning capture -volume 20GB > eviden
 
 ## Acceptance on Magic Containers
 
-**State: the facts of the platform are known. No profile ran there.** The budget, the names, and the cleanup follow [test/platform](../../test/platform/README.md).
+**State: the facts of the platform are known. No profile ran there.** The costs, the names, and the cleanup follow [test/platform](../../test/platform/README.md).
 
 ### What the platform shows
 
-Measured on 25 December 2026 in region DE, with the image `e8159a0` and `bunny apps exec … -- bash -c`. One app had one container, and one had two.
+Measured in region DE, with an earlier version of the image and `bunny apps exec … -- bash -c`. One app had one container, and one had two.
 
 | Question | Command | Result |
 |---|---|---|
@@ -129,7 +138,7 @@ Then compare each profile with the present defaults. Use the same image digest, 
 |---|---|---|
 | Writes at a fixed rate, with backups | p95 and p99, archive delay | Not worse than the defaults. The archive queue does not grow. |
 | Reads, warm and cold | p95 and p99, throughput | Not worse than the defaults |
-| Queries that sort and spill, with all connections | Most memory of the pod | Below 75% of the budget, and no kill |
+| Queries that sort and spill, with all connections | Most memory of the pod | Below 75% of the memory for the profile, and no kill |
 | Clean stop under full load | Time until the end | Below 30 seconds in each run |
 | Kill with the most change files | Time until the first query | Recorded, and accepted by a person |
 | S3 away, then back | Free space, queue | The writes continue, and the queue becomes empty |

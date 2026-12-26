@@ -1,5 +1,4 @@
 {
-  "started": "2026-12-25T09:40:13.532097916Z",
   "machine": {
     "image": "postgres:19-trixie",
     "memory": "1g",
