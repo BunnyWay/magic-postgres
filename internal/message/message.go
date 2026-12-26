@@ -106,7 +106,7 @@ var (
 	WrongMount = add(Message{
 		Code: "MP207", Level: Refusal,
 		What: "The volume is in the wrong folder, so a new database cannot use it.",
-		Next: "Attach the volume at /var/lib/postgresql, then deploy again.",
+		Next: "Move the volume to /var/lib/postgresql. On Magic Containers, use Manage mounts in the dashboard. A deploy does not move it.",
 	})
 	VolumeInUse = add(Message{
 		Code: "MP208", Level: Refusal,

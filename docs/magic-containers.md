@@ -172,7 +172,7 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 ## Change something later
 
-**A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env`, and still reports success.
+**A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env` or `volumes`, and still reports success.
 
 Each change below starts a new container, and the database is not available during this time. In tests on the platform, this was 3 to 5 seconds without backups, and 34 to 36 seconds with backups and an app in the same pod. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
 
@@ -209,6 +209,20 @@ These steps passed on Magic Containers, from the private test image `e8159a0` to
 
 - **After a restore, there is no way back to `e8159a0`.** After a restore with `RESTORE_APPROVAL`, this old image refuses the volume with `MP409`. The data stays on the volume, and the newer image still opens it. Only local tests showed this.
 - Do not run `ALTER EXTENSION … UPDATE` before you are sure. An older image cannot undo it.
+
+### The volume
+
+A deploy does not add a volume to an existing app, and does not move one to a different folder. Tests on Magic Containers showed this, also with a new image. The CLI has no command for it. Use the dashboard: open your app, then **Volumes**.
+
+| Problem | Log | Correction |
+|---|---|---|
+| The volume is in a folder below `/var/lib/postgresql` | `MP207`, and the database does not start | **...**, **Manage mounts**: set the path to `/var/lib/postgresql` |
+| The volume is in a folder outside `/var/lib/postgresql` | `MP206`, and the database starts **without the volume** | The same |
+| The app has no volume | `MP206`, and the database starts | **Add Volume**, with the path `/var/lib/postgresql` |
+
+**With `MP206`, the change deletes the database,** because its data is only in the container. Copy the data with `pg_dump` first.
+
+The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. We did not test them with this image. Correct `bunny.jsonc` too, for a new app.
 
 ### A setting that is not a secret
 
@@ -289,6 +303,7 @@ Postgres also stopped cleanly under load: in 3.3 and 5.4 seconds, with 50 update
 Each point below still needs a test there with your approval:
 
 - The template with a public endpoint, and the command that adds an endpoint for your app.
+- The steps in the dashboard to [move or add a volume](#the-volume).
 - The steps to add a registry. The tests used one that existed.
 - The image restores more than 490 MB after an approval.
 - The image itself deletes old backups on Bunny Storage. See [What is tested](backups.md#what-is-tested). Above 100 GB of backups, it deletes nothing.
