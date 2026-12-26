@@ -1,7 +1,7 @@
 // Package settings is the single source of all customer settings.
 //
-// The README table, ENV in the Dockerfile, and the check at start all come from
-// All. To add a setting, add one entry there and run "make generate".
+// The tables of the README and of the page on Docker Hub, ENV in the Dockerfile, and
+// the check at start all come from All. To add a setting, add one entry there and run "make generate".
 package settings
 
 import "slices"
@@ -18,11 +18,11 @@ type Setting struct {
 	// DefaultText replaces Default in the documentation, for a default that
 	// the image calculates.
 	DefaultText string
-	// Help is one or two short sentences for the README.
+	// Help is one or two short sentences for the tables.
 	Help string
 	// Secret values never appear in logs, problems, or documentation.
 	Secret bool
-	// Test marks a setting that only tests use. The README table and ENV do not
+	// Test marks a setting that only tests use. The tables and ENV do not
 	// have it.
 	Test bool
 	// check returns what is wrong with a value, or an empty string.

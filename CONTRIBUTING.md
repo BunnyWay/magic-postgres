@@ -18,7 +18,7 @@ You need Docker. For the tests and the generator, you also need Go. `go.mod` has
 | `make test-fast` | Runs the tests without containers | Go |
 | `make test-image` | Runs the tests of the real image | Go, Docker |
 | `make test` | Runs all tests | Go, Docker |
-| `make generate` | Writes the settings into the README and the Dockerfile | Go |
+| `make generate` | Writes the settings into the README, the page on Docker Hub, and the Dockerfile | Go |
 
 ## Local setup
 
@@ -64,7 +64,7 @@ Each part has one responsibility:
 
 1. Add one entry in `internal/settings`. A secret needs `Secret: true`, and never has a default. A setting only for tests needs `Test: true`.
 2. Add a setting only together with the part that uses it. If it can have no effect, give a warning such as `MP103`.
-3. Run `make generate`. It writes the table of the README, and `ENV` of the Dockerfile. A test fails if one is old. Do not edit them by hand.
+3. Run `make generate`. It writes the tables of the README and of the [page on Docker Hub](docs/docker-hub.md), and `ENV` of the Dockerfile. A test fails if one is old. Do not edit them by hand.
 
 A problem or a log line never contains the value of a setting.
 

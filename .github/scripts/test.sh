@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # The groups do not depend on each other, so they run at the same time.
 if [[ $# == 0 ]]; then
-  printf '%s\n' release-tag release-check publish authorize verify build check workflows | xargs -P 4 -n 1 bash ./test.sh || exit 1
+  printf '%s\n' release-tag release-page release-check publish authorize verify build check workflows | xargs -P 4 -n 1 bash ./test.sh || exit 1
   echo "The release scripts and workflows are correct."
   exit
 fi
@@ -55,10 +55,16 @@ case "${*: -1}" in
   "$hub/auth/token")
     [[ $(jq -r "[.identifier, .secret] | join(\":\")") == "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" && $HUB_FAILS != session ]] || exit 22
     printf "{\"access_token\":\"session-for-tests\"}" ;;
-  "$repository") [[ $(cat) == "Authorization: Bearer session-for-tests" ]] || exit 22; printf "%s" "$PAGE" ;;
+  "$repository")
+    [[ "$*" == *"-H @-"* ]] || { printf "%s" "${SHOWN:-$(cat "$CALLS.page")}"; exit; } # A reader without a login.
+    [[ $(cat) == "Authorization: Bearer session-for-tests" ]] || exit 22
+    [[ "$*" == *"-X PATCH"* ]] || { printf "%s" "$PAGE"; exit; }
+    [[ $HUB_FAILS != page ]] || exit 22
+    file=${*: -2:1}
+    cat "${file#@}" >"$CALLS.page" ;;
   *) exit 9 ;;
 esac'
-stand_in git '[[ "$*" == "-C source rev-parse HEAD" ]] && echo "$SOURCE_COMMIT"'
+stand_in git '[[ "$*" == "-C $SOURCE rev-parse HEAD" ]] && echo "$SOURCE_COMMIT"'
 stand_in go '[[ "$*" != "$GO_FAILS" ]] || { echo "go failed"; exit 1; }'
 stand_in docker '
 [[ $1 != "$MAIN_MOVES_AT" ]] || cp "$MOVED" "$MAIN"
@@ -166,7 +172,7 @@ good=(
   "IMAGE_ID=sha256:$(repeat b 64)" "LOCAL_ID=sha256:$(repeat b 64)" "LOCAL_REVISION=$sha"
   "DIGEST=sha256:$(repeat c 64)" "TAG=$candidate" VERIFY_PAUSE=0
   "$(images)" TAGS_2= "RIGHTS=$(rights "$can_push")" 'PAGE={"permissions":{"read":true,"write":true,"admin":true}}'
-  PULL_FAILS=no STOPS_AT=never WRITTEN=
+  PULL_FAILS=no STOPS_AT=never WRITTEN= SHOWN=
 )
 digest=sha256:$(repeat c 64)
 wrong=sha256:$(repeat d 64)
@@ -183,7 +189,9 @@ run() { # script, changes. MAIN_NOW and SUITE_NOW are the answers about main and
   # A release starts in the public repository, after its candidate.
   [[ $script != release-* ]] || set -- "REPOSITORY_ANSWER=$public_repository" "$listed" "TAG=$release" "$@"
   [[ $script != verify ]] || set -- "$listed" "$@"
-  rm -rf "$work/calls" "$work/calls.registry" "$work/calls.builds" "$work/output" "$work/summary"
+  # The real texts of this repository.
+  [[ $script != release-page ]] || set -- SOURCE=../.. "$@"
+  rm -rf "$work/calls" "$work/calls.page" "$work/calls.registry" "$work/calls.builds" "$work/output" "$work/summary"
   mkdir "$work/calls.registry"
   while read -r tag tagged; do [[ -z $tag ]] || echo "$tagged" >"$work/calls.registry/$tag"; done <<<"${HAS-}"
   : >"$work/calls"
@@ -203,7 +211,7 @@ refuses() { # name, message, script, changes
   # Only builtins: this runs for each case, and a new process is slow.
   [[ $(<"$work/log") == *"$message"* ]] || { fail "$name: wrong reason"; cat "$work/log"; }
   calls=$'\n'$(<"$work/calls")
-  if [[ $calls == *$'\n'"docker push"* || $calls == *$'\n'"docker buildx imagetools create"* ]]; then fail "$name: pushed"; fi
+  if [[ $calls == *$'\n'"docker push"* || $calls == *$'\n'"docker buildx imagetools create"* || $calls == *" -X PATCH "* ]]; then fail "$name: pushed"; fi
   [[ ! -s $work/output && ! -s $work/summary ]] || fail "$name: wrote a result"
   no_leak "$name"
 }
@@ -624,6 +632,55 @@ $look $remote:19" ]] || fail "the release does more than two tags, or in a diffe
     HAS="$release $digest" refuses "no moving tag" "does not have the digest" release-verify
     ;;
 
+  release-page) # The page changes only after both tags have the correct digest.
+    tags="does not have the digest" both="$release $digest"$'\n'"19 $digest"
+    refuses "page: no tags" "$tags" release-page
+    HAS="$release $digest" refuses "page: no moving tag" "$tags" release-page
+    HAS="19 $digest" refuses "page: no release tag" "$tags" release-page
+    HAS="$release $wrong"$'\n'"19 $digest" refuses "page: wrong digest of the release tag" "$tags" release-page
+    HAS="$release $digest"$'\n'"19 $wrong" refuses "page: wrong digest of the moving tag" "$tags" release-page
+    HAS=$both
+    starts release-page
+    only_public_repository release-page
+    refuses "page: no user name" "no user name or no token" release-page DOCKERHUB_USERNAME=
+    refuses "page: no token" "no user name or no token" release-page DOCKERHUB_TOKEN=
+    refuses "page: no digest" "digest has a wrong format" release-page DIGEST=
+    refuses "page: tag of a candidate" "The tag has a wrong format" release-page "TAG=$candidate"
+    refuses "page: source of a different commit" "source is from a different commit" release-page "SOURCE_COMMIT=$scripts_sha"
+
+    # Each failure of the page is visible, and says that the image is ready.
+    ready="The image has both tags, and is ready. Only the page on Docker Hub is not."
+    mkdir -p "$work/source/docs"
+    cp ../../Dockerfile "$work/source"
+    refuses "page: no page in the commit" "$ready The commit has no page" release-page "SOURCE=$work/source"
+    cp ../../docs/docker-hub.md "$work/source/docs"
+    for text in "" "$(repeat a 101)" $'a"\norg.opencontainers.image.description="b'; do
+      echo "LABEL org.opencontainers.image.description=\"$text\"" >"$work/source/Dockerfile"
+      refuses "page: short text '$text'" "$ready The commit has no correct short text" release-page "SOURCE=$work/source"
+    done
+    refuses "page: no session" "$ready Docker Hub does not accept the token" release-page HUB_FAILS=session
+    page_fails() { # name, message, change
+      if run release-page "$3"; then fail "page: $1: accepted"; fi
+      grep -qF "::error::$ready $2" "$work/log" || { fail "page: $1: wrong reason"; cat "$work/log"; }
+      [[ ! -s $work/summary ]] || fail "page: $1: wrote a result"
+      if grep -qE "$writes" "$work/calls"; then fail "page: $1: changed a tag"; fi
+      no_leak "page: $1"
+    }
+    page_fails "no right to edit" "Docker Hub does not accept the text" HUB_FAILS=page
+    page_fails "old text" "It does not show the new text" 'SHOWN={"description":"old","full_description":"old"}'
+    page_fails "unclear answer" "It does not show the new text" 'SHOWN={}'
+
+    accepts "page" release-page
+    [[ $(jq -r .full_description "$work/calls.page") == "$(cat ../../docs/docker-hub.md)" ]] || fail "page: a different text"
+    grep -qF "image.description=\"$(jq -r .description "$work/calls.page")\"" ../../Dockerfile || fail "page: a different short text"
+    [[ $(jq -c keys "$work/calls.page") == '["description","full_description"]' ]] || fail "page: it changes more than the texts"
+    if grep -qE "^docker login|$writes" "$work/calls"; then fail "page: has a login for images, or writes a tag"; fi
+    [[ $(grep -c -- '-X PATCH' "$work/calls") == 1 && $(grep -n -- '-X PATCH' "$work/calls" | cut -d: -f1) -gt $(grep -n '^docker buildx imagetools inspect' "$work/calls" | tail -1 | cut -d: -f1) ]] \
+      || fail "page: not one change after the check of both tags"
+    grep -qF "text of commit \`$sha\`" "$work/summary" || fail "page: no result in the summary"
+    no_leak "page"
+    ;;
+
   check) # The check of the token only reads.
     starts hub-check
     refuses "check: wrong login" "refuses the login" hub-check LOGIN_FAILS=yes
@@ -681,9 +738,10 @@ $always -H @- $hub/namespaces/bunnyway/repositories/magic-postgres" ]] || { fail
     done) == \
 "candidate.yml: docker-hub: .github/scripts/publish.sh
 docker-hub-check.yml: docker-hub: .github/scripts/hub-check.sh
-release.yml: docker-hub: .github/scripts/release-tag.sh" ]] || fail "a different step can read a secret"
+release.yml: docker-hub: .github/scripts/release-tag.sh
+release.yml: docker-hub: .github/scripts/release-page.sh" ]] || fail "a different step can read a secret"
     if grep -nHE 'secrets|DOCKERHUB' ./*.yml | grep -vE ':[0-9]+:#|:          (DOCKERHUB_(USERNAME|TOKEN)): \$\{\{ secrets\.\1 \}\}$'; then fail "a secret has a different name or a different place"; fi
-    [[ $(cat ./*.yml | grep -c 'secrets\.') == 6 && $(cat ./*.yml | grep -c 'environment:') == 3 ]] || fail "not exactly three steps with the two secrets"
+    [[ $(cat ./*.yml | grep -c 'secrets\.') == 8 && $(cat ./*.yml | grep -c 'environment:') == 4 ]] || fail "not exactly four steps with the two secrets"
     forbid "a workflow uses the packages of GitHub" 'packages:|ghcr'
     forbid "a workflow has a right to write" ': *write|write-all'
     forbid "a trigger runs foreign code with rights" 'pull_request_target|workflow_run|repository_dispatch|issue_comment'
@@ -714,10 +772,10 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
     done
     # The jobs that read as a customer have no token.
     for file in candidate.yml release.yml; do
-      if sed -n '/^  verify:/,$p' "$file" | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
+      if sed -n '/^  verify:/,/^  page:/p' "$file" | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
     done
     # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
-    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
+    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
     [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 2 && $(grep -c ' ref:' candidate.yml) == 2 ]] || fail "the source is not the input commit"
     [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
@@ -726,9 +784,11 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
     [[ $(grep -h 'inputs\.branch' ./*.yml) == '          BRANCH: ${{ inputs.branch }}' ]] || fail "the branch input has a different place"
     [[ $(grep -lx '  group: image-tags' ./*.yml | xargs) == "./candidate.yml ./release.yml" ]] || fail "a candidate and a release can run together"
     for name in commit digest tag; do
-      [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 3 ]] || fail "a release script does not get the input $name"
+      [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 4 ]] || fail "a release script does not get the input $name"
     done
-    [[ $(grep -c ' run:' release.yml) == 3 ]] || fail "the release has a different number of steps"
+    [[ $(grep -c ' run:' release.yml) == 4 ]] || fail "the release has a different number of steps"
+    # The page is a separate job after the check of both tags. Its text comes from the commit of the image.
+    [[ $(sed -n '/^  page:/,$p' release.yml | grep -cE '^    needs: verify$|^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 4 ]] || fail "the page has a different place or source"
     for file in ./*.yml; do
       grep -qx 'permissions: {}' "$file" || fail "$file: rights by default"
       [[ $(grep -c 'uses: actions/checkout@' "$file") == $(grep -c 'persist-credentials: false' "$file") ]] || fail "$file: checkout keeps the token"

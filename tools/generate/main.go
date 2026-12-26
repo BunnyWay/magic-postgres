@@ -1,4 +1,5 @@
-// Command generate writes the settings into the README and the Dockerfile.
+// Command generate writes the settings into the README, the page on Docker Hub, and
+// the Dockerfile.
 package main
 
 import (
@@ -10,8 +11,9 @@ import (
 
 func main() {
 	for name, update := range map[string]func(string) (string, error){
-		"README.md":  settings.UpdateReadme,
-		"Dockerfile": settings.UpdateDockerfile,
+		"README.md":          settings.UpdateTable,
+		"docs/docker-hub.md": settings.UpdateTable,
+		"Dockerfile":         settings.UpdateDockerfile,
 	} {
 		old, err := os.ReadFile(name)
 		if err != nil {

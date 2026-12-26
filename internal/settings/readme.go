@@ -27,9 +27,10 @@ func Table() string {
 	return b.String()
 }
 
-// UpdateReadme replaces the generated table in the README text.
-func UpdateReadme(readme string) (string, error) {
-	return replace(readme, tableStart, "\n"+Table()+"\n", tableEnd)
+// UpdateTable replaces the generated table in the text of the README, or of the page
+// on Docker Hub.
+func UpdateTable(text string) (string, error) {
+	return replace(text, tableStart, "\n"+Table()+"\n", tableEnd)
 }
 
 // replace writes a new text between two lines of a file.

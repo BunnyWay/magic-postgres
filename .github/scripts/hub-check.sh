@@ -4,9 +4,6 @@
 # Input: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# The headers and the body come from a pipe, so no secret is in the list of processes.
-ask() { curl -q -sS --fail --max-time 20 --retry 3 "$@"; }
-
 need_start
 login
 
@@ -28,8 +25,7 @@ push=$(jq -ser --arg name "$IMAGE" '
 # of an organization can also have the scope Repository Edit, and the documentation names
 # no field that shows it. So there is no clear "yes" or "no" here.
 page=unknown
-if session=$(jq -n '{identifier: env.DOCKERHUB_USERNAME, secret: env.DOCKERHUB_TOKEN}' \
-  | ask -H 'Content-Type: application/json' --data @- "$HUB/auth/token" | jq -er '.access_token | strings' 2>/dev/null); then
+if session=$(hub_session); then
   page=$(printf 'Authorization: Bearer %s\n' "$session" \
     | ask -H @- "$HUB/namespaces/${IMAGE%/*}/repositories/${IMAGE#*/}" \
     | jq -er '.permissions | if .admin == true then "likely" else "unknown" end' 2>/dev/null) || page=unknown

@@ -214,7 +214,7 @@ func TestReadmeIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := UpdateReadme(string(readme))
+	updated, err := UpdateTable(string(readme))
 	if err != nil {
 		t.Fatal(err)
 	}
