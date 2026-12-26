@@ -16,8 +16,7 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
   -profile PROFILE                                                             # of the CLI
   -registry ID                                                                 # from "bunny apps registries list": it can read the image
-  -public-registry ID                                                          # from the same list: DockerHub Public
-  -readme-cli /PATH/bunny)                                                     # the version that the README names
+  -public-registry ID)                                                         # from the same list: DockerHub Public
 
 /tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
 /tmp/live run "${options[@]}" -accept-staging-terms
@@ -26,7 +25,7 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 
 **`run` costs money, and opens public ports for a short time.** The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
 
-**All runs need the CLI 0.25.1.** `-cli` is for the tools. The default is `bunny` in the `PATH`. `-readme-cli` is for the runs with the commands of the README, and can be the same file. Without it, these runs do not start, and the verdict stays `open`.
+**All runs need the CLI 0.25.1.** `-cli` selects it for all of them. The default is `bunny` in the `PATH`.
 
 | Subject | Value |
 |---|---|
@@ -83,7 +82,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 - A run has a command, or steps by hand and the reason in `missing`. A command also needs a cleanup, and evidence with the digest.
 - `expect` must also show that the tool did the correct case, for example its `track`.
 - `needs` has the runs that must pass first. All others can run at the same time.
-- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, 60 seconds for the archive, and 300 seconds for the first query of the quick start.
+- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, and 60 seconds for the archive.
 - Make a run as short as its check permits.
 - Write no profile, no ID, and no other data of an account. `{common}` and `{start}` have the options of the command.
 

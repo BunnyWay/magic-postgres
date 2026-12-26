@@ -45,6 +45,12 @@ func open(cmd *exec.Cmd, wait time.Duration) (*terminal, error) {
 			return nil, code
 		}
 	}
+	// Without a size, the progress line of the CLI never ends.
+	size := [4]uint16{40, 120} // Rows and columns.
+	if _, _, code := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&size))); code != 0 {
+		file.Close()
+		return nil, code
+	}
 	other, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
 		file.Close()

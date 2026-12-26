@@ -80,7 +80,7 @@ type Value struct {
 func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "readme_cli", "home", "common", "program", "start", "readme"}
+	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme"}
 	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 
