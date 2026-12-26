@@ -151,7 +151,7 @@ Three different apps got the same address, one after the other. So an address do
 
 ## What a pass does not prove
 
-A production authority, a renewal, a domain in DNS, IPv6, CDN endpoints, other regions, load, and attacks.
+A production authority, a renewal, a domain in DNS, CDN endpoints, other regions, load, and attacks.
 
 ## Tests
 

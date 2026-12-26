@@ -61,7 +61,7 @@ func TestNewIssuer(t *testing.T) {
 }
 
 func TestIssue(t *testing.T) {
-	for _, n := range []tlsconfig.Names{names(t, "db.bunny.net"), names(t, "", "9.9.9.9", "2620:fe::fe")} {
+	for _, n := range []tlsconfig.Names{names(t, "db.bunny.net"), names(t, "", "9.9.9.9", "8.8.8.8")} {
 		a := newAuthority(t)
 		i := newIssuer(t, a, n)
 		r := &x509.CertificateRequest{}

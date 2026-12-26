@@ -87,7 +87,7 @@ var All = []Setting{
 		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
 	{Name: AllowedIPs, DefaultText: "Nobody", check: addresses,
-		Help: "IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody."},
+		Help: "IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody."},
 	{Name: TLSDomain, check: domain,
 		Help: "The domain name for the TLS certificate."},
 	{Name: TLSCertificate, check: pemBlock,
@@ -101,7 +101,7 @@ var All = []Setting{
 	{Name: ACMEListen, check: listen,
 		Help: "Where the container answers the checks of the authority, for example `0.0.0.0:80`. Port 80 of the public address must lead to it."},
 	{Name: ACMEPublicIPs, check: publicIPs,
-		Help: "The public IP addresses for the certificate, separated by commas. Use `TLS_DOMAIN` instead if you have a domain."},
+		Help: "The public IPv4 addresses for the certificate, separated by commas. Use `TLS_DOMAIN` instead if you have a domain."},
 	{Name: ACMEProfile, check: profile,
 		Help: "The type of the certificate, for example `shortlived`. Some authorities need it for an IP address."},
 

@@ -147,7 +147,7 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 1. Get a certificate for a domain name, for example `db.example.com`. This template does not get one itself: see [the parts that are off](#parts-that-are-off).
 2. Write the certificate and the key into `.env`, between the quotes.
-3. Set `ALLOWED_IPS` to the addresses of your clients. The CLI makes an IPv4 address, so use IPv4. `check.sh` refuses `/0`.
+3. Set `ALLOWED_IPS` to the IPv4 addresses of your clients. `check.sh` refuses `/0`.
 4. Deploy the new app. Then find the address, and create an A record for it:
 
    ```sh
@@ -296,7 +296,6 @@ Each point below still needs a test there with your approval:
 - An update during a load, a backup, or an outage of S3. It passed only local tests.
 - Postgres stops cleanly in 30 seconds during a large load. The file has no field for this time.
 - A chain of several certificates arrives unchanged.
-- Access from outside over IPv6.
 
 The old test image `e8159a0` is older than this guide. It cannot restore, and refuses an empty volume with `MP401`. It never deletes backups, and its status has no backup ID.
 

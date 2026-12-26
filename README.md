@@ -212,14 +212,14 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `RESTORE_FROM` | Own backup | The backup ID of the database to copy. |
 | `RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
-| `ALLOWED_IPS` | Nobody | IP addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0, ::/0` is everybody. |
+| `ALLOWED_IPS` | Nobody | IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody. |
 | `TLS_DOMAIN` | None | The domain name for the TLS certificate. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate for connections from outside, in PEM format. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
 | `ACME_DIRECTORY` | None | Gets the TLS certificate from this ACME authority. It is the `https://` address of its directory. It needs the next two settings, and a name. |
 | `ACME_ACCEPT_TERMS` | None | `yes` accepts the terms of the authority. Read them first. |
 | `ACME_LISTEN` | None | Where the container answers the checks of the authority, for example `0.0.0.0:80`. Port 80 of the public address must lead to it. |
-| `ACME_PUBLIC_IPS` | None | The public IP addresses for the certificate, separated by commas. Use `TLS_DOMAIN` instead if you have a domain. |
+| `ACME_PUBLIC_IPS` | None | The public IPv4 addresses for the certificate, separated by commas. Use `TLS_DOMAIN` instead if you have a domain. |
 | `ACME_PROFILE` | None | The type of the certificate, for example `shortlived`. Some authorities need it for an IP address. |
 | `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
 | `SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |

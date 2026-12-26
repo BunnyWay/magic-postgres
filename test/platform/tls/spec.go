@@ -39,7 +39,7 @@ const (
 var NotProven = []string{
 	"A certificate of a public authority, ACME, its terms, and a renewal.",
 	"A domain in DNS: the client connects to the IP address, and checks a reserved name.",
-	"IPv6, CDN endpoints, and other regions.",
+	"CDN endpoints, and other regions.",
 	"Load, or an attack on the public port.",
 }
 

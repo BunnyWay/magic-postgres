@@ -54,11 +54,9 @@ func (s *site) start(volume, profile string) {
 // verified connects with a full check of the name and of the authority.
 func (s *site) verified(when string) {
 	s.t.Helper()
-	for family, host := range s.servers() {
-		out, err := s.named(host, "sslmode=verify-full&sslrootcert=/tmp/root.crt")
-		works(s.t, when+", "+family, out, err)
-	}
-	out, err := from(s.other, s.d, s.Four(serverHost), Password, "sslmode=require")
+	out, err := s.named(s.host(), "sslmode=verify-full&sslrootcert=/tmp/root.crt")
+	works(s.t, when, out, err)
+	out, err = from(s.other, s.d, s.Four(serverHost), Password, "sslmode=require")
 	fails(s.t, when+", from another computer", noRule, out, err)
 }
 
@@ -69,11 +67,9 @@ func (s *site) named(host, options string) (string, error) {
 // onlyPod shows that nobody outside can connect, and that the app can.
 func (s *site) onlyPod(when string) {
 	s.t.Helper()
-	for family, host := range s.servers() {
-		for mode, want := range map[string]string{"require": noRule, "disable": noRule} {
-			out, err := from(s.allowed, s.d, host, Password, "sslmode="+mode)
-			fails(s.t, when+", "+family+" "+mode, want, out, err)
-		}
+	for _, mode := range []string{"sslmode=require", "sslmode=disable"} {
+		out, err := from(s.allowed, s.d, s.host(), Password, mode)
+		fails(s.t, when+", "+mode, noRule, out, err)
 	}
 	if err := inPod(s.d, Password, "sslmode=require"); err != nil {
 		s.t.Errorf("%s, in the pod: %v", when, err)
@@ -83,10 +79,8 @@ func (s *site) onlyPod(when string) {
 // noDoor shows that nothing listens on port 80.
 func (s *site) noDoor(when string) {
 	s.t.Helper()
-	for family, host := range s.servers() {
-		if _, err := s.allowed.Exec("bash", "-c", `exec 3<>"/dev/tcp/$0/80"`, host); err == nil {
-			s.t.Errorf("%s: port 80 is open over %s", when, family)
-		}
+	if _, err := s.allowed.Exec("bash", "-c", `exec 3<>"/dev/tcp/$0/80"`, s.host()); err == nil {
+		s.t.Errorf("%s: port 80 is open", when)
 	}
 }
 

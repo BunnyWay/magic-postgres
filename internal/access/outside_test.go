@@ -30,7 +30,7 @@ func TestOutside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	networks, err := tlsconfig.ParseNetworks("203.0.113.7, 2001:db8::/32, 10.0.0.1/8")
+	networks, err := tlsconfig.ParseNetworks("203.0.113.7, 10.0.0.1/8")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestOutside(t *testing.T) {
 	}
 	got := Outside(o)
 	rest, ok := strings.CutPrefix(got, pod)
-	if want := "hostssl all all 10.0.0.0/8 scram-sha-256\nhostssl all all 203.0.113.7/32 scram-sha-256\nhostssl all all 2001:db8::/32 scram-sha-256\n"; !ok || rest != want {
+	if want := "hostssl all all 10.0.0.0/8 scram-sha-256\nhostssl all all 203.0.113.7/32 scram-sha-256\n"; !ok || rest != want {
 		t.Errorf("the rules are %q", got)
 	}
 }

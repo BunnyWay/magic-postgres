@@ -85,7 +85,7 @@ func TestEveryProblemAtOneTime(t *testing.T) {
 func TestValues(t *testing.T) {
 	good := map[string][]string{
 		BackupInterval:  {"5s", "1m30s", "1h"},
-		AllowedIPs:      {"203.0.113.7", "203.0.113.0/24, 2001:db8::1,2001:db8::/32"},
+		AllowedIPs:      {"203.0.113.7", "203.0.113.0/24, 198.51.100.7", "0.0.0.0/0"},
 		RestoreTo:       {"2020-01-01T10:00:00Z", "2020-01-01T10:00:00+02:00"},
 		RestoreApproval: {"app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
 		S3Endpoint:      {"de-s3.storage.bunnycdn.com", "https://localhost:9000"},
@@ -97,7 +97,7 @@ func TestValues(t *testing.T) {
 		User:            {"pg_shop", strings.Repeat("a", 64), `a"b`, "a'b", "a$b", `a\b`},
 		BackupDays:      {"0", "-1", "1.5", "366"},
 		BackupInterval:  {"30", "4s", "2h", "5.5s"},
-		AllowedIPs:      {"10.0.0.0/33", "1.2.3.4,", "example.com", "0.0.0.0", "::ffff:0:0/64", "fe80::1%eth0"},
+		AllowedIPs:      {"10.0.0.0/33", "1.2.3.4,", "example.com", "0.0.0.0", "2001:db8::1", "0.0.0.0/0, ::/0", "::ffff:203.0.113.7"},
 		RestoreTo:       {"2020-01-01 10:00:00", "2999-01-01T00:00:00Z"},
 		RestoreApproval: {"true", "on", "yes", "1", "app-1/shop", "app-1/shop/x/y", "/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ", "app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ "},
 		S3Endpoint:      {"http://x", "host/path", "a b"},
