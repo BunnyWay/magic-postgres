@@ -157,22 +157,11 @@ func (d *Driver) fill(ctx context.Context, r *Resource, f drillFiles) (m manifes
 			return m, err
 		}
 	}
-	limit := d.Time.Ready
-	if d.large != nil {
-		if err := d.large.load(ctx, r); err != nil {
-			return m, err
-		}
-		limit = max(limit, d.Config.backupLimit())
-	}
 	if _, err := d.inside(ctx, r, d.Time.Call, "backup now", backupScript); err != nil {
 		return m, err
 	}
 	var last string
-	err = d.until(ctx, limit, "requested backup", func() (bool, error) {
-		// The backup is no job, so nobody else ends it.
-		if err := d.large.above(ctx, r); err != nil {
-			return false, err
-		}
+	err = d.until(ctx, d.Time.Ready, "requested backup", func() (bool, error) {
 		out, err := d.inside(ctx, r, d.Time.Call, "status", statusScript)
 		if err != nil {
 			return false, err
@@ -189,11 +178,6 @@ func (d *Driver) fill(ctx context.Context, r *Resource, f drillFiles) (m manifes
 	})
 	if err != nil {
 		return m, err
-	}
-	if d.large != nil {
-		if err := d.large.backup(last); err != nil {
-			return m, err
-		}
 	}
 	if d.loss != nil {
 		if err := d.loss.backup(last); err != nil {
@@ -214,22 +198,23 @@ func (d *Driver) fill(ctx context.Context, r *Resource, f drillFiles) (m manifes
 	if !strings.HasSuffix(m.text, "\ncomplete=yes\n") {
 		return m, platform.Plain("the manifest is not complete")
 	}
-	if d.large != nil {
-		return m, d.large.tail(ctx, r)
-	}
 	if d.loss != nil {
 		return m, d.loss.source(ctx, r)
 	}
 	return m, nil
 }
 
-// prepare waits for the own empty database of the destination, and copies the files.
-func (d *Driver) prepare(ctx context.Context, r *Resource, f drillFiles, m manifest) error {
-	err := d.until(ctx, d.Time.Ready, "database of the destination", func() (bool, error) {
+// answers waits until the database of an app without backups answers.
+func (d *Driver) answers(ctx context.Context, r *Resource) error {
+	return d.until(ctx, d.Time.Ready, "database of "+r.Name, func() (bool, error) {
 		out, err := d.inside(ctx, r, d.Time.Call, "query", queryScript)
 		return out == "42\n", err
 	})
-	if err != nil {
+}
+
+// prepare waits for the own empty database of the destination, and copies the files.
+func (d *Driver) prepare(ctx context.Context, r *Resource, f drillFiles, m manifest) error {
+	if err := d.answers(ctx, r); err != nil {
 		return err
 	}
 	if err := d.put(ctx, r, jobName, jobFile); err != nil {
@@ -244,10 +229,7 @@ func (d *Driver) prepare(ctx context.Context, r *Resource, f drillFiles, m manif
 	if d.loss != nil {
 		return d.loss.put(ctx, r, false)
 	}
-	if d.large == nil {
-		return nil
-	}
-	return d.large.start(ctx, r, false)
+	return nil
 }
 
 // restore runs one mode, and compares its evidence with the manifest of the source.
@@ -258,9 +240,6 @@ func (d *Driver) restore(ctx context.Context, r *Resource, mode, endpoint, zone 
 		"run": m.values["run"], "system_id": m.values["system_id"],
 		"rows": m.values[mode+"_rows"], "rows_sha256": m.values[mode+"_sum"],
 		"key_upload": "denied", "backups_unchanged": "yes", "clean_stop": "yes", "checksums": "good",
-	}
-	if d.Config.full() {
-		want["copy_rule"] = "bounded"
 	}
 	out, err = d.job(ctx, r, mode, endpoint, zone)
 	if err == nil {

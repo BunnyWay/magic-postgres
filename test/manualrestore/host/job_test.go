@@ -23,8 +23,6 @@ type pod struct {
 	dir string
 	// floor is empty in the runs without a floor.
 	floor string
-	// bounded is DRILL_BOUNDED.
-	bounded string
 }
 
 // newPod has the real job.sh. The text is the program that it starts: psql, and also
@@ -33,7 +31,7 @@ func newPod(t *testing.T, program string) pod {
 	t.Helper()
 	p := pod{T: t, dir: t.TempDir()}
 	program = "#!/bin/bash\ncd " + p.dir + "; echo x >>count\n" + program + "\n"
-	for name, text := range map[string]string{"job.sh": string(jobFile), "recover.sh": program, "psql": program} {
+	for name, text := range map[string]string{"job.sh": string(jobFile), "parts.sh": string(partsFile), "recover.sh": program, "psql": program} {
 		if err := os.WriteFile(filepath.Join(p.dir, name), []byte(text), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -49,9 +47,6 @@ func (p pod) run(args string) (string, int) {
 	cmd.Env = []string{"PATH=" + p.dir + ":/usr/bin:/bin", "DRILL_JOBS=" + filepath.Join(p.dir, "jobs"), "DRILL_S3_READ_KEY=hunter2"}
 	if p.floor != "" {
 		cmd.Env = append(cmd.Env, "DRILL_FLOOR="+p.floor)
-	}
-	if p.bounded != "" {
-		cmd.Env = append(cmd.Env, "DRILL_BOUNDED="+p.bounded)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	begin := time.Now()
@@ -154,15 +149,7 @@ func TestJobRestore(t *testing.T) {
 	p.good("output pitr", regexp.QuoteMeta(fmt.Sprintf("pitr %s/manifest\nDRILL_BACKUP_NAME=drill\nDRILL_JOBS=%[1]s/jobs\nDRILL_LIMIT=600\n"+
 		"DRILL_S3_BUCKET=zone-1\nDRILL_S3_ENDPOINT=de-s3.storage.bunnycdn.com\nDRILL_S3_READ_KEY=hunter2\nDRILL_SOURCE_STOPPED=yes\nreason=x\n", p.dir)))
 	p.good("status latest", "state=absent\n")
-	// The large run has more time.
-	p.good("start latest 12000 de-s3.storage.bunnycdn.com zone-1", "state=started\n")
-	p.end("latest")
-	p.good("output latest", `(?s).*\nDRILL_LIMIT=4200\n.*`)
-	p = newPod(t, `env | grep LIMIT`)
-	p.good("start latest 36000 de-s3.storage.bunnycdn.com zone-1", "state=started\n")
-	p.end("latest")
-	p.good("output latest", "DRILL_LIMIT=14400\n")
-	p.bad("start watch 136801")
+	p.bad("start tail 50401")
 	p.bad("start load 50401")
 	p.bad("peak watch")
 	p.bad("peak load")
@@ -310,23 +297,6 @@ func TestJobFloor(t *testing.T) {
 	}
 }
 
-// TestJobBounded permits the bounded copy only for latest, and only with a floor.
-func TestJobBounded(t *testing.T) {
-	t.Parallel()
-	p := newPod(t, `echo "bounded=$DRILL_BOUNDED floor=$DRILL_FLOOR"`)
-	const s3 = " 60 de-s3.storage.bunnycdn.com zone-1"
-	p.bounded = "90156495456"
-	p.bad("start latest" + s3)
-	p.floor = "0"
-	p.bad("start latest" + s3)
-	p.floor = "1"
-	p.bad("start pitr" + s3)
-	p.bad("start load 60")
-	p.good("start latest"+s3, "state=started\n")
-	p.end("latest")
-	p.good("output latest", "bounded=90156495456 floor=1\n")
-}
-
 // TestJobParts reads an output with 600 lines.
 func TestJobParts(t *testing.T) {
 	t.Parallel()
@@ -350,6 +320,37 @@ func TestJobParts(t *testing.T) {
 	for _, args := range []string{"part tail", "part tail 100", "part tail x", "part load 0", "part tail 0 0"} {
 		p.bad(args)
 	}
-	p.good("room watch", `volume_bytes=[0-9]+\nused_bytes=[0-9]+\nfree_bytes=[0-9]+\n`)
-	p.bad("room load")
+}
+
+// TestJobSeveral starts one file in several parts. After an error in one part, the others end too.
+func TestJobSeveral(t *testing.T) {
+	t.Parallel()
+	const step = `[[ $* =~ first=(on|off)\ .*middle=(on|off)\ .*last=(on|off)\ .*parts=[28]\ .*part=([0-7])\ .*/(load|check).sql ]] || exit 9
+is=${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]} part=${BASH_REMATCH[4]}
+`
+	p := newPod(t, step+`case $is in
+onoffoff) echo began ;;
+offonoff) touch part$part; until [[ $(ls part? | wc -l) == 8 ]]; do sleep 0.1; done; echo "chunk=$((part + 8)) x"; echo "chunk=$part x" ;;
+offoffon) echo ended ;;
+esac`)
+	p.good("start check-parts 60", "state=started\n")
+	if got := p.end("check-parts"); !strings.HasPrefix(got, "state=ended\nend=exit\ncode=0\n") {
+		t.Error(got)
+	}
+	want := "began\n"
+	for n := range 16 {
+		want += fmt.Sprintf("chunk=%d x\n", n)
+	}
+	p.good("output check-parts", want+"ended\n")
+
+	p = newPod(t, step+`case $is$part in offonoff1) sleep 1; echo broken; exit 3 ;; offonoff*) echo $$ >child$part; exec sleep 60 ;; offoffon*) echo x >last ;; esac`)
+	p.good("start load-parts 60", "state=started\n")
+	if got := p.end("load-parts"); !strings.HasPrefix(got, "state=ended\nend=exit\ncode=3\n") {
+		t.Error(got)
+	}
+	p.good("output load-parts", "broken\n")
+	p.gone("child0")
+	if p.read("last") != "" {
+		t.Error("the last step started")
+	}
 }

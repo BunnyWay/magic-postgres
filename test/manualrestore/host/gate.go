@@ -14,7 +14,6 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
-	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 // gate is the strict list of commands, and all commands go through it. It does not
@@ -62,6 +61,11 @@ func (g *gate) permit(dir string, args []string) error {
 			mayStop = mayStop && g.done[crashed]
 			mayDelete = mayStop
 		}
+		// The large run deletes it after the proof of the last upload.
+		if l.Config.Scale != nil && !g.closed {
+			mayStop = mayStop && slices.Contains(r.Jobs, archivedJob)
+			mayDelete = mayStop
+		}
 		switch {
 		case r.State != Owned:
 		case is(emptyDir, "apps show --id", r.ID), is(emptyDir, "apps volumes list --id", r.ID),
@@ -75,6 +79,21 @@ func (g *gate) permit(dir string, args []string) error {
 			return g.change(r, "")
 		case dir == emptyDir && !g.closed && r.Pod != "" && (r == l.Destination || !g.stopping) && inContainer(l, r, args):
 			return g.launch(l, r, args[len(args)-1])
+		case l.Config.Scale == nil || g.closed || dir != emptyDir:
+		case r == l.Source && slices.Equal(args, pushArgs(g.dir, l.Config.Profile, r)) && slices.Equal(r.Jobs, []string{loadPartsJob}) && l.Destination.State == Planned:
+			return g.push(l)
+		case r == l.Destination && slices.ContainsFunc(logWords, func(word string) bool { return slices.Equal(args, logArgs(l.Config.Profile, r, word)) }):
+			return nil
+		case r == l.Destination && len(args) > 4 && !g.done[ApprovalName] && slices.Equal(args, approveArgs(l.Config.Profile, r, args[4])):
+			code, ok := strings.CutPrefix(args[4], r.ID+"/"+l.Source.ID+"/")
+			if !ok || !approvalCode.MatchString(code) {
+				return stop("the approval is not for this app and this source")
+			}
+			if err := g.change(r, ""); err != nil {
+				return err
+			}
+			g.done[ApprovalName] = true
+			return nil
 		}
 	}
 	zone := l.Zone
@@ -92,9 +111,9 @@ func (g *gate) permit(dir string, args []string) error {
 
 	folder := func(name string) string { return filepath.Join(privateDir, name) }
 	deploy := "apps deploy --container " + container
-	// In the crash test, the source must be gone, and not only stopped.
+	// In the crash test and the large run, the source must be gone, and not only stopped.
 	over := l.Source.State == Owned && g.stopping
-	if l.Config.Loss != nil {
+	if l.Config.Loss != nil || l.Config.Scale != nil {
 		over = l.Source.State == Gone
 	}
 	planned, owned := l.Source.State == Planned && l.Destination.State == Planned, zone.State == Owned
@@ -166,7 +185,7 @@ func (g *gate) launch(l *Ledger, r *Resource, framedScript string) error {
 	if m == nil {
 		return nil
 	}
-	once := "job " + r.Name + " " + m[1] // Both apps have the job watch.
+	once := "job " + r.Name + " " + m[1] // Both apps can have the same job.
 	if len(r.Jobs) == 0 || r.Jobs[len(r.Jobs)-1] != m[1] || g.done[once] {
 		return stop("the job " + m[1] + " must not start now")
 	}
@@ -193,8 +212,12 @@ func (g *gate) deploy(l *Ledger, r *Resource) error {
 	if err != nil {
 		return stop("bunny.jsonc is not readable")
 	}
+	large := l.Config.Scale != nil
 	env := destinationEnv()
-	if r == l.Source {
+	switch {
+	case r == l.Source && large:
+		env = loadEnv()
+	case r == l.Source || large:
 		endpoint := s3Host
 		var have appFile
 		if l.Simulated && json.Unmarshal(text, &have) == nil {
@@ -203,13 +226,51 @@ func (g *gate) deploy(l *Ledger, r *Resource) error {
 		if !l.s3(endpoint) {
 			return stop("the S3 address is not the one of the region")
 		}
-		env = sourceEnv(endpoint, l.Zone.Name)
+		if env = sourceEnv(endpoint, l.Zone.Name); large {
+			env = copyEnv(endpoint, l.Zone.Name, l.Source.ID)
+		}
 	}
 	want, err := l.Config.app(r.Name, env)
 	if err != nil || !bytes.Equal(text, want) {
 		return stop("bunny.jsonc is not the one of the ledger")
 	}
 	return g.change(r, r.Dir)
+}
+
+// push permits the settings of the backups one time, and only for the zone of the run.
+func (g *gate) push(l *Ledger) error {
+	path := filepath.Join(g.dir, privateDir, backupsDir)
+	if err := staged(path, backupsFile); err != nil {
+		return err
+	}
+	text, err := os.ReadFile(filepath.Join(path, backupsFile))
+	if err != nil {
+		return stop("the file with the settings of the backups is not readable")
+	}
+	v, err := parseEnv(string(text))
+	if err != nil || len(v) != 5 || v["BACKUPS"] != "on" || v["S3_BUCKET"] != l.Zone.Name || !l.s3(v["S3_ENDPOINT"]) ||
+		!usable.MatchString(v["S3_SECRET_KEY"]) || !usable.MatchString(v["BACKUP_PASSPHRASE"]) || g.done[backupsDir] {
+		return stop("these are not the settings of the backups for this run")
+	}
+	if err := g.change(l.Source, ""); err != nil {
+		return err
+	}
+	g.done[backupsDir] = true
+	return nil
+}
+
+// The next commands are only for the large run.
+
+func pushArgs(dir, profile string, r *Resource) []string {
+	return []string{"apps", "env", "push", filepath.Join(dir, privateDir, backupsDir, backupsFile), "--id", r.ID, "--container", container, "--profile", profile, "--output", "json"}
+}
+
+func approveArgs(profile string, r *Resource, value string) []string {
+	return []string{"apps", "env", "set", ApprovalName, value, "--id", r.ID, "--container", container, "--profile", profile, "--output", "json"}
+}
+
+func logArgs(profile string, r *Resource, word string) []string {
+	return []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d", r.ID, word, LogLimit), "--profile", profile, "--output", "json"}
 }
 
 // note saves the answer of a list. Each other answer is not interesting here.
@@ -296,6 +357,12 @@ func inContainer(l *Ledger, r *Resource, args []string) bool {
 	if r == l.Destination {
 		names, fixed = []string{jobName, "recover.sh", "manifest"}, []string{queryScript}
 	}
+	if l.Config.Scale != nil {
+		names, fixed = []string{jobName}, []string{statusScript, RoomScript, queryScript}
+		if r == l.Destination {
+			fixed[2] = firstScript
+		}
+	}
 	// These files come only from this program, so their content must be exact.
 	exact := map[string][]byte{jobName: jobFile}
 	if l.Config.Scale != nil {
@@ -306,11 +373,7 @@ func inContainer(l *Ledger, r *Resource, args []string) bool {
 		for name, text := range files {
 			names, exact[name] = append(names, name), text
 		}
-		fixed = append(fixed, jobScript("peak", watchJob))
-		if l.Config.full() {
-			fixed = append(fixed, jobScript("room", watchJob))
-		}
-		if m := usedPartOf.FindStringSubmatch(script); m != nil && l.Config.full() && slices.Contains(jobs, m[1]) {
+		if m := usedPartOf.FindStringSubmatch(script); m != nil && slices.Contains(jobs, m[1]) {
 			n, _ := strconv.Atoi(m[2])
 			fixed = append(fixed, partOutputScript(m[1], n))
 		}
@@ -358,7 +421,8 @@ var (
 	usedEndpoint = regexp.MustCompile(` ([a-z0-9-]+[.][a-z0-9.:-]+) `)
 	usedOrder    = regexp.MustCompile(` -v n=([1-9][0-9]{0,3}) `)
 	usedStart    = regexp.MustCompile(`/job\.sh start ([a-z-]+) `)
-	usedPartOf   = regexp.MustCompile(`/job\.sh part (tail|check-source|check-copy) ([0-9]{1,2})\z`)
+	usedPartOf   = regexp.MustCompile(`/job\.sh part (tail|check-parts) ([0-9]{1,2})\z`)
+	approvalCode = regexp.MustCompile(`^[A-Z2-7]{26}\z`)
 	usedPart     = regexp.MustCompile(` printf %s ([A-Za-z0-9+/=]+) (>>?) `)
 	usedSum      = regexp.MustCompile(` echo '([0-9a-f]{64})  `)
 )
@@ -370,6 +434,8 @@ const (
 	backupScript = "magic-postgres backup now"
 	seedScript   = "psql -X -P pager=off -U postgres -d postgres -f " + Inside + "/seed.sql"
 	queryScript  = "psql -X -Atq -P pager=off -U postgres -d postgres -c 'select 42'"
+	// firstScript answers only from the restored database, and never from a temporary one.
+	firstScript = `psql -X -Atq -P pager=off -U postgres -d postgres -c "select 42 where current_setting('data_directory') = '$PGDATA' and not pg_is_in_recovery()"`
 )
 
 // framed adds the marks. The CLI gives a terminal to the command, so the script
@@ -398,12 +464,8 @@ func jobScript(do, job string) string {
 // startScript has the address and the zone only for a restore.
 func startScript(c Config, job string, more ...string) string {
 	start := jobScript("start", job)
-	if c.full() {
-		// The job inherits it. So no start of the full run is possible without the floor.
-		if job == "latest" {
-			start = fmt.Sprintf("DRILL_BOUNDED=%d %s", int64(c.Scale.Room().Copy), start)
-		}
-		start = fmt.Sprintf("DRILL_FLOOR=%d %s", int64(scale.FullFloor), start)
+	if c.Scale != nil { // The job inherits it.
+		start = fmt.Sprintf("DRILL_FLOOR=%d %s", int64(c.Scale.Floor()), start)
 	}
 	return strings.Join(append([]string{start, fmt.Sprint(int(c.limit(job).Seconds()))}, more...), " ")
 }

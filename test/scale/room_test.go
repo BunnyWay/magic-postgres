@@ -9,7 +9,7 @@ import (
 func full() Spec {
 	s := large()
 	s.SourceVolume, s.RestoreVolume, s.MaxHours = 100e9, 100e9, FullHours
-	s.Full = &Full{LifetimeHours: FullHours + cleanupHours, SignedOff: "a person, today"}
+	s.Full = true
 	return s
 }
 
@@ -21,35 +21,24 @@ func TestFull(t *testing.T) {
 		want   string
 		change func(*Spec)
 	}{
-		"no opt-in":       {"source_volume: 100.0 GB is too small, use 120.0 GB", func(s *Spec) { s.Full = nil }},
-		"no allow_large":  {"allow_large", func(s *Spec) { s.AllowLarge = false }},
-		"other runtime":   {"only for magic-containers", func(s *Spec) { s.Runtime = "docker" }},
-		"local":           {"only for magic-containers", func(s *Spec) { s.Region, s.Runtime, s.Budget = "local", "docker", nil }},
-		"larger data":     {"only for a size", func(s *Spec) { s.Size = 81e9 }},
-		"smaller data":    {"only for a size", func(s *Spec) { s.Size = 60e9 }},
-		"larger volume":   {"the limit of the platform", func(s *Spec) { s.SourceVolume = 120e9 }},
-		"smaller volume":  {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 99e9 }},
-		"MiB volume":      {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 100 << 30 }},
-		"too long":        {"max_hours: 36 at most", func(s *Spec) { s.MaxHours = 37 }},
-		"not a time":      {"max_hours", func(s *Spec) { s.MaxHours = math.NaN() }},
-		"no cleanup time": {"lifetime_hours", func(s *Spec) { s.Full.LifetimeHours = 37 }},
-		"long lifetime":   {"lifetime_hours", func(s *Spec) { s.Full.LifetimeHours = 39 }},
-		"nobody signed":   {"signed_off", func(s *Spec) { s.Full.SignedOff = "" }},
-		"no budget":       {"budget: not set", func(s *Spec) { s.Budget = nil }},
+		"no opt-in":      {"source_volume: 100.0 GB is too small, use 120.0 GB", func(s *Spec) { s.Full = false }},
+		"no allow_large": {"allow_large", func(s *Spec) { s.AllowLarge = false }},
+		"other runtime":  {"only for magic-containers", func(s *Spec) { s.Runtime = "docker" }},
+		"local":          {"only for magic-containers", func(s *Spec) { s.Region, s.Runtime, s.Budget = "local", "docker", nil }},
+		"larger data":    {"only for a size", func(s *Spec) { s.Size = 81e9 }},
+		"smaller data":   {"only for a size", func(s *Spec) { s.Size = 60e9 }},
+		"larger volume":  {"the limit of the platform", func(s *Spec) { s.SourceVolume = 120e9 }},
+		"smaller volume": {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 99e9 }},
+		"MiB volume":     {"the limit of the platform", func(s *Spec) { s.RestoreVolume = 100 << 30 }},
+		"too long":       {"max_hours: 21 at most", func(s *Spec) { s.MaxHours = 22 }},
+		"not a time":     {"max_hours", func(s *Spec) { s.MaxHours = math.NaN() }},
+		"no budget":      {"budget: not set", func(s *Spec) { s.Budget = nil }},
 	} {
 		s := full()
 		c.change(&s)
 		if problems := strings.Join(s.Preflight(), "\n"); !strings.Contains(problems, c.want) {
 			t.Errorf("%s: %q", name, problems)
 		}
-	}
-	// The cost is for the complete lifetime.
-	s := full()
-	s.MaxHours = 20
-	short := *s.Estimate().Cost
-	s.MaxHours = FullHours
-	if long := *s.Estimate().Cost; short != long {
-		t.Errorf("the cost is %v and %v", short, long)
 	}
 }
 
@@ -63,14 +52,14 @@ func TestRoom(t *testing.T) {
 	if fullUsable >= usable/config || fullGrowth*layout <= growth || fullWAL*chunkSize*284 <= 13848347712 || fullWAL*chunkSize*14 <= 700704744 {
 		t.Error("a bound is below the measurement")
 	}
-	r := full().Room()
+	r := full().Room(FullTail, FullWaiting)
 	t.Logf("%+v", r)
 	if r.Source > r.Free || r.Copy > r.Free || r.Free != 92e9 {
 		t.Errorf("%+v", r)
 	}
 	// The rules of the image in internal/backup/space.go.
 	const guard, queue = 4 << 30, 1 << 30
-	if pause := Bytes(106 * 11.75e6); FullFloor-pause <= guard || FullWaiting<<20 >= queue {
+	if pause := Bytes(106 * 11.75e6); full().Floor()-pause <= guard || FullWaiting<<20 >= queue {
 		t.Error("the image could give up changes before the run stops")
 	}
 }

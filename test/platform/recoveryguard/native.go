@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
@@ -30,10 +31,7 @@ const (
 	codeReady    = "MP201"
 	codeCreating = "MP202"
 	codeRestores = "MP406"
-	// anyRefusal finds the reason if the image refuses with a different code.
-	anyRefusal = "REFUSED"
 
-	logLimit = 100
 	// quietLooks is how many looks, one after the other, must show the refusal and no
 	// sign of a database. A line can be late.
 	quietLooks = 6
@@ -50,11 +48,9 @@ var (
 	// signs must not be in the log of the second app.
 	signs = []string{codeCreating, codeReady, codeRestores}
 	// searches are the only words that a request can look for.
-	searches = append(append(slices.Clone(refusals), signs...), anyRefusal)
+	searches = append(append(slices.Clone(refusals), signs...), host.AnyRefusal)
 
-	// logLine wants the start of a message. Other lines also name codes.
-	logLine = regexp.MustCompile(`\[magic\] (INFO|WARNING|ERROR|REFUSED) (MP[0-9]{3}):`)
-	plain   = regexp.MustCompile(`^[A-Za-z_-]{1,30}\z`)
+	plain = regexp.MustCompile(`^[A-Za-z_-]{1,30}\z`)
 )
 
 // NativeNotProven is in each plan and each result.
@@ -290,7 +286,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 				facts["lines"] = strconv.Itoa(found[word])
 			}
 		}
-		all, err := d.search(ctx, u, anyRefusal)
+		all, err := d.search(ctx, u, host.AnyRefusal)
 		if err != nil {
 			return err
 		}
@@ -335,7 +331,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 }
 
 func (d *Driver) logArgs(u *unit, word string) []string {
-	return append([]string{"api", "GET", "/mc/apps/" + u.book.App.ID + "/logs?search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(logLimit)}, d.tail()...)
+	return append([]string{"api", "GET", "/mc/apps/" + u.book.App.ID + "/logs?search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(host.LogLimit)}, d.tail()...)
 }
 
 // logs asks for the log of exactly this app. The answer can have secrets, so only codes
@@ -368,62 +364,7 @@ func (d *Driver) search(ctx context.Context, u *unit, word string) (map[string]i
 	if err != nil {
 		return nil, err
 	}
-	return codes(answer, word)
-}
-
-// items returns the entries of an answer. An answer without a list is an error, and never
-// a zero.
-func items(answer []byte) ([]any, error) {
-	var body struct {
-		Items *[]any `json:"items"`
-	}
-	if json.Unmarshal(answer, &body) != nil || body.Items == nil {
-		return nil, platform.Plain("log: the answer has no list with the name items")
-	}
-	return *body.Items, nil
-}
-
-// codes counts the entries for each code. An answer that can be cut is an error.
-func codes(answer []byte, word string) (map[string]int, error) {
-	list, err := items(answer)
-	if err != nil {
-		return nil, err
-	}
-	found := map[string]int{}
-	hits := 0
-	for _, item := range list {
-		seen := map[string]bool{}
-		texts(item, func(s string) {
-			for _, m := range logLine.FindAllStringSubmatch(s, -1) {
-				if word == m[2] || word == anyRefusal && m[1] == anyRefusal {
-					seen[m[2]] = true
-				}
-			}
-		})
-		for c := range seen {
-			found[c]++
-			hits++
-		}
-	}
-	if hits == 0 && len(list) >= logLimit {
-		return nil, platform.Plain("log: the answer is full of other lines, so it can hide " + word)
-	}
-	return found, nil
-}
-
-func texts(v any, use func(string)) {
-	switch v := v.(type) {
-	case string:
-		use(v)
-	case []any:
-		for _, x := range v {
-			texts(x, use)
-		}
-	case map[string]any:
-		for _, x := range v {
-			texts(x, use)
-		}
-	}
+	return host.LogCodes(answer, word)
 }
 
 // NativePlan returns the dry run as text. It starts nothing, and writes nothing.
@@ -448,7 +389,7 @@ func NativePlan(c Config) (string, error) {
 		switch {
 		case slices.Contains(refusals, word):
 			want = "exactly one of these two must have a line"
-		case word == anyRefusal:
+		case word == host.AnyRefusal:
 			want = "only records other codes"
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", strings.Join((&Driver{config: c}).logArgs(guard, word)[:3], " "), want)

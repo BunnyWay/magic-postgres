@@ -606,12 +606,12 @@ func TestCleanupList(t *testing.T) {
 
 // TestFullVolume shows that the commands without a floor refuse the opt-in for 80 GB.
 func TestFullVolume(t *testing.T) {
-	text, err := os.ReadFile("../../../manualrestore/host/scale-80gb.json")
+	text, err := os.ReadFile("../../../manualrestore/host/scale.example.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	spec, dir := filepath.Join(t.TempDir(), "spec.json"), filepath.Join(t.TempDir(), "run")
-	if err := os.WriteFile(spec, bytes.Replace(text, []byte(`"signed_off": ""`), []byte(`"signed_off": "test"`), 1), 0o600); err != nil {
+	if err := os.WriteFile(spec, bytes.Replace(text, []byte("{"), []byte(`{"full_volume": true,`), 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := run(t.Context(), []string{"preflight", "-dir", dir, "-spec", spec}, "", nil, new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), "Use the host driver") {

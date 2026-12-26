@@ -81,11 +81,11 @@ func (l *Ledger) jobs(r *Resource) []string {
 	case l.Config.Loss != nil:
 		return []string{"latest", checkCopyJob}
 	case r == l.Source && l.Config.Scale != nil:
-		return []string{watchJob, loadJob, archivedJob, afterJob, tailJob, checkSourceJob}
+		return []string{loadPartsJob, tailJob, checkPartsJob, archivedJob}
 	case r == l.Source:
 		return []string{afterJob}
 	case l.Config.Scale != nil:
-		return []string{watchJob, "latest", checkCopyJob}
+		return []string{checkPartsJob}
 	}
 	return modes
 }

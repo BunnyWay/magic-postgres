@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Starts the copy that "recover.sh latest" restored one more time, only with a private
 # socket, and checks all of its data with check.sql. job.sh starts it as root.
-#
-# Lines with "log=" are from the log of the recovery. They have its times.
 set +xv
 set -euo pipefail
 umask 077
@@ -26,9 +24,6 @@ trap 'exit 130' INT TERM HUP
 here=${0%/*} copy=/var/lib/postgresql/drill/latest
 data=$copy/data
 [[ -f $copy/evidence && -f $data/global/pg_control && ! -e $data/postmaster.pid && ! -e $data/recovery.signal ]] || fail 'there is no complete copy'
-
-grep -E '^[^ ]+ [^ ]+ UTC \[[0-9]+\] LOG:  (starting (PostgreSQL|backup|archive|point-in-time) |archive recovery complete|database system is ready to accept connections)' \
-  "$copy/postgres.log" | sed 's/^/log=/' || fail 'the log of the recovery is not readable'
 
 run=$(mktemp -d /run/drill-XXXXXXXX)
 echo 'local all all peer' >"$run/hba"

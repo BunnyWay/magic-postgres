@@ -3,8 +3,10 @@ package host
 import (
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -331,14 +333,14 @@ func TestGateLedger(t *testing.T) {
 	}
 }
 
-// TestGateScale shows that the large run permits only its own files and orders.
+// TestGateScale shows that the large run permits only its own commands, in their order.
 func TestGateScale(t *testing.T) {
 	b := newBench(t)
 	c := b.book.Config
 	b.book.Config = ScaleConfig(c.Profile, c.Registry, scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: region, Runtime: runtime, Image: c.Image,
 		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1, Budget: &scale.Budget{Currency: "USD", Limit: 1, Allowance: &scale.Allowance{USD: 1, Source: "test"}}})
-	source, destination := b.book.Source, b.book.Destination
-	b.own(source, "a1")
+	source, destination, zone := b.book.Source, b.book.Destination, b.book.Zone
+	b.own(zone, "50")
 	run := func(ok bool, r *Resource, script string) {
 		t.Helper()
 		args := []string{"apps", "console", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
@@ -346,13 +348,52 @@ func TestGateScale(t *testing.T) {
 			t.Errorf("%.90s: %v", script, err)
 		}
 	}
+	args := func(ok bool, list []string) {
+		t.Helper()
+		if err := b.permit(emptyDir, list); (err == nil) != ok {
+			t.Errorf("%q: %v", list, err)
+		}
+	}
+	const deploy = "apps deploy --container db" + tail
+	// The source starts without a setting for S3.
+	source.State = Creating
+	b.save()
+	b.want(false, b.stage(source.Dir, map[string]string{".env": "", settingsFile: b.settings(source, sourceEnv(s3Host, zone.Name))}), deploy)
+	b.want(true, b.stage(source.Dir, map[string]string{".env": "", settingsFile: b.settings(source, loadEnv())}), deploy)
+	b.own(source, "a1")
+
+	lines := map[string]string{"BACKUPS": "on", "BACKUP_PASSPHRASE": "12345678", "S3_BUCKET": zone.Name, "S3_ENDPOINT": s3Host, "S3_SECRET_KEY": "12345678"}
+	push := func(ok bool, name, value string) {
+		t.Helper()
+		text := ""
+		for n, v := range lines {
+			if n == name {
+				v = value
+			}
+			text += n + "=" + v + "\n"
+		}
+		b.stage(backupsDir, map[string]string{backupsFile: text})
+		b.look()
+		args(ok, pushArgs(b.gate.dir, "p", source))
+	}
+	push(false, "", "") // Before the load.
+	const undeploy, remove = "apps undeploy --id a1 --force" + tail, "apps delete --id a1 --force" + tail
 	for _, r := range []*Resource{source, destination} {
 		if r == destination {
-			for _, job := range []string{loadJob, archivedJob, afterJob, tailJob, checkSourceJob} {
-				source.Jobs = append(source.Jobs, job)
-			}
+			b.look()
+			b.want(true, emptyDir, undeploy)
+			b.look()
+			b.want(true, emptyDir, remove)
+			b.look()
+			destination.State = Creating
 			b.save()
-			b.want(true, emptyDir, "apps undeploy --id a1 --force"+tail)
+			env := copyEnv(s3Host, zone.Name, "a1")
+			folder := b.stage(destination.Dir, map[string]string{".env": "", settingsFile: b.settings(destination, env)})
+			b.want(false, folder, deploy) // The source is not gone.
+			source.State = Gone
+			b.save()
+			b.want(false, b.stage(destination.Dir, map[string]string{".env": "", settingsFile: b.settings(destination, copyEnv(s3Host, zone.Name, "a9"))}), deploy)
+			b.want(true, b.stage(destination.Dir, map[string]string{".env": "", settingsFile: b.settings(destination, env)}), deploy)
 			b.own(destination, "a2")
 		}
 		files, err := b.book.Config.scaleFiles(r == source)
@@ -363,20 +404,56 @@ func TestGateScale(t *testing.T) {
 			run(true, r, sumScript(name, fmt.Sprintf("%x", sha256.Sum256(text))))
 			run(false, r, sumScript(name, fmt.Sprintf("%x", sha256.Sum256(append(text, ' ')))))
 		}
-		run(false, r, startScript(b.book.Config, watchJob)) // Not in the ledger.
-		r.Jobs = append(r.Jobs, watchJob)
-		b.save()
-		run(true, r, startScript(b.book.Config, watchJob))
-		run(false, r, startScript(b.book.Config, watchJob))
-		run(true, r, jobScript("peak", watchJob))
-		run(false, r, jobScript("peak", loadJob))
+		for _, job := range b.book.jobs(r) {
+			start := startScript(b.book.Config, job)
+			run(false, r, start) // Not in the ledger.
+			r.Jobs = append(r.Jobs, job)
+			b.save()
+			run(false, r, strings.TrimPrefix(start, "DRILL_FLOOR=120000000 "))
+			run(true, r, start)
+			run(false, r, start)
+			if job == loadPartsJob {
+				push(false, "S3_BUCKET", "other")
+				push(false, "S3_ENDPOINT", "evil.example")
+				push(false, "BACKUPS", "off")
+				push(true, "", "")
+				push(false, "", "")
+			}
+			if job != archivedJob && r == source {
+				b.look()
+				b.want(false, emptyDir, undeploy)
+				b.want(false, emptyDir, remove)
+			}
+		}
+		run(true, r, RoomScript)
+		run(true, r, statusScript)
+		run(false, r, backupScript)
+		run(r == destination, r, firstScript)
 		run(r == source, r, orderScript("7"))
 		for _, wrong := range []string{orderScript("7"), orderScript("0"), orderScript("99999"), orderScript("8; id"), orderScript("8") + " ", orderScript("8 -c x")} {
 			run(false, r, wrong)
 		}
-		run(r == destination, r, jobScript("status", checkCopyJob))
-		run(false, r, jobScript("status", "pitr"))
+		run(r == source, r, jobScript("status", tailJob))
+		run(false, r, jobScript("status", "latest"))
+		run(true, r, partOutputScript(checkPartsJob, 9))
+		for _, wrong := range []string{partOutputScript(checkPartsJob, 100), partOutputScript(loadPartsJob, 0), jobScript("part", checkPartsJob), partOutputScript(checkPartsJob, 1) + "; id"} {
+			run(false, r, wrong)
+		}
+		args(r == destination, logArgs("p", r, codeNeeded))
+		args(false, logArgs("p", r, "password"))
 	}
+	code := strings.Repeat("A", 26)
+	for _, value := range []string{"a1/a1/" + code, "a2/a2/" + code, "a2/a1/" + code + "A", "a2/a1/" + code + "\n", "x"} {
+		b.look()
+		args(false, approveArgs("p", destination, value))
+	}
+	args(false, approveArgs("p", source, "a1/a1/"+code))
+	b.look()
+	args(true, approveArgs("p", destination, "a2/a1/"+code))
+	b.look()
+	args(false, approveArgs("p", destination, "a2/a1/"+code))
+	b.want(false, emptyDir, "apps undeploy --id a2 --force"+tail)
+	b.want(false, emptyDir, "storage zones delete 50 --force"+tail)
 }
 
 // TestGateLoss: the source ends one time, by the exact script, and only then it can be
@@ -432,7 +509,7 @@ func TestGateLoss(t *testing.T) {
 	run(false, source, end+"id")
 	run(false, source, writerScript+" -c x")
 	run(false, source, orderScript("1"))
-	run(false, source, jobScript("peak", watchJob))
+	run(false, source, RoomScript)
 	run(true, source, writerScript)
 	run(false, source, writerScript)
 	run(true, source, rpo.LookScript)
@@ -467,17 +544,100 @@ func TestGateLoss(t *testing.T) {
 	b.want(false, emptyDir, "storage zones delete 50 --force"+tail)
 }
 
-// TestScaleSize uses the numbers of the real 10 GB run, but loads nothing.
+// fullConfig is the example of the repository with the numbers of 80 GB.
+func fullConfig(t *testing.T) Config {
+	t.Helper()
+	text, err := os.ReadFile("scale.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s scale.Spec
+	if err := json.Unmarshal(text, &s, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatal(err)
+	}
+	s.Full, s.Size, s.SourceVolume, s.RestoreVolume, s.MaxHours = true, scale.FullSize, scale.FullVolume, scale.FullVolume, scale.FullHours
+	s.Image = platform.Repository + ":test@sha256:" + strings.Repeat("ab", 32)
+	s.Budget.Limit, s.Budget.Allowance = 270, &scale.Allowance{USD: 270, Source: "test"}
+	c := ScaleConfig("p", "1249", s)
+	if err := c.Check(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestSpace has times without a look. The free space is always large, and never an excuse.
+func TestSpace(t *testing.T) {
+	good := sample{volume: 100e9, used: 1e9, free: 92e9, now: 2000, began: 1000, last: 1999, looks: 9, pause: 3, most: 1e9, least: 92e9}
+	for name, c := range map[string]struct {
+		change func(*sample)
+		pause  int64
+	}{
+		"no command arrived for an hour": {func(v *sample) { v.now, v.last = v.now+3600, v.last+3600 }, 3},
+		"the program stood still":        {func(v *sample) { v.pause = 141 }, 141},
+		"the program ended":              {func(v *sample) { v.now += 200 }, 201},
+		"a new container, soon":          {func(v *sample) { v.now, v.began, v.last = 2101, 2100, 2101 }, 101},
+		"a new container, late":          {func(v *sample) { v.now, v.began, v.last = 2141, 2140, 2141 }, 141},
+	} {
+		s := Space{LeastFree: 92e9, Ended: time.Unix(990, 0)}
+		if err := s.add(good); err != nil || s.Pause != 10 {
+			t.Fatalf("%v %+v", err, s)
+		}
+		s.Pause = 0
+		v := good
+		c.change(&v)
+		err := s.add(v)
+		if _, final := errors.AsType[fatal](err); final != (c.pause > maxPause) || s.Pause != c.pause {
+			t.Errorf("%s: %v %+v", name, err, s)
+		}
+	}
+}
+
+// TestRoomScript proves that the looks continue without the driver, and only in one program.
+func TestRoomScript(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	script := strings.NewReplacer(Inside, dir, "/var/lib/postgresql", dir).Replace(RoomScript)
+	look := func() sample {
+		t.Helper()
+		out, err := exec.Command("/bin/bash", "-c", "set -euo pipefail; "+script).Output()
+		v, bad := parseSample(string(out))
+		if err != nil || bad != nil {
+			t.Fatalf("%v %v %q", err, bad, out)
+		}
+		return v
+	}
+	first := look()
+	time.Sleep(5 * time.Second)
+	if v := look(); v.began != first.began || v.looks < first.looks+2 || v.volume != first.volume || v.most < first.most || v.least > first.least || v.now-v.last > 3 {
+		t.Errorf("%+v, and then %+v", first, v)
+	}
+	if err := os.Rename(dir+"/room", dir+"/gone"); err != nil { // Its folder is the only thing that keeps it.
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range files {
+		if text, _ := os.ReadFile(f); strings.Contains(string(text), "d="+dir+"/room\x00") {
+			t.Errorf("the program did not end: %s", f)
+		}
+	}
+}
+
+// TestScaleSize calculates with the measured numbers of the runs with recover.sh, and one
+// connection. With them, the image needs the same time at most.
 func TestScaleSize(t *testing.T) {
-	c := Config{GB: 30, Scale: &scale.Spec{Size: 10e9, Seed: "magic"}}
-	l, head, waiting := c.split()
-	if l.Chunks != 298 || head != 284 || waiting != 2000 {
+	small := Config{GB: 30, Scale: &scale.Spec{Size: 10e9, Seed: "magic", SourceVolume: 30e9, RestoreVolume: 30e9}}
+	if l, head, waiting := small.split(); l.Chunks != 298 || head != 284 || waiting != 2000 {
 		t.Errorf("%d chunks, %d before the backup, %d files", l.Chunks, head, waiting)
 	}
-	// The longest output of a job has one line for each chunk, and the orders.
-	line := "chunk=297 17000:-" + strings.Repeat("9", 24) + " 300:-" + strings.Repeat("9", 24) + " 16500:-" + strings.Repeat("9", 24) + "\n"
-	if n := l.Chunks*len(line) + 4<<10; n > maxJobOutput {
-		t.Errorf("the output can have %d bytes, and the limit is %d", n, maxJobOutput)
+	c := fullConfig(t)
+	l, head, waiting := c.split()
+	if l.Chunks != 2388 || head != 2348 || waiting != 512 {
+		t.Errorf("%d chunks, %d before the backup, %d files", l.Chunks, head, waiting)
+	}
+	line := len("chunk=2387 17000:-300:-16500:-  \n") + 3*24
+	if n := l.Chunks*line + 4<<10; n > maxFullOutput || n < maxJobOutput || partLines*line > 28<<10 || n/(partLines*line) > 99 || 298*line+4<<10 > maxJobOutput {
+		t.Errorf("the output can have %d bytes", n)
 	}
 	for _, source := range []bool{true, false} {
 		files, err := c.scaleFiles(source)
@@ -490,129 +650,19 @@ func TestScaleSize(t *testing.T) {
 			}
 		}
 	}
-	// The jobs must fit into the limit of job.sh, and end before the job that watches.
-	for job, limit := range scaleLimits {
-		if limit > scaleLimits[watchJob] || limit < time.Hour {
-			t.Errorf("%s: %v", job, limit)
-		}
-	}
-	if scaleLimits[watchJob] < maxScaleHours*time.Hour || scaleLimits[watchJob].Seconds() > 50400 {
-		t.Errorf("the watch ends too early, or job.sh refuses it")
-	}
-}
-
-// fullConfig has the 80 GB specification of the repository, with a signature.
-func fullConfig(t *testing.T) Config {
-	t.Helper()
-	text, err := os.ReadFile("scale-80gb.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var s scale.Spec
-	if err := json.Unmarshal(text, &s, json.RejectUnknownMembers(true)); err != nil {
-		t.Fatal(err)
-	}
-	c := ScaleConfig("p", "1249", s)
-	if err := c.Check(); err == nil || strings.Count(err.Error(), "\n- ") != 1 || !strings.Contains(err.Error(), "signed_off") {
-		t.Errorf("only the signature must be missing: %v", err)
-	}
-	s.Full.SignedOff = "test"
-	if err := c.Check(); err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
-
-// TestFullSize calculates with the measured numbers of the 10 GB run.
-func TestFullSize(t *testing.T) {
-	c := fullConfig(t)
-	l, head, waiting := c.split()
-	if l.Chunks != 2388 || head != 2348 || waiting != 512 {
-		t.Errorf("%d chunks, %d before the backup, %d files", l.Chunks, head, waiting)
-	}
-	line := len("chunk=2387 17000:-300:-16500:-  \n") + 3*24
-	if n := l.Chunks*line + 4<<10; n > maxFullOutput || n < maxJobOutput || partLines*line > 28<<10 || n/(partLines*line) > 99 {
-		t.Errorf("the output can have %d bytes", n)
-	}
-	const factor = 2388.0 / 298
-	for job, seconds := range map[string]float64{loadJob: 3505.328 / 284 * 2348, archivedJob: 60, tailJob: 194.871 / 14 * 40,
-		checkSourceJob: 897.086 * factor, "latest": 1750 * factor, checkCopyJob: 897.086 * factor} {
-		if limit := c.limit(job).Seconds(); limit < 1.7*seconds || limit > 50400 {
-			t.Errorf("%s: %v seconds are expected, and the limit is %v", job, seconds, limit)
-		}
-	}
-	if c.backupLimit().Seconds() < 1.7*816*factor || c.limit(watchJob).Seconds() < c.Scale.MaxHours*3600 || c.limit(watchJob).Seconds() > 136800 {
-		t.Error("the limit of the backup or of the watch is wrong")
-	}
-	if c.Scale.MaxHours+fullCleanup.Hours() > c.Scale.Full.LifetimeHours {
-		t.Error("the cleanup can end after the signed lifetime")
-	}
-}
-
-// TestRecoverRule compares the rules of the real recover.sh with the bounds, and with
-// the empty volume of the live preflight.
-func TestRecoverRule(t *testing.T) {
-	script, err := os.ReadFile("../recover.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := fullConfig(t)
-	r := c.Scale.Room()
-	const measured = 92779204608
-	n, err := recoverWants(script, r)
-	if err != nil || n != 91756328424 || n < r.Copy || n > measured {
-		t.Errorf("%d %v", n, err)
-	}
-	// Both ways to calculate must use the same data after the backup. A step of 1 is
-	// from the rounding.
-	if diff := r.Backup + boundedTail + boundedChanges + 256<<20 + scale.FullFloor - r.Copy; diff < -1 || diff > 1 {
-		t.Errorf("the parts and the bound have a difference of %d", diff)
-	}
-	if err := c.Fits(script); err != nil {
-		t.Error(err)
-	}
-	text := string(script)
-	for name, wrong := range map[string]string{
-		"nothing":        "",
-		"no usual rule":  strings.Replace(text, usualRule, "\n", 1),
-		"smaller factor": strings.Replace(text, "size * 2 +", "size +", 1),
-		"no bounds":      strings.Replace(text, boundedRule(r), "\n", 1),
-		"two bounds":     text + boundedRule(r),
-		"smaller floor":  strings.Replace(text, "bound_floor=6000000000", "bound_floor=600000000", 1),
+	for _, m := range []struct {
+		c    Config
+		step string
+		took float64
+	}{
+		{small, loadPartsJob, 3505}, {small, scheduled, 816}, {small, tailJob, 195}, {small, checkPartsJob, 897}, {small, approved, 1750},
+		{c, loadPartsJob, 27566}, {c, scheduled, 7736}, {c, tailJob, 526}, {c, checkPartsJob, 8300}, {c, approved, 8087 + 463},
 	} {
-		if c.Fits([]byte(wrong)) == nil {
-			t.Errorf("%s is accepted", name)
+		if limit := m.c.limit(m.step).Seconds(); limit < 1.5*m.took || limit > 50400 {
+			t.Errorf("%s took %v seconds, and the limit is %v", m.step, m.took, limit)
 		}
 	}
-}
-
-// TestGateFull permits a start only with the floor, and only the known parts.
-func TestGateFull(t *testing.T) {
-	b := newBench(t)
-	b.book.Config = fullConfig(t)
-	source := b.book.Source
-	b.own(source, "a1")
-	source.Jobs = []string{watchJob}
-	b.save()
-	run := func(ok bool, script string) {
-		t.Helper()
-		args := []string{"apps", "console", "--id", "a1", "--pod", source.Pod, "--container", container, "--profile", "p", "--", "bash", "-c", framed(script)}
-		if err := b.permit(emptyDir, args); (err == nil) != ok {
-			t.Errorf("%.90s: %v", script, err)
-		}
-	}
-	good := startScript(b.book.Config, watchJob)
-	run(false, strings.TrimPrefix(good, "DRILL_FLOOR=6000000000 "))
-	run(false, strings.Replace(good, "6000000000", "1", 1))
-	run(true, good)
-	run(false, good)
-	run(true, jobScript("room", watchJob))
-	run(false, jobScript("room", loadJob))
-	if strings.Contains(good, "DRILL_BOUNDED") {
-		t.Error("the bounded copy is only for latest")
-	}
-	run(true, partOutputScript(tailJob, 9))
-	for _, wrong := range []string{partOutputScript(tailJob, 100), partOutputScript(checkCopyJob, 0), partOutputScript(loadJob, 0), jobScript("part", tailJob), partOutputScript(tailJob, 1) + "; id"} {
-		run(false, wrong)
+	if hours := c.Scale.MaxHours + c.cleanupLimit().Hours(); hours >= 24 {
+		t.Errorf("%v hours, but the run must be shorter than the test of 24 hours", hours)
 	}
 }

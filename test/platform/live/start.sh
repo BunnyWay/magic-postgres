@@ -118,8 +118,9 @@ update)
 drill)
   jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" '
     .image = $image | .size = $size | .source_volume = $volume | .restore_volume = $volume | .max_hours = $hours |
-    .budget.allowance = {usd: $usd, source: "The list of the live tests"}' \
-    "$repo/test/manualrestore/host/scale-10gb.example.json" >"$spec"
+    .budget.limit = $usd | .budget.allowance = {usd: $usd, source: "The list of the live tests"} |
+    if $size == "80GB" then .full_volume = true else . end' \
+    "$repo/test/manualrestore/host/scale.example.json" >"$spec"
   exec "$bin/drill" run -dir "$runs/run" -spec "$spec" -cli "$cli" -home "$home" -repo "$repo" -profile "$profile" -registry "$registry"
   ;;
 acme)

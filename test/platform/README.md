@@ -74,7 +74,7 @@ The table also shows what a command for the run still needs.
 ### Add a test
 
 1. Write `live/tests/NAME.json`. `name` in the file must be `NAME`. Take a different file as the example, and read the fields in [`live/list.go`](live/list.go).
-2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the previous one with `PREVIOUS`, the sum of the README with `README_SUM`, and the value of an option with `{-option}`. Remove IDs and secrets.
+2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the size of `drill` with `SIZE`, the previous one with `PREVIOUS`, the sum of the README with `README_SUM`, and the value of an option with `{-option}`. Remove IDs and secrets.
 3. Run `go test ./test/platform/live/...`. It does the complete list with stand-ins. It needs no network and no Docker.
 
 No other file needs a change. To remove or rename a run, change `TestList` too. These rules apply:

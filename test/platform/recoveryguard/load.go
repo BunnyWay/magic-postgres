@@ -132,18 +132,15 @@ func (r *Restore) events(ctx context.Context, u *unit) ([]event, error) {
 		if err != nil {
 			return nil, err
 		}
-		list, err := items(answer)
+		err = host.LogTexts(answer, func(s string) {
+			for _, m := range serverLine.FindAllStringSubmatch(s, -1) {
+				if at, err := time.Parse("2006-01-02 15:04:05.999999", m[1]+m[6]); err == nil {
+					found[event{at, m[2] + m[7], m[3] + m[4] + m[5] + m[8]}] = true
+				}
+			}
+		})
 		if err != nil {
 			return nil, err
-		}
-		for _, item := range list {
-			texts(item, func(s string) {
-				for _, m := range serverLine.FindAllStringSubmatch(s, -1) {
-					if at, err := time.Parse("2006-01-02 15:04:05.999999", m[1]+m[6]); err == nil {
-						found[event{at, m[2] + m[7], m[3] + m[4] + m[5] + m[8]}] = true
-					}
-				}
-			})
 		}
 	}
 	return slices.SortedFunc(maps.Keys(found), func(a, b event) int { return a.at.Compare(b.at) }), nil

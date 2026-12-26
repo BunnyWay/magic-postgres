@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -28,10 +27,6 @@ drill run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TA
       Creates one zone and two private apps, does the drill, and removes them.
       If something blocks a real run, it only shows this, and ends with 1.
       For the large run, plan and run take -spec FILE instead of -image and -gb.
-drill preflight -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -registry ID -spec FILE [-repo .]
-      Only for full_volume: creates one zone and one empty app, reads the free space of
-      its volume, and removes both. It loads nothing, and takes 30 minutes at most, and
-      2 hours at most for the cleanup.
 drill cleanup -dir FOLDER -cli /PATH/bunny -home /HOME
       Removes what a run left, for example after SIGKILL. It creates nothing.
 `
@@ -98,7 +93,6 @@ func run(args []string, out, problems io.Writer) int {
 	switch args[0] {
 	case "plan":
 		config()
-		repo := flags.String("repo", ".", "this repository")
 		if flags.Parse(args[1:]) != nil || flags.NArg() > 0 {
 			return 2
 		}
@@ -110,15 +104,6 @@ func run(args []string, out, problems io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprint(out, text)
-		if c.Scale != nil && c.Scale.Full != nil {
-			script, err := os.ReadFile(filepath.Join(*repo, "test/manualrestore/recover.sh"))
-			if err == nil {
-				err = c.Fits(script)
-			}
-			if err != nil {
-				return fail(err)
-			}
-		}
 		return 0
 
 	case "rehearse":
@@ -151,7 +136,7 @@ func run(args []string, out, problems io.Writer) int {
 		fmt.Fprintf(out, "SIMULATED result=%s modes=%v cleanup=%s left=%v\n", s.Result, s.Passed, s.Cleanup, p.Left())
 		return 0
 
-	case "run", "preflight":
+	case "run":
 		if len(host.Blockers) > 0 {
 			fmt.Fprint(problems, "A real run is not possible.\n\n"+host.GapText())
 			return 1
@@ -171,16 +156,13 @@ func run(args []string, out, problems io.Writer) int {
 		defer stop()
 		fmt.Fprintf(out, "If this process dies: drill cleanup -dir %q -cli %q -home %q\n", *dir, cli.Program, cli.Home)
 		d := host.Driver{CLI: cli, Config: c, Dir: *dir, Repo: *repo, Shape: host.Recorded, Time: limits,
-			Class: host.RealClass, Log: log, Probe: args[0] == "preflight"}
+			Class: host.RealClass, Log: log}
 		s, err := d.Run(ctx)
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(out, "result=%s class=%s automatic_failover=%s modes=%v cleanup=%s\n", s.Result, s.Class, s.Failover, s.Passed, s.Cleanup)
-		if d.Probe {
-			r := s.Scale.SourceRoom
-			fmt.Fprintf(out, "volume=%d used=%d free=%d needs=%d recover_wants=%d enough=%v\n", r.Volume, r.Used, r.Free, r.Needs, r.Recover, r.Enough)
-		} else if s.Scale != nil {
+		if s.Scale != nil {
 			fmt.Fprintf(out, "data=%v integrity=%s rpo=%s\n", s.Scale.Data, s.Scale.Integrity, s.Scale.RPO)
 		}
 		return 0

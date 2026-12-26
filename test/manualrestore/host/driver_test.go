@@ -420,7 +420,7 @@ func TestJobInterrupted(t *testing.T) {
 					cancel()
 				}
 			case strings.HasPrefix(call, "apps undeploy --id SIM3"):
-				text, _ := os.ReadFile(filepath.Join(p.Dir, "pod-SIM3/jobs/pitr/result"))
+				text, _ := os.ReadFile(filepath.Join(p.Dir, "volume-SIM3/jobs/pitr/result"))
 				result = string(text)
 			}
 		}
@@ -718,13 +718,17 @@ func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 
 	var mu sync.Mutex
 	var store *s3.Server
-	containers := map[string]*docker.Container{}
+	containers, volumes, logs := map[string]*docker.Container{}, map[string]string{}, map[string]string{}
 	deployed := func(a *fake.App) {
 		mu.Lock()
 		defer mu.Unlock()
-		a.Env["SSL_CERT_FILE"] = ca
-		// Only this test writes to the volume, so df does not show other work on the host.
-		volume := docker.SmallVolume(t, image, d.Config.GB*1e9>>20)
+		a.Env["SSL_CERT_FILE"], a.Env["BUNNYNET_MC_APPID"] = ca, a.ID // Like the platform.
+		volume := volumes[a.ID]
+		if volume == "" {
+			// Only this test writes to the volume, so df does not show other work on the host.
+			volume = docker.SmallVolume(t, image, d.Config.GB*1e9>>20)
+			volumes[a.ID] = volume
+		}
 		containers[a.ID] = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Hosts: []string{name}, Env: a.Env,
 			Volumes: map[string]string{volume: "/var/lib/postgresql"}, Files: map[string][]byte{ca: store.CA}})
 		// The platform starts a container again that ended.
@@ -733,6 +737,13 @@ func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 		}
 	}
 	undeployed := func(a *fake.App) { containers[a.ID].Stop() }
+	// New settings make a new container on the same volume.
+	changed := func(a *fake.App) {
+		logs[a.ID] += containers[a.ID].Logs()
+		containers[a.ID].Stop()
+		deployed(a)
+	}
+	lines := func(a *fake.App) []string { return strings.Split(logs[a.ID]+containers[a.ID].Logs(), "\n") }
 	stream := func(a *fake.App, args []string, out io.Writer) int {
 		mu.Lock()
 		c := containers[a.ID]
@@ -764,6 +775,7 @@ func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 	}
 	p.Set(func(p *fake.Platform) {
 		p.Deployed, p.Undeployed, p.Exec, p.Stream, p.Hook = deployed, undeployed, inside, stream, hook
+		p.Changed, p.Logs = changed, lines
 	})
 	t.Cleanup(func() { clean(t, p, d.Dir) })
 	return p, d

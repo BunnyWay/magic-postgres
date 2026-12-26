@@ -3,12 +3,13 @@ package scale
 import (
 	"context"
 	"errors"
-	"os"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,6 +122,9 @@ func TestScripts(t *testing.T) {
 	if a, b := r.Size-want.Size, r.Data-want.Data; a.abs() > 1e6 || b.abs() > 1e6 {
 		t.Errorf("the sizes are different: %d and %d bytes", a, b)
 	}
+	if got := s.Lacks(j, time.Now()); len(got) > 0 {
+		t.Errorf("missing: %v", got)
+	}
 	if loss := s.Orders(j, time.Time{}); len(loss.Problems) > 0 || loss.Confirmed != 4 || loss.Uncertain != 2 || loss.Missing != 0 {
 		t.Errorf("%+v", loss)
 	}
@@ -146,8 +150,93 @@ func TestScripts(t *testing.T) {
 			t.Errorf("%v: no %q in\n%s", err, want, got)
 		}
 	}
+	if got := s.Lacks(j, time.Now()); !slices.Equal(got, []int64{1}) || len(s.Lacks(j, j.Orders[0].Confirmed)) > 0 {
+		t.Errorf("missing: %v", got)
+	}
 	if got := strings.Join(s.Orders(j, time.Time{}).Problems, "\n"); !strings.Contains(got, "missing without a volume loss") || !strings.Contains(got, "1 accounts") {
 		t.Error(got)
+	}
+}
+
+// parts runs a script like parts.sh in the host driver, and sorts the lines of the chunks.
+func parts(t *testing.T, d *reference.Database, text string) string {
+	t.Helper()
+	const count = 3
+	step := func(first, middle, last string, part int) string {
+		out, err := script(t, d, text, "-v", "first="+first, "-v", "middle="+middle, "-v", "last="+last, "-v", fmt.Sprint("parts=", count), "-v", fmt.Sprint("part=", part))
+		if err != nil {
+			t.Errorf("%v\n%.2000s", err, out)
+		}
+		return out
+	}
+	begin := step("on", "off", "off", 0)
+	var group sync.WaitGroup
+	out := make([]string, count)
+	for part := range count {
+		group.Go(func() { out[part] = step("off", "on", "off", part) })
+	}
+	group.Wait()
+	lines := strings.SplitAfter(strings.Join(out, ""), "\n")
+	slices.SortFunc(lines, func(a, b string) int {
+		number := func(s string) (n int) { fmt.Sscanf(s, "chunk=%d", &n); return n }
+		return number(a) - number(b)
+	})
+	return begin + strings.Join(lines, "") + step("off", "off", "on", 0)
+}
+
+// TestParts loads and checks with several connections. The data and the result must be the
+// same as with one connection.
+func TestParts(t *testing.T) {
+	d := database(t)
+	l := Layout{Version: LayoutVersion, Seed: "magic", Chunks: 6}
+	text, err := LoadParts(l, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := ParseScan(parts(t, d, text)); err != nil || len(s.digests) > 0 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	usual := false
+	if err := connect(t, d.DSN()).QueryRow(t.Context(), "select count(*) = 0 from pg_file_settings where sourcefile like '%.auto.conf' and name like '%wal_size'").Scan(&usual); err != nil || !usual {
+		t.Errorf("the load does not remove its settings: %v", err)
+	}
+	m, err := scan(t, d, loadScript(t, l, 5, 6)).Manifest("run", l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := Verify(t.Context(), d.DSN(), m, nil, nil); err != nil || len(want.Problems) > 0 {
+		t.Fatalf("%v %v", want.Problems, err)
+	}
+	if err := (Spec{Size: l.Size()}).CheckSize(m.Data); err != nil {
+		t.Error(err)
+	}
+	one, err := CheckScript(l)
+	several, err2 := CheckParts(l)
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	compare := func() Result {
+		t.Helper()
+		a, err := scan(t, d, one).Result(m, nil)
+		out, err2 := ParseScan(parts(t, d, several))
+		if err != nil || err2 != nil {
+			t.Fatal(err, err2)
+		}
+		b, err := out.Result(m, nil)
+		if a.Size, b.Size, a.Data, b.Data = 0, 0, 0, 0; err != nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("%v\n%+v\n%+v", err, a, b)
+		}
+		return b
+	}
+	if r := compare(); len(r.Problems) > 0 {
+		t.Error(r.Problems)
+	}
+	c := connect(t, d.DSN())
+	if _, err := c.Exec(t.Context(), "delete from magic_scale.documents where id = 70000"); err != nil {
+		t.Fatal(err)
+	}
+	if r := compare(); len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "chunk 4 of documents is different: 16999 rows") {
+		t.Errorf("a missing row gives %q", r.Problems)
 	}
 }
 
@@ -196,30 +285,6 @@ func TestParseScan(t *testing.T) {
 	} {
 		if _, err := ParseScan(text); err == nil || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%s: %v", name, err)
-		}
-	}
-}
-
-func TestPhasesFromCopy(t *testing.T) {
-	text, err := os.ReadFile("testdata/restore.log")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// recover.sh has no line of the backup tool before the log of Postgres.
-	log := regexp.MustCompile(`(?m)^.*P00.*\n`).ReplaceAllString(string(text), "")
-	since := time.Date(2026, 12, 24, 14, 59, 0, 0, time.UTC)
-	list, err := PhasesFromCopy(log, 20*time.Second, since)
-	if err != nil || len(list) != 3 || list[2].Name != PhaseReady || !list[2].Start.Equal(since) {
-		t.Fatalf("%+v %v", list, err)
-	}
-	for i, want := range []float64{20.752, 30.5, 180.668} {
-		if got := list[i].Seconds(); got < want-0.001 || got > want+0.001 {
-			t.Errorf("%s: %v seconds, and not %v", list[i].Name, got, want)
-		}
-	}
-	for _, wrong := range []string{"", "x", strings.ReplaceAll(log, "ready to accept connections", "x"), strings.ReplaceAll(log, "archive recovery complete", "x")} {
-		if _, err := PhasesFromCopy(wrong, time.Second, since); err == nil {
-			t.Error("a log without an end was accepted")
 		}
 	}
 }
