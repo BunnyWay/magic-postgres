@@ -8,7 +8,7 @@ The image sends its alerts to your address. **Nobody tested this on Magic Contai
 2. Send a test call:
 
    ```sh
-   bunny apps exec --container db -- magic-postgres test webhook
+   bunny apps console --container db -- magic-postgres test webhook
    ```
 
    With local Docker, use `docker exec db magic-postgres test webhook`.

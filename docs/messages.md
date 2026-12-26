@@ -140,7 +140,7 @@ The old test image (`e8159a0`) cannot restore, and does not have `MP416` to `MP4
 
 ## Console and webhook
 
-The first three are in the log. The others are answers of a command in the console.
+The first three are in the log. The others are answers of a command in the console. `MP712` is also in the log if the container starts with a wrong command.
 
 | Code | Level | Meaning | What to do |
 |---|---|---|---|
@@ -154,8 +154,9 @@ The first three are in the log. The others are answers of a command in the conso
 | `MP709` | INFO | The webhook accepted the test call. | Look for `webhook_test` there. |
 | `MP710` | WARNING | There is no webhook. | Set `WEBHOOK_URL`. |
 | `MP711` | WARNING | The test call failed. | Read the reason. See [Webhook](webhook.md#set-it-up). |
+| `MP712` | WARNING | The image does not have this command, and started nothing. | Use a command from the list. If the container does not start, remove your own command from its settings. |
 
-`MP701` is the code of the test call. It is never in the log.
+`magic-postgres help` lists the commands. `MP701` is the code of the test call. It is never in the log.
 
 ## The password
 

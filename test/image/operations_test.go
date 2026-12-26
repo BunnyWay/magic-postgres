@@ -67,9 +67,10 @@ func labels(s *s3.Server) (all []string) {
 func TestOperatorBackup(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
-	d := Start(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "BACKUP_INTERVAL", "5s")})
+	d := Start(t, Options{Volume: docker.Volume(t), S3: s, Env: with(normal, "BACKUP_INTERVAL", "5s", "BACKUP_DAYS", "9")})
 	waitFor(t, d, fullDone, 1, time.Minute)
-	before := expect(t, d, "status", 30*time.Second, "Protected.", "running", "on, for backups older than BACKUP_DAYS.", "vector ")
+	contains(t, d.Logs(), "BACKUP_DAYS is 9.")
+	before := expect(t, d, "status", 30*time.Second, "Protected.", "running", "on, for backups older than BACKUP_DAYS (9).", "vector ")
 	if strings.Contains(before, "Your request") {
 		t.Errorf("a request that nobody made:\n%s", before)
 	}
@@ -94,8 +95,12 @@ func TestOperatorBackup(t *testing.T) {
 	if out, good := console(d, "backup now"); good || !strings.Contains(out, "WARNING MP708") {
 		t.Errorf("the second request: %s", out)
 	}
-	if out, good := console(d, "backup cancel"); good || strings.Contains(out, "INFO") {
+	// An unknown command is no second start: that has the message MP208.
+	if out, good := console(d, "backup cancel"); good || !strings.Contains(out, "WARNING MP712") || strings.Contains(out, "MP208") {
 		t.Errorf("cancel: %s", out)
+	}
+	if out, good := console(d, "help"); !good || !strings.Contains(out, "magic-postgres backup now") || strings.Contains(out, "MP") {
+		t.Errorf("help: %s", out)
 	}
 	// The database administrator is the user postgres in the container.
 	if out, err := d.Exec("magic-postgres", "status"); err == nil || !strings.Contains(err.Error(), "Only the user root") {

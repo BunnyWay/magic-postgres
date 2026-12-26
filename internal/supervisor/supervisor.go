@@ -4,6 +4,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -436,7 +437,7 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	}
 	backups := "Backups: off"
 	if s.backup != nil {
-		backups = "Backups: on. The place in S3 is " + s.backup.Place() + "."
+		backups = fmt.Sprintf("Backups: on. The place in S3 is %s. BACKUP_DAYS is %d.", s.backup.Place(), s.backup.Days())
 	}
 	if err := s.prove(ctx, r); err != nil {
 		return because(message.StartFailed, err)

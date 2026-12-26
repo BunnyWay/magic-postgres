@@ -19,7 +19,7 @@ You need:
 - **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](versioning.md). There is no release yet, only candidates, for example `19.0-v1.rc1`. Use the digest from the summary of "Verify", see [Private release](private-release.md).
 - **Pull access,** see the next section.
 - **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
-- **Bunny CLI 0.22.0.** The `apps` commands are a preview, and a different version can behave differently.
+- **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. Published versions before 0.24.0 can miss `apps console`. The tests on Magic Containers used an older build, with the name `apps exec` for this command. With 0.25.1, only the dry run of the templates passed.
 - **Approval for the cost** of the app, the volume, and the storage.
 
 ### Pull access
@@ -83,14 +83,14 @@ Choose your own name. `bunny storage regions` lists the regions. The key can rea
    bunny apps deploy --container db
    ```
 
-   The CLI warns that `registry` is deprecated. This is normal.
+   The CLI warns that `registry` is deprecated. This is normal. The CLI says that it moves the value to `.bunny/app.json` itself.
 
    Always use `--container db`. If a file has two containers, the CLI otherwise ignores your registry IDs. It then selects a registry by its host name.
 
 6. Wait for `MP201` in the [log](https://bunny.net/docs/magic-containers/logs), and for `MP308` after the first backup. In the dashboard, open your app, then **Logging**, **Logs**, **Application**. Then look at the status:
 
    ```sh
-   bunny apps exec --container db -- magic-postgres status
+   bunny apps console --container db -- magic-postgres status
    ```
 
 7. **Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app. See [The backup ID](backup-identity.md#write-down-the-backup-id).
@@ -119,7 +119,7 @@ Choose your own name. `bunny storage regions` lists the regions. The key can rea
 The app gets `DATABASE_URL`, and no other secret. It connects to `localhost` with the user `app`, which is not the administrator. This user does not exist yet, so your app must try again until you create it:
 
 ```sh
-bunny apps exec --container db
+bunny apps console --container db
 psql -U postgres
 ```
 
@@ -183,7 +183,7 @@ These steps passed on Magic Containers, from the private test image `e8159a0` to
 1. Look at the status. With backups, it must show `Protected`:
 
    ```sh
-   bunny apps exec --container db -- magic-postgres status
+   bunny apps console --container db -- magic-postgres status
    ```
 
 2. **Write down the complete old name of the image,** with its tag and digest. You need it for the way back.
@@ -199,8 +199,8 @@ These steps passed on Magic Containers, from the private test image `e8159a0` to
 6. With backups, prove that they continue. Start a backup, wait for `MP308`, and look at the status again:
 
    ```sh
-   bunny apps exec --container db -- magic-postgres backup now
-   bunny apps exec --container db -- magic-postgres status
+   bunny apps console --container db -- magic-postgres backup now
+   bunny apps console --container db -- magic-postgres status
    ```
 
 **During the change,** the platform starts the new pod before the old one stops. The new containers cannot start until the old pod gives the volume back. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
@@ -261,6 +261,34 @@ Use a file, because the shell keeps each command in its history.
 
 **Never change `BACKUP_PASSPHRASE` or `BACKUP_NAME` of an existing database.**
 
+### The password of the user `app`
+
+`POSTGRES_PASSWORD` is only for the administrator. Change the password of `app` in the database, and then in your app:
+
+1. Make a new password with `openssl rand -hex 24`, and keep it in your password manager.
+2. Set it in the database:
+
+   ```sh
+   bunny apps console --container db
+   psql -U postgres
+   ```
+
+   ```sql
+   \password app
+   ```
+
+   From now on, your app cannot make a new connection with the old password. Open connections stay.
+
+3. Make the file `changed.env` [as above](#a-secret). Write only `DATABASE_URL=…`, with the new password.
+4. Send it to the container of your app, and not to `db`:
+
+   ```sh
+   bunny apps env push changed.env --container app --dry-run
+   bunny apps env push changed.env --container app
+   ```
+
+5. Delete the file. The pod starts again, also with the database.
+
 ### Dangerous commands
 
 These commands are dangerous here:
@@ -304,6 +332,7 @@ Each point below still needs a test there with your approval:
 
 - The template with a public endpoint, and the command that adds an endpoint for your app.
 - The steps in the dashboard to [move or add a volume](#the-volume).
+- A deploy, `apps console`, and `apps env push` with the Bunny CLI 0.25.1. The tests used [an older build](#before-you-start).
 - The steps to add a registry. The tests used one that existed.
 - The image restores more than 490 MB after an approval.
 - The image itself deletes old backups on Bunny Storage. See [What is tested](backups.md#what-is-tested). Above 100 GB of backups, it deletes nothing.

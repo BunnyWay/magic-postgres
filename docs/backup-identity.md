@@ -15,7 +15,7 @@ The backups are in your storage zone, at `/magic-postgres/BACKUP_ID/repo`. The I
 Do this after the first deploy. You need the ID if you lose the app.
 
 ```sh
-bunny apps exec --container db -- magic-postgres status
+bunny apps console --container db -- magic-postgres status
 ```
 
 Keep the lines `Storage zone` and `Backup ID` with your passphrase. The old test image `e8159a0` does not have these lines. Its log shows `The place in S3 is /magic-postgres/…/repo`.

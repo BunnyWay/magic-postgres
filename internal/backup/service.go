@@ -108,6 +108,9 @@ func (s *Service) Place() string { return s.config.Root() }
 // Names returns the storage zone and the backup ID. Both are no secret.
 func (s *Service) Names() (zone, id string) { return s.config.Bucket, s.config.Name }
 
+// Days is the active value of BACKUP_DAYS.
+func (s *Service) Days() int { return s.config.Days }
+
 // Look reads the backups in S3, and changes nothing there or on the volume. If
 // S3 does not answer, it waits. For a zone that does not exist, it waits only
 // for a short time. The identity is empty for an empty volume. With an identity,

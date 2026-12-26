@@ -42,7 +42,7 @@ The target is five minutes, after you have the items below. In four tests in Fra
 You need:
 
 - a bunny.net account with Magic Containers, and approval for the cost of the app, the volume, and the storage;
-- Bunny CLI 0.22.0, with a login;
+- Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`. The tests on Magic Containers used [an older build](docs/magic-containers.md#before-you-start);
 - a copy of this repository;
 - the tag and digest of the private candidate image, from its run of "Verify": see [Private release](docs/private-release.md);
 - [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
@@ -87,8 +87,8 @@ The [deployment guide](docs/magic-containers.md#deploy) explains each step, and 
 Wait for about 30 seconds, and then run these commands in `~/my-db`. If one fails, for example with `Container db not found`, the database is not ready. Try again:
 
 ```sh
-bunny apps exec --container db -- magic-postgres status
-bunny apps exec --container db -- bash -c "psql -U postgres -P pager=off -c 'select version()'"
+bunny apps console --container db -- magic-postgres status
+bunny apps console --container db -- bash -c "psql -U postgres -P pager=off -c 'select version()'"
 ```
 
 The query must show PostgreSQL 19. The status must show these three lines:
@@ -110,7 +110,7 @@ Then delete `.env`. Keep `bunny.jsonc` and the folder `.bunny`. A later deploy c
 Your app gets `DATABASE_URL`, with the user `app`. Create this user. Until then, your app must try again.
 
 ```sh
-bunny apps exec --container db
+bunny apps console --container db
 psql -U postgres
 ```
 

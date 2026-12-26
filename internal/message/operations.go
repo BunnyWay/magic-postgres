@@ -65,4 +65,11 @@ var (
 		Data: "This has no effect on the database. The events are still in the log.",
 		Next: "Correct the problem above, then run the command again.",
 	})
+	// The log has this one too, if the container starts with a wrong command.
+	CommandUnknown = add(Message{
+		Code: "MP712", Level: Warning,
+		What: "The image does not have this command, and started nothing.",
+		Data: "This has no effect on the database.",
+		Next: "Use a command from the list below.",
+	})
 )
