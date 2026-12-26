@@ -1,8 +1,107 @@
-# Validation run on Magic Containers
+# Tests on Magic Containers
 
-This tool plans a run on the real platform, records what a person sees there, and proves the cleanup.
+One command does all live tests of a release on one image. It starts the tools of this folder.
 
-**State: only plans, records, and simulations.** It never uses the network, and never starts a program. A test checks this. Nobody used it with bunny.net yet: the first canary was by hand. `platform run` shows the [missing work](#before-a-real-run).
+## Live tests of a release
+
+**State: tested with stand-ins only.** Each tool ran live alone, but nobody ran the complete command yet. The script for the second computer of `tls` is new too.
+
+[`live/tests.json`](live/tests.json) is the list: 11 tests with their runs, gate, command, needs, usual time, and cost.
+
+```sh
+go build -o /tmp/live ./test/platform/live/cmd/live
+options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    # the image of the release
+  -previous ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST        # the last good image, for the update
+  -commit COMMIT                                                               # 40 characters, the source of the image
+  -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
+  -spent-usd N                                                                 # the sum of all runs before this release
+  -limit-usd 120)                                                              # for this release
+
+/tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
+/tmp/live run "${options[@]}" -accept-staging-terms
+/tmp/live table "${options[@]}"    # shows the results. Starts nothing.
+```
+
+**`run` costs money, and opens public ports for a short time.** The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
+
+| Subject | Value |
+|---|---|
+| Order | The order of the list. First `update/persistence`: `update`, `tls`, and `staging-certificate` need its result. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
+| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 2 hours more. |
+| Cost | An allowance of 92 USD. A large restore adds 270 USD. |
+| Limit | Each attempt counts, also a failed one. With `-spent-usd`, the tools permit 500 USD at most. |
+
+### Verdict
+
+| Verdict | Code | Meaning |
+|---|---|---|
+| `pass` | 0 | Each test of the list passed with exactly this digest, and all resources are gone |
+| `fail` | 1 | The last result of a test is a failure |
+| `open` | 3 | A result is missing, or resources can be left. The table names each one. |
+
+The code 1 also means that the command refused to start. The table is in `ROOT/table-DIGEST.md`. The log of each attempt is in `ROOT/TEST-RUN/NUMBER/log.txt`.
+
+### Continue
+
+- **After an interruption,** use the same command. It first cleans up. A test that passed for this digest does not run again.
+- **After a failure,** read the log first. Then start this run alone: `-only basic/guard`. The table shows the number of attempts.
+- **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
+- **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works.
+
+### Staging certificate
+
+`staging-certificate` runs only with `-accept-staging-terms`. This accepts the terms of Let's Encrypt for staging. Without the option, the verdict stays `open`. No option permits production.
+
+### By hand
+
+The table shows the exact steps of each open run by hand. Save the result with its files:
+
+```sh
+/tmp/live record "${options[@]}" -only quick-start/readme -result pass \
+  -evidence FILE -gone FILE -value first_query_s=24 -value first_backup_s=35
+```
+
+`-gone` is the proof that all resources are gone. A value above its limit makes the result a failure.
+
+| Run | Missing for a command |
+|---|---|
+| `soak/samples` | Accepted limits for the growth of the memory, and for errors in the log |
+| `basic/no-volume` | A track without a volume in `reliability` |
+| `retention/default-days`, `quick-start/readme` | A script that takes the commands from the text of the README |
+| `load/load-and-replay` | The driver, in the repository and with tests |
+| `restore-size/80gb` | Nothing. The cost needs the signature of a person. |
+
+### Restore above 10 GB
+
+Necessary only if `restore-size/10gb` is worse than the last large run, for each GB:
+
+- backup, copy, or replay needs more than 10% more time;
+- the peak use of a volume is more than 2% higher.
+
+The limits are `larger_above` in the list. They come from the 10 GB run of `e8159a0`, because the 80 GB run has no result yet. After each large run, write its values there. The table then names `restore-size/80gb` as missing, or as not necessary.
+
+### Change the list
+
+A test fails if a run has no command and no steps by hand. A run with a command also needs a cleanup, and evidence with the digest. After a change, run `go test ./test/platform/live/...`. It needs no network and no Docker.
+
+## Tools
+
+| Folder | Tests |
+|---|---|
+| [reliability](reliability/README.md) | `update/persistence`, `soak`, `basic/sidecar`, `basic/s3-outage` |
+| [recoveryguard](recoveryguard/README.md) | `basic/guard` |
+| [nativestart](recoveryguard/NATIVE.md) | `basic/native-guard`, `restore` |
+| [update](update/README.md) | `update` |
+| [rpo](rpo/README.md) | `crash` |
+| [tls](tls/README.md) | `tls`, `staging-certificate` |
+| [retention](retention/README.md) | `retention` |
+| [drill](../manualrestore/host/README.md) | `restore-size` |
+
+All use the fixed total limit and the image rule of this package. Their READMEs show what passed live, and for which digest.
+
+# The tool `platform`
+
+This older tool plans a run, records what a person sees, and proves the cleanup. **It only plans, records, and simulates.** It never uses the network, and never starts a program. A test checks this. The live tests above do not use it.
 
 ```sh
 go test -race ./test/platform/...
@@ -116,13 +215,13 @@ The files are in our own format, because the format of the CLI is unknown:
 
 The template `scale` also starts a run of `test/scale`, in the same folder and with the same names and IDs. So skip `preflight`, `plan`, and `own` there. `handoff` shows the other steps. The evidence takes the result from the report of the scale test.
 
-The largest database is 66 GB: a volume has 100 GB at most, and `test/scale` keeps a third of it free. **So a run with 80 GB is not possible with these templates.**
+The largest database is 66 GB: a volume has 100 GB at most, and `test/scale` keeps a third of it free. **So a run with 80 GB is not possible with these templates.** `drill` has its own rule for 80 GB.
 
 That report shows deleted resources too. Use `status` of this tool for the cleanup.
 
 ## Read a real app
 
-The package `bunny` can read one exact app from the real CLI. **No command uses it yet, and nobody tested it with bunny.net.** It cannot change anything.
+The package `bunny` can read one exact app from the real CLI. **No command uses it.** The live tools have their own checks. It cannot change anything.
 
 | Function | Proves |
 |---|---|
@@ -139,6 +238,8 @@ The package `bunny` can read one exact app from the real CLI. **No command uses 
 `testdata/answers/README.md` shows which fields the canary recorded.
 
 ## Before a real run
+
+These gaps are only in the tool `platform`. The live tools do not have them.
 
 The commands come from the help of the Bunny CLI 0.22.0, in `testdata/help`. A test compares each option. For `api` and `apps endpoints list`, the help is missing. The help does not say how the CLI answers. So no command counts as ready. The complete list is in `Gaps` in `command.go`.
 

@@ -63,89 +63,22 @@ Both computers need a direct way out to TCP port 5432, without a proxy. A blocke
 
 ## Run
 
-Use `bash` in the root of the repository, one block after the other, in the same shell. For a different image, change only `image` and `canary`.
-
-**1. Files.** `outside_usd` is the sum for all runs outside of the root folder.
+The [command for all live tests](../README.md#live-tests-of-a-release) also does this test alone:
 
 ```sh
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-canary=/ROOT/RUN/evidence/summary.json    # the passed persistence run of this image
-up=$HOME/.local/state/magic-postgres-reliability/tls    # not in a repository, and not below a .env
-umask 077; mkdir -p "$up/runs" "$up/witness"
-go build -o "$up/tls" ./test/platform/tls/cmd/tls
-bunny apps endpoints add --help > "$up/add.txt"
-bunny apps endpoints remove --help > "$up/remove.txt"
-cat > "$up/spec.json" <<END
-{
-  "profile": "default", "registry": "1249", "minutes": 45, "allowance_usd": 2, "outside_usd": 400,
-  "image": "$image",
-  "canary": "$canary",
-  "allow": "$(curl -4 -s https://api.ipify.org)",
-  "publish": "anycast",
-  "witness_minutes": 20,
-  "help": {"add": "$up/add.txt", "remove": "$up/remove.txt"}
-}
-END
-"$up/tls" plan -spec "$up/spec.json"    # starts nothing
+/tmp/live run "${options[@]}" -only tls
 ```
 
-**2. Second computer.** A disposable app in UK without an endpoint. It builds `tls` from the source, because a line of `apps exec` has 4096 characters at most. This takes about 4 minutes, before the port opens.
+[`start.sh`](../live/start.sh) does these steps:
 
-```sh
-cat > "$up/witness/bunny.jsonc" <<'END'
-{"version": "2026-05-11", "app": {"name": "mpg-tls-witness", "regions": ["UK"], "scaling": {"min": 1, "max": 1},
-  "containers": {"go": {"registry": "1155", "command": ["sleep", "infinity"],
-    "image": "docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a"}}}}
-END
-(cd "$up/witness" && bunny apps deploy --container go --profile default --output json)
-app=$(jq -r .id "$up/witness/.bunny/app.json")
-until pod=$(bunny apps show --id "$app" --profile default --output json | jq -er '.containerInstances[0].podId'); do sleep 5; done
+1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds `tls` from the source, because a line of `apps exec` has 4096 characters at most. This takes about 4 minutes, before the port opens.
+2. It writes the specification, and starts `tls run`. The port is open for about 30 seconds.
+3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a password, a key, or the address of a client.
+4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.
 
-inside() {    # A session can close too early, so it tries three times.
-  for try in 1 2 3; do
-    timeout "${limit:-30}" bunny apps exec --id "$app" --pod "$pod" --container go --profile default -- sh -c "$1" </dev/null 2>/dev/null && return
-  done
-  return 1
-}
-send() {    # Shows the two checksums. They must be equal.
-  local n=1000 part
-  inside "rm -rf $2.d; mkdir $2.d" || return 1
-  for part in $(base64 -w 3600 "$1"); do n=$((n+1)); inside "printf %s $part > $2.d/$n" || return 1; done
-  inside "cat $2.d/* | base64 -d > $2; sha256sum < $2"; sha256sum < "$1"
-}
-tar -czf "$up/witness/src.tar.gz" --exclude='*_test.go' --exclude='*.md' --exclude=testdata \
-  go.mod go.sum internal/tlsconfig test/manualrestore/host test/platform test/scale test/writer
-send "$up/witness/src.tar.gz" /root/src.tar.gz
-limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/tls ./test/platform/tls/cmd/tls && ls -l /root/tls'
-```
+The result is `evidence/tls.json` in the folder of the run.
 
-**3. Run.** The port is open for about 30 seconds. The commands after the start bring the two files there and back in about 10 seconds. Neither file has a password, a key, or the address of a client.
-
-```sh
-: > "$up/run.log"
-"$up/tls" run -spec "$up/spec.json" -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" > "$up/run.log" 2>&1 & run=$!
-until dir=$(sed -n 's/.*Folder of the run: //p' "$up/run.log") && [ -n "$dir" ]; do sleep 1; done
-until [ -s "$dir/witness/request.json" ] || ! kill -0 $run; do sleep 1; done
-send "$dir/witness/request.json" /root/request.json
-inside 'rm -f /root/answer.json; /root/tls witness -request /root/request.json -out /root/answer.json'
-inside 'base64 -w 0 /root/answer.json' | base64 -d > "$dir/witness/answer.json"
-wait $run; echo "code $?"; tail -3 "$up/run.log"
-```
-
-The result is `$dir/evidence/tls.json`.
-
-**4. Remove the second computer.** The last command must show `404`.
-
-```sh
-bunny apps delete --id "$app" --force --profile default --output json; rm -rf "$up/witness"
-bunny api GET "/mc/apps/$app" --profile default --output json
-```
-
-After a dead run, or an incomplete cleanup:
-
-```sh
-"$up/tls" cleanup -dir "$dir" -cli "$(command -v bunny)" -home "$HOME"
-```
+After a dead run, or an incomplete cleanup, use the same command again. It cleans up first. `ROOT/tls-outside/NUMBER/witness/name` has the name of the second computer.
 
 **After SIGKILL the port stays open until you do this.** It still needs the list, TLS, and the password.
 
@@ -170,33 +103,10 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 | Restart | The same certificate. The folder of the account did not change for one minute, so there was no request. |
 | End | The same as above: the endpoint goes first |
 
-Use `bash` in the root of the repository. For a different image, change only `image` and `canary`. No second computer is necessary.
+No second computer is necessary. The run needs 6 minutes, or 25 if the first request of the image fails.
 
 ```sh
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-canary=/ROOT/RUN/evidence/summary.json    # the passed persistence run of this image
-up=$HOME/.local/state/magic-postgres-reliability/acme    # not in a repository, and not below a .env
-umask 077; mkdir -p "$up/runs"
-go build -o "$up/tls" ./test/platform/tls/cmd/tls
-bunny apps endpoints add --help > "$up/add.txt"
-bunny apps endpoints remove --help > "$up/remove.txt"
-cat > "$up/spec.json" <<END
-{
-  "profile": "default", "registry": "1249", "minutes": 45, "allowance_usd": 1, "outside_usd": 400,
-  "image": "$image",
-  "canary": "$canary",
-  "allow": "$(curl -4 -s https://api.ipify.org)",
-  "publish": "anycast",
-  "witness_minutes": 0,
-  "help": {"add": "$up/add.txt", "remove": "$up/remove.txt"}
-}
-END
-
-# The run. It needs 6 minutes, or 25 if the first request of the image fails.
-"$up/tls" acme -spec "$up/spec.json" -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" 2>&1 | tee "$up/run.log"
-
-# Only if it died, or if the cleanup is incomplete. RUN is in the first line of the log.
-"$up/tls" cleanup -dir "$up/runs/RUN" -cli "$(command -v bunny)" -home "$HOME"
+/tmp/live run "${options[@]}" -only staging-certificate -accept-staging-terms
 ```
 
 The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image.

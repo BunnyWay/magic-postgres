@@ -1,0 +1,546 @@
+package live
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
+)
+
+// Config is what the operator selects. It has no field for a secret.
+type Config struct {
+	Image, Previous string // NAME:TAG@sha256:DIGEST
+	Commit          string // The commit of the image.
+	Root            string
+	// Spent is the sum of all runs before this release, and Limit is for this release.
+	Spent, Limit float64
+	Parallel     int
+	// Only has names of tests or runs. Empty means all.
+	Only []string
+	// Options permits runs that need an explicit option.
+	Options         []string
+	CLI, Home, Repo string
+	Out             io.Writer `json:"-"`
+	// Bin has the tools. Without it, Run builds them.
+	Bin string
+	// Poll is the time between two looks at a run of a different process.
+	Poll time.Duration `json:"-"`
+}
+
+// Attempt is one start of a run, or a result by hand. It is on the disk before the start.
+type Attempt struct {
+	Key      string    `json:"key"`
+	Image    string    `json:"image"`
+	Previous string    `json:"previous,omitzero"`
+	Commit   string    `json:"commit"`
+	Tools    string    `json:"tools_commit,omitzero"`
+	Began    time.Time `json:"began"`
+	Ended    time.Time `json:"ended,omitzero"`
+	USD      float64   `json:"allowance_usd"`
+	Result   string    `json:"result"`
+	// Gone tells what proved that no resource is left. Empty is no proof.
+	Gone     string     `json:"gone,omitzero"`
+	Evidence string     `json:"evidence,omitzero"`
+	Values   []Measured `json:"values,omitzero"`
+	Problems []string   `json:"problems,omitzero"`
+
+	dir string
+}
+
+// The results of an attempt. After a kill, it stays running until the next start.
+const (
+	running     = "running"
+	passed      = "pass"
+	failed      = "fail"
+	interrupted = "interrupted"
+)
+
+// Check refuses everything that is wrong before the first change.
+func (c Config) Check() error {
+	switch {
+	case digest(c.Image) == "" || digest(c.Previous) == "":
+		return fmt.Errorf("the image and the previous image need the form %s:TAG@sha256:DIGEST", platform.Repository)
+	case digest(c.Image) == digest(c.Previous):
+		return errors.New("both images have the same digest, so there is no update")
+	case len(c.Commit) != 40 || strings.Trim(c.Commit, "0123456789abcdef") != "":
+		return errors.New("the commit needs 40 characters")
+	case strings.Contains(c.Image, ":candidate-") && !strings.Contains(c.Image, ":candidate-"+c.Commit+"-"):
+		return errors.New("the tag of the image has a different commit")
+	case !(c.Spent >= 0 && c.Limit > 0 && c.Spent+c.Limit <= platform.TotalLimit):
+		return fmt.Errorf("the cost of earlier runs and the limit must be known, and together %d USD at most", platform.TotalLimit)
+	case c.Parallel < 1 || c.Parallel > 4:
+		return errors.New("1 to 4 runs at the same time")
+	case !filepath.IsAbs(c.Root) || strings.ContainsAny(c.Root+c.Repo, " \n"):
+		return errors.New("the root folder needs an absolute path without spaces")
+	}
+	return nil
+}
+
+// selected returns the named runs, and all that they need. named has only the first ones.
+func (c Config) selected(runs []*Run) (chosen, named []*Run, err error) {
+	if len(c.Only) == 0 {
+		return runs, nil, nil
+	}
+	keys := map[string]bool{}
+	for _, name := range c.Only {
+		found := false
+		for _, r := range runs {
+			if test, _, _ := strings.Cut(r.Key, "/"); name == r.Key || name == test {
+				named, found, keys[r.Key] = append(named, r), true, true
+			}
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("no test has the name %q", name)
+		}
+	}
+	for _, r := range slices.Backward(runs) { // A need is always earlier in the list.
+		if keys[r.Key] {
+			for _, need := range r.Needs {
+				keys[need] = true
+			}
+			chosen = append(chosen, r)
+		}
+	}
+	slices.Reverse(chosen)
+	return chosen, named, nil
+}
+
+func (c Config) folder(key string) string {
+	return filepath.Join(c.Root, strings.ReplaceAll(key, "/", "-"))
+}
+
+const attemptFile = "attempt.json"
+
+// attempts returns all starts of a run, also with other images.
+func (c Config) attempts(key string) (list []*Attempt, err error) {
+	for n := 1; ; n++ {
+		dir := filepath.Join(c.folder(key), strconv.Itoa(n))
+		text, err := os.ReadFile(filepath.Join(dir, attemptFile))
+		if errors.Is(err, os.ErrNotExist) {
+			return list, nil
+		}
+		a := &Attempt{dir: dir}
+		if err != nil || json.Unmarshal(text, a, json.RejectUnknownMembers(true)) != nil || a.Key != key {
+			return nil, fmt.Errorf("%s/%d is damaged, so its cost and its resources are unknown", key, n)
+		}
+		list = append(list, a)
+	}
+}
+
+func (a *Attempt) save() error {
+	text, err := json.Marshal(a, jsontext.WithIndent("  "))
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(a.dir, ".new-")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(text, '\n'))
+	return errors.Join(err, f.Sync(), f.Close(), os.Rename(f.Name(), filepath.Join(a.dir, attemptFile)))
+}
+
+// latest returns the newest attempt with exactly these images.
+func (c Config) latest(r *Run, list []*Attempt) *Attempt {
+	for _, a := range slices.Backward(list) {
+		if digest(a.Image) == digest(c.Image) && (!r.previous() || digest(a.Previous) == digest(c.Previous)) {
+			return a
+		}
+	}
+	return nil
+}
+
+// add writes a new attempt, after a look at the cost of all others. It returns this cost.
+func (c Config) add(runs []*Run, a *Attempt) (others float64, err error) {
+	unlock, err := lock(filepath.Join(c.Root, "lock"), true)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock.Close()
+	number := 1
+	for _, r := range runs {
+		list, err := c.attempts(r.Key)
+		if err != nil {
+			return 0, err
+		}
+		for _, old := range list {
+			others += old.USD
+			if digest(old.Image) == digest(a.Image) && old.Commit != a.Commit {
+				return 0, fmt.Errorf("%s has the same digest, but a different commit", r.Key)
+			}
+		}
+		if r.Key == a.Key {
+			number += len(list)
+		}
+	}
+	// A result by hand is already paid.
+	if a.Result == running && others+a.USD > c.Limit {
+		return 0, fmt.Errorf("not started: %.2f USD are allocated, this run needs %.2f, and the limit is %.2f", others, a.USD, c.Limit)
+	}
+	dir := filepath.Join(c.folder(a.Key), strconv.Itoa(number))
+	if a.dir, err = os.MkdirTemp(c.Root, ".new-"); err == nil {
+		err = errors.Join(os.MkdirAll(c.folder(a.Key), 0o700), os.Mkdir(filepath.Join(a.dir, "runs"), 0o700), a.save(), os.Rename(a.dir, dir))
+	}
+	a.dir = dir
+	return others, err
+}
+
+// lock takes a file. The programs of a run get the open file too, so it stays locked
+// until the last one ends, also after a kill of this process.
+func lock(path string, wait bool) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	how := syscall.LOCK_EX
+	if !wait {
+		how |= syscall.LOCK_NB
+	}
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+type session struct {
+	Config
+	runs  []*Run
+	named []*Run
+	tools string // The commit of the tools.
+	mu    sync.Mutex
+}
+
+func (s *session) log(key, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Fprintf(s.Out, "%s %s: %s\n", time.Now().UTC().Format(time.TimeOnly), key, text)
+}
+
+// Start starts all selected runs that did not pass yet, and writes the table. The end
+// of ctx stops the tools, and waits for their cleanup.
+func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
+	if err := c.Check(); err != nil {
+		return Report{}, err
+	}
+	chosen, named, err := c.selected(runs)
+	if err != nil {
+		return Report{}, err
+	}
+	s := &session{Config: c, runs: runs, named: named}
+	if err := os.MkdirAll(c.Root, 0o700); err != nil {
+		return Report{}, err
+	}
+	before, err := c.Table(runs)
+	if err != nil {
+		return Report{}, err
+	}
+	if sum := before.USD + before.open(chosen); sum > c.Limit {
+		return Report{}, fmt.Errorf("nothing started: the selected tests need up to %.2f USD together with the earlier attempts, and the limit is %.2f", sum, c.Limit)
+	}
+	if c.Bin == "" {
+		if s.tools, err = source(ctx, c.Repo, c.Commit); err != nil {
+			return Report{}, err
+		}
+		if s.Bin, err = build(ctx, c.Root, c.Repo, s.tools); err != nil {
+			return Report{}, err
+		}
+	}
+	s.all(ctx, chosen)
+	report, err := c.Table(runs)
+	if err == nil {
+		path := filepath.Join(c.Root, "table-"+strings.TrimPrefix(digest(c.Image), "sha256:")[:12]+".md")
+		err = os.WriteFile(path, []byte(report.Text()), 0o600)
+	}
+	return report, err
+}
+
+// source refuses changed files, and a product that is not the one of the image. The
+// test tools can be newer. It returns their commit.
+func source(ctx context.Context, repo, commit string) (string, error) {
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	if out, err := git("status", "--porcelain"); err != nil || out != "" {
+		return "", errors.New("the repository is not readable, or has changes without a commit")
+	}
+	if _, err := git("diff", "--quiet", commit, "HEAD", "--", "cmd", "internal", "Dockerfile", "go.mod", "go.sum"); err != nil {
+		return "", errors.New("the product in this repository is not the one of the commit. The retention test uses its code")
+	}
+	return git("rev-parse", "HEAD")
+}
+
+// build compiles the tools one time for each commit.
+func build(ctx context.Context, root, repo, commit string) (string, error) {
+	bin := filepath.Join(root, "bin-"+commit[:12])
+	if _, err := os.Stat(bin); err == nil {
+		return bin, nil
+	}
+	fresh, err := os.MkdirTemp(root, ".new-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(fresh)
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", fresh+"/", "./test/platform/...", "./test/manualrestore/host/cmd/drill")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("the tools do not compile: %w\n%s", err, out)
+	}
+	if err := os.Rename(fresh, bin); err != nil && !errors.Is(err, os.ErrExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+		return "", err
+	}
+	return bin, nil
+}
+
+// all starts the runs in the order of the list, as soon as they can start.
+func (s *session) all(ctx context.Context, chosen []*Run) {
+	type end struct {
+		key string
+		ok  bool
+	}
+	ends, ended, open := make(chan end), map[string]bool{}, 0
+	waiting := slices.DeleteFunc(slices.Clone(chosen), func(r *Run) bool { return r.Command == "" })
+	for {
+		waiting = slices.DeleteFunc(waiting, func(r *Run) bool {
+			drop := func(why string) bool {
+				s.log(r.Key, "not started: "+why)
+				ended[r.Key] = false
+				return true
+			}
+			if ctx.Err() != nil {
+				return drop("the command stops")
+			}
+			if r.Option != "" && !slices.Contains(s.Options, r.Option) {
+				return drop("it needs the option -" + r.Option)
+			}
+			wait := false
+			for _, key := range r.Needs {
+				ok, known := ended[key]
+				if known && !ok {
+					return drop(key + " did not pass")
+				}
+				wait = wait || !known
+			}
+			for _, key := range r.After {
+				_, known := ended[key]
+				wait = wait || !known && slices.ContainsFunc(chosen, func(o *Run) bool { return o.Key == key })
+			}
+			if wait || open == s.Parallel {
+				return false
+			}
+			open++
+			go func() {
+				ok, err := s.one(ctx, r)
+				if err != nil {
+					s.log(r.Key, err.Error())
+				}
+				ends <- end{r.Key, ok && err == nil}
+			}()
+			return true
+		})
+		if open == 0 {
+			return
+		}
+		e := <-ends
+		open--
+		ended[e.key] = e.ok
+	}
+}
+
+// one brings one run to its end, and tells if it passed.
+func (s *session) one(ctx context.Context, r *Run) (bool, error) {
+	if err := os.MkdirAll(s.folder(r.Key), 0o700); err != nil {
+		return false, err
+	}
+	held, err := lock(filepath.Join(s.folder(r.Key), "lock"), false)
+	for told := false; errors.Is(err, syscall.EWOULDBLOCK); held, err = lock(filepath.Join(s.folder(r.Key), "lock"), false) {
+		if !told {
+			s.log(r.Key, "an earlier start still works. Wait for its end")
+			told = true
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(s.Poll):
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	defer held.Close() // Not LOCK_UN: a program of this run could still work.
+	list, err := s.attempts(r.Key)
+	if err != nil {
+		return false, err
+	}
+	for _, a := range list {
+		if a.Result == running { // Its process died, and nobody knows how its tool ended.
+			s.log(r.Key, "clean up after a dead start")
+			a.Result, a.Ended = interrupted, time.Now().UTC()
+			if err := s.clean(r, a, held); err != nil {
+				return false, err
+			}
+			if s.judge(r, a) == nil {
+				a.Result, a.Problems = passed, nil
+			}
+			if err := a.save(); err != nil {
+				return false, err
+			}
+		} else if a.Gone == "" {
+			if err := s.clean(r, a, held); err != nil {
+				return false, err
+			}
+		}
+	}
+	switch last := s.latest(r, list); {
+	case last == nil || last.Result == interrupted:
+	case last.Result == passed:
+		s.log(r.Key, "passed before with this digest")
+		return true, nil
+	case !slices.Contains(s.named, r):
+		return false, errors.New("failed before. Find the reason, and then start it alone with -only " + r.Key)
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	a := &Attempt{Key: r.Key, Image: s.Image, Commit: s.Commit, Tools: s.tools, Began: time.Now().UTC(), USD: r.USD, Result: running}
+	if r.previous() {
+		a.Previous = s.Previous
+	}
+	others, err := s.add(s.runs, a)
+	if err != nil {
+		return false, err
+	}
+	args, end := s.expand(r.Command, a, s.Spent+others, "")
+	if end == nil {
+		s.log(r.Key, fmt.Sprintf("starts, about %d minutes. Log: %s", r.Minutes, a.log()))
+		end = s.program(ctx, args, a, held)
+	}
+	a.Ended, a.Result = time.Now().UTC(), passed
+	if err := errors.Join(end, s.judge(r, a)); err != nil {
+		if a.Result, a.Problems = failed, strings.Split(err.Error(), "\n"); ctx.Err() != nil {
+			a.Result = interrupted
+		}
+		a.Gone = "" // The tool did not end well, so its own word is not enough.
+		if err := s.clean(r, a, held); err != nil {
+			s.log(r.Key, err.Error())
+		}
+	}
+	s.log(r.Key, a.Result)
+	return a.Result == passed, a.save()
+}
+
+func (a *Attempt) log() string { return filepath.Join(a.dir, "log.txt") }
+
+// judge reads the evidence. Without an error, the attempt has all proofs of a pass.
+func (s *session) judge(r *Run, a *Attempt) error {
+	files, err := filepath.Glob(filepath.Join(a.dir, "runs", r.File))
+	if err != nil || len(files) != 1 {
+		return fmt.Errorf("%d evidence files, and not one", len(files))
+	}
+	text, err := os.ReadFile(files[0])
+	if err != nil {
+		return errors.New("the evidence is not readable")
+	}
+	var problems []string
+	var gone bool
+	a.Evidence = files[0]
+	if a.Values, gone, problems = r.read(text, a.Image, a.Previous); gone && a.Gone == "" {
+		a.Gone = "evidence"
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "\n"))
+	}
+	return nil
+}
+
+// clean starts the cleanup of the tool for everything that an attempt left. It is only
+// complete after the proof of the tool. The end of the session does not stop it.
+func (s *session) clean(r *Run, a *Attempt, held *os.File) error {
+	dirs := []string{""}
+	if strings.Contains(r.Cleanup, "{dir}") {
+		// Each tool writes this file before it creates something.
+		dirs = nil
+		for _, name := range []string{"ledger.json", "zone.json"} {
+			found, _ := filepath.Glob(filepath.Join(a.dir, "runs", "*", name))
+			for _, f := range found {
+				dirs = append(dirs, filepath.Dir(f))
+			}
+		}
+	}
+	for _, dir := range dirs {
+		args, err := s.expand(r.Cleanup, a, 0, dir)
+		if err == nil {
+			err = s.program(context.Background(), args, a, held)
+		}
+		if err != nil {
+			return errors.Join(fmt.Errorf("NOT REMOVED. Read %s, and then start %s again", a.log(), r.Key), a.save())
+		}
+	}
+	a.Gone = "cleanup"
+	return a.save()
+}
+
+// expand makes the arguments of a command.
+func (s *session) expand(command string, a *Attempt, outside float64, dir string) (args []string, err error) {
+	usd := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+	// An attempt of a different release keeps its own images.
+	values := map[string]string{"image": a.Image, "previous": a.Previous, "usd": usd(a.USD), "outside": usd(outside), "bin": s.Bin, "repo": s.Repo,
+		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
+	command = strings.NewReplacer(
+		"{common}", "-profile default -registry 1249 -image {image} -allowance-usd {usd} -outside-usd {outside}",
+		"{program}", "-cli {cli} -home {home}",
+		"{start}", "image={image} usd={usd} outside={outside} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
+	for _, word := range strings.Fields(command) {
+		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {
+			m := place.FindStringSubmatch(name)
+			if m[2] == "" {
+				return values[m[1]]
+			}
+			i := slices.IndexFunc(s.runs, func(o *Run) bool { return o.Key == m[2] })
+			list, bad := s.attempts(m[2])
+			need := s.latest(s.runs[i], list)
+			if bad != nil || need == nil || need.Result != passed {
+				err = errors.New("the evidence of " + m[2] + " is not there")
+				return ""
+			}
+			return need.Evidence
+		}))
+	}
+	return args, err
+}
+
+// program starts one tool. Its output goes only into the log of the attempt.
+func (s *session) program(ctx context.Context, args []string, a *Attempt, held *os.File) error {
+	out, err := os.OpenFile(a.log(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = s.Repo, out, out, []*os.File{held}
+	// Ctrl-C reaches only this process, and it sends one signal to the tool.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return errors.New("the tool did not start")
+	}
+	stop := context.AfterFunc(ctx, func() { cmd.Process.Signal(syscall.SIGTERM) })
+	defer stop()
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("the tool ended with %w", err)
+	}
+	return nil
+}

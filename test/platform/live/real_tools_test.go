@@ -1,0 +1,48 @@
+package live
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestRealTools gives each command of the list to the real tool. A tool first checks its
+// options and its specification, and then asks the CLI for its version. This CLI then stops
+// the tool. Only retention is not here: it first wants the image.
+func TestRealTools(t *testing.T) {
+	if testing.Short() {
+		t.Skip("it builds all tools")
+	}
+	r := newRig(t)
+	runs := must(List())
+	r.Only = []string{"update/persistence", "update/persistence-previous", "restore-size/75mb"}
+	r.start(t.Context())
+
+	r.Bin = must(build(t.Context(), r.home, r.Repo, strings.Repeat("1", 40)))
+	r.CLI = filepath.Join(r.home, "stop-cli")
+	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/sh
+case "$*" in --version*) kill -KILL $PPID ;; *) exec "$STANDIN/path/bunny" "$@" ;; esac
+`), 0o700))
+	r.Only = nil
+	for _, run := range runs {
+		if run.Command != "" && !strings.HasPrefix(run.Key, "retention/") {
+			r.Only = append(r.Only, run.Key)
+		}
+	}
+	report := r.start(t.Context())
+	for _, row := range report.Rows {
+		if !slices.Contains(r.Only, row.Run.Key) || row.Last != nil && row.Last.Result == passed {
+			continue // The stand-ins made the proof that other runs need.
+		}
+		if row.Last == nil {
+			t.Errorf("%s did not start: %s", row.Run.Key, row.Note)
+			continue
+		}
+		log := string(must(os.ReadFile(row.Last.log())))
+		if !strings.Contains(log, "--version") {
+			t.Errorf("%s:\n%s", row.Run.Key, log)
+		}
+	}
+}
