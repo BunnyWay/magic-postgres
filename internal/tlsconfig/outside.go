@@ -14,14 +14,11 @@ type Outside struct{ networks Networks }
 func InternalOnly() Outside { return Outside{} }
 
 // Open permits connections from the networks. It needs a certificate that the
-// manager published, so a problem with TLS cannot open the database. It refuses
-// a self-signed one that replaces one of an authority.
+// manager published, so a problem with TLS cannot open the database.
 func (s State) Open(n Networks) (Outside, error) {
 	switch {
 	case s.material == nil:
 		return InternalOnly(), problem(ReasonMissing, "")
-	case s.Downgrade != nil:
-		return InternalOnly(), s.Downgrade
 	case len(n.list) == 0:
 		return InternalOnly(), problem(ReasonNetworks, "the list is empty")
 	}

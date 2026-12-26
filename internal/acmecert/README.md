@@ -7,7 +7,7 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 | `Endpoint` | The names that an authority can check, and the address to listen on. The zero value opens no port. |
 | `Challenge` | The answers for HTTP-01. The port is open only during an order. |
 | `Issuer` | The guard: names, time limit, and a first check of the answer. |
-| `Controller` | The pace, the proof that Postgres uses the certificate, the way back, and the access from outside. |
+| `Controller` | The pace, the proof that Postgres uses the certificate, and the way back. |
 | `Authority` | The seam for the ACME library. |
 | `ACME` | Connects [acmez](https://github.com/mholt/acmez) to the seam. |
 | `Account` | The account keys, on the volume and outside the database folder. |
@@ -16,8 +16,11 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 ## Rules
 
 - Only the controller can cause a request. A different caller of `Refresh` gets `ReasonPace`.
-- After one trusted certificate, the running app never uses a self-signed one. At the end of the trusted one, the access closes.
-- The access opens only after Postgres shows the certificate to a client.
+- A failure of the authority never closes the access from outside. This package has no part in the access: `ALLOWED_IPS` opens it at the start.
+- Before the first certificate, Postgres uses the self-signed one.
+- After a failed renewal, Postgres keeps the old certificate, also after its end and after a restart. It does not go back to the self-signed one.
+- A certificate for other names, or from an unknown authority, does not stay. After a start with such a file, the self-signed one is in use until the next certificate.
+- The controller reports a new certificate only after Postgres shows it to a client.
 
 | Event | Next request |
 |---|---|

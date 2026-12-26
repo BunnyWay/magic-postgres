@@ -52,7 +52,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		again, err := decode(m.encode(), now)
+		again, err := decode(m.encode())
 		if err != nil || again.Fingerprint() != m.Fingerprint() || !bytes.Equal(again.encode(), m.encode()) {
 			t.Errorf("%s: the file has a different content: %v", name, err)
 		}

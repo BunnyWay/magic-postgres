@@ -12,10 +12,7 @@ import (
 const (
 	selfSignedFile = "self-signed.pem"
 	issuedFile     = "issued.pem"
-	// trustedFile is empty. It tells that an authority gave a certificate before,
-	// if the volume does not have that certificate any more.
-	trustedFile = "trusted-before"
-	activeFile  = "server.pem"
+	activeFile     = "server.pem"
 )
 
 // Config describes the certificates of one database.
@@ -55,10 +52,6 @@ type State struct {
 	// Waiting tells that an authority must give a certificate, but did not do it
 	// yet. Until then, the self-signed one is in use.
 	Waiting bool
-	// Downgrade tells why the last certificate of an authority is not usable, if
-	// there was one. The self-signed one is then only for the pod: clients that
-	// know a better one must not get it, so Open refuses.
-	Downgrade error
 	// Warning is a problem that does not stop TLS, for example a renewal that
 	// failed. It is for an alert.
 	Warning error
@@ -169,7 +162,7 @@ func (m *Manager) done() { <-m.work }
 //
 // "changed" means that Postgres must load the file again. After an error, the
 // certificate from before stays in use. A failed renewal is only a warning in
-// the state, because the certificate is still good.
+// the state, because the certificate stays in use, also after its end.
 func (m *Manager) Refresh(ctx context.Context) (s State, changed bool, err error) {
 	select {
 	case m.work <- struct{}{}:
@@ -215,8 +208,11 @@ func (m *Manager) Rollback() error {
 		return problem(ReasonMissing, "there is no earlier certificate")
 	}
 	back, refused := *m.before, m.State()
-	if err := back.material.Valid(m.config.Now()); err != nil {
-		return err
+	// The one of an authority stays in use after its end.
+	if back.slot != &m.made {
+		if err := back.material.Valid(m.config.Now()); err != nil {
+			return err
+		}
 	}
 	if err := m.config.Active.save(activeFile, back.material); err != nil {
 		return err
@@ -231,18 +227,16 @@ func (m *Manager) Rollback() error {
 	if refused.slot == back.slot {
 		return m.keep(back.slot, back.material)
 	}
-	if back.Downgrade != nil {
-		// The refused one replaced the only trace of the earlier one.
-		if err := m.config.Store.mark(trustedFile); err != nil {
-			return err
-		}
-	}
 	refused.slot.material, refused.slot.unsaved = nil, false
 	return m.config.Store.remove(refused.slot.name)
 }
 
 // choose selects the certificate: the one of the customer, then the one of an
 // authority, then the self-signed one. Only with "ask" can it use the network.
+//
+// The one of an authority stays after its end, until the next one replaces it.
+// So a failure of the authority changes nothing for a client that does not
+// check the server.
 func (m *Manager) choose(ctx context.Context, ask bool) (State, error) {
 	now := m.config.Now()
 	if p := m.config.Provided; p != nil {
@@ -251,7 +245,7 @@ func (m *Manager) choose(ctx context.Context, ask bool) (State, error) {
 		}
 		return m.describe(p, nil, now), nil
 	}
-	var warning, downgrade error
+	var warning error
 	if m.config.Issuer != nil {
 		var found *Material
 		if found, now, warning = m.issued(ctx, ask, now); ctx.Err() != nil {
@@ -262,14 +256,13 @@ func (m *Manager) choose(ctx context.Context, ask bool) (State, error) {
 			s.Warning = warning
 			return s, nil
 		}
-		downgrade = m.lapsed(now)
 	}
 	own, created, trouble := m.own(now)
 	if own == nil {
 		return State{}, trouble
 	}
 	s := m.describe(own, &m.selfSigned, now)
-	s.New, s.Waiting, s.Downgrade, s.Warning = created, m.config.Issuer != nil, downgrade, warning
+	s.New, s.Waiting, s.Warning = created, m.config.Issuer != nil, warning
 	if warning == nil {
 		s.Warning = trouble
 	}
@@ -283,7 +276,8 @@ func (m *Manager) describe(found *Material, from *slot, now time.Time) State {
 	case &m.selfSigned:
 		s.RenewAt = s.Ends.Add(-selfSignedRest)
 	case &m.made:
-		s.RenewAt = renewAt(found.chain[0])
+		// An authority signed it, also if it is expired now.
+		s.Trust, s.RenewAt = TrustPublic, renewAt(found.chain[0])
 	}
 	return s
 }
@@ -294,8 +288,9 @@ func (m *Manager) describe(found *Material, from *slot, now time.Time) State {
 // An order can take minutes, and a new certificate can begin after its start. So
 // the answer has the moment of the checks, and the caller must continue with it.
 func (m *Manager) issued(ctx context.Context, ask bool, now time.Time) (*Material, time.Time, error) {
-	old, warning := m.stored(&m.made, now)
-	if old != nil && m.unusable(old, now) != nil {
+	old, warning := m.stored(&m.made)
+	if old != nil && m.foreign(old, old.chain[0].NotBefore) != nil {
+		// It is for a different setup.
 		old = nil
 	}
 	if !ask || old != nil && now.Before(renewAt(old.chain[0])) {
@@ -308,45 +303,21 @@ func (m *Manager) issued(ctx context.Context, ask bool, now time.Time) (*Materia
 		fresh, err = m.accept(chain, key, now)
 	}
 	if err != nil {
-		if old != nil && m.unusable(old, now) != nil {
-			old = nil
-		}
 		return old, now, err
 	}
 	return fresh, now, m.keep(&m.made, fresh)
 }
 
-// unusable tells why a certificate of an authority is not good at a moment.
-func (m *Manager) unusable(c *Material, now time.Time) error {
-	if err := c.Valid(now); err != nil {
-		return err
-	}
+// foreign tells why a certificate is not one for these names, from an authority
+// that clients know at a moment.
+func (m *Manager) foreign(c *Material, at time.Time) error {
 	switch {
 	case !c.only(m.config.Names.asked()):
 		return problem(ReasonOtherNames, "")
-	case c.Trust(m.config.Roots, now) != TrustPublic:
+	case c.Trust(m.config.Roots, at) != TrustPublic:
 		return problem(ReasonUntrusted, "")
 	}
 	return nil
-}
-
-// lapsed tells why the last certificate of an authority is not usable. Without
-// an error, there never was one.
-func (m *Manager) lapsed(now time.Time) error {
-	last := m.made.material
-	if last == nil {
-		var err error
-		last, err = m.config.Store.load(issuedFile, now)
-		if is(err, ReasonMissing) {
-			if _, trace := m.config.Store.load(trustedFile, now); is(trace, ReasonMissing) {
-				return nil
-			}
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return m.unusable(last, now)
 }
 
 // ask orders a certificate for a new key. Nobody checked the answer yet.
@@ -380,7 +351,7 @@ func (m *Manager) accept(chain, private []byte, now time.Time) (*Material, error
 	if err != nil {
 		return nil, err
 	}
-	if err := m.unusable(fresh, now); err != nil {
+	if err := m.foreign(fresh, now); err != nil {
 		return nil, err
 	}
 	if !now.Before(renewAt(fresh.chain[0])) {
@@ -393,8 +364,8 @@ func (m *Manager) accept(chain, private []byte, now time.Time) (*Material, error
 // own returns the self-signed certificate. It makes a new one if the old one is
 // missing, unsafe, near its end, or without one of the names.
 func (m *Manager) own(now time.Time) (found *Material, created bool, warning error) {
-	old, warning := m.stored(&m.selfSigned, now)
-	if old != nil && old.covers(m.config.Names) && old.covers(inside) && now.Before(old.Ends().Add(-selfSignedRest)) {
+	old, warning := m.stored(&m.selfSigned)
+	if old != nil && old.Valid(now) == nil && old.covers(m.config.Names) && old.covers(inside) && now.Before(old.Ends().Add(-selfSignedRest)) {
 		return old, false, warning
 	}
 	fresh, err := newSelfSigned(m.config.Names, now)
@@ -407,11 +378,11 @@ func (m *Manager) own(now time.Time) (found *Material, created bool, warning err
 	return fresh, true, warning
 }
 
-// stored returns the certificate of a slot if it is valid now. A file that is
-// missing or too old is normal. A file that is not safe gives a warning.
-func (m *Manager) stored(s *slot, now time.Time) (*Material, error) {
+// stored returns the certificate of a slot, also after its end. A missing file
+// is normal. A file that is not safe gives a warning.
+func (m *Manager) stored(s *slot) (*Material, error) {
 	if s.material == nil {
-		found, err := m.config.Store.load(s.name, now)
+		found, err := m.config.Store.load(s.name)
 		if err != nil {
 			if is(err, ReasonFile) {
 				return nil, err
@@ -419,9 +390,6 @@ func (m *Manager) stored(s *slot, now time.Time) (*Material, error) {
 			return nil, nil
 		}
 		s.material = found
-	}
-	if s.material.Valid(now) != nil {
-		return nil, nil
 	}
 	if s.unsaved {
 		return s.material, m.keep(s, s.material)

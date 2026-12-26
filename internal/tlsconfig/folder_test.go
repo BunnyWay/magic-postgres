@@ -55,7 +55,7 @@ func TestFolderKeepsAPair(t *testing.T) {
 	// Without a umask, only our own permissions protect the key.
 	defer syscall.Umask(syscall.Umask(0))
 	f := open(t, path)
-	if _, err := f.load("a.pem", now); reason(err) != ReasonMissing {
+	if _, err := f.load("a.pem"); reason(err) != ReasonMissing {
 		t.Errorf("empty folder: %v", err)
 	}
 	first, second := selfSigned(t), selfSigned(t)
@@ -63,7 +63,7 @@ func TestFolderKeepsAPair(t *testing.T) {
 		if err := f.save("a.pem", m); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := f.load("a.pem", now); err != nil || !got.equal(m) {
+		if got, err := f.load("a.pem"); err != nil || !got.equal(m) {
 			t.Errorf("a different pair: %v", err)
 		}
 	}
@@ -94,7 +94,7 @@ func TestFolderForAGroup(t *testing.T) {
 		if err := f.save("a.pem", selfSigned(t)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.load("a.pem", now); err != nil {
+		if _, err := f.load("a.pem"); err != nil {
 			t.Error(err)
 		}
 		if mode(t, path) != os.ModeDir|0o750 || mode(t, f.Path("a.pem")) != 0o640 {
@@ -199,7 +199,7 @@ func TestFileRefuses(t *testing.T) {
 		if err := change(f.Path("a.pem")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.load("a.pem", now); reason(err) != ReasonFile {
+		if _, err := f.load("a.pem"); reason(err) != ReasonFile {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -233,7 +233,7 @@ func TestFailedSaveKeepsTheOldFile(t *testing.T) {
 	if err := f.save("b.pem", m); reason(err) != ReasonStorage {
 		t.Errorf("the save says %v", err)
 	}
-	if got, err := f.load("a.pem", now); err != nil || !got.equal(m) {
+	if got, err := f.load("a.pem"); err != nil || !got.equal(m) {
 		t.Errorf("the old pair is gone: %v", err)
 	}
 	if got := strings.Join(names(t, path), " "); got != "a.pem b.pem" {
@@ -283,7 +283,7 @@ func TestReadersSeeOnePair(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				got, err := decode(content, now)
+				got, err := decode(content)
 				if err != nil || !got.equal(pairs[0]) && !got.equal(pairs[1]) {
 					t.Errorf("a reader sees a mixed pair: %v", err)
 					return

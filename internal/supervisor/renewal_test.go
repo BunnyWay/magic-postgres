@@ -91,7 +91,6 @@ type running struct {
 
 	mu    sync.Mutex
 	shown *x509.Certificate
-	rules string
 }
 
 func (r *running) Done() <-chan struct{} { return r.done }
@@ -118,24 +117,6 @@ func (r *running) Certificate(context.Context) (*x509.Certificate, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.shown, nil
-}
-
-func (r *running) replace(rules string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.rules = rules
-	return nil
-}
-
-// open tells if the client can connect. The pod always can.
-func (r *running) open() bool {
-	r.t.Helper()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !strings.HasPrefix(r.rules, access.Outside(tlsconfig.InternalOnly())) {
-		r.t.Errorf("the pod cannot connect with:\n%s", r.rules)
-	}
-	return strings.Contains(r.rules, client)
 }
 
 // journal is a log that a test can read while the image writes.
@@ -198,8 +179,6 @@ func (p *place) start() {
 	fatal(err)
 	names, err := tlsconfig.NewNames("db.example.com", nil)
 	fatal(err)
-	networks, err := tlsconfig.ParseNetworks(client)
-	fatal(err)
 	endpoint, err := acmecert.NewEndpoint(names, true, netip.MustParseAddrPort("127.0.0.1:1"))
 	fatal(err)
 	roots := x509.NewCertPool()
@@ -214,8 +193,8 @@ func (p *place) start() {
 	s.operations.hook = p.hook
 	p.database = &running{t: p.t, file: state.File, done: make(chan struct{})}
 	fatal(p.database.Reload())
-	p.renewal = &renewal{manager: manager, networks: networks, say: s.say, plan: acmecert.NewPlan(account, "https://authority.example.com/", endpoint, "")}
-	p.stop = p.renewal.run(p.database, p.database.replace)
+	p.renewal = &renewal{manager: manager, say: s.say, plan: acmecert.NewPlan(account, "https://authority.example.com/", endpoint, "")}
+	p.stop = p.renewal.run(p.database)
 }
 
 func (p *place) sleep(d time.Duration) {
@@ -253,74 +232,93 @@ func at(t *testing.T, test func(*testing.T, *place)) {
 	})
 }
 
-// TestOnlyTheAuthorityOpens follows an app from its first start over an outage
-// to the next certificate.
-func TestOnlyTheAuthorityOpens(t *testing.T) {
+// shows wants Postgres to use exactly this certificate.
+func (p *place) shows(when string, want tlsconfig.State) {
+	p.t.Helper()
+	if c, _ := p.database.Certificate(p.t.Context()); tlsconfig.Fingerprint(c) != want.Fingerprint {
+		p.t.Errorf("%s: Postgres shows a different certificate", when)
+	}
+}
+
+// only wants no other message than this one, and at least one. It returns the
+// log.
+func (p *place) only(when, code string) string {
+	p.t.Helper()
+	log := p.log.String()
+	if got := p.codes(); len(got) == 0 || slices.ContainsFunc(got, func(c string) bool { return c != code }) {
+		p.t.Errorf("%s: the messages are %v", when, got)
+	}
+	return log
+}
+
+// TestOutageOfTheAuthority follows an app from its first start over two outages.
+// Postgres keeps its certificate, and each failure is an alert.
+func TestOutageOfTheAuthority(t *testing.T) {
 	at(t, func(t *testing.T, p *place) {
 		p.signer.set(true)
 		p.start()
+		own := p.renewal.manager.State()
 		p.sleep(5 * time.Minute)
-		if p.database.open() {
-			t.Fatal("the self-signed certificate opens the database")
+		p.shows("without a certificate", own)
+		if !own.Waiting || !strings.Contains(p.log.String(), "self-signed") {
+			t.Error("the log does not tell which certificate is in use")
 		}
 		p.said("without a certificate", "MP611", "MP612")
 		p.signer.set(false)
 		p.sleep(time.Hour)
-		if !p.database.open() {
-			t.Fatal("the certificate does not open the database")
-		}
-		p.said("the first certificate", "MP608", "MP605")
 		first := p.renewal.manager.State()
+		p.shows("the first certificate", first)
+		if log := p.log.String(); first.Waiting || !strings.Contains(log, "sslmode=verify-full") {
+			t.Errorf("the first certificate gives:\n%s", log)
+		}
+		p.said("the first certificate", "MP608")
 
 		p.sleep(time.Until(first.RenewAt) + 9*time.Hour)
 		second := p.renewal.manager.State()
-		if second.Fingerprint == first.Fingerprint || !p.database.open() {
+		if second.Fingerprint == first.Fingerprint {
 			t.Fatal("there is no renewal")
 		}
-		if c, _ := p.database.Certificate(t.Context()); tlsconfig.Fingerprint(c) != second.Fingerprint {
-			t.Error("Postgres shows a different certificate")
-		}
+		p.shows("the renewal", second)
 		p.said("the renewal", "MP608")
+		if got := p.hook.names(); !slices.Equal(got, []string{"certificate_failed", "certificate_new", "certificate_new"}) {
+			t.Errorf("the events are %v", got)
+		}
 
 		p.signer.set(true)
 		p.sleep(time.Until(second.Ends) - time.Minute)
-		if !p.database.open() {
-			t.Error("a failure closes the database before the end of the certificate")
+		if log := p.only("the outage", "MP612"); strings.Contains(log, "ended at") {
+			t.Error("the log says too early that the certificate ended")
 		}
-		if got := p.codes(); len(got) == 0 || slices.ContainsFunc(got, func(c string) bool { return c != "MP612" }) {
-			t.Errorf("the messages in the outage are %v", got)
+		alerts := len(p.hook.names())
+		p.sleep(24 * time.Hour)
+		p.shows("after the end", second)
+		if log := p.only("after the end", "MP612"); !strings.Contains(log, "ended at "+second.Ends.UTC().Format(time.RFC3339)) {
+			t.Errorf("the log does not have the end:\n%s", log)
 		}
-		p.sleep(time.Minute + 2*time.Second)
-		if p.database.open() {
-			t.Error("an expired certificate leaves the database open")
+		if got := p.hook.names()[alerts:]; len(got) == 0 || slices.ContainsFunc(got, func(n string) bool { return n != "certificate_failed" }) {
+			t.Errorf("the events after the end are %v", got)
 		}
-		if !strings.Contains(p.log.String(), string(tlsconfig.ReasonExpired)) {
-			t.Error("the log has no reason")
-		}
-		p.said("the end", "MP606")
 
-		// A restart does not make the self-signed certificate good enough.
 		p.stop()
 		p.start()
 		p.sleep(time.Minute)
-		if p.database.open() {
-			t.Error("a restart opens the database")
+		p.shows("after a restart", second)
+		p.said("after a restart")
+		if got := (&outside{manager: p.renewal.manager, renewal: p.renewal}).instructions(); !strings.Contains(strings.Join(got, " "), "refuse the connection until a new certificate") {
+			t.Errorf("the instructions after the end are %q", got)
 		}
-		p.said("after a restart", "MP606")
 		p.signer.set(false)
 		p.sleep(9 * time.Hour)
-		if !p.database.open() {
-			t.Error("the database does not open again")
+		third := p.renewal.manager.State()
+		if third.Fingerprint == second.Fingerprint {
+			t.Error("there is no new certificate after the outage")
 		}
-		p.said("the return", "MP608", "MP605")
+		p.shows("the return", third)
+		p.said("the return", "MP608")
 		for _, e := range p.hook.sent {
 			if strings.Contains(e.Line(), leak) || len(e.Facts) > 0 {
 				t.Errorf("the webhook gets %+v", e)
 			}
-		}
-		// The first start is no problem, so it is no event.
-		if got := p.hook.names(); got[0] != "certificate_failed" || !slices.Contains(got, "outside_closed") || got[len(got)-1] != "certificate_new" {
-			t.Errorf("the events are %v", got)
 		}
 	})
 }
@@ -331,7 +329,7 @@ func TestEndOfPostgres(t *testing.T) {
 	at(t, func(t *testing.T, p *place) {
 		p.start()
 		p.sleep(time.Minute)
-		p.said("the start", "MP611", "MP608", "MP605")
+		p.said("the start", "MP611", "MP608")
 		close(p.database.done)
 		p.sleep(2 * certainLife)
 		p.said("the end")

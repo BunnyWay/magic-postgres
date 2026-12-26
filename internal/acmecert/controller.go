@@ -17,25 +17,12 @@ type Server interface {
 	Certificate(ctx context.Context) (*x509.Certificate, error)
 }
 
-// Access opens and closes the way for clients outside the pod.
-type Access interface {
-	// Open permits the networks of the customer. It gets the state for
-	// State.Open.
-	Open(tlsconfig.State) error
-	// Close refuses new connections from outside. It can come more than once.
-	Close() error
-}
-
 // Kind is the type of an Event.
 type Kind int
 
 const (
-	// Opened means that clients outside can connect.
-	Opened Kind = iota + 1
-	// Closed means that they cannot. Err has the reason.
-	Closed
 	// Renewed means that Postgres uses a new certificate.
-	Renewed
+	Renewed Kind = iota + 1
 	// Failed means that there is no new certificate. Err has the reason, and
 	// Next is the time of the next try.
 	Failed
@@ -56,7 +43,6 @@ type Parts struct {
 	// Manager must have an Issuer of this package, and Prepare must be over.
 	Manager *tlsconfig.Manager
 	Server  Server
-	Access  Access
 	// Report gets each event, one after the other. It must not block. It can be
 	// nil.
 	Report func(Event)
@@ -71,11 +57,9 @@ const (
 	// longestLook limits the time between two looks, because the clock of the
 	// node can change.
 	longestLook = time.Hour
-	// unsettledLook is the time between two looks while the access is closed, or
-	// Postgres does not use the certificate.
+	// unsettledLook is the time between two looks while Postgres does not use the
+	// certificate.
 	unsettledLook = time.Minute
-	// urgentLook is for an access that must close, but did not.
-	urgentLook = 10 * time.Second
 	// loadTime is the longest time that Postgres needs to load a certificate.
 	loadTime  = 10 * time.Second
 	loadCheck = 100 * time.Millisecond
@@ -84,59 +68,46 @@ const (
 // Controller renews the certificate next to the database. Nothing else can call
 // Refresh, Confirm, or Rollback of the same manager.
 //
-// Clients outside have access only while Postgres shows a valid certificate.
-// After one certificate of an authority, no self-signed one replaces it: the
-// access closes instead, and opens again with the next good certificate.
+// It has no part in the access from outside: a failure of the authority must not
+// close it. Postgres keeps its certificate until the next good one, also after
+// its end.
 type Controller struct {
 	parts Parts
 	pace  pace
 
-	// trusted tells that an authority signed a certificate that was in use.
-	trusted bool
 	// proven tells that Postgres shows the certificate of the manager.
 	proven bool
-	access access
+	// untold tells that nobody heard of this certificate yet.
+	untold bool
 	// unstored tells that the last event about the volume was a problem.
 	unstored bool
 }
 
-type access int
-
-const (
-	unknown access = iota
-	open
-	closed
-	// stuck means that Close did not work.
-	stuck
-)
-
 // NewController checks the parts. The pair of a customer needs no controller,
 // so it is an error.
 func NewController(p Parts) (*Controller, error) {
-	if p.Manager == nil || p.Server == nil || p.Access == nil {
+	if p.Manager == nil || p.Server == nil {
 		return nil, problem(tlsconfig.ReasonSetup, "", nil)
 	}
 	s := p.Manager.State()
-	trusted := s.Trust == tlsconfig.TrustPublic
-	if s.File == "" || s.RenewAt.IsZero() || !trusted && !s.Waiting {
+	if s.File == "" || s.RenewAt.IsZero() || s.Trust != tlsconfig.TrustPublic && !s.Waiting {
 		return nil, problem(tlsconfig.ReasonSetup, "", nil)
 	}
 	if p.Report == nil {
 		p.Report = func(Event) {}
 	}
-	return &Controller{parts: p, pace: pace{jitter: p.Jitter}, trusted: trusted}, nil
+	return &Controller{parts: p, pace: pace{jitter: p.Jitter}}, nil
 }
 
 // Run works until the context ends. A request in progress does not delay the
 // end. Call it one time, after Postgres accepts connections.
 func (c *Controller) Run(ctx context.Context) {
-	if s := c.parts.Manager.State(); c.trusted && wall().Before(s.RenewAt) {
+	if s := c.parts.Manager.State(); !s.Waiting && wall().Before(s.RenewAt) {
 		c.pace.good(s.RenewAt, s.Ends)
 	} else {
 		c.pace.resume(c.parts.Plan)
 	}
 	for {
-		// The access is first, so that it never waits for an authority.
 		c.settle(ctx)
 		if c.refresh(ctx); ctx.Err() == nil {
 			c.settle(ctx)
@@ -163,13 +134,8 @@ func (c *Controller) refresh(ctx context.Context) {
 			return
 		}
 	}
-	inner, cancel := context.WithCancel(ctx)
-	defer cancel()
 	a := &attempt{permitted: due}
-	if c.trusted {
-		a.protect = cancel
-	}
-	s, changed, err := m.Refresh(a.in(inner))
+	s, changed, err := m.Refresh(a.in(ctx))
 	if ctx.Err() != nil {
 		return
 	}
@@ -186,7 +152,7 @@ func (c *Controller) refresh(ctx context.Context) {
 		spent = false
 	}
 	if a.err != nil {
-		// The manager hides it behind the end of the context.
+		// For the manager, it is only a warning.
 		err = a.err
 	} else if err == nil && a.asked && !changed {
 		// The manager refused what the issuer accepted.
@@ -194,7 +160,10 @@ func (c *Controller) refresh(ctx context.Context) {
 			err = problem(tlsconfig.ReasonAuthority, "", nil)
 		}
 	}
-	c.stored(m.State())
+	if a.err == nil {
+		// If not, the state has this problem, and not the one of the volume.
+		c.stored(m.State())
+	}
 	switch {
 	case !due && !changed:
 		// This was only for the volume, so the plan stays.
@@ -245,21 +214,16 @@ func (c *Controller) finish() {
 // goes back to the one from before.
 func (c *Controller) activate(ctx context.Context, s tlsconfig.State) error {
 	m := c.parts.Manager
-	c.proven = false
-	if c.trusted && s.Trust != tlsconfig.TrustPublic {
-		// Postgres did not load it. If the way back is not possible, the access
-		// closes, because no other certificate is good enough.
-		return problem(ReasonDowngrade, "", errors.Join(s.Warning, m.Rollback()))
-	}
+	c.proven, c.untold = false, true
 	err := c.serves(ctx, s)
 	if err == nil {
 		c.proved(s)
-		c.parts.Report(Event{Kind: Renewed, State: s})
 		return nil
 	}
 	if ctx.Err() == nil {
-		// After an error here, the new one stays, and settle tries it again.
+		// After an error here, the new one can stay. Then settle tries it again.
 		_ = m.Rollback()
+		c.untold = m.State().Fingerprint == s.Fingerprint
 	}
 	return err
 }
@@ -267,7 +231,10 @@ func (c *Controller) activate(ctx context.Context, s tlsconfig.State) error {
 func (c *Controller) proved(s tlsconfig.State) {
 	c.parts.Manager.Confirm()
 	c.proven = true
-	c.trusted = c.trusted || s.Trust == tlsconfig.TrustPublic
+	if c.untold {
+		c.untold = false
+		c.parts.Report(Event{Kind: Renewed, State: s})
+	}
 }
 
 // serves waits until Postgres shows the certificate to a client. It reloads
@@ -296,41 +263,14 @@ func (c *Controller) serves(ctx context.Context, s tlsconfig.State) error {
 	}
 }
 
-// settle opens the access if Postgres shows a good certificate, and closes it
-// if not.
+// settle makes sure that Postgres shows the certificate of the manager.
 func (c *Controller) settle(ctx context.Context) {
-	s := c.parts.Manager.State()
-	err := c.usable(s)
-	if err == nil && !c.proven {
-		if err = c.serves(ctx, s); err == nil {
-			c.proved(s)
-		}
-	}
-	if err == nil && c.access != open {
-		if err = c.parts.Access.Open(s); err == nil {
-			c.access = open
-			c.parts.Report(Event{Kind: Opened, State: s})
-		}
-	}
-	if err == nil || ctx.Err() != nil || c.access == closed {
+	if c.proven {
 		return
 	}
-	if c.parts.Access.Close() != nil {
-		c.access = stuck
-		return
+	if s := c.parts.Manager.State(); c.serves(ctx, s) == nil {
+		c.proved(s)
 	}
-	c.access = closed
-	c.parts.Report(Event{Kind: Closed, State: s, Err: err, Next: c.pace.next})
-}
-
-func (c *Controller) usable(s tlsconfig.State) error {
-	switch {
-	case wall().After(s.Ends):
-		return problem(tlsconfig.ReasonExpired, "it ended at "+s.Ends.UTC().Format(time.RFC3339), nil)
-	case c.trusted && s.Trust != tlsconfig.TrustPublic:
-		return problem(ReasonDowngrade, "", nil)
-	}
-	return nil
 }
 
 // stored reports a volume problem one time.
@@ -346,14 +286,7 @@ func (c *Controller) stored(s tlsconfig.State) {
 // pause is the time until the next look.
 func (c *Controller) pause() time.Duration {
 	wait := min(longestLook, time.Until(c.pace.next))
-	// One second more, because the last moment is still valid.
-	if left := time.Until(c.parts.Manager.State().Ends) + time.Second; left > 0 {
-		wait = min(wait, left)
-	}
-	switch c.access {
-	case stuck:
-		wait = min(wait, urgentLook)
-	case unknown, closed:
+	if !c.proven {
 		wait = min(wait, unsettledLook)
 	}
 	return max(wait, time.Second)

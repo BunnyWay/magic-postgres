@@ -68,42 +68,36 @@ func TestAnswerAfterASlowOrder(t *testing.T) {
 	}
 }
 
-// TestOldOneEndsDuringTheOrder shows that a failed renewal does not keep a
-// certificate that ended while the authority worked.
+// TestOldOneEndsDuringTheOrder shows that a failed renewal keeps a certificate
+// that ended while the authority worked.
 func TestOldOneEndsDuringTheOrder(t *testing.T) {
 	a, ca := withAuthority(t)
 	slowly(a, ca, 3*time.Minute)
-	own := a.mustStart()
+	a.mustStart()
 	good := a.refresh(true, "")
 	a.manager.Confirm()
 	ca.fail = errors.New("down")
 	a.set(good.Ends.Add(-time.Minute))
-	if s := a.refresh(true, ReasonAuthority); s.Fingerprint != own.Fingerprint || s.Trust != TrustPinned {
-		t.Errorf("an expired certificate is in use until %v, and it is %v", s.Ends, a.now())
+	if s := a.refresh(false, ReasonAuthority); s.Fingerprint != good.Fingerprint || !a.now().After(s.Ends) {
+		t.Errorf("got %+v at %v", s, a.now())
 	}
 }
 
-// TestRollbackAfterASlowOrder shows that the way back uses the time of the
-// return, and not the one of the order.
+// TestRollbackAfterASlowOrder shows that the way back works also after the end
+// of the old certificate.
 func TestRollbackAfterASlowOrder(t *testing.T) {
-	for name, c := range map[string]struct {
-		left time.Duration
-		want Reason
-	}{"still valid": {time.Hour, ""}, "ended during the order": {time.Minute, ReasonExpired}} {
+	for name, left := range map[string]time.Duration{"still valid": time.Hour, "ended during the order": time.Minute} {
 		a, ca := withAuthority(t)
 		slowly(a, ca, 3*time.Minute)
 		a.mustStart()
 		good := a.refresh(true, "")
 		a.manager.Confirm()
-		a.set(good.Ends.Add(-c.left))
-		want := a.refresh(true, "")
-		if c.want == "" {
-			want = good
-		}
-		if err := a.manager.Rollback(); reason(err) != c.want {
+		a.set(good.Ends.Add(-left))
+		a.refresh(true, "")
+		if err := a.manager.Rollback(); err != nil {
 			t.Errorf("%s: the return says %v", name, err)
 		}
-		if s := a.manager.State(); s.Fingerprint != want.Fingerprint || a.served() != want.Fingerprint || s.Trust != TrustPublic {
+		if s := a.manager.State(); s.Fingerprint != good.Fingerprint || a.served() != good.Fingerprint || s.Trust != TrustPublic {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}

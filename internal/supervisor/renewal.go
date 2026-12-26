@@ -18,31 +18,21 @@ const (
 	reasonVolume tlsconfig.Reason = "the volume cannot keep the certificate. Attach it to " + root
 )
 
-// errAwaited is normal before the first certificate.
-var errAwaited error = &tlsconfig.Problem{Reason: "there is no certificate of the authority yet"}
-
 // renewal connects the database with the certificate of an authority. acmecert
-// decides when to ask and which certificate is good. This part opens the
-// database, and tells the customer.
+// decides when to ask and which certificate is good. This part tells the
+// customer.
 //
-// Only a certificate of an authority opens the database for other computers.
-// The self-signed one is for the pod.
+// It has no part in the access from outside. ALLOWED_IPS opens it at the start,
+// and a failure of the authority never closes it.
 type renewal struct {
-	manager  *tlsconfig.Manager
-	plan     *acmecert.Plan
-	networks tlsconfig.Networks
-	say      func(message.Message, ...string)
-	// rules replaces the access rules of the running Postgres.
-	rules func(string) error
-
-	// Only the goroutine of the controller uses the rest. open tells that the
-	// networks can connect. fresh tells that nobody heard of the certificate
-	// yet, and warned that the last message was a problem.
-	open, fresh, warned bool
+	manager *tlsconfig.Manager
+	plan    *acmecert.Plan
+	say     func(message.Message, ...string)
 }
 
-// automatic prepares the certificate of an authority. It asks nobody, and opens
-// no port. The first connection finds the database closed for other computers.
+// automatic prepares the certificate of an authority, and connections from
+// outside. It asks nobody. Until the first certificate, Postgres uses the
+// self-signed one.
 func (s *supervisor) automatic() error {
 	if s.volume == "" || s.volume == s.data {
 		return &tlsconfig.Problem{Reason: reasonVolume}
@@ -77,10 +67,16 @@ func (s *supervisor) automatic() error {
 	if err != nil {
 		return err
 	}
-	// Postgres can listen on all addresses only from its start.
+	who, err := state.Open(networks)
+	if err != nil {
+		return err
+	}
+	if state.Warning != nil {
+		s.say(message.CertificateNotKept, reason(state.Warning))
+	}
 	s.server.TLS = server.TLS{File: state.File, Public: true}
-	s.outside.rules = access.Outside(tlsconfig.InternalOnly())
-	s.outside.renewal = &renewal{manager: s.outside.manager, networks: networks, say: s.say,
+	s.outside.rules, s.outside.open = access.Outside(who), true
+	s.outside.renewal = &renewal{manager: s.outside.manager, say: s.say,
 		plan: acmecert.NewPlan(account, wanted.Directory, endpoint, wanted.Profile)}
 	return nil
 }
@@ -92,12 +88,14 @@ type database interface {
 }
 
 // run works next to the database until it stops, or until the answer is called.
-func (w *renewal) run(d database, rules func(string) error) (stop func()) {
-	w.rules = rules
-	c, err := acmecert.NewController(acmecert.Parts{Manager: w.manager, Server: d, Access: w, Report: w.report, Plan: w.plan})
+func (w *renewal) run(d database) (stop func()) {
+	c, err := acmecert.NewController(acmecert.Parts{Manager: w.manager, Server: d, Report: w.report, Plan: w.plan})
 	if err != nil {
-		w.say(message.OutsideClosed, reason(err))
+		w.say(message.CertificateFailed, reason(err))
 		return func() {}
+	}
+	if w.manager.State().Waiting {
+		w.say(message.CertificateAwaited)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -119,59 +117,45 @@ func (w *renewal) run(d database, rules func(string) error) (stop func()) {
 	}
 }
 
-// Open implements acmecert.Access. The controller already proved that Postgres
-// shows this certificate.
-func (w *renewal) Open(s tlsconfig.State) error {
-	if s.Trust != tlsconfig.TrustPublic {
-		if s.Downgrade != nil {
-			return s.Downgrade
-		}
-		return errAwaited
-	}
-	who, err := s.Open(w.networks)
-	if err != nil {
-		return err
-	}
-	return w.rules(access.Outside(who))
-}
-
-// Close implements acmecert.Access. Open connections continue, and the pod can
-// still connect.
-func (w *renewal) Close() error { return w.rules(access.Outside(tlsconfig.InternalOnly())) }
-
 // report tells the customer. No detail has a text of the authority.
 func (w *renewal) report(e acmecert.Event) {
-	next := "The next request to the authority is at " + e.Next.UTC().Format(time.RFC3339) + "."
 	switch e.Kind {
 	case acmecert.Renewed:
-		if w.fresh = !w.open; w.open {
-			w.renewed(e.State)
-		}
-	case acmecert.Opened:
-		w.open = true
-		if w.fresh || w.warned {
-			w.renewed(e.State)
-		}
-		w.say(message.OutsideOpen, e.State.Instructions()...)
-	case acmecert.Closed:
-		w.open = false
-		if e.Err == errAwaited {
-			w.say(message.CertificateAwaited)
-			return
-		}
-		w.warned = true
-		w.say(message.OutsideClosed, reason(e.Err), next)
+		w.say(message.CertificateNew, append([]string{shownAs(e.State)}, e.State.Instructions()...)...)
 	case acmecert.Failed:
-		w.warned = true
-		w.say(message.CertificateFailed, reason(e.Err), next)
+		facts := []string{reason(e.Err), "The next request to the authority is at " + e.Next.UTC().Format(time.RFC3339) + "."}
+		w.say(message.CertificateFailed, append(facts, unverified(e.State)...)...)
 	case acmecert.NotStored:
 		w.say(message.CertificateNotKept, reason(e.Err))
 	}
 }
 
-func (w *renewal) renewed(s tlsconfig.State) {
-	w.fresh, w.warned = false, false
-	w.say(message.CertificateNew, shownAs(s))
+// unverified tells why no client can check the server now. Without a reason, it
+// is empty.
+func unverified(s tlsconfig.State) []string {
+	var why string
+	switch {
+	case s.Waiting:
+		why = "There is no certificate of the authority yet, so Postgres uses a self-signed one."
+	case time.Now().After(s.Ends):
+		why = "The certificate of the authority ended at " + s.Ends.UTC().Format(time.RFC3339) + ". Postgres continues to use it."
+	default:
+		return nil
+	}
+	return []string{why,
+		"With `sslmode=require`, clients can connect. The traffic is encrypted, but your client does not check the server.",
+		"With `sslmode=verify-full`, clients refuse the connection until a new certificate arrives."}
+}
+
+// instructions tell the customer how a client connects now.
+func (o *outside) instructions() []string {
+	s := o.manager.State()
+	if o.renewal != nil {
+		if now := unverified(s); now != nil {
+			return now
+		}
+	}
+	return s.Instructions()
 }
 
 var _ database = (*server.Running)(nil)

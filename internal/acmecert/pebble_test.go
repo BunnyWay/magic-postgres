@@ -242,7 +242,7 @@ func TestPebbleController(t *testing.T) {
 	check(t, err)
 	a.manager, a.postgres = m, &postgres{t: t, file: s.File, served: onDisk(t, s.File)}
 	events := make(chan Event, 100)
-	c, err := NewController(Parts{Manager: m, Server: a.postgres, Access: a, Report: func(e Event) { events <- e }, Jitter: func(time.Duration) time.Duration { return 0 }})
+	c, err := NewController(Parts{Manager: m, Server: a.postgres, Report: func(e Event) { events <- e }, Jitter: func(time.Duration) time.Duration { return 0 }})
 	check(t, err)
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	done := make(chan struct{})
@@ -251,7 +251,7 @@ func TestPebbleController(t *testing.T) {
 	for {
 		select {
 		case e := <-events:
-			if e.Kind == Failed || e.Kind == Closed {
+			if e.Kind == Failed {
 				t.Fatalf("got %v", e.Err)
 			}
 			if e.Kind != Renewed {

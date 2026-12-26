@@ -23,7 +23,6 @@ const (
 	ReasonRunning   tlsconfig.Reason = "the last request to the authority did not end"
 	ReasonPlan      tlsconfig.Reason = "the image cannot keep the time of the next request on the volume"
 	ReasonServed    tlsconfig.Reason = "Postgres does not use the certificate"
-	ReasonDowngrade tlsconfig.Reason = "the only other certificate is one that clients cannot verify"
 )
 
 func problem(r tlsconfig.Reason, detail string, err error) error {

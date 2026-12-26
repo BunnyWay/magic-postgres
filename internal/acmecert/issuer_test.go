@@ -200,21 +200,18 @@ func TestAnswer(t *testing.T) {
 	}
 }
 
-// TestFailureProtects shows that each failure ends the Refresh around it, if a
-// trusted certificate is in use.
-func TestFailureProtects(t *testing.T) {
+// TestFailureHasItsCause shows that the caller finds the cause, and that no text
+// of the authority is in the message.
+func TestFailureHasItsCause(t *testing.T) {
 	a := newAuthority(t)
 	cause := errors.New("secret text")
 	a.fail = func() error { return &Later{After: time.Hour, Err: cause} }
 	n := names(t, "", "9.9.9.9")
-	ctx, stop := context.WithCancel(t.Context())
-	p := permitted()
-	p.protect = stop
-	_, err := newIssuer(t, a, n).Issue(p.in(ctx), tlsconfig.Request{Names: n, CSR: csr(t, forIP("9.9.9.9"))})
+	_, err := newIssuer(t, a, n).Issue(permitted().in(t.Context()), tlsconfig.Request{Names: n, CSR: csr(t, forIP("9.9.9.9"))})
 	wants(t, err, tlsconfig.ReasonAuthority)
 	var later *Later
-	if ctx.Err() == nil || !errors.Is(err, cause) || !errors.As(err, &later) {
-		t.Errorf("got %v, and the context has %v", err, ctx.Err())
+	if !errors.Is(err, cause) || !errors.As(err, &later) {
+		t.Errorf("got %v", err)
 	}
 	if err != nil && strings.Contains(err.Error(), "secret") {
 		t.Error("the text of the authority is in the problem")

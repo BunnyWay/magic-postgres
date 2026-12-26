@@ -63,8 +63,9 @@ Each call is a `POST` with JSON:
 | `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | See [Backups](backups.md#s3-does-not-answer). |
 | `volume_almost_full` | `MP316` | The volume is almost full. |
 | `backups_kept`, `deletion_wrong` | `MP318`, `MP319` | Old backups stay, or S3 is not as expected after a deletion. See [Old backups](backups.md#old-backups). |
-| `certificate_failed`, `outside_closed` | `MP607` or `MP612`, `MP606` | The new certificate is wrong, or nobody outside can connect. |
-| `certificate_new` | `MP608` | The webhook gets it only after one of these two. |
+| `certificate_failed` | `MP607`, `MP612` | Your new certificate is wrong, or the authority gave none. The old one stays in use. |
+| `outside_closed` | `MP606` | There is no usable certificate, so nobody outside can connect. |
+| `certificate_new` | `MP608` | The webhook gets it only after `certificate_failed` or `outside_closed`. |
 
 The log has all events, also as JSON. See [the facts of each event](backups.md#events-for-programs).
 

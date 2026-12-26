@@ -33,7 +33,7 @@ type outside struct {
 	open     bool
 	networks tlsconfig.Networks
 	manager  *tlsconfig.Manager
-	// renewal is nil without an authority. If not, it decides about "open".
+	// renewal is nil without an authority. If not, it looks after the certificate.
 	renewal *renewal
 
 	// environ has the settings, if the certificate is from the customer.
@@ -138,8 +138,6 @@ func (s *supervisor) tls() string {
 	switch {
 	case s.server.TLS.File == "":
 		return "TLS: none. " + closed
-	case s.outside.renewal != nil:
-		return "TLS: only inside the app until the authority gives a certificate."
 	case !s.outside.open:
 		return "TLS: only inside the app. " + closed
 	}
@@ -175,9 +173,10 @@ func (s *supervisor) serves(ctx context.Context, r *server.Running) error {
 }
 
 // prove looks at the certificate before the first connection. Without a good
-// one, only the pod can connect.
+// one, only the pod can connect. With an authority, the renewal looks at it, and
+// never closes the access.
 func (s *supervisor) prove(ctx context.Context, r *server.Running) error {
-	if !s.outside.open {
+	if !s.outside.open || s.outside.renewal != nil {
 		return nil
 	}
 	err := s.serves(ctx, r)
@@ -195,7 +194,7 @@ func (s *supervisor) watch(r *server.Running) (stop func()) {
 		return func() {}
 	}
 	if w := s.outside.renewal; w != nil {
-		return w.run(r, func(rules string) error { return s.server.Rules(r, rules) })
+		return w.run(r)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

@@ -100,7 +100,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 			}
 			return map[string]string{"port_80": "random answer of the container", "port_5432_without_ALLOWED_IPS": string(o)}, nil
 		}},
-		{"Set ACME. Nobody outside connects before the certificate, and then it arrives", func() (map[string]string, error) {
+		{"Set ACME. The list applies before the certificate, and then it arrives", func() (map[string]string, error) {
 			if err := d.order(ctx); err != nil {
 				return nil, err
 			}
@@ -453,7 +453,8 @@ func (d *Driver) sight(ctx context.Context) (o Outcome, trusted bool, shown []*x
 	return o, trusted, shown, err
 }
 
-// arrive looks all the time from the order until the certificate opens the access. The
+// arrive looks all the time from the order until the certificate is there. Before it, the
+// list already applies, with the self-signed one. The
 // limit has room for a second request of the image, 15 to 19 minutes after a failure. The
 // third one is later than the limit. The times are seconds after the settings.
 func (d *Driver) arrive(ctx context.Context) (map[string]string, error) {
@@ -483,10 +484,7 @@ func (d *Driver) arrive(ctx context.Context) (map[string]string, error) {
 		if seen[kind]++; seen[kind] == 1 {
 			first[kind] = at
 		}
-		if o == AsksPassword && !trusted {
-			return facts(), stop("THE DOOR IS OPEN: the server asks for the password before the certificate of the authority")
-		}
-		if o == AsksPassword {
+		if o == AsksPassword && trusted {
 			chain = shown
 			break
 		}
@@ -502,8 +500,8 @@ func (d *Driver) arrive(ctx context.Context) (map[string]string, error) {
 		}
 	}
 	got := facts()
-	if seen[string(Denied)+"_with_self_signed"] == 0 {
-		return got, platform.Plain("no look saw the refusal before the certificate, so nothing proves it")
+	if seen[string(AsksPassword)+"_with_self_signed"] == 0 {
+		return got, platform.Plain("no look saw the access before the certificate, so nothing proves it")
 	}
 	leaf, address := chain[0], d.state.Endpoint.Address
 	if len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 1 || leaf.IPAddresses[0].String() != address {

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 )
 
 const (
@@ -188,9 +187,6 @@ func (f *Folder) save(name string, m *Material) error {
 	return because(ReasonStorage, f.replace(name, m.encode()))
 }
 
-// mark creates an empty file. Only its name has a meaning.
-func (f *Folder) mark(name string) error { return because(ReasonStorage, f.replace(name, nil)) }
-
 func (f *Folder) replace(name string, content []byte) (err error) {
 	temporary := unfinished + rand.Text()
 	file, err := f.root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -236,7 +232,7 @@ func (f *Folder) sync() error {
 
 // load reads and checks a pair. It refuses a file that somebody else can read
 // or change, because its key is not a secret any more.
-func (f *Folder) load(name string, now time.Time) (*Material, error) {
+func (f *Folder) load(name string) (*Material, error) {
 	content, err := f.read(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, &Problem{Reason: ReasonMissing, Err: err}
@@ -244,12 +240,11 @@ func (f *Folder) load(name string, now time.Time) (*Material, error) {
 	if err != nil {
 		return nil, &Problem{Reason: ReasonFile, Err: err}
 	}
-	m, err := decode(content, now)
-	switch {
-	case err == nil, is(err, ReasonExpired), is(err, ReasonNotYetValid):
-		return m, err
+	m, err := decode(content)
+	if err != nil {
+		return nil, &Problem{Reason: ReasonFile, Err: err}
 	}
-	return nil, &Problem{Reason: ReasonFile, Err: err}
+	return m, nil
 }
 
 func (f *Folder) read(name string) ([]byte, error) {

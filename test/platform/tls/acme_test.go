@@ -103,7 +103,7 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 		f.starts++
 		_, certificate, key := issue(f.t, false)
 		f.use(certificate, key)
-		if f.fault == "open at once" {
+		if f.fault != "closed before" {
 			f.app().allow = first
 		}
 		return reply(hunter)
@@ -178,7 +178,7 @@ func TestACME(t *testing.T) {
 		"":                           "",
 		"other address":              "different ID or address",
 		"port 80 of a different app": "did not see",
-		"open at once":               "THE DOOR IS OPEN",
+		"closed before":              "no look saw the access",
 		"no certificate":             "no certificate of the authority",
 		"new request":                "a new request",
 	} {

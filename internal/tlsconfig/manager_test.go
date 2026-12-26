@@ -66,7 +66,7 @@ func (a *app) served() string {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	m, err := decode(content, a.now())
+	m, err := decode(content)
 	if m == nil {
 		a.t.Fatal(err)
 	}
@@ -249,16 +249,16 @@ func TestRequest(t *testing.T) {
 	if !same(csr.PublicKey, m.key.Public()) {
 		t.Error("the certificate has a different key")
 	}
-	if own, err := a.manager.config.Store.load(selfSignedFile, now); err != nil || own.sameKey(m) {
+	if own, err := a.manager.config.Store.load(selfSignedFile); err != nil || own.sameKey(m) {
 		t.Errorf("both certificates have one key: %v", err)
 	}
 }
 
-// TestFailedRenewal shows that the old certificate stays until it ends, and that
-// the traffic stays encrypted after that.
+// TestFailedRenewal shows that the old certificate stays, also after its end and
+// after a restart, until the authority gives the next one.
 func TestFailedRenewal(t *testing.T) {
 	a, ca := withAuthority(t)
-	own := a.mustStart()
+	a.mustStart()
 	good := a.refresh(true, "")
 	a.manager.Confirm()
 	ca.fail = errors.New("too many requests for 9.9.9.9")
@@ -270,11 +270,12 @@ func TestFailedRenewal(t *testing.T) {
 	if s := a.mustStart(); s.Fingerprint != good.Fingerprint {
 		t.Error("a restart loses a certificate that is still valid")
 	}
-	a.set(good.Ends.Add(time.Second))
-	if s := a.refresh(true, ReasonAuthority); s.Fingerprint != own.Fingerprint || !s.Waiting || s.Trust != TrustPinned {
-		t.Errorf("after the end: %+v", s)
+	a.set(good.Ends.Add(30 * day))
+	for when, s := range map[string]State{"while it runs": a.refresh(false, ReasonAuthority), "at a start": a.mustStart()} {
+		if _, err := s.Open(Everyone()); err != nil || s.Fingerprint != good.Fingerprint || s.Trust != TrustPublic || s.Waiting {
+			t.Errorf("after the end, %s: %+v, %v", when, s, err)
+		}
 	}
-	a.manager.Confirm()
 	ca.fail = nil
 	if s := a.refresh(true, ""); s.Trust != TrustPublic || s.Waiting {
 		t.Errorf("the authority works again: %+v", s)
@@ -386,14 +387,24 @@ func TestRollback(t *testing.T) {
 	}
 }
 
-func TestRollbackNeverUsesAnExpiredCertificate(t *testing.T) {
-	a, _ := withAuthority(t)
+func TestRollbackNeverUsesAnExpiredPair(t *testing.T) {
+	a, ca := newApp(t), newAuthority(t)
+	pair := func(life time.Duration) *Material {
+		key, c := newKey(t), leaf("db.example.com")
+		c.NotAfter = now.Add(life)
+		m, err := Parse(ca.sign(key.Public(), c), keyPEM(t, key), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	a.config.Provided = pair(time.Hour)
 	a.mustStart()
-	good := a.refresh(true, "")
-	a.manager.Confirm()
-	a.set(good.RenewAt)
+	if err := a.manager.Provide(pair(day)); err != nil {
+		t.Fatal(err)
+	}
 	next := a.refresh(true, "")
-	a.set(good.Ends.Add(time.Second))
+	a.wait(2 * time.Hour)
 	if err := a.manager.Rollback(); reason(err) != ReasonExpired || a.served() != next.Fingerprint {
 		t.Errorf("the return says %v", err)
 	}

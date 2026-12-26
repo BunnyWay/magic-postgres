@@ -50,7 +50,7 @@ func TestRestartsKeepThePause(t *testing.T) {
 		a.paced(4, time.Hour)
 		a.authority.set(func() { a.authority.fail = nil })
 		a.sleep(longestRetry * 2)
-		if !a.trusted() || !a.isOpen() {
+		if !a.trusted() || !a.shows(a.manager.State()) {
 			t.Error("there is no certificate at the end")
 		}
 	})
@@ -136,8 +136,8 @@ func TestSuccessEndsThePlan(t *testing.T) {
 		}
 		a.restart()
 		a.sleep(time.Hour)
-		if a.asked() != 1 || !a.isOpen() {
-			t.Errorf("%d requests, open %v", a.asked(), a.isOpen())
+		if a.asked() != 1 || !a.trusted() {
+			t.Errorf("%d requests, trusted %v", a.asked(), a.trusted())
 		}
 	})
 }
