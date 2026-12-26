@@ -2,7 +2,7 @@
 
 Four small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
 
-**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed a rehearsal with 60 minutes of load for the old image. The run of 24 hours with the candidate is still open.** The track `no-volume` passed only with local containers.
+**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed 24 hours of load for the same candidate, in run `018be78b`.** The track `no-volume` passed only with local containers.
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -64,11 +64,19 @@ It can need 29 hours: 24 for the load, 3 for the start, the end, and slow answer
 |---|---|
 | `orders.jsonl` | Each order before it goes out, and its answer |
 | `samples.jsonl` | Each 10 minutes: status, waiting changes, sizes of the volume and S3, memory, start times, and line counts of the log |
-| `events.jsonl` | Name, code, ID, and times of each event |
+| `events.jsonl` | Each call of the webhook: name, code, ID, times, and the complete body. A second call with the same ID is a new line. A secret in a body stops the run |
 
 The samples do not decide about pass or fail. **A person must read them**, for example `log_ERROR`, `log_MP201` (starts), and the memory. `memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer, or its last answer was not good. `s3_bytes` is the sum of all files of the backups at that moment. While S3 is closed, it is in `problems`.
 
-Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size` from the old image. 24 hours give about 420000 orders, and a file of about 55 MB.
+Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size` from the old image.
+
+Values of the 24 hours with the candidate `sha256:f9a7b161…`:
+
+- 414600 confirmed orders, none missing, and an `orders.jsonl` of 56 MB. Of 145 samples, 2 had no answer to `status`.
+- `memory_programs_bytes` grew from 92 to 187 MB in 20 hours, and then stayed there for 4 hours. It grew at the speed of the database, so the cause is probably the cache of Postgres (`shared_buffers`).
+- The database grew from 58 to 170 MB, and the used space of the volume from 101 to 206 MB.
+- Outside of the planned outage, the oldest waiting change file was 1 second old.
+- The log had 1 start, 1 clean stop, 0 errors, 2 warnings from the planned outage, and 0 hints.
 
 ## Rules
 

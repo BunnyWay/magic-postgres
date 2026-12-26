@@ -124,6 +124,7 @@ func TestFaults(t *testing.T) {
 		{Sidecar, "open login", "not denied"},
 		{Sidecar, "open address", "address of the pod"},
 		{Soak, "no webhook", "test of the webhook"},
+		{Soak, "secret in an event", "has a secret"},
 		{Soak, "no arrival", "changes_arrive"},
 		{Soak, "lost order", "ORDERS ARE LOST"},
 		{NoVolume, "no warning", "does not show MP206"},

@@ -2,6 +2,8 @@ package reliability
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"os"
@@ -20,8 +22,8 @@ import (
 const (
 	hookPort = 8080
 	// listen answers 200 only for a correct event on the secret path. It keeps five words
-	// for each event, and never the address or a text. It must not have a dollar sign
-	// with a bracket: the platform could replace it.
+	// for each event, and its body as hex, but never the address. It must not have a
+	// dollar sign with a bracket: the platform could replace it.
 	listen = `use strict; use IO::Socket::IP; use JSON::PP; use POSIX "strftime";
 my $path = $ENV{HOOK_PATH} // ""; length($path) > 31 or die "no path";
 my %o = (LocalPort => 8080, Listen => 64, ReuseAddr => 1);
@@ -55,7 +57,7 @@ while (1) {
     my $e = decode_json($body);
     my @w = map { $e->{$_} // "" } qw(event code id time);
     die "form" unless "@w" =~ /^[a-z_]{1,40} MP[0-9]{3} [A-Za-z0-9]{8,64} [0-9TZ:.+-]{20,40}\z/;
-    print $list join(" ", @w, strftime("%Y-%m-%dT%H:%M:%SZ", gmtime)), "\n" or die "full";
+    print $list join(" ", @w, strftime("%Y-%m-%dT%H:%M:%SZ", gmtime), unpack("H*", $body)), "\n" or die "full";
     $code = 200;
   };
   alarm 0;
@@ -181,6 +183,8 @@ type Event struct {
 	ID       string    `json:"id"`
 	Time     time.Time `json:"time"`
 	Received time.Time `json:"received"`
+	// Body is the complete call, after the search for secrets.
+	Body jsontext.Value `json:"body"`
 }
 
 // received returns the list of the receiver.
@@ -192,10 +196,17 @@ func (d *Driver) received(ctx context.Context) (list []Event, err error) {
 	for l := range strings.Lines(out) {
 		unknown := platform.Plain("the list of the receiver does not have the known form")
 		w := strings.Fields(l)
-		if len(w) != 5 || d.leaks(l) {
+		if len(w) != 6 || d.leaks(l) {
 			return nil, unknown
 		}
-		e := Event{Name: w[0], Code: w[1], ID: w[2]}
+		body, err := hex.DecodeString(w[5])
+		if err != nil || !jsontext.Value(body).IsValid() {
+			return nil, unknown
+		}
+		if d.leaks(string(body)) {
+			return nil, stop("an event of the webhook has a secret")
+		}
+		e := Event{Name: w[0], Code: w[1], ID: w[2], Body: body}
 		var err1, err2 error
 		e.Time, err1 = time.Parse(time.RFC3339, w[3])
 		e.Received, err2 = time.Parse(time.RFC3339, w[4])

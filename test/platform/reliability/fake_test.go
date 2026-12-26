@@ -360,7 +360,11 @@ func (f *fake) event(name, code string) {
 		if a.containers[receiver].Image != "" {
 			f.number++
 			now := time.Now().UTC().Format(time.RFC3339)
-			a.events = append(a.events, fmt.Sprintf("%s %s SIMULATED%d %s %s\n", name, code, f.number, now, now))
+			body := `{"message":"simulated"}`
+			if f.fault == "secret in an event" {
+				body = `{"message":"` + a.containers[receiver].Env["HOOK_PATH"] + `"}`
+			}
+			a.events = append(a.events, fmt.Sprintf("%s %s SIMULATED%d %s %s %x\n", name, code, f.number, now, now, body))
 		}
 	}
 }
