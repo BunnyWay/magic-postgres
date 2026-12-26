@@ -38,7 +38,7 @@ const (
 	orderPause = 200 * time.Millisecond
 )
 
-// pace is the clock of the soak. Only tests have a different one.
+// pace is the clock of the soak, and settle is for each track. Only tests have a different one.
 type pace struct {
 	minute time.Duration // of Config.Load
 	batch  time.Duration // one command measured 299 seconds without a problem
@@ -111,9 +111,6 @@ const (
 )
 
 func (d *Driver) soak(ctx context.Context) error {
-	if d.pace == (pace{}) {
-		d.pace = normalPace
-	}
 	d.odd = &atomic.Int64{}
 	s := &soaking{Driver: d, counts: map[string]*count{}, soaked: soaked{full: d.book.Config.Load >= fullLoad}}
 	for _, w := range words {
@@ -358,7 +355,7 @@ func (s *soaking) again(ctx context.Context, err error) error {
 	return nil
 }
 
-func (s *soaking) wait(ctx context.Context, pause time.Duration) {
+func (d *Driver) wait(ctx context.Context, pause time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-time.After(pause):

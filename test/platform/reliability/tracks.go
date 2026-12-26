@@ -39,6 +39,21 @@ func notProven(t Track) []string {
 			"An event that the receiver got directly before its own restart: its list is in its memory.")
 	case NoVolume:
 		return append(list[:3:3], "The loss of the data without a volume. The test only looks for the warning.")
+	case Events:
+		return []string{
+			"The event backups_kept: it needs an old backup that the image does not delete, or a failure of S3 in the short moment between a backup and the look at the old ones.",
+			"The event deletion_wrong: it needs an unexpected state of S3 directly after a deletion.",
+			"The event certificate_failed with MP612: it needs an authority. The run has it with MP607.",
+			"A start by the platform: a loop in the container starts the image again after each end. The other tracks have the normal start.",
+			"A real outage of Bunny Storage, a connection from outside, and a certificate from an authority.",
+			"The facts in the body of an event: the run saves them, and does not compare them.",
+		}
+	case Moves:
+		return []string{
+			"The change from a volume that crashed: the platform stops the official image normally.",
+			"Data from a managed service, large data, and an import without downtime.",
+			"The webhook for MP316: the track events has it.",
+		}
 	default:
 		return append(list, "The app of a customer. The same image stands in for it.", "Access from other apps, and TLS.")
 	}

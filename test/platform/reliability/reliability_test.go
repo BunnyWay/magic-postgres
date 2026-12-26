@@ -23,8 +23,11 @@ var foreign = []string{"production-app", "production-zone"}
 func config(t Track) Config {
 	c := Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
-	if t == Soak {
+	switch t {
+	case Soak:
 		c.Load = 1
+	case Moves, Events:
+		c.PublicRegistry = "4321"
 	}
 	return c
 }
@@ -137,6 +140,15 @@ func TestFaults(t *testing.T) {
 		{NoVolume, "no start", "does not show MP201"},
 		{NoVolume, "warning with a volume", "the app with a volume shows MP206"},
 		{NoVolume, "volume not clear", "the app with a volume shows MP223"},
+		{Events, "slow interval", "BACKUP_INTERVAL"},
+		{Events, "open order", "different sort order"},
+		{Events, "wrong answer", "the extension vector"},
+		{Events, "no gap_closed", "gap_closed MP315"},
+		{Events, "no restore_failed", "restore_failed MP408"},
+		{Events, "open password", "generated password"},
+		{Moves, "new files", "change files of the official image"},
+		{Moves, "different copy", "COPY OF THE DATABASE"},
+		{Moves, "two warnings", "more than 1 time"},
 	} {
 		t.Run(x.fault, func(t *testing.T) {
 			t.Parallel()
@@ -144,7 +156,7 @@ func TestFaults(t *testing.T) {
 			f.fault = x.fault
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
-			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start":
+			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed":
 				d.Time.Ready = short
 			case "no arrival":
 				d.pace.event = 5 * time.Second
@@ -213,6 +225,9 @@ func TestInterrupted(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := range f.calls {
+				if track == Events && i > 40 && i%10 > 0 {
+					continue // These calls own the same resources, and the cleanup is the one of the soak.
+				}
 				t.Run("", func(t *testing.T) {
 					t.Parallel()
 					f := newFake()
@@ -314,16 +329,18 @@ func TestOpenRuns(t *testing.T) {
 
 func TestRefusedConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"track":     func(c *Config) { c.Track = "failover" },
-		"minutes":   func(c *Config) { c.Minutes = 61 },
-		"load":      func(c *Config) { c.Load = 1 },
-		"no load":   func(c *Config) { c.Track = Soak },
-		"long load": func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
-		"no time":   func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
-		"allowance": func(c *Config) { c.Allowance = 0 },
-		"tag only":  func(c *Config) { c.Image = platform.Repository + ":latest" },
-		"image":     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
-		"profile":   func(c *Config) { c.Profile = "--api-key" },
+		"track":              func(c *Config) { c.Track = "failover" },
+		"minutes":            func(c *Config) { c.Minutes = 61 },
+		"load":               func(c *Config) { c.Load = 1 },
+		"no load":            func(c *Config) { c.Track = Soak },
+		"long load":          func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
+		"no time":            func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
+		"allowance":          func(c *Config) { c.Allowance = 0 },
+		"tag only":           func(c *Config) { c.Image = platform.Repository + ":latest" },
+		"image":              func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
+		"no public registry": func(c *Config) { c.Track = Moves },
+		"public registry":    func(c *Config) { c.PublicRegistry = "4321" },
+		"profile":            func(c *Config) { c.Profile = "--api-key" },
 	} {
 		c := config(Persistence)
 		if change(&c); c.Check() == nil {

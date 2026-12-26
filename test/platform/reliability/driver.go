@@ -84,6 +84,9 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 	if err := c.Check(); err != nil {
 		return s, err
 	}
+	if d.pace == (pace{}) {
+		d.pace = normalPace
+	}
 	if d.dir, d.book, err = reserve(root, c, d.Class); err != nil {
 		return s, err
 	}
@@ -142,6 +145,10 @@ func (d *Driver) test(ctx context.Context) error {
 		return d.soak(ctx)
 	case NoVolume:
 		return d.noVolume(ctx)
+	case Events:
+		return d.allEvents(ctx)
+	case Moves:
+		return d.moves(ctx)
 	default:
 		return d.sidecar(ctx)
 	}
@@ -207,13 +214,13 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	log := func(r *Resource) bool {
 		return r.State == Owned && len(args) > 2 && logPath.MatchString(args[2]) && strings.HasPrefix(args[2], "/mc/apps/"+r.ID+"/logs?") && is(emptyDir, "api GET", args[2])
 	}
-	if l.Hook != nil && (l.Hook.State == Creating && is(hookDir, "apps deploy --container "+receiver) || inside(l.Hook, receiver) || log(l.App)) {
+	if l.Hook != nil && (l.Hook.State == Creating && is(hookDir, "apps deploy --container "+receiver) || inside(l.Hook, receiver) || log(l.App)) || l.Config.Track == Moves && log(l.App) {
 		return true
 	}
 	if l.Bare != nil && (l.Bare.State == Creating && is(bareDir, "apps deploy --container "+database) || log(l.App) || log(l.Bare)) {
 		return true
 	}
-	return slices.ContainsFunc(l.Config.target(*l.App).Containers, func(c platform.TargetContainer) bool { return inside(l.App, c.Name) })
+	return slices.ContainsFunc(l.target(*l.App).Containers, func(c platform.TargetContainer) bool { return inside(l.App, c.Name) })
 }
 
 func (d *Driver) head(container string) []string {
@@ -465,7 +472,7 @@ func (d *Driver) live(ctx context.Context) error {
 	a.Volumes = text
 	want := *r
 	want.Pod = "" // A restart can give a new pod.
-	found, err := d.book.Config.target(want).Compare(a)
+	found, err := d.book.target(want).Compare(a)
 	if err != nil {
 		return err
 	}
@@ -591,6 +598,11 @@ func (d *Driver) startApp(ctx context.Context) error {
 	if err := d.save(); err != nil {
 		return err
 	}
+	if d.book.Config.Track == Moves {
+		if err := d.newImage(); err != nil {
+			return err
+		}
+	}
 	// Nobody sends the start a second time. After a lost answer, the exact app decides.
 	sent := d.change(ctx, appDir, d.deployArgs(database))
 	if _, ok := errors.AsType[fatal](sent); ok {
@@ -609,6 +621,34 @@ func (d *Driver) startApp(ctx context.Context) error {
 	}
 	d.book.Started = true
 	return d.save()
+}
+
+// newImage changes the image and its registry, and nothing else. The CLI takes the registry of
+// a second deployment only from its own file, and not from bunny.jsonc or --registry.
+func (d *Driver) newImage() error {
+	settings, _, err := d.book.settings("")
+	if err != nil {
+		return err
+	}
+	link := filepath.Join(d.dir, appDir, ".bunny", "app.json")
+	text, err := os.ReadFile(link)
+	if err != nil {
+		return err
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(text, &saved); err != nil {
+		return err
+	}
+	containers, _ := saved["containers"].(map[string]any)
+	db, _ := containers[database].(map[string]any)
+	if db == nil {
+		return stop("BLOCKED: the CLI did not save the container of the database")
+	}
+	db["registry"] = d.book.Config.Registry
+	if text, err = json.Marshal(saved); err != nil {
+		return err
+	}
+	return errors.Join(os.WriteFile(link, text, 0o600), os.WriteFile(filepath.Join(d.dir, appDir, "bunny.jsonc"), settings, 0o600))
 }
 
 // linked looks for the exact ID in the files that the CLI saves.

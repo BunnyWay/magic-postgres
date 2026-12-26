@@ -20,6 +20,8 @@ type Target struct {
 	// Containers are all containers of the app. One of them is Postgres.
 	Containers []TargetContainer `json:"containers"`
 	Volume     TargetVolume      `json:"volume"`
+	// Foreign permits an image of a different project for Postgres.
+	Foreign bool `json:"foreign,omitzero"`
 	// Pod is unknown before the first observation.
 	Pod string `json:"pod,omitempty"`
 }
@@ -68,7 +70,7 @@ func (t Target) Check() error {
 	names := map[string]bool{}
 	for _, c := range t.Containers {
 		words = append(words, c.Name, c.Registry)
-		if names[c.Name] || !pinned.MatchString(c.Image) || c.Name == container && !imageName.MatchString(c.Image) {
+		if names[c.Name] || !pinned.MatchString(c.Image) || c.Name == container && !t.Foreign && !imageName.MatchString(c.Image) {
 			return Plain("target: each container needs its own name, and an image with a tag and a digest")
 		}
 		names[c.Name] = true

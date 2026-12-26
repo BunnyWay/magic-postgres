@@ -31,10 +31,14 @@ const (
 	Sidecar     Track = "sidecar"
 	Soak        Track = "soak"
 	NoVolume    Track = "no-volume"
+	// Events causes the events of the webhook, and uses all extensions.
+	Events Track = "events"
+	// Moves brings data into the image, and out of it.
+	Moves Track = "moves"
 )
 
 // Tracks has all tests.
-var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak, NoVolume}
+var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak, NoVolume, Events, Moves}
 
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
@@ -42,6 +46,8 @@ type Config struct {
 	Profile  string `json:"profile"`
 	Image    string `json:"image"`
 	Registry string `json:"registry"`
+	// PublicRegistry is the ID of Docker Hub in the account. Moves and Events need it for official images.
+	PublicRegistry string `json:"public_registry,omitzero"`
 	// Minutes limits the test. The cleanup has its own time.
 	Minutes int `json:"minutes"`
 	// Load is how many minutes the soak writes. It is a part of Minutes, and zero for
@@ -84,10 +90,12 @@ func (c Config) Check() error {
 		return platform.Plain("only the soak has minutes of load")
 	case c.Track != Soak && (c.Minutes < 1 || c.Minutes > maxMinutes):
 		return platform.Plain(fmt.Sprintf("the test needs a limit from 1 to %d minutes", maxMinutes))
+	case c.official() != number.MatchString(c.PublicRegistry) || !c.official() && c.PublicRegistry != "":
+		return platform.Plain("the tracks events and moves need the ID of the public registry, and no other one can have it")
 	case !(c.Allowance > 0 && c.Allowance <= maxAllowance):
 		return platform.Plain(fmt.Sprintf("the allowance must be above 0, and %d USD at most", maxAllowance))
 	}
-	return c.target(Resource{ID: "check", Name: "check"}).Check()
+	return c.target(Resource{ID: "check", Name: "check"}, true).Check()
 }
 
 func (c Config) volumeGB() int {
@@ -97,14 +105,32 @@ func (c Config) volumeGB() int {
 	return volumeGB
 }
 
-func (c Config) backups() bool { return c.Track == S3Outage || c.Track == Soak }
+func (c Config) backups() bool { return c.Track == S3Outage || c.hook() }
 
-func (c Config) target(r Resource) platform.Target {
+// official tells if the run has containers with official images.
+func (c Config) official() bool { return c.Track == Moves || c.Track == Events }
+
+// hook tells if the run has a receiver of the webhook.
+func (c Config) hook() bool { return c.Track == Soak || c.Track == Events }
+
+// target is the wanted app. ours is only false for Moves before its change of the image.
+func (c Config) target(r Resource, ours bool) platform.Target {
 	t := platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: region, Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: c.volumeGB()}}
 	if c.Track == Sidecar {
 		t.Containers = append(t.Containers, platform.TargetContainer{Name: client, Image: c.Image, Registry: c.Registry})
+	}
+	if c.Track == Events {
+		t.Containers = append(t.Containers, platform.TargetContainer{Name: alpine19, Image: alpine, Registry: c.PublicRegistry})
+	}
+	if c.Track == Moves {
+		if !ours {
+			t.Containers[0] = platform.TargetContainer{Name: database, Image: official19, Registry: c.PublicRegistry}
+			t.Foreign = true
+		}
+		t.Containers = append(t.Containers, platform.TargetContainer{Name: old18, Image: official18, Registry: c.PublicRegistry},
+			platform.TargetContainer{Name: other19, Image: official19, Registry: c.PublicRegistry})
 	}
 	return t
 }
@@ -170,7 +196,7 @@ func newLedger(c Config, run, class string) *Ledger {
 	if c.backups() {
 		l.Zone = &Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: Planned}
 	}
-	if c.Track == Soak {
+	if c.hook() {
 		l.Hook = &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-hook", State: Planned}
 	}
 	if c.Track == NoVolume {
@@ -178,6 +204,11 @@ func newLedger(c Config, run, class string) *Ledger {
 	}
 	return l
 }
+
+// ours tells if the database has the image of the test, and not yet the official one.
+func (l *Ledger) ours() bool { return l.Config.Track != Moves || !l.StartAsked.IsZero() }
+
+func (l *Ledger) target(r Resource) platform.Target { return l.Config.target(r, l.ours()) }
 
 // all returns the resources in the order of the cleanup.
 func (l *Ledger) all() []*Resource {
@@ -382,12 +413,28 @@ func (l *Ledger) settings(endpoint string) ([]byte, []string, error) {
 		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, "SECRET_S3_SECRET_KEY"
 		secrets = append(secrets, "SECRET_BACKUP_PASSPHRASE", "SECRET_S3_SECRET_KEY")
 	}
-	if c.Track == Soak {
+	if c.hook() {
 		env["WEBHOOK_URL"] = "SECRET_WEBHOOK_URL"
 		secrets = append(secrets, "SECRET_WEBHOOK_URL")
 	}
-	containers := object{database: object{"image": c.Image, "registry": c.Registry, "env": env, "endpoints": []string{},
+	want := l.target(Resource{}).Containers
+	containers := object{database: object{"image": want[0].Image, "registry": want[0].Registry, "env": env, "endpoints": []string{},
 		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": c.volumeGB()}}}}
+	switch c.Track {
+	case Events:
+		env["BACKUP_INTERVAL"] = "5s"
+		containers[database].(object)["command"] = eventsCommand(endpoint)
+		containers[alpine19] = object{"image": want[1].Image, "registry": want[1].Registry, "endpoints": []string{},
+			"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_OWN_PASSWORD", "PGPORT": alpinePort}}
+		secrets = append(secrets, "SECRET_OWN_PASSWORD")
+	case Moves:
+		env["POSTGRES_CONFIG"] = "work_mem = '9MB'"
+		for i, x := range want[1:] {
+			containers[x.Name] = object{"image": x.Image, "registry": x.Registry, "endpoints": []string{},
+				"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_OWN_PASSWORD", "PGPORT": normalPorts[i]}}
+		}
+		secrets = append(secrets, "SECRET_OWN_PASSWORD")
+	}
 	if c.Track == Sidecar {
 		// The same image stands in for the app of a customer, because its digest is
 		// proven. Its own database has a different port, and no volume.

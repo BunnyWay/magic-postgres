@@ -1,6 +1,7 @@
 package reliability
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -50,6 +51,14 @@ func cdn(t *testing.T, n *docker.Network, c *docker.Container) (host string, ca 
 	return listener.Addr().String(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
+// official is the official image of a container, or nothing.
+func official(a *fakeApp, name string) string {
+	if image := a.containers[name].Image; image == official18 || image == official19 || image == alpine {
+		return image
+	}
+	return ""
+}
+
 // TestRealImage runs the same tracks and scripts in the image of the project, with
 // the local S3 stand-in. Only the platform is a stand-in. It is no evidence for
 // bunny.net.
@@ -69,7 +78,7 @@ func TestRealImage(t *testing.T) {
 			d.Time.Poll, d.Time.Ready, d.Time.Gone = 500*time.Millisecond, 4*time.Minute, 20*time.Second
 			d.pace = pace{minute: time.Minute, batch: 10 * time.Second, sample: 30 * time.Second, event: 5 * time.Minute, settle: time.Second}
 			c := config(track)
-			if track == Soak {
+			if track == Soak || track == Events {
 				c.Minutes = 15
 			}
 
@@ -78,6 +87,10 @@ func TestRealImage(t *testing.T) {
 			var trust []byte
 			var bare *docker.Container // the app without a volume
 			containers := map[string]*docker.Container{}
+			volume := docker.Volume(t)
+			if track == Events || track == Moves { // The volume of the platform has 1 GB.
+				volume = docker.SmallVolume(t, image, 1024)
+			}
 			docker1 := func(args ...string) string {
 				out, err := exec.Command("docker", args...).CombinedOutput()
 				if err != nil {
@@ -96,6 +109,16 @@ func TestRealImage(t *testing.T) {
 					f.endpoint = fmt.Sprintf("%s:%d", s3Host, store.Port)
 				}
 			}
+			// beside starts a container in the network of the database, as in a pod.
+			beside := func(a *fakeApp, name string) {
+				args := []string{"run", "-d", "--network", "container:" + containers[database].ID}
+				for k, v := range a.containers[name].Env {
+					args = append(args, "-e", k+"="+v)
+				}
+				id := docker1(append(args, cmp.Or(official(a, name), image))...)
+				t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", id).Run() })
+				containers[name] = &docker.Container{ID: id}
+			}
 			f.started = func(a *fakeApp) {
 				if len(a.containers[database].Volumes) == 0 && track == NoVolume {
 					bare = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env})
@@ -108,13 +131,21 @@ func TestRealImage(t *testing.T) {
 					f.host, trust = cdn(t, public, containers[receiver])
 					return
 				}
-				if db := containers[database]; db != nil {
+				if db := containers[database]; db != nil && track != Moves {
 					db.Restart()
 					return
+				} else if db != nil { // A new image needs a new pod.
+					for _, c := range containers {
+						docker1("stop", "-t", "30", c.ID)
+					}
 				}
-				o := docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env,
-					Volumes: map[string]string{docker.Volume(t): "/var/lib/postgresql"}}
+				o := docker.Options{Image: cmp.Or(official(a, database), image), Ports: []string{}, Env: a.containers[database].Env,
+					Volumes: map[string]string{volume: "/var/lib/postgresql"}}
+				if command := a.containers[database].Command; len(command) > 0 {
+					o.Entrypoint, o.Args = command[0], command[1:]
+				}
 				if store != nil {
+					o.Env["BUNNYNET_MC_APPID"] = a.id
 					o.Env["SSL_CERT_FILE"], o.Hosts, o.Files = ca, []string{s3Host}, map[string][]byte{ca: append(slices.Clone(store.CA), trust...)}
 				}
 				containers[database] = docker.Start(t, o)
@@ -123,14 +154,10 @@ func TestRealImage(t *testing.T) {
 				}
 				// The platform starts a container that ended, but not a stopped app.
 				docker1("update", "--restart", "unless-stopped", containers[database].ID)
-				if side, ok := a.containers[client]; ok {
-					args := []string{"run", "-d", "--network", "container:" + containers[database].ID}
-					for k, v := range side.Env {
-						args = append(args, "-e", k+"="+v)
+				for _, name := range []string{client, old18, other19, alpine19} {
+					if _, ok := a.containers[name]; ok {
+						beside(a, name)
 					}
-					id := docker1(append(args, image)...)
-					t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", id).Run() })
-					containers[client] = &docker.Container{ID: id}
 				}
 			}
 			f.stopped = func(a *fakeApp) {
@@ -139,7 +166,7 @@ func TestRealImage(t *testing.T) {
 					return
 				}
 				for name := range a.containers {
-					if name != client { // It is in the network of the database.
+					if name == database || name == receiver { // The others are in the network of the database.
 						containers[name].Stop()
 					}
 				}
@@ -166,6 +193,12 @@ func TestRealImage(t *testing.T) {
 			s, err := d.Run(t.Context(), root(t), c)
 			if err != nil || s.Result != "pass" {
 				t.Fatalf("%s %v", s.Result, err)
+			}
+			if track == Events { // The runs of the platform keep this log.
+				log := containers[database].Logs()
+				if !strings.Contains(log, "MP601") || !strings.Contains(log, "MP416") || strings.Contains(log, "RESTORE_APPROVAL=") || strings.Contains(log, "postgres://") {
+					t.Error("the log of the container has no messages, or it has an approval or a connection text")
+				}
 			}
 			for _, step := range s.Passed {
 				if n, ok := step.Facts["last_s3_bytes"]; ok != (step.Facts["samples"] != "") || n == "0" {

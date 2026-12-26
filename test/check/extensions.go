@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // question asks an extension something with a known answer.
@@ -396,6 +397,13 @@ var questions = map[string]question{
 
 // ExtensionNames lists the extensions that have a question.
 func ExtensionNames() []string { return slices.Sorted(maps.Keys(questions)) }
+
+// ExtensionSQL has the statements that install an extension with its test data, and an
+// expression that is true for the known answer. It is for a test that has only psql.
+func ExtensionSQL(name string) (prepare, good string) {
+	q := questions[name]
+	return q.prepare + ";\n", "coalesce((" + q.ask + ") = '" + strings.ReplaceAll(q.answer, "'", "''") + "', false)"
+}
 
 // PrepareExtensions installs extensions with their test data. A case calls it
 // at its start, and the check asks the questions at the end.

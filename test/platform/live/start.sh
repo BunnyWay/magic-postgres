@@ -32,7 +32,7 @@ make_witness() {
   done
   tar -C "$repo" -czf "$witness/src.tar.gz" --exclude='*_test.go' --exclude='*.md' --exclude=testdata \
     --exclude=test/manualrestore/host/{cmd,fake} --exclude=test/platform/{bunny,cmd,fake,live,quickstart,recoveryguard,retention,update} \
-    go.mod go.sum internal/tlsconfig test/manualrestore/host test/platform test/scale test/writer
+    go.mod go.sum internal/tlsconfig test/manualrestore/host test/platform test/scale test/writer test/check
   send "$witness/src.tar.gz" /root/src.tar.gz &&
     limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/tls ./test/platform/tls/cmd/tls' >/dev/null &&
     echo "the second computer is ready"
