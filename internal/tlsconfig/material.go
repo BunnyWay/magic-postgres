@@ -38,13 +38,20 @@ func Parse(certificate, key []byte, now time.Time) (*Material, error) {
 	if bytes.Contains(certificate, []byte("PRIVATE KEY-----")) {
 		return nil, problem(ReasonKeyInside, "")
 	}
-	return parse(certificate, key, now)
+	m, err := parse(certificate, key)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.Valid(now); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
-// decode reads the content of our own file.
-func decode(content []byte, now time.Time) (*Material, error) { return parse(content, content, now) }
+// decode reads the content of our own file. It can be expired.
+func decode(content []byte) (*Material, error) { return parse(content, content) }
 
-func parse(certificate, key []byte, now time.Time) (*Material, error) {
+func parse(certificate, key []byte) (*Material, error) {
 	m := &Material{}
 	found, err := split(certificate)
 	if err != nil {
@@ -74,9 +81,6 @@ func parse(certificate, key []byte, now time.Time) (*Material, error) {
 	}
 	if c := m.chain[0]; !forServer(c) {
 		return nil, problem(ReasonNotServer, "")
-	}
-	if err := m.Valid(now); err != nil {
-		return nil, err
 	}
 	// The last check uses the form that Postgres reads.
 	if _, err := tls.X509KeyPair(m.encode(), m.encode()); err != nil {

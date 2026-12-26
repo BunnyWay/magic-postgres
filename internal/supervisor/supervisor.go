@@ -474,7 +474,7 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	connection := s.connection(c != nil, found)
 	s.say(message.Ready, append(summary, connection)...)
 	if s.outside.open {
-		s.say(message.OutsideOpen, s.outside.manager.State().Instructions()...)
+		s.say(message.OutsideOpen, s.outside.instructions()...)
 	}
 	return nil
 }

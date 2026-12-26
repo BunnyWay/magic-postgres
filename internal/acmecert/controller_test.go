@@ -29,15 +29,20 @@ type postgres struct {
 
 	mu     sync.Mutex
 	served *x509.Certificate
-	// refuse stops each load. shown has all certificates that a client saw.
-	refuse bool
-	shown  []*x509.Certificate
+	// refuse stops each load, and then calls refused. shown has all certificates
+	// that a client saw.
+	refuse  bool
+	refused func()
+	shown   []*x509.Certificate
 }
 
 func (p *postgres) Reload() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refuse {
+		if p.refused != nil {
+			p.refused()
+		}
 		return nil
 	}
 	p.served = onDisk(p.t, p.file)
@@ -84,38 +89,14 @@ type app struct {
 	postgres *postgres
 	stop     func()
 
-	mu         sync.Mutex
-	open       bool
-	closeFails int
-	closes     int
-	events     []Event
+	mu     sync.Mutex
+	events []Event
 }
 
-func (a *app) Open(s tlsconfig.State) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if c, _ := a.postgres.Certificate(a.t.Context()); tlsconfig.Fingerprint(c) != s.Fingerprint {
-		a.t.Error("the access opened before Postgres used the certificate")
-	}
-	a.open = true
-	return nil
-}
-
-func (a *app) Close() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closes++; a.closeFails > 0 {
-		a.closeFails--
-		return errors.New("no answer")
-	}
-	a.open = false
-	return nil
-}
-
-func (a *app) isOpen() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.open
+// shows tells if a client gets the certificate of a state now.
+func (a *app) shows(s tlsconfig.State) bool {
+	c, _ := a.postgres.Certificate(a.t.Context())
+	return tlsconfig.Fingerprint(c) == s.Fingerprint
 }
 
 func (a *app) count(k Kind) (n int) {
@@ -173,7 +154,7 @@ func (a *app) start() {
 		defer a.mu.Unlock()
 		a.events = append(a.events, e)
 	}
-	c, err := NewController(Parts{Manager: a.manager, Server: a.postgres, Access: a, Report: report, Jitter: a.jitter, Plan: a.plan})
+	c, err := NewController(Parts{Manager: a.manager, Server: a.postgres, Report: report, Jitter: a.jitter, Plan: a.plan})
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -201,8 +182,8 @@ func (a *app) firstCertificate() tlsconfig.State {
 	a.t.Helper()
 	a.start()
 	a.sleep(time.Minute)
-	if !a.trusted() || !a.isOpen() || len(a.authority.requests()) != 1 {
-		a.t.Fatalf("no certificate: %+v, open %v, %d requests", a.manager.State(), a.isOpen(), len(a.authority.requests()))
+	if !a.trusted() || !a.shows(a.manager.State()) || len(a.authority.requests()) != 1 {
+		a.t.Fatalf("no certificate: %+v, %d requests", a.manager.State(), len(a.authority.requests()))
 	}
 	return a.manager.State()
 }
@@ -263,8 +244,8 @@ func TestRenewals(t *testing.T) {
 					before := a.manager.State()
 					a.sleep(time.Hour)
 					now := a.manager.State()
-					if !a.trusted() || !a.isOpen() || time.Now().After(now.Ends) {
-						t.Fatalf("there is no access with %+v", now)
+					if !a.trusted() || !a.shows(now) || time.Now().After(now.Ends) {
+						t.Fatalf("Postgres does not use a valid certificate: %+v", now)
 					}
 					if now.Fingerprint != before.Fingerprint && time.Now().Before(before.RenewAt) {
 						t.Fatal("the renewal is too early")
@@ -276,7 +257,7 @@ func TestRenewals(t *testing.T) {
 				if n := len(a.authority.requests()); n < 17 || n > 19 {
 					t.Errorf("%d requests in 60 days", n)
 				}
-				if a.count(Failed)+a.count(Closed) != 0 || a.count(Renewed) != len(a.authority.requests()) {
+				if a.count(Failed) != 0 || a.count(Renewed) != len(a.authority.requests()) {
 					t.Errorf("the events are %v", a.events)
 				}
 				a.neverDowngraded()
@@ -285,37 +266,32 @@ func TestRenewals(t *testing.T) {
 	}
 }
 
-// TestAuthorityDown shows the complete outage: retries with a limit, the old
-// certificate until its end, then no access, and never a self-signed one.
+// TestAuthorityDown shows the complete outage: retries with a limit, and the old
+// certificate also after its end and after a restart, never a self-signed one.
 func TestAuthorityDown(t *testing.T) {
 	bubble(t, func(t *testing.T, a *app) {
 		first := a.firstCertificate()
 		a.authority.set(func() { a.authority.fail = func() error { return errors.New("down") } })
 		a.sleep(time.Until(first.Ends) - time.Minute)
-		if !a.isOpen() || a.manager.State().Fingerprint != first.Fingerprint {
-			t.Fatal("the old certificate is not in use until its end")
-		}
 		if n := a.count(Failed); n < 5 || n > 25 {
 			t.Errorf("%d tries", n)
 		}
-		a.sleep(time.Minute + 2*time.Second)
-		if a.isOpen() {
-			t.Fatal("there is access with an expired certificate")
-		}
-		wants(t, a.lastErr(Closed), tlsconfig.ReasonExpired)
 		a.sleep(10 * day)
-		if a.isOpen() || a.count(Closed) != 1 {
-			t.Errorf("open %v, %d reports of the end", a.isOpen(), a.count(Closed))
-		}
-		if tlsconfig.Fingerprint(onDisk(t, first.File)) != first.Fingerprint {
-			t.Error("a different certificate is in the file")
+		if !a.shows(first) {
+			t.Error("the old certificate is not in use after its end")
 		}
 		a.paced(4, time.Hour)
 		a.paced(9, day)
+		a.stop()
+		a.start()
+		a.sleep(day)
+		if !a.shows(first) || tlsconfig.Fingerprint(onDisk(t, first.File)) != first.Fingerprint {
+			t.Error("a restart replaces the old certificate")
+		}
 		a.authority.set(func() { a.authority.fail = nil })
 		a.sleep(longestRetry * 2)
-		if !a.isOpen() || !a.trusted() {
-			t.Error("the access does not come back")
+		if now := a.manager.State(); !a.trusted() || now.Fingerprint == first.Fingerprint || !a.shows(now) {
+			t.Error("there is no new certificate")
 		}
 		a.neverDowngraded()
 	})
@@ -328,13 +304,13 @@ func TestNoCertificateYet(t *testing.T) {
 		a.authority.fail = func() error { return errors.New("down") }
 		a.start()
 		a.sleep(day)
-		if !a.isOpen() || a.manager.State().Trust != tlsconfig.TrustPinned || !a.manager.State().Waiting {
-			t.Errorf("open %v, %+v", a.isOpen(), a.manager.State())
+		if s := a.manager.State(); !a.shows(s) || s.Trust != tlsconfig.TrustPinned || !s.Waiting {
+			t.Errorf("got %+v", s)
 		}
 		a.paced(4, time.Hour)
 		a.authority.set(func() { a.authority.fail = nil })
 		a.sleep(longestRetry * 2)
-		if !a.isOpen() || !a.trusted() {
+		if !a.shows(a.manager.State()) || !a.trusted() {
 			t.Error("there is no trusted certificate")
 		}
 	})
@@ -354,41 +330,15 @@ func TestWrongAnswers(t *testing.T) {
 			bubble(t, func(t *testing.T, a *app) {
 				first := a.firstCertificate()
 				spoil(a.authority)
-				a.sleep(time.Until(first.Ends) - time.Minute)
-				if !a.isOpen() || a.manager.State().Fingerprint != first.Fingerprint {
-					t.Fatal("the old certificate is not in use")
-				}
-				a.sleep(20 * day)
-				if a.isOpen() {
-					t.Error("there is access without a trusted certificate")
-				}
-				if c, _ := a.postgres.Certificate(t.Context()); tlsconfig.Fingerprint(c) != first.Fingerprint {
-					t.Error("Postgres uses a different certificate")
+				a.sleep(time.Until(first.Ends) + 20*day)
+				if !a.shows(first) || a.count(Failed) == 0 {
+					t.Error("Postgres uses a different certificate, or nobody heard of the failure")
 				}
 				a.paced(5, 7*day)
 				a.neverDowngraded()
 			})
 		})
 	}
-}
-
-// TestDowngradeRecovers shows that the worst case also has an end.
-func TestDowngradeRecovers(t *testing.T) {
-	bubble(t, func(t *testing.T, a *app) {
-		first := a.firstCertificate()
-		key, mid := a.authority.key, a.authority.mid
-		a.authority.weaken()
-		a.sleep(time.Until(first.Ends) + 5*day)
-		if a.isOpen() {
-			t.Fatal("there is access")
-		}
-		a.authority.set(func() { a.authority.key, a.authority.mid = key, mid })
-		a.sleep(spentRetry * 2)
-		if !a.isOpen() || !a.trusted() {
-			t.Error("the access does not come back")
-		}
-		a.neverDowngraded()
-	})
 }
 
 func TestPostgresRefuses(t *testing.T) {
@@ -400,7 +350,7 @@ func TestPostgresRefuses(t *testing.T) {
 			t.Fatalf("%d requests", n)
 		}
 		wants(t, a.lastErr(Failed), ReasonServed)
-		if !a.isOpen() || a.manager.State().Fingerprint != first.Fingerprint || tlsconfig.Fingerprint(onDisk(t, first.File)) != first.Fingerprint {
+		if !a.shows(first) || a.manager.State().Fingerprint != first.Fingerprint || tlsconfig.Fingerprint(onDisk(t, first.File)) != first.Fingerprint {
 			t.Error("the old certificate is not back")
 		}
 		a.sleep(spentRetry - 12*time.Hour)
@@ -409,31 +359,28 @@ func TestPostgresRefuses(t *testing.T) {
 		}
 		a.postgres.set(false)
 		a.sleep(day)
-		if a.manager.State().Fingerprint == first.Fingerprint || !a.isOpen() || !a.trusted() {
+		if now := a.manager.State(); now.Fingerprint == first.Fingerprint || !a.shows(now) || !a.trusted() {
 			t.Error("there is no new certificate")
 		}
 	})
 }
 
-// TestNoWayBack has a refusal by Postgres after the end of the old certificate.
-// Then there is no access, and the new certificate gets more tries without a
-// new request.
+// TestNoWayBack has a refusal by Postgres, and then the old certificate cannot
+// go back into the file. The new one gets more tries without a new request.
 func TestNoWayBack(t *testing.T) {
 	bubble(t, func(t *testing.T, a *app) {
 		first := a.firstCertificate()
-		a.authority.set(func() { a.authority.fail = func() error { return errors.New("down") } })
-		a.sleep(time.Until(first.Ends) + time.Hour)
+		a.postgres.refused = func() { a.active.Close() }
 		a.postgres.set(true)
-		a.authority.set(func() { a.authority.fail = nil })
-		a.sleep(longestRetry * 2)
-		asked := len(a.authority.requests())
-		if a.isOpen() || a.manager.State().Fingerprint == first.Fingerprint {
-			t.Fatalf("open %v with %+v", a.isOpen(), a.manager.State())
+		a.sleep(time.Until(first.RenewAt) + 9*time.Hour)
+		next := a.manager.State()
+		if !a.shows(first) || next.Fingerprint == first.Fingerprint || a.count(Failed) != 1 || a.count(Renewed) != 1 {
+			t.Fatalf("got %+v, %v", next, a.events)
 		}
 		a.postgres.set(false)
 		a.sleep(5 * time.Minute)
-		if !a.isOpen() || !a.trusted() || len(a.authority.requests()) != asked {
-			t.Errorf("open %v, %d new requests", a.isOpen(), len(a.authority.requests())-asked)
+		if !a.shows(next) || len(a.authority.requests()) != 2 || a.count(Renewed) != 2 {
+			t.Errorf("%d requests, %v", len(a.authority.requests()), a.events)
 		}
 	})
 }
@@ -538,29 +485,13 @@ func TestShortPauseAgain(t *testing.T) {
 	})
 }
 
-func TestCloseTriesAgain(t *testing.T) {
-	bubble(t, func(t *testing.T, a *app) {
-		first := a.firstCertificate()
-		a.authority.set(func() { a.authority.fail = func() error { return errors.New("down") } })
-		a.mu.Lock()
-		a.closeFails = 3
-		a.mu.Unlock()
-		a.sleep(time.Until(first.Ends) + 2*time.Minute)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.open || a.closes != 4 {
-			t.Errorf("open %v after %d tries", a.open, a.closes)
-		}
-	})
-}
-
 func TestRestart(t *testing.T) {
 	bubble(t, func(t *testing.T, a *app) {
 		first := a.firstCertificate()
 		a.stop()
 		a.start()
 		a.sleep(time.Until(first.RenewAt) - time.Minute)
-		if len(a.authority.requests()) != 1 || a.manager.State().Fingerprint != first.Fingerprint || !a.isOpen() {
+		if len(a.authority.requests()) != 1 || !a.shows(first) {
 			t.Error("the restart does not use the certificate on the volume")
 		}
 		a.sleep(9 * time.Hour)
@@ -576,11 +507,11 @@ func TestVolumeFull(t *testing.T) {
 		a.start()
 		a.store.Close()
 		a.sleep(time.Minute)
-		if !a.trusted() || !a.isOpen() || a.count(NotStored) != 1 {
+		if !a.trusted() || !a.shows(a.manager.State()) || a.count(NotStored) != 1 {
 			t.Fatalf("got %+v, %v", a.manager.State(), a.events)
 		}
 		a.sleep(2 * day)
-		if len(a.authority.requests()) != 1 || a.count(NotStored) != 1 || !a.isOpen() {
+		if len(a.authority.requests()) != 1 || a.count(NotStored) != 1 {
 			t.Errorf("%d requests, %d reports", len(a.authority.requests()), a.count(NotStored))
 		}
 	})
@@ -651,12 +582,11 @@ func TestNewController(t *testing.T) {
 	good := config
 	good.Issuer = newIssuer(t, a.authority, n)
 	for name, p := range map[string]Parts{
-		"no manager":           {Server: &postgres{}, Access: a},
-		"no server":            {Manager: manager(good, true), Access: a},
-		"no access":            {Manager: manager(good, true), Server: &postgres{}},
-		"no start":             {Manager: manager(good, false), Server: &postgres{}, Access: a},
-		"no issuer":            {Manager: manager(config, true), Server: &postgres{}, Access: a},
-		"pair of the customer": {Manager: manager(provided, true), Server: &postgres{}, Access: a},
+		"no manager":           {Server: &postgres{}},
+		"no server":            {Manager: manager(good, true)},
+		"no start":             {Manager: manager(good, false), Server: &postgres{}},
+		"no issuer":            {Manager: manager(config, true), Server: &postgres{}},
+		"pair of the customer": {Manager: manager(provided, true), Server: &postgres{}},
 	} {
 		if _, err := NewController(p); err == nil {
 			t.Errorf("%s: no problem", name)
@@ -664,7 +594,7 @@ func TestNewController(t *testing.T) {
 			wants(t, err, tlsconfig.ReasonSetup)
 		}
 	}
-	if _, err := NewController(Parts{Manager: manager(good, true), Server: &postgres{}, Access: a}); err != nil {
+	if _, err := NewController(Parts{Manager: manager(good, true), Server: &postgres{}}); err != nil {
 		t.Error(err)
 	}
 }

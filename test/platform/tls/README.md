@@ -86,7 +86,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 
 ## Certificate of an authority
 
-**State: complete runs passed on Magic Containers** (DE, CLI 0.22.0, December 25, 2026): `c0d9e540` for the candidate `sha256:f9a7b161…`, and `d6813aad` for the old image `e8159a0`. In both, the first request got the certificate, after 53 and 52 seconds. A new digest needs its own run.
+**State: complete runs passed on Magic Containers** (DE, CLI 0.22.0, December 25, 2026): `c0d9e540` for the candidate `sha256:f9a7b161…`, and `d6813aad` for the old image `e8159a0`. In both, the first request got the certificate, after 53 and 52 seconds. These images refused each client before the certificate. The run now wants the opposite, so it does not pass with them. A new digest needs its own run.
 
 `tls acme` is a separate case. The image gets a certificate for the Anycast address from the **staging** directory of Let's Encrypt. One app gets the public ports 80 and 5432 for the time of the run.
 
@@ -96,7 +96,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 |---|---|
 | Deploy | Exact app, image, and volume. Without the settings, the image does not ask an authority. |
 | Port 80 | A random answer comes from this container. If not, the run stops before an order. Port 5432 does not answer. |
-| Settings | The computer on the list looks all the time. The server refuses it until the certificate of the authority is there. |
+| Settings | The computer on the list looks all the time. The server asks it for the password with the self-signed certificate, and then with the one of the authority. |
 | Login | `verify-full` with the staging roots, the exact certificate, and the password. The server sees exactly the address on the list. |
 | Check of the server | The client refuses a different authority and a different name |
 | Port 80 again | Closed, inside and outside |

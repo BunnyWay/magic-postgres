@@ -40,20 +40,20 @@ var (
 	})
 	CertificateAwaited = add(Message{
 		Code: "MP611", Level: Info,
-		What: "The image gets a certificate from the authority. Until then, connections from outside are not possible.",
-		Data: "All data is available for the containers in the same app.",
-		Next: "Wait for MP605. If there is a problem, the log shows it.",
+		What: "The image gets a certificate from the authority. Until then, Postgres uses a self-signed one.",
+		Data: "Computers in ALLOWED_IPS can connect with sslmode=require.",
+		Next: "Wait for MP608 before you use sslmode=verify-full. If there is a problem, the log shows it.",
 	})
 	CertificateFailed = add(Message{
 		Code: "MP612", Level: Warning,
 		What: "The authority gave no new certificate that works. The image tries again.",
-		Data: "This has no effect on the data. A certificate that is in use stays until its end.",
+		Data: "This has no effect on the data or on the access. Postgres keeps its certificate, also after its end.",
 		Next: "Correct the problem above. The image tries again without a restart.",
 	})
 	CertificateNotKept = add(Message{
 		Code: "MP613", Level: Warning,
 		What: "The image cannot keep the certificate of the authority on the volume.",
-		Data: "Connections work now. After a restart, connections from outside can be impossible for some time.",
+		Data: "Connections work. After a restart, Postgres can use a self-signed certificate for some time.",
 		Next: "Correct the volume before you start the container again.",
 	})
 )

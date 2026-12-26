@@ -93,10 +93,6 @@ func NewIssuer(c Config) (*Issuer, error) {
 type attempt struct {
 	// permitted tells that the pace allows a request now.
 	permitted bool
-	// protect ends the Refresh after a failure. If not, the manager would
-	// publish its self-signed certificate after the end of a trusted one. It is
-	// nil if no trusted certificate is in use.
-	protect context.CancelFunc
 
 	// asked tells that the authority got a request, and obtained that it gave
 	// a certificate, which can be wrong.
@@ -117,13 +113,8 @@ func (i *Issuer) Issue(ctx context.Context, r tlsconfig.Request) ([]byte, error)
 		return nil, problem(ReasonPace, "", nil)
 	}
 	chain, err := i.issue(ctx, a, r)
-	if a.err = err; err == nil {
-		return chain, nil
-	}
-	if a.protect != nil {
-		a.protect()
-	}
-	return nil, err
+	a.err = err
+	return chain, err
 }
 
 func (i *Issuer) issue(ctx context.Context, a *attempt, r tlsconfig.Request) ([]byte, error) {
@@ -213,8 +204,7 @@ func (i *Issuer) obtain(ctx context.Context, r tlsconfig.Request) ([]byte, error
 	return nil, problem(tlsconfig.ReasonAuthority, "", got.err)
 }
 
-// verify looks at the answer before the manager does. The manager checks more,
-// but after a refusal there, it would use its self-signed certificate.
+// verify looks at the answer before the manager does. The manager checks more.
 func (i *Issuer) verify(chain []byte, public crypto.PublicKey, now time.Time) error {
 	if len(chain) > largest {
 		return problem(tlsconfig.ReasonAuthority, "the answer is too large", nil)

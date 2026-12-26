@@ -16,6 +16,8 @@ import (
 const (
 	publicName = "db.example.com"
 	trustFile  = "/trust.pem"
+	// notVerified is the error of a client that checks the server.
+	notVerified = "certificate verify failed"
 	// longestSpread is the random time before the first request.
 	longestSpread = 30 * time.Second
 )
@@ -56,7 +58,7 @@ func (s *site) verified(when string) {
 	s.t.Helper()
 	out, err := s.named(s.host(), "sslmode=verify-full&sslrootcert=/tmp/root.crt")
 	works(s.t, when, out, err)
-	out, err = from(s.other, s.d, s.Four(serverHost), Password, "sslmode=require")
+	out, err = from(s.other, s.d, s.host(), Password, "sslmode=require")
 	fails(s.t, when+", from another computer", noRule, out, err)
 }
 
@@ -64,16 +66,33 @@ func (s *site) named(host, options string) (string, error) {
 	return from(s.allowed, s.d, publicName, Password, options+"&hostaddr="+url.QueryEscape(host))
 }
 
-// onlyPod shows that nobody outside can connect, and that the app can.
-func (s *site) onlyPod(when string) {
+// unverified shows who can connect while there is no valid certificate: the list
+// with TLS, but not with a check of the server, and nobody else.
+func (s *site) unverified(when string) {
 	s.t.Helper()
-	for _, mode := range []string{"sslmode=require", "sslmode=disable"} {
-		out, err := from(s.allowed, s.d, s.host(), Password, mode)
-		fails(s.t, when+", "+mode, noRule, out, err)
-	}
+	out, err := from(s.allowed, s.d, s.host(), Password, "sslmode=require")
+	works(s.t, when, out, err)
+	out, err = from(s.allowed, s.d, s.host(), Password, "sslmode=disable")
+	fails(s.t, when+" without TLS", noTLS, out, err)
+	out, err = s.named(s.host(), "sslmode=verify-full&sslrootcert=/tmp/root.crt")
+	fails(s.t, when+" with a check of the server", notVerified, out, err)
+	out, err = from(s.other, s.d, s.host(), Password, "sslmode=require")
+	fails(s.t, when+" from another computer", noRule, out, err)
 	if err := inPod(s.d, Password, "sslmode=require"); err != nil {
 		s.t.Errorf("%s, in the pod: %v", when, err)
 	}
+}
+
+// shown is the fingerprint of the certificate that a client outside gets.
+func (s *site) shown() string {
+	s.t.Helper()
+	got, err := s.allowed.Exec("sh", "-c", `openssl s_client -starttls postgres -connect "$1" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256`,
+		"sh", net.JoinHostPort(s.host(), "5432"))
+	if err != nil {
+		s.t.Errorf("a client gets %q %v", got, err)
+	}
+	_, print, _ := strings.Cut(got, "=")
+	return print
 }
 
 // noDoor shows that nothing listens on port 80.
@@ -95,8 +114,9 @@ func (s *site) quiet() {
 	}
 }
 
-// TestCertificateOfAnAuthority follows one database: nobody outside before the
-// certificate, a renewal without a restart, and nobody outside after its end.
+// TestCertificateOfAnAuthority follows one database: the self-signed certificate,
+// the first one of the authority, a renewal, the end of the last one, and a
+// restart after it. The list can connect all the time, and nobody else.
 func TestCertificateOfAnAuthority(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
@@ -104,10 +124,10 @@ func TestCertificateOfAnAuthority(t *testing.T) {
 	release := s.authority.Hold()
 	s.start(docker.Volume(t), acme.Short)
 	d := s.d
-	contains(t, waitForLog(t, d, "INFO MP611"), "- TLS: only inside the app until the authority gives a certificate.")
-	s.onlyPod("before the certificate")
+	contains(t, waitForLog(t, d, "INFO MP611"), "- TLS: self-signed", "INFO MP605", "clients refuse the connection until a new certificate arrives")
+	s.unverified("before the certificate")
 	s.noDoor("before the certificate")
-	for _, wrong := range []string{"INFO MP605", "WARNING MP103", "WARNING MP606"} {
+	for _, wrong := range []string{"BEGIN CERTIFICATE", "INFO MP608", "WARNING MP103", "WARNING MP606"} {
 		if strings.Contains(d.Logs(), wrong) {
 			t.Errorf("the log has %q before the certificate", wrong)
 		}
@@ -120,9 +140,9 @@ func TestCertificateOfAnAuthority(t *testing.T) {
 	defer session.Close(t.Context())
 
 	release()
-	waitFor(t, d, "INFO MP605", 1, longestSpread+20*time.Second)
+	waitFor(t, d, "INFO MP608", 1, longestSpread+20*time.Second)
 	log := d.Logs()
-	contains(t, log, "INFO MP608", "sslmode=verify-full", "sslrootcert=system")
+	contains(t, log, "sslmode=verify-full", "sslrootcert=system")
 	first := loggedFingerprint(t, log)
 	s.verified("first")
 	s.noDoor("after the certificate")
@@ -136,9 +156,8 @@ func TestCertificateOfAnAuthority(t *testing.T) {
 		t.Error("the renewal has the same certificate")
 	}
 	s.verified("second")
-	if got, err := s.allowed.Exec("sh", "-c", `openssl s_client -starttls postgres -connect "$1" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256`,
-		"sh", net.JoinHostPort(s.Four(serverHost), "5432")); err != nil || !strings.HasSuffix(got, "="+second) {
-		t.Errorf("a client gets %q %v", got, err)
+	if got := s.shown(); got != second {
+		t.Errorf("a client gets %s", got)
 	}
 	noKey(t, d)
 	data := d.Query("show data_directory")
@@ -148,9 +167,15 @@ func TestCertificateOfAnAuthority(t *testing.T) {
 
 	s.authority.Down(true)
 	waitFor(t, d, "WARNING MP612", 1, acme.ShortLife)
-	waitFor(t, d, "WARNING MP606", 1, acme.ShortLife)
-	contains(t, d.Logs(), "the certificate is expired")
-	s.onlyPod("after the end")
+	for end := time.Now().Add(acme.ShortLife); ; time.Sleep(time.Second) {
+		if _, err := s.named(s.host(), "sslmode=verify-full&sslrootcert=/tmp/root.crt"); err != nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the certificate does not end")
+		}
+	}
+	s.unverified("after the end")
 	if n := strings.Count(d.Logs(), "WARNING MP612"); n != 1 {
 		t.Errorf("%d failures in the log", n)
 	}
@@ -161,6 +186,18 @@ func TestCertificateOfAnAuthority(t *testing.T) {
 	}
 	if got := d.Query("select pg_postmaster_start_time()::text"); got != started {
 		t.Error("Postgres started again")
+	}
+
+	d.Stop()
+	d.Restart()
+	waitFor(t, d, "INFO MP605", 2, time.Minute)
+	contains(t, d.Logs(), "- The certificate of the authority ended at ")
+	s.unverified("after a restart")
+	if got := s.shown(); got != second {
+		t.Errorf("after a restart, a client gets %s", got)
+	}
+	if strings.Contains(d.Logs(), "MP606") {
+		t.Error("the image closed the access")
 	}
 	s.quiet()
 	StandardCheck(t, d, nil)
@@ -188,13 +225,13 @@ func TestPauseSurvivesACrash(t *testing.T) {
 	if now := s.authority.Calls(); now != calls {
 		t.Errorf("%d new requests after the crash", now-calls)
 	}
-	s.onlyPod("after the crash")
+	s.unverified("after the crash")
 	s.quiet()
 	s.d.Stop()
 
 	// The administrator corrected a setting, so the pause is over.
 	s.start(volume, acme.Long)
-	waitFor(t, s.d, "INFO MP605", 1, longestSpread+20*time.Second)
+	waitFor(t, s.d, "INFO MP608", 1, longestSpread+20*time.Second)
 	s.verified("after the correction")
 	s.d.Stop()
 
