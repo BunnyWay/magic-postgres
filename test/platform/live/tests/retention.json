@@ -9,11 +9,9 @@
    "cleanup": "{bin}/retention cleanup -dir {dir} {program} -profile {profile}",
    "file": "run/evidence/summary.json",
    "expect": {"result": "pass", "encrypted": "true", "uncommitted_changes": "false", "image": "{image}", "needs.R2.result": "pass"}, "gone": "needs.R2.result"},
-  {"name": "default-days", "cases": ["BUNNY-RETENTION-APP"], "minutes": 5, "usd": 1,
-   "by_hand": [
-     "Use the standalone app of quick-start/readme, before its cleanup. Its .env and bunny.jsonc must not have BACKUP_DAYS.",
-     "Run in its folder: bunny apps exec --container db -- magic-postgres status",
-     "Good: the line Protection says Protected, and the line Deletion says 'on, for backups older than BACKUP_DAYS'.",
-     "The proof of the cleanup is the one of quick-start/readme."],
-   "missing": "The same as for quick-start/readme."}
+  {"name": "default-days", "cases": ["BUNNY-RETENTION-APP"], "minutes": 10, "usd": 1, "option": "readme-cli",
+   "command": "{bin}/quickstart run -template standalone -dir {runs}/run {readme}",
+   "cleanup": "{bin}/quickstart cleanup -dir {dir} -cli {readme_cli} -home {home} -profile {profile}",
+   "file": "run/evidence/summary.json",
+   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.standalone.deletion_days": "14"}, "gone": "cleanup"}
 ]}

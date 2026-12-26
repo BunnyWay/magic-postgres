@@ -16,7 +16,7 @@ import (
 // Row is one run in the table.
 type Row struct {
 	Run *Run
-	// Last is the newest attempt with exactly these images. Nil is no result.
+	// Last is the newest attempt with exactly these images and this text. Nil is no result.
 	Last *Attempt
 	// Tries counts all attempts with these images.
 	Tries int
@@ -92,9 +92,14 @@ func (c Config) Table(runs []*Run) (Report, error) {
 				other = true
 			}
 		}
+		_, unreadable := c.text(r)
 		switch {
 		case row.Last != nil && row.Last.Result != passed:
 			row.Note = strings.Join(row.Last.Problems, "; ")
+		case unreadable != nil:
+			row.Note = unreadable.Error()
+		case row.Last == nil && other && r.public():
+			row.Note = "the only results are for different images, or for a different text of the README"
 		case row.Last == nil && r.Option != "":
 			row.Note = "needs the option -" + r.Option
 		case row.Last == nil && other:

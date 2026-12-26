@@ -25,6 +25,7 @@ func TestRealTools(t *testing.T) {
 	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/sh
 case "$*" in --version*) kill -KILL $PPID ;; *) exec "$STANDIN/path/bunny" "$@" ;; esac
 `), 0o700))
+	r.ReadmeCLI = r.CLI
 	r.Only = nil
 	for _, run := range runs {
 		if run.Command != "" && !strings.HasPrefix(run.Key, "retention/") {

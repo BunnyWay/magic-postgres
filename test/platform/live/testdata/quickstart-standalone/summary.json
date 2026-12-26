@@ -1,0 +1,31 @@
+{
+ "result": "pass",
+ "image": "IMAGE",
+ "cli_version": "0.25.1",
+ "readme_cli_version": "0.25.1",
+ "text_sha256": "README_SUM",
+ "revision": "0000000000000000000000000000000000000000",
+ "uncommitted_changes": false,
+ "began": "2026-12-26T18:10:42.180866881Z",
+ "ended": "2026-12-26T18:10:43.435556662Z",
+ "apps": {
+  "standalone": {
+   "result": "pass",
+   "first_query_s": 0.11,
+   "first_backup_s": 0.16,
+   "deletion": "on, for backups older than BACKUP_DAYS (14). MP318 in the log tells if old ones stay.",
+   "deletion_days": "14",
+   "commands": [
+    "bunny storage zones create mpg-qs-example-standalone --region DE --tier hdd --s3 --force"
+   ],
+   "proofs": [
+    "The status shows the default days of the backups, and no file has the setting."
+   ]
+  }
+ },
+ "cleanup": "complete",
+ "resources": [],
+ "not_proven": [
+  "The time of a person who fills in the values."
+ ]
+}

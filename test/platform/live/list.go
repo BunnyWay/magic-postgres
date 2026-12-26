@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
 )
 
 //go:embed tests/*.json
@@ -79,7 +80,7 @@ type Value struct {
 func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start"}
+	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "readme_cli", "home", "common", "program", "start", "readme"}
 	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 
@@ -164,6 +165,8 @@ func (r *Run) problem(known map[string]*Run) string {
 		return "the evidence must have a result, and the proof that all is gone"
 	case !slices.ContainsFunc(slices.Collect(maps.Values(r.Expect)), func(v string) bool { return v == "{image}" || v == "{previous}" }):
 		return "the evidence must have the image"
+	case r.public() && !slices.Contains(slices.Collect(maps.Values(r.Expect)), "{text}"):
+		return "the evidence must have the text of the README"
 	}
 	for _, m := range place.FindAllStringSubmatch(r.Command+r.Cleanup, -1) {
 		if m[1] == "evidence" && slices.Contains(r.Needs, m[2]) || m[2] == "" && slices.Contains(places, m[1]) {
@@ -203,7 +206,7 @@ func short(f float64) string {
 
 // read compares one evidence file with the list. A problem names only the path, and
 // never the text of the file.
-func (r *Run) read(text []byte, image, previous string) (got []Measured, gone bool, problems []string) {
+func (r *Run) read(text []byte, image, previous, sum string) (got []Measured, gone bool, problems []string) {
 	var doc any
 	if json.Unmarshal(bytes.TrimSpace(text), &doc) != nil {
 		return nil, false, []string{"the evidence is not readable"}
@@ -217,10 +220,12 @@ func (r *Run) read(text []byte, image, previous string) (got []Measured, gone bo
 			// The digest counts. The name in front of it can have a different tag.
 			full := map[string]string{"{image}": image, "{previous}": previous}[want]
 			have, _ := found[0].(string)
-			if good = digest(have) != "" && digest(have) == digest(full); !good {
+			if good = same(have, full); !good {
 				problems = append(problems, path+" has a different digest")
 				continue
 			}
+		case want == "{text}":
+			good = sum != "" && found[0] == sum
 		default:
 			good = fmt.Sprint(found[0]) == want
 		}
@@ -284,5 +289,23 @@ func digest(image string) string {
 	if d := (platform.Spec{Image: image}).Digest(); d != "" {
 		return d
 	}
+	if public(image) {
+		return sum
+	}
 	return platform.Spec{Image: name + ":none@" + sum}.Digest()
 }
+
+// public tells if the image is the one on Docker Hub.
+func public(image string) bool {
+	yes, err := quickstart.Public(image)
+	return yes && err == nil
+}
+
+// same compares the digests. A result for the private package is no result for the public one,
+// because its pull is different.
+func same(a, b string) bool {
+	return digest(a) != "" && digest(a) == digest(b) && public(a) == public(b)
+}
+
+// public tells if the run uses the text of the README. Only these runs work with the image on Docker Hub.
+func (r *Run) public() bool { return strings.Contains(r.Command, "{readme}") }

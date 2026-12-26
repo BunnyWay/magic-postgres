@@ -1,0 +1,498 @@
+package quickstart
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const digest = "@sha256:a123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// TestText reads the texts of this repository. If it fails after a change of the README, the
+// live test does not understand the new text: change the pieces in text.go too.
+func TestText(t *testing.T) {
+	text, err := Read("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text.CLI == "" || text.Postgres == "" || text.Days != "14" || text.Good["Protection"] != "Protected" {
+		t.Errorf("got %+v", text)
+	}
+}
+
+// texts copies what the script reads.
+func texts(t *testing.T) string {
+	repo := t.TempDir()
+	for _, name := range []string{readme, guide} {
+		must(0, os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o700))
+		must(0, os.WriteFile(filepath.Join(repo, name), must(os.ReadFile("../../../"+name)), 0o600))
+	}
+	must(0, os.CopyFS(filepath.Join(repo, "templates"), os.DirFS("../../../templates")))
+	return repo
+}
+
+func edit(path, old, text string) {
+	content := string(must(os.ReadFile(path)))
+	if !strings.Contains(content, old) {
+		panic(path + " does not have " + old)
+	}
+	must(0, os.WriteFile(path, []byte(strings.Replace(content, old, text, 1)), 0o600))
+}
+
+func TestChangedText(t *testing.T) {
+	for _, c := range []struct{ name, file, old, text, problem string }{
+		{"no section", readme, "## Check that it works", "## Look at it", `"Check that it works" is there 0 times`},
+		{"no command", readme, "   sh templates/check.sh ~/my-db\n", "", `expects the command "sh templates/check.sh ~/NAME"`},
+		{"the last command is gone", readme, "create database app owner app;\n", "", `the command "create database app owner app;" is missing`},
+		{"a different command", readme, "bunny apps deploy --container db", "bunny apps up", `does not understand "bunny apps up"`},
+		{"a new command", readme, "psql -U postgres\n```\n\n```sql", "psql -U postgres\nbunny apps restart\n```\n\n```sql", `does not understand "bunny apps restart"`},
+		{"no version", readme, "`npm install -g @bunny.net/cli@", "`npm install -g @bunny.net/cli-", "version of the CLI is missing"},
+		{"no good value", readme, "| `Protection` | `Protected` |", "", `the line "Protection" is missing`},
+		{"the guide", guide, "env push changed.env --container app\n", "env push changed.env\n", "The password of the user `app`"},
+		{"an absolute path", readme, "   cd ~/my-db\n", "   cd /srv/app\n", `does not understand "cd /srv/app"`},
+		{"a path with ..", readme, "   cd ~/my-db\n", "   cd ~/../app\n", `does not understand "cd ~/../app"`},
+		{"a different folder", readme, "   cd ~/my-db\n", "   cd ~/other\n", `"cd ~/other" needs the folder ~/my-db`},
+		{"a different folder in the guide", guide, "check.sh ~/my-db", "check.sh ~/other", `"sh templates/check.sh ~/other" needs the folder ~/my-db`},
+		{"a backslash", readme, "bunny apps deploy --container db", "bunny apps deploy \\\n   --container db", "must be on one line"},
+		{"a backslash and a space", readme, "bunny apps deploy --container db", "bunny apps deploy \\ \n   --container db", "must be on one line"},
+		{"a split option", readme, "bunny apps deploy --dry-run", "bunny apps deploy --dry\\\n   -run", "must be on one line"},
+		{"a new value", "templates/sidecar/env.template", "REPLACE_APP_PASSWORD", "REPLACE_NEW", "REPLACE_NEW of the template sidecar is missing"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := texts(t)
+			edit(filepath.Join(repo, c.file), c.old, c.text)
+			if _, err := Read(repo); err == nil || !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}
+
+// TestChangedCommand changes each command of the text a little. For example, "echo bunny apps
+// deploy" ends with the code 0, but deploys nothing.
+func TestChangedCommand(t *testing.T) {
+	files := map[string]string{readme: string(must(os.ReadFile("../../../" + readme))), guide: string(must(os.ReadFile("../../../" + guide)))}
+	inside := func(option string) func(string) string { // Before the command of the container.
+		return func(s string) string {
+			before, after, console := strings.Cut(s, " -- ")
+			if console {
+				after = " -- " + after
+			}
+			return before + " " + option + after
+		}
+	}
+	add := func(before, after string) func(string) string {
+		return func(s string) string { return before + s + after }
+	}
+	changes := []func(string) string{add("echo ", ""), add("true || ", ""), add(": ", ""), add("# ", ""), add("X=1 ", ""), add("-- ", ""),
+		add("", `\`), add("", `\ `), add("", " \\\n--dry-run"), add("", " --dry\\\n-run"), add("", " --dry\\ \n  -run"),
+		add("", " || true"), add("", "; true"), add("", " &"), add("", " >/dev/null"), add("", " # x"), add("", " x"),
+		inside("--dry-run"), inside("--help"), inside("-o json"),
+		func(s string) string { first, rest, _ := strings.Cut(s, " "); return first + " --help " + rest },
+		func(s string) string { return strings.Replace(s, "&& ", "&& echo ", 1) }}
+	for _, p := range []part{zonePart, startParts[Sidecar], startParts[Standalone], checkPart, connectPart, settingPart, secretPart, passwordPart} {
+		body := must(find(files[p.file], p.file, p.section))
+		for i, command := range must(p.commands(files[p.file])) {
+			all := changes
+			if words, shape := strings.Fields(command), strings.Fields(p.shapes[i]); slices.Contains(shape, "*") {
+				for _, value := range []string{"--dry-run", "$(true)", "`true`", "a;b"} {
+					all = append(slices.Clone(all), func(string) string {
+						changed := slices.Clone(words)
+						changed[slices.Index(shape, "*")] = value
+						return strings.Join(changed, " ")
+					})
+				}
+			}
+			if folder, _ := fits(p.shapes[i], command); folder != "" { // Each value is only in this one command.
+				for _, value := range []string{"--dry-run", "$(true)", "a;b", "/srv/app", "~", "~/", "~/..", "~/../app", "app", folder + "/..", folder + "/app", folder + "2"} {
+					all = append(slices.Clone(all), func(s string) string { return strings.Replace(s, folder, value, 1) })
+				}
+			}
+			for _, change := range all {
+				line := change(command)
+				if line == command {
+					continue
+				}
+				text := strings.Replace(files[p.file], body, strings.Replace(body, command+"\n", line+"\n", 1), 1)
+				if text == files[p.file] {
+					t.Fatalf("no change of %q", command)
+				}
+				if _, err := p.commands(text); err == nil {
+					t.Errorf("%s, %q: accepts %q", p.file, p.section, line)
+				}
+			}
+		}
+	}
+}
+
+type rig struct {
+	*testing.T
+	Config
+	home string
+	out  *bytes.Buffer
+}
+
+func newRig(t *testing.T, mode string) *rig {
+	t.Parallel()
+	home := t.TempDir()
+	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
+	cli := filepath.Join(home, "the cli") // Also the quotes in the command "bunny" must be correct.
+	must(0, os.WriteFile(cli, []byte("#!/bin/sh\nSTANDIN='"+home+"' exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
+	must(0, os.WriteFile(filepath.Join(home, "mode"), []byte(mode), 0o600))
+	r.Config = Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: cli, Home: home, Profile: "test",
+		Image: "ghcr.io/bunnyway/magic-postgres-candidate:19.0-v1.rc1" + digest, Registry: "42", PublicRegistry: "7", Region: "DE",
+		Templates: []string{Sidecar, Standalone}, Log: r.out, Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
+			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute}}
+	return r
+}
+
+func (r *rig) account() *account { return change(r.home, func(*account) {}) }
+
+// clean proves that nothing is left, also no secret.
+func (r *rig) clean() {
+	r.Helper()
+	a := r.account()
+	if len(a.Apps) > 0 || len(a.Zones) > 0 {
+		r.Errorf("left: %v, %v\n%s", a.Apps, a.Zones, r.out)
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "private")); err == nil {
+		r.Error("the folder with the secrets is still there")
+	}
+}
+
+func (r *rig) summary() (s Summary) {
+	r.Helper()
+	must(0, json.Unmarshal(must(os.ReadFile(filepath.Join(r.Dir, "evidence", "summary.json"))), &s))
+	return s
+}
+
+func TestPass(t *testing.T) {
+	r := newRig(t, "")
+	seen := map[string]bool{}
+	r.Log = watch{r.out, func() { // All secrets that ever exist in a file.
+		filepath.WalkDir(filepath.Join(r.Dir, "private"), func(path string, e fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, ".env") {
+				for _, value := range variables(path) {
+					if !strings.HasPrefix(value, "REPLACE_") && !strings.HasPrefix(value, "postgres://") {
+						seen[value] = true
+					}
+				}
+			}
+			return nil
+		})
+	}}
+	if _, err := Run(t.Context(), r.Config); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	r.clean()
+	s := r.summary()
+	side, alone := s.Apps[Sidecar], s.Apps[Standalone]
+	if s.Result != "pass" || s.Cleanup != "complete" || s.Image != r.Image || s.CLI != fakeVersion || s.Sum != must(Sum(r.Repo)) || side.Result != "pass" || alone.Result != "pass" ||
+		side.FirstQuery <= 0 || side.FirstBackup < side.FirstQuery || alone.Days != "14" || len(s.Resources) != 4 {
+		t.Errorf("got %+v", s)
+	}
+	// The live list reads its stand-in for this evidence, so both must have the same names.
+	for _, name := range []string{"quickstart", "quickstart-standalone"} {
+		must(0, json.Unmarshal(must(os.ReadFile("../live/testdata/"+name+"/summary.json")), &Summary{}, json.RejectUnknownMembers(true)))
+	}
+	// Exactly the commands of the text, and only the name of the zone is different.
+	for _, c := range []struct {
+		app  *App
+		want []string
+	}{
+		{side, []string{"cp templates/sidecar/app.template.jsonc ~/my-db/bunny.jsonc", "bunny apps deploy --container db", `\password app`, "bunny apps env push changed.env --container app"}},
+		{alone, []string{"cp templates/standalone/app.template.jsonc ~/my-db/bunny.jsonc", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
+	} {
+		for _, line := range c.want {
+			if !slices.Contains(c.app.Commands, line) {
+				t.Errorf("%q is not in %q", line, c.app.Commands)
+			}
+		}
+	}
+	if !strings.Contains(strings.Join(side.Proofs, " "), "The user app logs in with the new password, and not with the old one.") {
+		t.Errorf("got %q", side.Proofs)
+	}
+	if len(seen) < 6 {
+		t.Errorf("the test saw only %d secrets", len(seen))
+	}
+	seen["key-"+strings.Repeat("0a1b", 8)] = true
+	filepath.WalkDir(r.Dir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			r.out.Write(must(os.ReadFile(path)))
+		}
+		return err
+	})
+	for secret := range seen {
+		if strings.Contains(r.out.String(), secret) {
+			t.Error("a secret is in the log or in a file")
+		}
+	}
+	if !strings.Contains(r.out.String(), "<secret>") {
+		t.Error("the stand-in showed no password, so this test proves nothing")
+	}
+}
+
+// watch calls look before each line of the log.
+type watch struct {
+	*bytes.Buffer
+	look func()
+}
+
+func (w watch) Write(p []byte) (int, error) { w.look(); return w.Buffer.Write(p) }
+
+func TestPublicImage(t *testing.T) {
+	r := newRig(t, "")
+	r.Image, r.Registry, r.Templates = PublicImage+":19.0-v1"+digest, "", []string{Standalone}
+	image, registry := "", ""
+	r.Log = watch{r.out, func() {
+		for _, x := range r.account().Apps {
+			image, registry = x.Image, x.Registry
+		}
+	}}
+	if _, err := Run(t.Context(), r.Config); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	if r.clean(); image != r.Image || registry != "7" {
+		t.Errorf("the app used %s with the registry %s", image, registry)
+	}
+	r.Dir, r.PublicRegistry = r.Dir+"2", "42"
+	if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), "without a login") {
+		t.Errorf("a registry with a login: got %v", err)
+	}
+}
+
+// TestRefused has everything that stops the run before its first change.
+func TestRefused(t *testing.T) {
+	r := newRig(t, "old")
+	refused := func(what, problem string, change func(*Config)) {
+		c := r.Config
+		change(&c)
+		if _, err := Run(t.Context(), c); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("%s: got %v", what, err)
+		}
+	}
+	refused("an old CLI", `"0.22.0", and the text needs `+fakeVersion, func(*Config) {})
+	refused("a changed text", "does not understand", func(c *Config) {
+		c.Repo = texts(t)
+		edit(filepath.Join(c.Repo, readme), "bunny apps deploy --container db", "bunny apps up")
+	})
+	refused("an unknown image", "needs the form", func(c *Config) { c.Image = "postgres:19" + digest })
+	refused("a repository", "in a repository", func(c *Config) { c.Dir = filepath.Join(c.Repo, "run") })
+	// The state folder can be a link into a repository, and the CLI looks for its settings above.
+	repo, link := filepath.Join(r.home, "repo"), filepath.Join(r.home, "state")
+	must(0, os.MkdirAll(filepath.Join(repo, ".git"), 0o700))
+	must(0, os.MkdirAll(filepath.Join(repo, "sub"), 0o700))
+	must(0, os.Symlink(filepath.Join(repo, "sub"), link))
+	refused("a link into a repository", "in a repository", func(c *Config) { c.Dir = filepath.Join(link, "new", "run") })
+	must(0, os.Symlink(filepath.Join(r.home, "nothing"), filepath.Join(r.home, "dead")))
+	refused("a link to nothing", "leads to nothing", func(c *Config) { c.Dir = filepath.Join(r.home, "dead", "run") })
+	must(0, os.MkdirAll(filepath.Join(r.home, "linked", ".bunny"), 0o700))
+	refused("a linked app above", "has .bunny", func(c *Config) { c.Dir = filepath.Join(r.home, "linked", "run") })
+	if left := must(os.ReadDir(filepath.Join(repo, "sub"))); len(left) > 0 {
+		t.Error("a refused run wrote into the repository")
+	}
+	for _, call := range r.account().Calls {
+		if call != "--version" {
+			t.Errorf("a refused run started %q", call)
+		}
+	}
+}
+
+// TestTextChanges changes the README during the run, so nobody knows which text passed.
+func TestTextChanges(t *testing.T) {
+	r := newRig(t, "")
+	r.Repo, r.Templates = texts(t), []string{Standalone}
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t", "commit", "-q", "--allow-empty", "-m", "t"}} {
+		must(exec.Command("git", append([]string{"-C", r.Repo}, args...)...).Output())
+	}
+	path := filepath.Join(r.Repo, readme)
+	text := must(os.ReadFile(path))
+	r.Log = watch{r.out, func() {
+		if len(r.account().Apps) > 0 {
+			must(0, os.WriteFile(path, append(text, "new\n"...), 0o600))
+		}
+	}}
+	if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), "the text changed during the run") || r.summary().Result != "fail" {
+		t.Errorf("got %v", err)
+	}
+	r.clean()
+}
+
+// TestLiteralFolder has a run with the name of a pattern. It must not touch the run that fits it.
+func TestLiteralFolder(t *testing.T) {
+	r := newRig(t, "")
+	r.Dir, r.Templates = filepath.Join(r.home, "run[1]"), []string{Standalone}
+	const text = `"image": "bunnyway/magic-postgres:foreign"`
+	foreign := filepath.Join(r.home, "run1", "private", Standalone, "my-db")
+	must(0, os.MkdirAll(foreign, 0o700))
+	for _, name := range []string{"bunny.jsonc", ".env"} {
+		must(0, os.WriteFile(filepath.Join(foreign, name), []byte(text), 0o600))
+	}
+	if _, err := Run(t.Context(), r.Config); err != nil {
+		t.Errorf("%v\n%s", err, r.out)
+	}
+	for _, name := range []string{"bunny.jsonc", ".env"} {
+		if got := string(must(os.ReadFile(filepath.Join(foreign, name)))); got != text {
+			t.Errorf("the run changed %s of a different run: %s", name, got)
+		}
+	}
+	r.clean()
+}
+
+// TestDeployFolder changes the commands after the check of the text. A deploy in a linked folder
+// changes the app of this link.
+func TestDeployFolder(t *testing.T) {
+	for _, c := range []struct{ name, line, problem string }{
+		{"a foreign folder", `cd "$HOME/../../../foreign"`, "the current folder is"},
+		{"a folder with .bunny", "mkdir .bunny", "already has .bunny"},
+		{"a dead link .bunny", "ln -s nothing .bunny", "already has .bunny"},
+		{"a link to the new folder", "ln -s ~/my-db ~/link && cd ~/link", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "")
+			must(0, os.MkdirAll(filepath.Join(r.home, "foreign", ".bunny"), 0o700))
+			must(0, os.MkdirAll(r.Dir, 0o700))
+			text := must(Read(r.Repo))
+			lines := text.start[Standalone]
+			text.start[Standalone] = slices.Insert(lines, slices.Index(lines, "bunny apps deploy --container db"), c.line)
+			x := &run{Config: r.Config, text: text, book: Ledger{Run: "0123abcd", Profile: "test"}}
+			must(0, x.command())
+			err := x.template(t.Context(), Standalone, &App{})
+			if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if started := slices.Contains(r.account().Calls, "apps deploy --container db"); started != (c.problem == "") {
+				t.Errorf("deploy started: %v", started)
+			}
+			must(0, x.cleanup(t.Context()))
+			r.clean()
+		})
+	}
+}
+
+func TestFailure(t *testing.T) {
+	for _, c := range []struct{ name, mode, template, problem string }{
+		{"dry run", "fail:apps deploy --dry-run", Sidecar, `"bunny apps deploy --dry-run" ended with the code 1`},
+		{"deploy", "fail:apps deploy --container", Standalone, `"bunny apps deploy --container db" ended with the code 1`},
+		{"zone", "fail:storage zones create", Standalone, "ended with the code 1"},
+		{"push", "fail:apps env push", Sidecar, "--dry-run\" ended with the code 1"},
+		{"no query", "slow", Standalone, "no good query before the limit of 2s"},
+		{"no number of days", "no-days", Standalone, "not the default of 14 days"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.mode)
+			r.Templates = []string{c.template}
+			if c.mode == "slow" {
+				r.Time.Query = 2 * time.Second
+			}
+			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if s := r.summary(); s.Result != "fail" || s.Cleanup != "complete" || s.Apps[c.template].Result != "fail" {
+				t.Errorf("got %+v", s)
+			}
+			r.clean()
+		})
+	}
+}
+
+func TestInterruption(t *testing.T) {
+	r := newRig(t, "wait")
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		defer cancel()
+		for t.Context().Err() == nil {
+			if _, err := os.Stat(filepath.Join(r.home, "deployed")); err == nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if _, err := Run(ctx, r.Config); err == nil || !strings.Contains(err.Error(), "stopped") {
+		t.Errorf("got %v", err)
+	}
+	if s := r.summary(); s.Result != "fail" || s.Cleanup != "complete" {
+		t.Errorf("got %+v", s)
+	}
+	r.clean()
+}
+
+// TestCleanup removes what a killed run left, and does not end well while something is left.
+func TestCleanup(t *testing.T) {
+	r := newRig(t, "left")
+	const name = "mpg-qs-0123abcd-sidecar"
+	change(r.home, func(a *account) {
+		a.Apps["id-1"], a.Zones[name] = &fakeApp{ID: "id-1", Name: name}, "key"
+	})
+	must(0, os.MkdirAll(filepath.Join(r.Dir, "private", Sidecar), 0o700))
+	must(0, os.WriteFile(filepath.Join(r.Dir, "ledger.json"), []byte(`{"run": "0123abcd", "profile": "test", "resources": [
+		{"kind": "zone", "name": "`+name+`", "began": "2026-12-26T10:00:00Z", "gone": false},
+		{"kind": "app", "name": "`+name+`", "began": "2026-12-26T10:00:00Z", "gone": false}]}`), 0o600))
+	limit := r.Time.Gone
+	r.Time.Gone = 300 * time.Millisecond
+	if err := Cleanup(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), "NOT REMOVED: app") {
+		t.Errorf("got %v", err)
+	}
+	must(0, os.Remove(filepath.Join(r.home, "mode")))
+	r.Time.Gone = limit
+	if err := Cleanup(t.Context(), r.Config); err != nil {
+		t.Errorf("%v\n%s", err, r.out)
+	}
+	r.clean()
+}
+
+// TestForeignLedger proves that a cleanup deletes only what its run can make.
+func TestForeignLedger(t *testing.T) {
+	r := newRig(t, "")
+	const own = "mpg-qs-0123abcd-sidecar"
+	change(r.home, func(a *account) {
+		for id, name := range map[string]string{"id-1": "production", "id-2": "mpg-qs-ffffffff-sidecar"} {
+			a.Apps[id], a.Zones[name] = &fakeApp{ID: id, Name: name}, "key"
+		}
+	})
+	must(0, os.MkdirAll(r.Dir, 0o700))
+	const began = `"began": "2026-12-26T10:00:00Z", "gone": false`
+	for name, resource := range map[string]string{
+		"a foreign app":             `{"kind": "app", "name": "production", ` + began + `}`,
+		"a foreign zone":            `{"kind": "zone", "name": "production", ` + began + `}`,
+		"an app of a different run": `{"kind": "app", "name": "mpg-qs-ffffffff-sidecar", ` + began + `}`,
+		"a foreign ID":              `{"kind": "app", "name": "` + own + `", "id": "id-1", ` + began + `}`,
+		"an option as an ID":        `{"kind": "app", "name": "` + own + `", "id": "--id", ` + began + `}`,
+		"an unknown kind":           `{"kind": "volume", "name": "` + own + `", ` + began + `}`,
+	} {
+		c := r.Config
+		c.Time.Gone = 100 * time.Millisecond
+		must(0, os.WriteFile(filepath.Join(r.Dir, "ledger.json"), []byte(`{"run": "0123abcd", "profile": "test", "resources": [`+resource+`]}`), 0o600))
+		if err := Cleanup(t.Context(), c); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	a := r.account()
+	for _, call := range a.Calls {
+		if strings.Contains(call, "delete") {
+			t.Errorf("the cleanup started %q", call)
+		}
+	}
+	if len(a.Apps) != 2 || len(a.Zones) != 2 {
+		t.Errorf("a foreign resource is gone: %v, %v", a.Apps, a.Zones)
+	}
+}
+
+// TestTakenName stops before the creation, so the cleanup never gets a foreign resource.
+func TestTakenName(t *testing.T) {
+	r := newRig(t, "")
+	change(r.home, func(a *account) { a.Zones["mpg-qs-0123abcd-sidecar"] = "key" })
+	must(0, os.MkdirAll(r.Dir, 0o700))
+	x := &run{Config: r.Config, book: Ledger{Run: "0123abcd", Profile: "test"}}
+	if _, err := x.begin(t.Context(), "zone", "mpg-qs-0123abcd-sidecar"); err == nil || len(x.book.Resources) > 0 {
+		t.Errorf("got %v and %v", err, x.book.Resources)
+	}
+}

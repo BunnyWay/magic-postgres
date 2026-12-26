@@ -16,7 +16,8 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
   -profile PROFILE                                                             # of the CLI
   -registry ID                                                                 # from "bunny apps registries list": it can read the image
-  -public-registry ID)                                                         # from the same list: DockerHub Public
+  -public-registry ID                                                          # from the same list: DockerHub Public
+  -readme-cli /PATH/bunny)                                                     # the version that the README names
 
 /tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
 /tmp/live run "${options[@]}" -accept-staging-terms
@@ -25,18 +26,22 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 
 **`run` costs money, and opens public ports for a short time.** The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
 
+**Two versions of the CLI are necessary.** `-cli` is 0.22.0, for all tools with `apps exec`. The default is `bunny` in the `PATH`. `-readme-cli` is only for the runs with the commands of the README. Without it, these runs do not start, and the verdict stays `open`.
+
 | Subject | Value |
 |---|---|
 | Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
-| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 2 hours more. |
+| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 1.5 hours more. |
 | Cost | `plan` shows it. It is an allowance, and never a measured cost. |
 | Limit | 1000 USD for one round. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
+
+**The public image** `bunnyway/magic-postgres:TAG@sha256:DIGEST` works only for the runs with the commands of the README. Use it with `-only quick-start,retention/default-days`. Its results are apart from those of the candidate, also with the same digest. The verdict stays `open`, because all other tests need the candidate.
 
 ### Verdict
 
 | Verdict | Code | Meaning |
 |---|---|---|
-| `pass` | 0 | Each test of the list passed with exactly this digest, and all resources are gone |
+| `pass` | 0 | Each test of the list passed with exactly this digest, the runs with the commands of the README also with exactly this text, and all resources are gone |
 | `fail` | 1 | The last result of a test is a failure |
 | `open` | 3 | A result is missing, or resources can be left. The table names each one. |
 
@@ -45,6 +50,7 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 ### Continue
 
 - **After an interruption,** use the same command. It first cleans up. A test that passed for this digest does not run again.
+- **After a change of the README, its guide, or the templates,** `quick-start/readme` and `retention/default-days` run again, also with the same digest. Their old results do not count.
 - **After a failure,** read the log first. Then start this run alone: `-only basic/guard`. The table shows the number of attempts.
 - **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
 - **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works.
@@ -69,7 +75,7 @@ The table also shows what a command for the run still needs.
 ### Add a test
 
 1. Write `live/tests/NAME.json`. `name` in the file must be `NAME`. Take a different file as the example, and read the fields in [`live/list.go`](live/list.go).
-2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the previous one with `PREVIOUS`, and the value of an option with `{-option}`. Remove IDs and secrets.
+2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the previous one with `PREVIOUS`, the sum of the README with `README_SUM`, and the value of an option with `{-option}`. Remove IDs and secrets.
 3. Run `go test ./test/platform/live/...`. It does the complete list with stand-ins. It needs no network and no Docker.
 
 No other file needs a change. To remove or rename a run, change `TestList` too. These rules apply:
@@ -77,7 +83,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 - A run has a command, or steps by hand and the reason in `missing`. A command also needs a cleanup, and evidence with the digest.
 - `expect` must also show that the tool did the correct case, for example its `track`.
 - `needs` has the runs that must pass first. All others can run at the same time.
-- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, and 60 seconds for the archive.
+- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, 60 seconds for the archive, and 300 seconds for the first query of the quick start.
 - Make a run as short as its check permits.
 - Write no profile, no ID, and no other data of an account. `{common}` and `{start}` have the options of the command.
 
@@ -92,6 +98,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 | [rpo](rpo/README.md) | Crash |
 | [tls](tls/README.md) | Access from outside, and the staging certificate |
 | [retention](retention/README.md) | Deletion of old backups |
+| [quickstart](quickstart/README.md) | Quick start from the text of the README, and the default days of the backups |
 | [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |
 
 All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live, and for which digest.

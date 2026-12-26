@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
 )
 
 // Config is what the operator selects. It has no field for a secret.
@@ -34,7 +35,9 @@ type Config struct {
 	// Options permits runs that need an explicit option.
 	Options         []string
 	CLI, Home, Repo string
-	Out             io.Writer `json:"-"`
+	// ReadmeCLI is only for the runs with the commands of the README, which name a newer version.
+	ReadmeCLI string
+	Out       io.Writer `json:"-"`
 	// Bin has the tools. Without it, Run builds them.
 	Bin string
 	// Poll is the time between two looks at a run of a different process.
@@ -48,6 +51,8 @@ type Attempt struct {
 	Previous string `json:"previous,omitzero"`
 	Commit   string `json:"commit"`
 	Tools    string `json:"tools_commit,omitzero"`
+	// Text is the sum of the README and its files, for a run with their commands.
+	Text string `json:"text_sha256,omitzero"`
 	// The cleanup must look in the same account.
 	Profile  string    `json:"profile"`
 	Registry string    `json:"registry"`
@@ -80,8 +85,8 @@ var (
 // Check refuses everything that is wrong before the first change.
 func (c Config) Check() error {
 	switch {
-	case digest(c.Image) == "" || digest(c.Previous) == "":
-		return fmt.Errorf("the image and the previous image need the form %s:TAG@sha256:DIGEST", platform.Repository)
+	case digest(c.Image) == "" || digest(c.Previous) == "" || public(c.Previous):
+		return fmt.Errorf("the image and the previous image need the form %s:TAG@sha256:DIGEST. Only the image can also be %s:TAG@sha256:DIGEST", platform.Repository, quickstart.PublicImage)
 	case digest(c.Image) == digest(c.Previous):
 		return errors.New("both images have the same digest, so there is no update")
 	case len(c.Commit) != 40 || strings.Trim(c.Commit, "0123456789abcdef") != "":
@@ -98,6 +103,13 @@ func (c Config) Check() error {
 
 // selected returns the named runs, and all that they need. named has only the first ones.
 func (c Config) selected(runs []*Run) (chosen, named []*Run, err error) {
+	if public(c.Image) {
+		defer func() {
+			if err == nil && slices.ContainsFunc(chosen, func(r *Run) bool { return !r.public() }) {
+				err = errors.New("only the runs with the commands of the README work with the public image. Select them with -only")
+			}
+		}()
+	}
 	if len(c.Only) == 0 {
 		return runs, nil, nil
 	}
@@ -160,10 +172,26 @@ func (a *Attempt) save() error {
 	return errors.Join(err, f.Sync(), f.Close(), os.Rename(f.Name(), filepath.Join(a.dir, attemptFile)))
 }
 
-// latest returns the newest attempt with exactly these images.
+// text returns the sum of the README and its files. It is empty for a run without their commands.
+func (c Config) text(r *Run) (string, error) {
+	if !r.public() {
+		return "", nil
+	}
+	sum, err := quickstart.Sum(c.Repo)
+	if err != nil {
+		return "", errors.New("the README and its files are not readable. Select the repository with -repo")
+	}
+	return sum, nil
+}
+
+// latest returns the newest attempt with exactly these images, and with the text of today.
 func (c Config) latest(r *Run, list []*Attempt) *Attempt {
+	text, err := c.text(r)
+	if err != nil {
+		return nil
+	}
 	for _, a := range slices.Backward(list) {
-		if digest(a.Image) == digest(c.Image) && (!r.previous() || digest(a.Previous) == digest(c.Previous)) {
+		if a.Text == text && same(a.Image, c.Image) && (!r.previous() || digest(a.Previous) == digest(c.Previous)) {
 			return a
 		}
 	}
@@ -272,7 +300,7 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 	s.all(ctx, chosen)
 	report, err := c.Table(runs)
 	if err == nil {
-		path := filepath.Join(c.Root, "table-"+strings.TrimPrefix(digest(c.Image), "sha256:")[:12]+".md")
+		path := filepath.Join(c.Root, "table-"+strings.TrimPrefix(digest(c.Image), "sha256:")[:12]+map[bool]string{true: "-public"}[public(c.Image)]+".md")
 		err = os.WriteFile(path, []byte(report.Text()), 0o600)
 	}
 	return report, err
@@ -422,7 +450,11 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	a := &Attempt{Key: r.Key, Image: s.Image, Commit: s.Commit, Tools: s.tools, Profile: s.Profile, Registry: s.Registry, Began: time.Now().UTC(), USD: r.USD, Result: running}
+	text, err := s.text(r)
+	if err != nil {
+		return false, err
+	}
+	a := &Attempt{Key: r.Key, Text: text, Image: s.Image, Commit: s.Commit, Tools: s.tools, Profile: s.Profile, Registry: s.Registry, Began: time.Now().UTC(), USD: r.USD, Result: running}
 	if r.previous() {
 		a.Previous = s.Previous
 	}
@@ -463,7 +495,7 @@ func (s *session) judge(r *Run, a *Attempt) error {
 	var problems []string
 	var gone bool
 	a.Evidence = files[0]
-	if a.Values, gone, problems = r.read(text, a.Image, a.Previous); gone && a.Gone == "" {
+	if a.Values, gone, problems = r.read(text, a.Image, a.Previous, a.Text); gone && a.Gone == "" {
 		a.Gone = "evidence"
 	}
 	if len(problems) > 0 {
@@ -504,10 +536,11 @@ func (s *session) expand(command string, a *Attempt, dir string) (args []string,
 	// An attempt of a different start keeps its own images and its own account.
 	values := map[string]string{"image": a.Image, "previous": a.Previous, "profile": a.Profile, "registry": a.Registry, "public_registry": s.PublicRegistry,
 		"usd": strconv.FormatFloat(a.USD, 'f', -1, 64), "bin": s.Bin, "repo": s.Repo,
-		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
+		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "readme_cli": s.ReadmeCLI, "home": s.Home}
 	command = strings.NewReplacer(
 		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}",
 		"{program}", "-cli {cli} -home {home}",
+		"{readme}", "-cli {readme_cli} -home {home} -profile {profile} -image {image} -registry {registry} -public-registry {public_registry} -repo {repo}",
 		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
 	for _, word := range strings.Fields(command) {
 		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {
