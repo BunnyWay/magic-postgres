@@ -70,6 +70,9 @@ func TestACMESettings(t *testing.T) {
 	if _, problems, _ := Load([]string{ACMEDirectory + "=" + authority, TLSCertificate + pair, TLSKey + pair}); len(problems) != 1 || !strings.Contains(problems[0], "Select one") {
 		t.Errorf("two sources of the certificate: %v", problems)
 	}
+	if _, problems, _ := Load([]string{ACMEDirectory + "=" + v.Get(ACMEDirectory), TLSCertificate + pair, TLSKey + pair}); len(problems) > 0 {
+		t.Errorf("the default is not a second source: %v", problems)
+	}
 	for _, line := range []string{
 		ACMEDirectory + "=http://a.example.com/", ACMEDirectory + "=a.example.com", ACMEDirectory + "=https://user:secret@a.example.com/",
 		ACMEDirectory + "=https://a.example.com/?key=secret", ACMEDirectory + "=https:///x",

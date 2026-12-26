@@ -1,4 +1,4 @@
-// Command generate writes the settings table into the README.
+// Command generate writes the settings into the README and the Dockerfile.
 package main
 
 import (
@@ -9,15 +9,20 @@ import (
 )
 
 func main() {
-	old, err := os.ReadFile("README.md")
-	if err != nil {
-		log.Fatal(err)
-	}
-	updated, err := settings.UpdateReadme(string(old))
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := os.WriteFile("README.md", []byte(updated), 0o644); err != nil {
-		log.Fatal(err)
+	for name, update := range map[string]func(string) (string, error){
+		"README.md":  settings.UpdateReadme,
+		"Dockerfile": settings.UpdateDockerfile,
+	} {
+		old, err := os.ReadFile(name)
+		if err != nil {
+			log.Fatal(err)
+		}
+		updated, err := update(string(old))
+		if err != nil {
+			log.Fatal(name, ": ", err)
+		}
+		if err := os.WriteFile(name, []byte(updated), 0o644); err != nil {
+			log.Fatal(err)
+		}
 	}
 }

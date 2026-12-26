@@ -15,7 +15,8 @@ type Values struct {
 // Get returns the value of a setting, or its default.
 func (v Values) Get(name string) string { return v.values[name] }
 
-// IsSet tells if the customer gave a value.
+// IsSet tells if the customer gave a value that is not the default. ENV of the
+// image has each default, so nobody can tell who set this value.
 func (v Values) IsSet(name string) bool { return v.set[name] }
 
 // BackupsOn tells if this database makes backups.
@@ -45,7 +46,7 @@ func Load(environ []string) (v Values, problems, warnings []string) {
 		value := env[s.Name]
 		// The official Postgres image reads "<NAME>_FILE" for secrets.
 		if path := env[s.Name+"_FILE"]; path != "" {
-			if value != "" {
+			if value != "" && value != s.Default {
 				problems = append(problems, s.Name+" and "+s.Name+"_FILE must not both have a value.")
 				continue
 			}
@@ -56,9 +57,9 @@ func Load(environ []string) (v Values, problems, warnings []string) {
 			}
 			value = strings.TrimRight(string(content), "\r\n")
 		}
-		// An empty value is the same as no value, because a template can
-		// contain an empty field.
-		if value == "" {
+		// An empty value is the same as no value, because ENV of the image and a
+		// template can contain an empty field.
+		if value == "" || value == s.Default {
 			v.values[s.Name] = s.Default
 			continue
 		}
