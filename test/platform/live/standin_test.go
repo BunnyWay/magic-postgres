@@ -1,0 +1,300 @@
+package live
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// The stand-ins are this test program with a different name. A tool gives the recorded
+// evidence of its last live run, with the image that it got.
+var tools = []string{"reliability", "recoveryguard", "nativestart", "rpo", "drill", "retention", "tls", "update"}
+
+func TestMain(m *testing.M) {
+	name, args := filepath.Base(os.Args[0]), os.Args[1:]
+	switch {
+	case slices.Contains(tools, name):
+		os.Exit(tool(name, args))
+	case name == "bunny":
+		os.Exit(bunny(args))
+	case name == "curl":
+		fmt.Print(map[bool]string{true: "401", false: "1.1.1.1"}[strings.Contains(strings.Join(args, " "), "ghcr.io")])
+		os.Exit(0)
+	case name == "live-process":
+		c := Config{Out: os.Stdout, Poll: 50 * time.Millisecond}
+		if err := json.Unmarshal([]byte(args[0]), &c); err != nil {
+			panic(err)
+		}
+		if _, err := c.Start(context.Background(), must(List())); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func put(path, text string) {
+	must(0, os.MkdirAll(filepath.Dir(path), 0o700))
+	must(0, os.WriteFile(path, []byte(text), 0o600))
+}
+
+// note adds a line to a file that all stand-ins share.
+func note(text string) {
+	f := must(os.OpenFile(filepath.Join(os.Getenv("STANDIN"), "calls"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600))
+	must(f.WriteString(text + "\n"))
+	f.Close()
+}
+
+// attemptOf finds TEST-RUN/N in a path of the root folder.
+var attemptOf = regexp.MustCompile(`/([a-z0-9-]+)/[0-9]+/(runs|spec\.json)`)
+
+func tool(name string, args []string) int {
+	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer cancel()
+	all := strings.Join(args, " ")
+	option := func(name string) string {
+		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		return ""
+	}
+	key := attemptOf.FindStringSubmatch(all)[1]
+	if args[0] == "cleanup" {
+		note("cleanup " + key)
+		if mode(key) == "left" {
+			return 1
+		}
+		return 0
+	}
+	note("start " + key)
+	defer note("end " + key)
+
+	image, spec := option("-image"), map[string]any{}
+	if path := option("-spec"); path != "" {
+		must(0, json.Unmarshal(must(os.ReadFile(path)), &spec))
+		image, _ = spec["image"].(string)
+	}
+	previous, recorded := "", name
+	switch name {
+	case "reliability":
+		recorded += " " + option("-track")
+	case "nativestart":
+		recorded += " " + args[0]
+		if group := option("-group"); group != "" {
+			recorded = name + " " + group
+		}
+	case "update":
+		recorded += map[bool]string{true: " backups", false: " plain"}[slices.Contains(args, "-backups")]
+		image, previous = spec["target"].(map[string]any)["image"].(string), spec["rollback"].(string)
+	case "tls":
+		if args[0] == "acme" {
+			recorded += " acme"
+		}
+	}
+	for _, canary := range regexp.MustCompile(`"[^"]+/summary\.json"`).FindAllString(string(must(json.Marshal(spec))), -1) {
+		must(os.Stat(strings.Trim(canary, `"`))) // The proof of the persistence run.
+	}
+
+	dir := option("-dir")
+	if dir == "" {
+		dir = filepath.Join(option("-root"), option("-group"), "0123abcd")
+	}
+	put(filepath.Join(dir, "ledger.json"), "{}")
+	time.Sleep(50 * time.Millisecond)
+	switch mode(key) {
+	case "fail", "left":
+		return 1
+	case "wait":
+		<-stop.Done()
+		note("stopped " + key)
+		return 1
+	case "slow":
+		time.Sleep(time.Second)
+	case "digest":
+		image = strings.Replace(image, "@sha256:a", "@sha256:b", 1)
+	}
+	if name == "tls" && args[0] == "run" { // The second computer must answer.
+		put(filepath.Join(dir, "witness", "request.json"), "request")
+		for range 300 {
+			if text, _ := os.ReadFile(filepath.Join(dir, "witness", "answer.json")); string(text) == "answer" {
+				break
+			}
+			if time.Sleep(100 * time.Millisecond); stop.Err() != nil {
+				return 1
+			}
+		}
+		must(os.Stat(filepath.Join(dir, "witness", "answer.json")))
+	}
+	var evidence map[string]any
+	must(0, json.Unmarshal(must(os.ReadFile(filepath.Join(os.Getenv("STANDIN"), "evidence.json"))), &evidence))
+	text := string(must(json.Marshal(evidence[recorded])))
+	text = strings.NewReplacer("IMAGE", image, "PREVIOUS", previous).Replace(text)
+	if option("-passphrase") != "" {
+		text = strings.Replace(text, `"encrypted":false`, `"encrypted":true`, 1)
+	}
+	file := map[string]string{"recoveryguard": "recoveryguard", "update": "update", "tls": "tls", "tls acme": "acme", "nativestart run": "nativestart"}[strings.TrimSuffix(strings.TrimSuffix(recorded, " plain"), " backups")]
+	if file == "" {
+		file = map[bool]string{true: "restore", false: "summary"}[name == "nativestart"]
+	}
+	put(filepath.Join(dir, "evidence", file+".json"), text)
+	return 0
+}
+
+// mode is what a test wants from one run.
+func mode(key string) string {
+	text, _ := os.ReadFile(filepath.Join(os.Getenv("STANDIN"), "mode-"+key))
+	return string(text)
+}
+
+// bunny has only what start.sh needs for the second computer.
+func bunny(args []string) int {
+	home := os.Getenv("STANDIN")
+	app, inside := filepath.Join(home, "witness-app"), filepath.Join(home, "inside")
+	switch all := strings.Join(args, " "); {
+	case strings.HasPrefix(all, "apps endpoints "):
+		fmt.Println("bunny apps endpoints " + args[2] + " --id --container --type --public-port --container-port --ssl anycast --force")
+	case strings.HasPrefix(all, "apps deploy "):
+		var file struct{ App struct{ Name string } }
+		must(0, json.Unmarshal(must(os.ReadFile("bunny.jsonc")), &file))
+		put(app, file.App.Name)
+		put(".bunny/app.json", `{"id": "w1"}`)
+		note("deploy witness")
+	case strings.HasPrefix(all, "apps show "):
+		fmt.Println(`{"containerInstances": [{"podId": "p1"}]}`)
+	case strings.HasPrefix(all, "apps list "):
+		list := []map[string]string{{"id": "foreign", "name": "production"}}
+		if name, err := os.ReadFile(app); err == nil {
+			list = append(list, map[string]string{"id": "w1", "name": string(name)})
+		}
+		fmt.Println(string(must(json.Marshal(list))))
+	case strings.HasPrefix(all, "apps delete --id w1 "):
+		must(0, os.Remove(app))
+		note("delete witness")
+	case strings.HasPrefix(all, "api GET /mc/apps/w1 "):
+		if _, err := os.Stat(app); err != nil {
+			fmt.Println(`{"error": {"title": "Not Found"}, "status": 404}`)
+			return 1
+		}
+		fmt.Println(`{"id": "w1"}`)
+	case strings.HasPrefix(all, "apps exec --id w1 --pod p1 "):
+		must(0, os.MkdirAll(inside, 0o700))
+		command := args[len(args)-1]
+		if strings.Contains(command, "tls witness") {
+			put(filepath.Join(inside, "answer.json"), "answer")
+			return 0
+		}
+		cmd := exec.Command("sh", "-c", strings.ReplaceAll(command, "/root/", inside+"/"))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if cmd.Run() != nil {
+			return 1
+		}
+	default:
+		note("unknown command: " + all)
+		return 1
+	}
+	return 0
+}
+
+// rig is one root folder with stand-ins.
+type rig struct {
+	*testing.T
+	Config
+	home string
+	out  *bytes.Buffer
+}
+
+func name(tag, letter string) string {
+	return "ghcr.io/bunnyway/magic-postgres-candidate:" + tag + "@sha256:" + letter + strings.Repeat("0123456789abcdef", 4)[1:]
+}
+
+func newRig(t *testing.T) *rig {
+	home := t.TempDir()
+	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
+	r.Config = Config{Image: name("candidate-"+strings.Repeat("1", 40)+"-1", "a"), Previous: name("canary", "c"), Commit: strings.Repeat("1", 40),
+		Root: filepath.Join(home, "root"), Spent: 100, Limit: 200, Parallel: 4, Options: []string{"accept-staging-terms"},
+		CLI: filepath.Join(home, "path", "bunny"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
+	self := must(os.Executable())
+	for _, tool := range append([]string{"bunny"}, tools...) {
+		put(filepath.Join(home, "bin", "x"), "")
+		must(0, os.Symlink(self, filepath.Join(home, "bin", tool)))
+	}
+	put(filepath.Join(home, "path", "x"), "")
+	must(0, os.Symlink(self, filepath.Join(home, "path", "curl")))
+	// The upload has more than 100 parts. This test program starts slowly with -race.
+	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/bash
+[[ "$*" != "apps exec --id w1 --pod p1 "*" printf "* ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/}"
+exec "$STANDIN/bin/bunny" "$@"
+`), 0o700))
+	put(filepath.Join(home, "evidence.json"), string(must(os.ReadFile("testdata/evidence.json"))))
+	t.Setenv("STANDIN", home)
+	t.Setenv("LIVE_PAUSE", "0.05")
+	t.Setenv("PATH", filepath.Join(home, "path")+":"+os.Getenv("PATH"))
+	return r
+}
+
+func (r *rig) mode(key, mode string) { put(filepath.Join(r.home, "mode-"+key), mode) }
+
+func (r *rig) start(ctx context.Context) Report {
+	r.Helper()
+	report, err := r.Start(ctx, must(List()))
+	if err != nil {
+		r.Fatal(err)
+	}
+	return report
+}
+
+// calls returns what the stand-ins did since the last look.
+func (r *rig) calls() []string {
+	text, _ := os.ReadFile(filepath.Join(r.home, "calls"))
+	os.Remove(filepath.Join(r.home, "calls"))
+	return strings.Split(strings.TrimSpace(string(text)), "\n")
+}
+
+// byHand records good results for all runs without a command.
+func (r *rig) byHand() {
+	r.Helper()
+	proof := filepath.Join(r.home, "proof")
+	put(proof, "proof")
+	for _, run := range must(List()) {
+		if len(run.ByHand) == 0 || run.OnlyIfLarger != "" {
+			continue
+		}
+		var values []Measured
+		for _, v := range run.Values {
+			values = append(values, Measured{v.Name, 0})
+		}
+		if err := r.Record(must(List()), run.Key, passed, values, proof, proof); err != nil {
+			r.Fatal(err)
+		}
+	}
+}
+
+func (r *rig) want(report Report, verdict string, results map[string]string) {
+	r.Helper()
+	if got := report.Verdict(); got != verdict {
+		r.Errorf("the verdict is %s, and not %s\n%s\n%s", got, verdict, report.Text(), r.out)
+	}
+	for _, row := range report.Rows {
+		if want, ok := results[row.Run.Key]; ok && row.result() != want {
+			r.Errorf("%s is %s, and not %s: %s\n%s", row.Run.Key, row.result(), want, row.Note, r.out)
+		}
+	}
+}

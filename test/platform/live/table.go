@@ -1,0 +1,250 @@
+package live
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Row is one run in the table.
+type Row struct {
+	Run *Run
+	// Last is the newest attempt with exactly these images. Nil is no result.
+	Last *Attempt
+	// Tries counts all attempts with these images.
+	Tries int
+	// Note tells why there is no pass.
+	Note string
+	// Needed is false only for a large restore that the values do not ask for.
+	Needed bool
+}
+
+func (r Row) result() string {
+	switch {
+	case !r.Needed:
+		return "not necessary"
+	case r.Last == nil:
+		return "missing"
+	}
+	return r.Last.Result
+}
+
+// Report is the table of one image.
+type Report struct {
+	Config Config
+	Rows   []Row
+	// USD is the allowance of all attempts in the root folder, also for other images.
+	USD float64
+	// Left has attempts without the proof that their resources are gone.
+	Left []string
+}
+
+// Verdict is pass only if each necessary run passed with exactly this digest, and if
+// nothing is left. A missing result is never a pass.
+func (r Report) Verdict() string {
+	verdict := passed
+	for _, row := range r.Rows {
+		if row.result() == failed {
+			return failed
+		}
+		if row.Needed && row.result() != passed {
+			verdict = "open"
+		}
+	}
+	if len(r.Left) > 0 && verdict == passed || len(r.Rows) == 0 {
+		return "open"
+	}
+	return verdict
+}
+
+// open is the cost of the necessary runs without a pass.
+func (r Report) open(chosen []*Run) (sum float64) {
+	for _, row := range r.Rows {
+		if row.Needed && row.result() != passed && slices.Contains(chosen, row.Run) && (row.Run.Option == "" || slices.Contains(r.Config.Options, row.Run.Option)) {
+			sum += row.Run.USD
+		}
+	}
+	return sum
+}
+
+// Table reads all results. It starts nothing.
+func (c Config) Table(runs []*Run) (Report, error) {
+	report := Report{Config: c}
+	last := map[string]*Attempt{}
+	for _, r := range runs {
+		list, err := c.attempts(r.Key)
+		if err != nil {
+			return Report{}, err
+		}
+		row := Row{Run: r, Last: c.latest(r, list), Needed: true}
+		other := false
+		for _, a := range list {
+			report.USD += a.USD
+			if a.Gone == "" {
+				report.Left = append(report.Left, fmt.Sprintf("%s, %s", r.Key, a.dir))
+			}
+			if c.latest(r, []*Attempt{a}) != nil {
+				row.Tries++
+			} else {
+				other = true
+			}
+		}
+		if key := r.OnlyIfLarger; key != "" {
+			from := runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == key })]
+			why := []string(nil)
+			if a := last[key]; a != nil && a.Result == passed {
+				why = from.over(a.Values, forLarger)
+			}
+			row.Needed = len(why) > 0
+			row.Note = "necessary, because of " + key + ": " + strings.Join(why, "; ")
+		}
+		last[r.Key] = row.Last
+		switch {
+		case row.Last != nil && row.Last.Result != passed:
+			row.Note = strings.Join(row.Last.Problems, "; ")
+		case row.Last == nil && r.Option != "":
+			row.Note = "needs the option -" + r.Option
+		case row.Last == nil && other && row.Note == "":
+			row.Note = "the only results are for different images"
+		}
+		report.Rows = append(report.Rows, row)
+	}
+	return report, nil
+}
+
+// Text is the table for a person.
+func (r Report) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Live tests of %s\n\nCommit `%s`. Verdict: **%s**. Allowance of all attempts: %s USD.\n\n", digest(r.Config.Image), r.Config.Commit, r.Verdict(), short(r.USD))
+	b.WriteString("| Test | Gate | Result | Measured | Digest | Ended (UTC) | Minutes | Resources gone | Evidence |\n|---|---|---|---|---|---|---|---|---|\n")
+	for _, row := range r.Rows {
+		sum, ended, minutes, gone, evidence, values := "", "", "", "", "", []string{}
+		if a := row.Last; a != nil {
+			image := a.Image
+			if !slices.Contains(slices.Collect(maps.Values(row.Run.Expect)), "{image}") && row.Run.Command != "" {
+				image = a.Previous // The proof of the previous image, for the update.
+			}
+			sum, evidence, gone = strings.TrimPrefix(digest(image), "sha256:")[:12], a.Evidence, "NOT PROVEN"
+			if a.Gone != "" {
+				gone = "yes, " + a.Gone
+			}
+			if !a.Ended.IsZero() {
+				ended = a.Ended.UTC().Format("2006-01-02 15:04")
+				if row.Run.Command != "" {
+					minutes = short(a.Ended.Sub(a.Began).Round(time.Minute).Minutes())
+				}
+			}
+			for _, v := range a.Values {
+				values = append(values, v.Name+" "+short(v.Value))
+			}
+		}
+		result := row.result()
+		if row.Tries > 1 {
+			result += fmt.Sprintf(" (attempt %d)", row.Tries)
+		}
+		if rel, err := filepath.Rel(r.Config.Root, evidence); err == nil && !strings.HasPrefix(rel, "..") {
+			evidence = rel
+		}
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %s | %s |\n", row.Run.Key, row.Run.Gate, result, strings.Join(values, ", "), sum, ended, minutes, gone, evidence)
+	}
+	for _, left := range r.Left {
+		fmt.Fprintf(&b, "\n**Resources can be left:** %s\n", left)
+	}
+	b.WriteString("\n")
+	for _, row := range r.Rows {
+		if !row.Needed || row.result() == passed {
+			continue
+		}
+		fmt.Fprintf(&b, "- **%s: %s.** %s\n", row.Run.Key, row.result(), row.Note)
+		if len(row.Run.ByHand) > 0 && row.Last == nil {
+			fmt.Fprintf(&b, "  By hand. Then use `record`. Missing for a command: %s\n", row.Run.Missing)
+			for n, step := range row.Run.ByHand {
+				fmt.Fprintf(&b, "  %d. %s\n", n+1, step)
+			}
+		}
+	}
+	return b.String()
+}
+
+// Plan shows what a start would do. It starts nothing.
+func (c Config) Plan(runs []*Run) (string, error) {
+	report, err := c.Table(runs)
+	if err != nil {
+		return "", err
+	}
+	chosen, _, err := c.selected(runs)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("Starts nothing. The time is the usual one, and the cost is an allowance.\n\n| Test | State | Minutes | USD | After | How |\n|---|---|---|---|---|---|\n")
+	end, longest := map[string]int{}, 0
+	for _, row := range report.Rows {
+		r := row.Run
+		if !slices.Contains(chosen, r) {
+			continue
+		}
+		how, state := "command", row.result()
+		if len(r.ByHand) > 0 {
+			how = "by hand"
+		}
+		if r.Option != "" {
+			how += ", only with -" + r.Option
+		}
+		begin := 0
+		for _, key := range slices.Concat(r.Needs, r.After) {
+			begin = max(begin, end[key])
+		}
+		if end[r.Key] = begin + r.Minutes; row.Needed && len(r.ByHand) == 0 {
+			longest = max(longest, end[r.Key])
+		}
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s |\n", r.Key, state, r.Minutes, short(r.USD), strings.Join(slices.Concat(r.Needs, r.After), ", "), how)
+	}
+	fmt.Fprintf(&b, "\nOpen: %s USD. Allocated before: %s USD. Limit: %s USD. The commands need %d minutes at least.\n",
+		short(report.open(chosen)), short(report.USD), short(c.Limit), longest)
+	return b.String(), nil
+}
+
+// Record saves the result of a run by hand. A value above its limit makes it a failure.
+func (c Config) Record(runs []*Run, key, result string, values []Measured, evidence, gone string) error {
+	i := slices.IndexFunc(runs, func(r *Run) bool { return r.Key == key })
+	switch {
+	case c.Check() != nil:
+		return c.Check()
+	case i < 0 || len(runs[i].ByHand) == 0:
+		return fmt.Errorf("%q is not a run by hand", key)
+	case result != passed && result != failed:
+		return errors.New("the result is pass or fail")
+	}
+	for _, path := range []string{evidence, gone} {
+		if info, err := os.Stat(path); err != nil || !filepath.IsAbs(path) || !info.Mode().IsRegular() || info.Size() == 0 {
+			return errors.New("-evidence and -gone need absolute paths of files with content")
+		}
+	}
+	r := runs[i]
+	for _, m := range values {
+		if !slices.ContainsFunc(r.Values, func(v Value) bool { return v.Name == m.Name }) {
+			return fmt.Errorf("%s has no value %q", key, m.Name)
+		}
+	}
+	for _, v := range r.Values {
+		if result == passed && !slices.ContainsFunc(values, func(m Measured) bool { return m.Name == v.Name }) {
+			return fmt.Errorf("the value %s is missing", v.Name)
+		}
+	}
+	now := time.Now().UTC()
+	a := &Attempt{Key: key, Image: c.Image, Commit: c.Commit, Began: now, Ended: now, USD: r.USD, Result: result, Gone: gone, Evidence: evidence, Values: values, Problems: r.over(values, forPass)}
+	if len(a.Problems) > 0 {
+		a.Result = failed
+	}
+	if err := os.MkdirAll(c.Root, 0o700); err != nil {
+		return err
+	}
+	_, err := c.add(runs, a)
+	return err
+}
