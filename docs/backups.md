@@ -9,7 +9,7 @@ The image makes the backups with pgBackRest. It restores them only [with your ap
 ## Is my data safe now?
 
 ```sh
-bunny apps exec --container db -- magic-postgres status
+bunny apps console --container db -- magic-postgres status
 ```
 
 Run the `bunny` commands in the folder of `bunny.jsonc`. With local Docker, use `docker exec db magic-postgres status`.
@@ -30,7 +30,7 @@ The status does not look at S3. The line `S3` shows the time of the last look.
 ### Make a backup now
 
 ```sh
-bunny apps exec --container db -- magic-postgres backup now
+bunny apps console --container db -- magic-postgres backup now
 ```
 
 `MP706` means that the image accepted the request, and not that a backup exists. Run `status` until the line `Your request` says `done`.

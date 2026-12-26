@@ -29,6 +29,7 @@ func healthy() Status {
 		Gaps:        Gaps{State: GapsNone},
 		Oldest:      Oldest{State: OldestKnown, At: at(108 * time.Hour), Backup: label},
 		Owner:       OwnerSelf,
+		Gates:       Gates{Restore: GateOn, Deletion: GateOn, Days: 14},
 		Certificate: Certificate{State: CertificatePublic, Ends: at(-100 * time.Hour), Fingerprint: digest},
 	}
 }
@@ -244,6 +245,11 @@ func TestStatusIsBounded(t *testing.T) {
 	s.Changes.Files = -1
 	if s.settle() == nil {
 		t.Error("a negative number is correct")
+	}
+	s = healthy()
+	s.Gates.Days = -1
+	if s.settle() == nil {
+		t.Error("a negative number of days is correct")
 	}
 }
 

@@ -172,6 +172,8 @@ type Gates struct {
 	Restore Gate `json:"restore"`
 	// Deletion tells if this version deletes old backups.
 	Deletion Gate `json:"deletion"`
+	// Days is the active value of BACKUP_DAYS, or 0 if there is none.
+	Days int `json:"days"`
 }
 
 // Place is where the backups go. A replacement app needs both names. They come
@@ -315,7 +317,7 @@ func (s *Status) settle() error {
 		backupForm.MatchString(s.Last.Backup) && backupForm.MatchString(s.Oldest.Backup) && backupForm.MatchString(s.Request.Backup) &&
 		fingerprintForm.MatchString(s.Certificate.Fingerprint) &&
 		len(s.Extensions) <= maxExtensions &&
-		s.Changes.Files >= 0 && s.Gaps.More >= 0
+		s.Changes.Files >= 0 && s.Gaps.More >= 0 && s.Gates.Days >= 0
 	for _, e := range s.Extensions {
 		ok = ok && extensionForm.MatchString(e)
 	}

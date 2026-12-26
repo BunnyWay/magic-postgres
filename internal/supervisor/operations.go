@@ -245,7 +245,7 @@ func (s *supervisor) listen(folder string) {
 	gates := control.Gates{Restore: control.GateOn, Deletion: control.GateOff}
 	var place control.Place
 	if s.backup != nil {
-		gates.Deletion = control.GateOn
+		gates.Deletion, gates.Days = control.GateOn, s.backup.Days()
 		place.Zone, place.BackupID = s.backup.Names()
 	}
 	o.lock.Lock()

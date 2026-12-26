@@ -32,9 +32,32 @@ func run(t *testing.T, line string, a control.Answer, err error) (string, int) {
 
 // TestOtherArguments go to Postgres, as before.
 func TestOtherArguments(t *testing.T) {
-	for _, line := range []string{"", "postgres", "bash", "-c work_mem=9MB", "backup", "status now", "backup cancel", "backup now please", "postgres status"} {
+	for _, line := range []string{"postgres", "-c work_mem=9MB", "-h 127.0.0.1", "--work-mem=9MB", "postgres -c work_mem=9MB", "postgres status", "postgres help"} {
 		if _, ok := (console{}).run(t.Context(), strings.Fields(line)); ok {
 			t.Errorf("%q is a command", line)
+		}
+	}
+}
+
+// TestHelp starts nothing: the console has the exit code, and asks nobody.
+func TestHelp(t *testing.T) {
+	for line, want := range map[string]int{
+		"help": 0, "--help": 0, "-h": 0,
+		"": 2, "bash": 2, "backup": 2, "status now": 2, "backup cancel": 2, "backup now please": 2, "help SECRET": 2, "archive SECRET": 2,
+	} {
+		var out bytes.Buffer
+		c := console{out: &out, ask: func(context.Context, string, control.Command) (control.Answer, error) {
+			t.Errorf("%q asks the image", line)
+			return control.Answer{}, nil
+		}}
+		code, ok := c.run(t.Context(), strings.Fields(line))
+		if !ok || code != want || strings.Contains(out.String(), "MP712") != (want != 0) || strings.Contains(out.String(), "SECRET") {
+			t.Errorf("%q: code %d, starts %v, output:\n%s", line, code, !ok, out.String())
+		}
+		for _, command := range []control.Command{control.CommandStatus, control.CommandBackup, control.CommandWebhook, "help", "postgres"} {
+			if !strings.Contains(out.String(), "magic-postgres "+string(command)) {
+				t.Errorf("%q: the help does not have %q", line, command)
+			}
 		}
 	}
 }
@@ -105,7 +128,7 @@ func protected() control.Status {
 		Changes: control.Changes{State: control.ChangesCurrent}, Gaps: control.Gaps{State: control.GapsNone},
 		Oldest: control.Oldest{State: control.OldestKnown, Backup: "20261220-030000F", At: at},
 		Owner:  control.OwnerUnknown, Certificate: control.Certificate{State: control.CertificateNone},
-		Gates: control.Gates{Restore: control.GateOn, Deletion: control.GateOn},
+		Gates: control.Gates{Restore: control.GateOn, Deletion: control.GateOn, Days: 9},
 	}
 }
 
@@ -117,10 +140,11 @@ func TestStatus(t *testing.T) {
 		not    []string
 	}{
 		"protected": {func(*control.Status) {}, []string{good, "2026-12-24T15:00:00Z", "running", "19.0", "vector 0.8.1", "20261224-030000F",
-			"shop-zone", "app-1", "on, for backups older than BACKUP_DAYS"}, []string{"AT RISK"}},
+			"shop-zone", "app-1", "on, for backups older than BACKUP_DAYS (9)."}, []string{"AT RISK"}},
 		"a gap": {func(s *control.Status) {
 			s.Gaps = control.Gaps{State: control.GapsOpen, List: []control.Gap{{From: "000000010000000000000010", To: "000000010000000000000012", Since: at, Found: at, Open: true}}}
 		}, []string{"AT RISK", "000000010000000000000010"}, []string{good}},
+		"no days": {func(s *control.Status) { s.Gates.Days = 0 }, []string{"BACKUP_DAYS (not known)"}, nil},
 		"off":     {func(s *control.Status) { *s = control.Status{Taken: at, Backups: control.BackupsOff} }, []string{"Backups are off", "MP302"}, []string{good, "AT RISK"}},
 		"nothing": {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
 		"old look": {func(s *control.Status) { s.Storage.State = control.StorageStale }, []string{"not known", "too old"},

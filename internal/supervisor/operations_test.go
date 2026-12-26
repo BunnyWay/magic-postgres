@@ -197,7 +197,12 @@ func TestCommands(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	s := withHook(new(double), new(bytes.Buffer))
-	s.backup = new(backup.Service)
+	environ := []string{"S3_ENDPOINT=de-s3.storage.bunnycdn.com", "S3_BUCKET=zone", "S3_SECRET_KEY=x", "BACKUP_PASSPHRASE=x", "BACKUP_NAME=shop", "BACKUP_DAYS=9"}
+	values, _, _ := settings.Load(environ)
+	var problems []string
+	if s.backup, problems = backup.New(values, environ, "/var/lib/postgresql/19/docker"); len(problems) > 0 {
+		t.Fatal(problems)
+	}
 	s.version = "19.0"
 	end := s.operate(ctx, []string{"WEBHOOK_URL=" + hookURL})
 	s.listen(folder)
@@ -219,7 +224,7 @@ func TestCommands(t *testing.T) {
 		if got.Protection() != control.ProtectionUnknown {
 			t.Errorf("the protection is %s", got.Protection())
 		}
-		if got.Gates != (control.Gates{Restore: control.GateOn, Deletion: control.GateOn}) {
+		if got.Gates != (control.Gates{Restore: control.GateOn, Deletion: control.GateOn, Days: 9}) {
 			t.Errorf("the gates are %+v", got.Gates)
 		}
 	}

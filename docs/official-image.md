@@ -30,7 +30,7 @@ The image shows warning `MP104` for these, and starts without them:
 | `listen_addresses`, `hba_file`, `ident_file`, `unix_socket_directories` | Fixed. Your values have no effect. |
 | `pg_hba.conf` on the volume | Not used. |
 | `PGDATA` | Must be a folder inside `/var/lib/postgresql`. |
-| Other commands, for example `bash` | Refused with `MP213`. Use `docker exec`. |
+| Other commands, for example `bash` | Refused with `MP712`. Use `docker exec`. |
 | The `--user` option | Refused with `MP210`. |
 | Sort order of a new database | Built into Postgres, by character code. |
 | Change files (WAL) of a new database | 1 MB, not 16 MB. |

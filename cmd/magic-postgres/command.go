@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -22,12 +24,38 @@ type console struct {
 	ask func(ctx context.Context, folder string, c control.Command) (control.Answer, error)
 }
 
-// run is not ok if the arguments are not a command. The exit code is 0 if the
-// command had the effect that the administrator wants.
+const help = `Commands for the console, as the user root:
+  magic-postgres status        Shows the database and the backups.
+  magic-postgres backup now    Asks for a backup.
+  magic-postgres test webhook  Sends a test event to the webhook.
+  magic-postgres help          Shows this text.
+
+The container itself runs: magic-postgres postgres [options of Postgres]
+`
+
+// starts tells if the arguments are the start of the container. As in the
+// official image, options without the word "postgres" are for Postgres too.
+func starts(args []string) bool {
+	return len(args) > 0 && (args[0] == "postgres" || strings.HasPrefix(args[0], "-"))
+}
+
+// run is not ok if the arguments start the container. Only then can the caller
+// start something. The exit code is 0 if the command had the effect that the
+// administrator wants, and 2 if there is no such command.
 func (c console) run(ctx context.Context, args []string) (code int, ok bool) {
+	if len(args) == 1 && slices.Contains([]string{"help", "--help", "-h"}, args[0]) {
+		io.WriteString(c.out, help)
+		return 0, true
+	}
+	if starts(args) {
+		return 0, false
+	}
 	command, ok := control.Parse(args)
 	if !ok {
-		return 0, false
+		// The arguments can have a secret, so the text does not repeat them.
+		c.say(message.CommandUnknown)
+		io.WriteString(c.out, help)
+		return 2, true
 	}
 	a, err := c.ask(ctx, filepath.Join(server.Folder, "control"), command)
 	switch {
@@ -259,7 +287,11 @@ func (c console) backups(s control.Status, line func(name, format string, args .
 		line("Oldest moment", notKnown)
 	}
 	line("Restore", "%s", or(s.Gates.Restore, map[control.Gate]string{control.GateOn: "on"}))
+	days := notKnown
+	if s.Gates.Days > 0 {
+		days = strconv.Itoa(s.Gates.Days)
+	}
 	line("Deletion", "%s", or(s.Gates.Deletion, map[control.Gate]string{
-		control.GateOn: "on, for backups older than BACKUP_DAYS. MP318 in the log tells if old ones stay.", control.GateOff: "off",
+		control.GateOn: "on, for backups older than BACKUP_DAYS (" + days + "). MP318 in the log tells if old ones stay.", control.GateOff: "off",
 	}))
 }
