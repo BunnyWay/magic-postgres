@@ -2,7 +2,7 @@
 
 It does the steps of [the drill](../README.md) from the computer of the operator: it creates one storage zone and two private apps, runs the drill inside them, and removes everything.
 
-**State: the small drill passed with bunny.net on 2026-12-25**, with `pitr`, `latest`, and the cleanup, on the image of `e8159a0`. The [large run](#large-run) passed there on the same day with 10 GB: `e8159a0` in DE, and the candidate `sha256:f9a7b161…` in AMS. **A run with 80 GB with the old image started on the same day, and has [no result yet](#80-gb).**
+**State: the small drill passed with bunny.net on 2026-12-25**, with `pitr`, `latest`, and the cleanup, on the image of `e8159a0`. The [large run](#large-run) passed there on the same day with 10 GB: `e8159a0` in DE, and the candidate `sha256:f9a7b161…` in AMS. The run with [80 GB](#80-gb) passed on 2026-12-26, only with `e8159a0` in DE.
 
 ```sh
 go run ./test/manualrestore/host/cmd/drill rehearse -dir /tmp/drill-rehearsal
@@ -126,7 +126,7 @@ Only these files leave the containers. They are in `evidence`:
 
 ### 80 GB
 
-**State: the empty preflight passed on the platform. The complete run with the old image started on 25 December 2026, and has no result yet. It starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
+**State: the empty preflight passed on the platform. The complete run passed on 26 December 2026, with the old image `e8159a0`: see `MC-RESTORE-80GB` in the [release gates](../../../docs/release-gates.md). A run starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
 
 `scale-80gb.json` is complete, except `signed_off`: write who accepts the 38 hours and the cost, and when. Add the cost of later runs to `spent`.
 
@@ -177,15 +177,15 @@ Then `recover.sh` looks each second. It stops the transfer if the space for the 
 | Checksums, and the end | No. The first only reads, and the second renames the folder. |
 | Mode `pitr` | Yes. So the bounded copy refuses it. |
 
-| Step | Expected from 10 GB | Limit |
-|---|---|---|
-| Load | 8.1 hours | 14 hours |
-| Backup | 1.8 hours | 4 hours |
-| Rest of the data | 10 minutes | 1 hour |
-| Check of the source | 2.0 hours | 4 hours |
-| Restore, with its checksums | 3.9 hours | 10 hours |
-| Check of the copy | 2.0 hours | 4 hours |
-| All | 18 hours | 36 hours, and 2 for the cleanup |
+| Step | Expected from 10 GB | Measured | Limit |
+|---|---|---|---|
+| Load | 8.1 hours | 7.7 hours | 14 hours |
+| Backup | 1.8 hours | 2.1 hours | 4 hours |
+| Rest of the data | 10 minutes | 9 minutes | 1 hour |
+| Check of the source | 2.0 hours | 2.2 hours | 4 hours |
+| Restore, with its checksums | 3.9 hours | 4.5 hours | 10 hours |
+| Check of the copy | 2.0 hours | 2.3 hours | 4 hours |
+| All | 18 hours | 19.2 hours | 36 hours, and 2 for the cleanup |
 
 The budget is 300 USD at most for this run, and 500 USD for all runs. The 270 USD are the allowance of the 10 GB run, multiplied with the GB hours. Nobody measured a cost.
 
