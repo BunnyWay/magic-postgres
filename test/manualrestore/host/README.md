@@ -85,7 +85,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
   -profile default -registry 1249
 ```
 
-- Fill in the image, `spent`, and the allowance: see [Budget](../../scale/README.md#1-specification). The example is refused until then.
+- Fill in the image and the allowance: see [Budget](../../scale/README.md#1-specification). The example is refused until then.
 - **Do a run with 75 MB first:** `"size": "75MB"`, `"source_volume": "2GB"`, `"restore_volume": "2GB"`, `"max_hours": 2`. It uses all new scripts on the platform.
 - `cleanup` is the same command as above, and needs no specification.
 
@@ -95,7 +95,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 | Region | `region` is only for the apps. The zone is always in DE, because the SSD tier exists only there. |
 | Volumes | 2, with the same size: 3 times the data at least, and 40 GB at most |
 | Time | `max_hours`, 12 at most, and then 60 minutes for the cleanup |
-| Budget | 25 USD for the run, and 500 USD for all runs. This is an estimate, and never a measured cost. |
+| Budget | 25 USD for the run. This is an estimate, and never a measured cost. |
 | Change files that wait | A fifth of the data. Then the load waits for S3. |
 
 ### Steps
@@ -128,7 +128,7 @@ Only these files leave the containers. They are in `evidence`:
 
 **State: the empty preflight passed on the platform. The complete run passed on 26 December 2026, with the old image `e8159a0`: see `MC-RESTORE-80GB` in the [release gates](../../../docs/release-gates.md). A run starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
 
-`scale-80gb.json` is complete, except `signed_off`: write who accepts the 38 hours and the cost, and when. Add the cost of later runs to `spent`.
+`scale-80gb.json` is complete, except `signed_off`: write who accepts the 38 hours and the cost, and when.
 
 ```sh
 cp test/manualrestore/host/scale-80gb.json "$up/80gb.json"     # then a person signs it
@@ -187,7 +187,7 @@ Then `recover.sh` looks each second. It stops the transfer if the space for the 
 | Check of the copy | 2.0 hours | 2.3 hours | 4 hours |
 | All | 18 hours | 19.2 hours | 36 hours, and 2 for the cleanup |
 
-The budget is 300 USD at most for this run, and 500 USD for all runs. The 270 USD are the allowance of the 10 GB run, multiplied with the GB hours. Nobody measured a cost.
+The budget is 300 USD at most for this run. The 270 USD are the allowance of the 10 GB run, multiplied with the GB hours. Nobody measured a cost.
 
 ### The loss of writes is not measured
 

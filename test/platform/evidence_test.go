@@ -167,7 +167,7 @@ func TestGoal(t *testing.T) {
 	// The free space of the volume is not negotiable.
 	s := practical(Scale)
 	s.Data, s.Volume, s.AllowLarge = scaleGoal, maxVolume*1e9, true
-	if problems := s.Preflight(day, allocated(0), 0); !has(problems, "source_volume") {
+	if problems := s.Preflight(day, nil); !has(problems, "source_volume") {
 		t.Errorf("a volume without enough free space is accepted: %q", problems)
 	}
 }

@@ -119,11 +119,10 @@ func (p *Platform) Spec(t platform.Template) (platform.Spec, error) {
 }
 
 // Practical returns a run without prices and without a bill.
-func (p *Platform) Practical(t platform.Template) (platform.Spec, platform.Spend, error) {
+func (p *Platform) Practical(t platform.Template) (platform.Spec, error) {
 	s, err := p.Spec(t)
-	zero := 0.0
 	s.Prices, s.Allowance = platform.Prices{}, &scale.Allowance{USD: 8, Source: Source}
-	return s, platform.Spend{USD: &zero, Basis: scale.SpentAllocated, At: p.Now(), Source: "SIMULATED, no earlier run"}, err
+	return s, err
 }
 
 // Calls returns all commands.
@@ -276,7 +275,7 @@ func (p *Platform) Anonymous(context.Context, string) (bool, error) { return p.F
 
 // Spent implements platform.Meter.
 func (p *Platform) Spent(context.Context) (platform.Spend, error) {
-	s := platform.Spend{Basis: scale.SpentMeasured, At: p.Now(), Source: Source}
+	s := platform.Spend{At: p.Now(), Source: Source}
 	if !p.Faults.NoCost {
 		cost := 1 + p.Faults.Cost
 		s.USD = &cost

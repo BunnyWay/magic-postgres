@@ -334,11 +334,9 @@ func TestGateLedger(t *testing.T) {
 // TestGateScale shows that the large run permits only its own files and orders.
 func TestGateScale(t *testing.T) {
 	b := newBench(t)
-	spent := 0.0
 	c := b.book.Config
 	b.book.Config = ScaleConfig(c.Profile, c.Registry, scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: region, Runtime: runtime, Image: c.Image,
-		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1, Budget: &scale.Budget{Currency: "USD", Limit: 1, Spent: &spent,
-			SpentBasis: scale.SpentAllocated, SpentSource: "test", Allowance: &scale.Allowance{USD: 1, Source: "test"}}})
+		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1, Budget: &scale.Budget{Currency: "USD", Limit: 1, Allowance: &scale.Allowance{USD: 1, Source: "test"}}})
 	source, destination := b.book.Source, b.book.Destination
 	b.own(source, "a1")
 	run := func(ok bool, r *Resource, script string) {
@@ -385,8 +383,8 @@ func TestGateScale(t *testing.T) {
 // deleted. The destination comes only after the source is gone.
 func TestGateLoss(t *testing.T) {
 	b := newBench(t)
-	c, outside := b.book.Config, 1.0
-	b.book.Config = LossConfig(rpo.Spec{Class: rpo.Platform, Profile: c.Profile, Registry: c.Registry, Image: c.Image, Minutes: 60, Cleanup: 60, Allowance: 5, Outside: &outside})
+	c := b.book.Config
+	b.book.Config = LossConfig(rpo.Spec{Class: rpo.Platform, Profile: c.Profile, Registry: c.Registry, Image: c.Image, Minutes: 60, Cleanup: 60, Allowance: 5})
 	b.book = newLedger(b.book.Config, b.book.Config.Loss.Run, false)
 	source, destination := b.book.Source, b.book.Destination
 	b.own(b.book.Zone, "50")

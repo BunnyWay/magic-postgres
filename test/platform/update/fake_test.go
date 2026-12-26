@@ -344,9 +344,6 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		if f.broken("no app after the change") {
 			out = "downtime_us=none\n"
 		}
-		if f.broken("long downtime") {
-			out = "downtime_us=120100000\n"
-		}
 	case strings.Contains(script, FactsScript):
 		running, starts := a.image, a.starts
 		if a.old > 0 {

@@ -199,27 +199,6 @@ func TestFolder(t *testing.T) {
 	}
 }
 
-// TestReserved shows that a closed run still counts, because its bill is late.
-func TestReserved(t *testing.T) {
-	r := start(t, Sidecar)
-	r.ok(r.Close())
-	estimate := r.run().Estimate
-	next := func(spent float64) (*Session, error) {
-		spend := testSpend(spent)
-		spend.At = r.clock.Now()
-		spec := testSpec(Sidecar)
-		spec.Prices.Read = spend.At
-		return r.folder.Start(spec, spend, false)
-	}
-	if _, err := next(TotalLimit - 1.5*estimate); err == nil {
-		t.Fatal("the new run ignores the closed one")
-	}
-	r.clock.Add(billingDelay)
-	if _, err := next(TotalLimit - 1.5*estimate); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestBeginGates shows that each gate alone stops a creation.
 func TestBeginGates(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -300,7 +279,7 @@ func TestBeginGates(t *testing.T) {
 }
 
 func (r *rig) spend(usd float64) error {
-	return r.RecordSpend(Spend{USD: &usd, Basis: scale.SpentMeasured, At: r.clock.Now(), Source: "test"})
+	return r.RecordSpend(Spend{USD: &usd, At: r.clock.Now(), Source: "test"})
 }
 
 func TestPlan(t *testing.T) {
@@ -605,8 +584,13 @@ func TestSpend(t *testing.T) {
 	r := start(t, Sidecar)
 	r.ok(r.spend(3))
 	r.refused(r.spend(2), "less")
-	r.refused(r.RecordSpend(Spend{Basis: scale.SpentMeasured, At: r.clock.Now(), Source: "x"}), "unknown")
-	r.refused(r.RecordSpend(testSpend(4)), "newer")
+	r.refused(r.RecordSpend(Spend{At: r.clock.Now(), Source: "x"}), "unknown")
+	r.refused(r.RecordSpend(*testSpend(4)), "newer")
+
+	c := &clock{now: day}
+	s, err := Folder{Dir: t.TempDir(), Now: c.Now}.Start(practical(Sidecar), nil, false)
+	r.ok(err)
+	r.refused(s.RecordSpend(*testSpend(4)), "without one")
 }
 
 func TestImageCheck(t *testing.T) {

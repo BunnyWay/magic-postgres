@@ -19,7 +19,6 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/fake"
-	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 const usage = `usage: platform <command> -dir <folder of all runs> [options]
@@ -28,7 +27,7 @@ const usage = `usage: platform <command> -dir <folder of all runs> [options]
   simulate  does a complete run with a stand-in in memory
   start     checks a specification, and starts a run
 
-  spend     records the cost of the test runs, measured or allocated
+  spend     records a new look at the bill
   image     compares the manifest from the registry with the digest
   list      records a list of the platform, and compares it with the run
   facts     records what the platform says about an app
@@ -72,7 +71,12 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	case "dry-run", "start":
 		spec := flags.String("spec", "", "file with the specification")
 		spend := spendFlags(flags)
-		alone = func() error { return c.start(*spec, *spend, args[0] == "dry-run") }
+		alone = func() error {
+			if *spend == (platform.Spend{}) {
+				spend = nil
+			}
+			return c.start(*spec, spend, args[0] == "dry-run")
+		}
 	case "simulate":
 		template := flags.String("template", string(platform.Sidecar), "sidecar, standalone, or scale")
 		measured := flags.Bool("measured", false, "with prices and a bill, and not with an allowance")
@@ -236,19 +240,15 @@ func timeFlag(flags *flag.FlagSet, into *time.Time, name, help string) {
 	})
 }
 
-// spendFlags leaves the cost unknown if somebody forgets it.
+// spendFlags leaves the amount unknown if somebody forgets it.
 func spendFlags(flags *flag.FlagSet) *platform.Spend {
 	s := &platform.Spend{}
-	flags.Func("usd", "cost of the test runs since the first one", func(text string) error {
+	flags.Func("usd", "bill of the account. Leave it out for a run without a bill", func(text string) error {
 		v, err := strconv.ParseFloat(text, 64)
 		s.USD = &v
 		return err
 	})
-	flags.Func("basis", "measured: the bill of all runs. allocated: the sum of the estimates of all other runs", func(text string) error {
-		s.Basis = scale.SpentBasis(text)
-		return nil
-	})
-	timeFlag(flags, &s.At, "at", "when it was measured or added up")
+	timeFlag(flags, &s.At, "at", "when somebody read the bill")
 	flags.StringVar(&s.Source, "source", "", "where the number comes from")
 	return s
 }
@@ -271,7 +271,7 @@ func (c command) read(file string, into any) error {
 	return platform.Decode(text, into)
 }
 
-func (c command) start(file string, spend platform.Spend, dry bool) error {
+func (c command) start(file string, spend *platform.Spend, dry bool) error {
 	var spec platform.Spec
 	if err := c.read(file, &spec); err != nil {
 		return fmt.Errorf("specification: %w", err)
@@ -283,10 +283,7 @@ func (c command) start(file string, spend platform.Spend, dry bool) error {
 		}
 		return c.status(s)
 	}
-	problems, err := c.folder.Preflight(spec, spend)
-	if err != nil {
-		return err
-	}
+	problems := c.folder.Preflight(spec, spend)
 	fmt.Fprintln(c.out, "DRY RUN. Nothing starts, and nothing is saved.")
 	for i, step := range spec.Steps() {
 		fmt.Fprintf(c.out, "%d. %s\n", i+1, step)
@@ -311,11 +308,14 @@ func (c command) simulate(ctx context.Context, template platform.Template, measu
 	p := fake.New(time.Now())
 	c.folder.Now = p.Now
 	d := platform.Deps{CLI: p, Registry: p, Checker: p, Source: fake.Source, Wait: p.Wait, Log: c.out}
-	spec, spend, err := p.Practical(template)
+	spec, err := p.Practical(template)
+	var spend *platform.Spend
 	if measured {
 		d.Meter = p
 		if spec, err = p.Spec(template); err == nil {
-			spend, err = p.Spent(ctx)
+			var bill platform.Spend
+			bill, err = p.Spent(ctx)
+			spend = &bill
 		}
 	}
 	if err != nil {

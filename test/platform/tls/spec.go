@@ -45,12 +45,11 @@ var NotProven = []string{
 
 // Spec is what the operator selects. It has no field for a secret.
 type Spec struct {
-	Profile   string   `json:"profile"`
-	Registry  string   `json:"registry"`
-	Image     string   `json:"image"`
-	Minutes   int      `json:"minutes"`
-	Allowance float64  `json:"allowance_usd"`
-	Outside   *float64 `json:"outside_usd"`
+	Profile   string  `json:"profile"`
+	Registry  string  `json:"registry"`
+	Image     string  `json:"image"`
+	Minutes   int     `json:"minutes"`
+	Allowance float64 `json:"allowance_usd"`
 	// Canary is evidence/summary.json of a passed persistence run with this image.
 	Canary string `json:"canary"`
 	// Allow is the public IPv4 address of this computer. It is the complete list, and
@@ -105,7 +104,7 @@ func readFile(path string) ([]byte, error) {
 // the app, so its cleanup accepts the ledger.
 func (s Spec) config() reliability.Config {
 	return reliability.Config{Track: reliability.Persistence, Profile: s.Profile, Image: s.Image, Registry: s.Registry,
-		Minutes: s.Minutes, Allowance: s.Allowance, Outside: s.Outside}
+		Minutes: s.Minutes, Allowance: s.Allowance}
 }
 
 // Check returns all problems. A simulation is no proof for a run on the platform.
@@ -224,8 +223,8 @@ func (s Spec) Plan() (string, error) {
 	}
 	return fmt.Sprintf("Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\n"+
 		"1. Private app without an endpoint:\n%s\n\n2. Only after its proofs, PUBLIC:\nbunny %s\n\n%s\n"+
-		"Limits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nNot proven by a pass:\n- %s\n",
-		text, strings.Join(addArgs("APP_ID", s.Profile), " "), second, s.Minutes, s.Allowance, *s.Outside, strings.Join(NotProven, "\n- ")), nil
+		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nNot proven by a pass:\n- %s\n",
+		text, strings.Join(addArgs("APP_ID", s.Profile), " "), second, s.Minutes, s.Allowance, strings.Join(NotProven, "\n- ")), nil
 }
 
 func appName(run string) string { return "mpg-rel-" + run + "-" + string(reliability.Persistence) }

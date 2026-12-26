@@ -105,9 +105,8 @@ func completed(t *testing.T, specFile, name, zone string) string {
 func TestRecord(t *testing.T) {
 	r := rig{t, t.TempDir()}
 	s := spec(t)
-	spend := func() []string { return []string{"-usd", "1.5", "-basis", "measured", "-at", now(), "-source", "test"} }
-	r.refused("spent", "start", "-spec", s)
-	r.refused("spent", "start", "-spec", s, "-at", now(), "-source", "test")
+	spend := func() []string { return []string{"-usd", "1.5", "-at", now(), "-source", "test"} }
+	r.refused("unknown", "start", "-spec", s, "-at", now(), "-source", "test")
 	r.ok(append([]string{"start", "-spec", s}, spend()...)...)
 	r.refused("open", append([]string{"start", "-spec", s}, spend()...)...)
 
@@ -179,7 +178,7 @@ func TestRecord(t *testing.T) {
 
 func TestDryRun(t *testing.T) {
 	r := rig{t, filepath.Join(t.TempDir(), "new")}
-	args := []string{"dry-run", "-spec", spec(t), "-usd", "0", "-basis", "measured", "-at", now(), "-source", "test"}
+	args := []string{"dry-run", "-spec", spec(t), "-usd", "0", "-at", now(), "-source", "test"}
 	out := r.ok(args...)
 	for _, op := range platform.Ops {
 		if !strings.Contains(out, "bunny "+string(op)) {
@@ -194,8 +193,8 @@ func TestDryRun(t *testing.T) {
 	if _, err := os.Stat(r.dir); err == nil {
 		t.Error("the dry run writes files")
 	}
-	args[4] = "499.9"
-	r.refused("together", args...)
+	args[4] = "5000" // The runs before this one do not count.
+	r.ok(args...)
 }
 
 // practical is a specification with an allowance, and without prices.
@@ -210,32 +209,27 @@ func practical(t *testing.T) string {
 	return file(t, "spec.json", s)
 }
 
-// TestPractical shows the origin of each amount, and what the next run inherits.
+// TestPractical shows the origin of the cost, and that earlier runs do not count.
 func TestPractical(t *testing.T) {
 	r := rig{t, t.TempDir()}
 	s := practical(t)
-	spend := func(usd string) []string {
-		return []string{"-spec", s, "-usd", usd, "-basis", "allocated", "-at", now(), "-source", "no earlier run"}
-	}
-	r.refused("basis", "dry-run", "-spec", s, "-usd", "0", "-at", now(), "-source", "test")
-	out := r.ok(append([]string{"dry-run"}, spend("0")...)...)
+	r.refused("unknown", "dry-run", "-spec", s, "-at", now(), "-source", "test")
+	out := r.ok("dry-run", "-spec", s)
 	for _, want := range []string{"at most 6.00 USD", "allowance", "2.00 USD for the cleanup", "--profile default"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the dry run does not say %q:\n%s", want, out)
 		}
 	}
-	out = r.ok(append([]string{"start"}, spend("0")...)...)
-	for _, want := range []string{"allowance", "allocated and not measured", "no earlier run", "at most 6.00 of 500 USD"} {
+	out = r.ok("start", "-spec", s)
+	for _, want := range []string{"allowance", "at most 6.00 USD"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the status does not say %q:\n%s", want, out)
 		}
 	}
-	r.refused("6.00 USD", append([]string{"dry-run"}, spend("0")...)...)
 	name := strings.TrimSpace(r.ok("plan", "-kind", "app", "-role", "db"))
 	r.refused("form", "config", "-name", name, "-file", file(t, "bunny.jsonc", []byte(`{"password": "hunter2"}`)))
 	r.ok("close")
-	r.refused("6.00 USD", append([]string{"start"}, spend("5.99")...)...)
-	r.ok(append([]string{"start"}, spend("6")...)...)
+	r.ok("start", "-spec", s)
 }
 
 // TestRunIsOff shows that no command starts a real run.
@@ -261,7 +255,7 @@ func TestSimulate(t *testing.T) {
 		if out := r.ok("simulate", "-measured", "-template", template); !strings.Contains(out, `"allocated_basis": "prices"`) {
 			t.Errorf("%s: no simulation with prices:\n%s", template, out)
 		}
-		r.refused("simulation", "start", "-spec", spec(t), "-usd", "1", "-basis", "measured", "-at", now(), "-source", "test")
+		r.refused("simulation", "start", "-spec", spec(t), "-usd", "1", "-at", now(), "-source", "test")
 	}
 }
 

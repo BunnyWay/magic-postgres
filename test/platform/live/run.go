@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,9 +26,9 @@ type Config struct {
 	Image, Previous string // NAME:TAG@sha256:DIGEST
 	Commit          string // The commit of the image.
 	Root            string
-	// Spent is the sum of all runs before this release, and Limit is for this release.
-	Spent, Limit float64
-	Parallel     int
+	// Profile and Registry are of the account. PublicRegistry is the one for Docker Hub.
+	Profile, Registry, PublicRegistry string
+	Parallel                          int
 	// Only has names of tests or runs. Empty means all.
 	Only []string
 	// Options permits runs that need an explicit option.
@@ -42,11 +43,14 @@ type Config struct {
 
 // Attempt is one start of a run, or a result by hand. It is on the disk before the start.
 type Attempt struct {
-	Key      string    `json:"key"`
-	Image    string    `json:"image"`
-	Previous string    `json:"previous,omitzero"`
-	Commit   string    `json:"commit"`
-	Tools    string    `json:"tools_commit,omitzero"`
+	Key      string `json:"key"`
+	Image    string `json:"image"`
+	Previous string `json:"previous,omitzero"`
+	Commit   string `json:"commit"`
+	Tools    string `json:"tools_commit,omitzero"`
+	// The cleanup must look in the same account.
+	Profile  string    `json:"profile"`
+	Registry string    `json:"registry"`
 	Began    time.Time `json:"began"`
 	Ended    time.Time `json:"ended,omitzero"`
 	USD      float64   `json:"allowance_usd"`
@@ -68,6 +72,11 @@ const (
 	interrupted = "interrupted"
 )
 
+var (
+	profileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\z`)
+	registryID  = regexp.MustCompile(`^[0-9]{1,18}\z`)
+)
+
 // Check refuses everything that is wrong before the first change.
 func (c Config) Check() error {
 	switch {
@@ -77,8 +86,8 @@ func (c Config) Check() error {
 		return errors.New("both images have the same digest, so there is no update")
 	case len(c.Commit) != 40 || strings.Trim(c.Commit, "0123456789abcdef") != "":
 		return errors.New("the commit needs 40 characters")
-	case !(c.Spent >= 0 && c.Limit > 0 && c.Spent+c.Limit <= platform.TotalLimit):
-		return fmt.Errorf("the cost of earlier runs and the limit must be known, and together %d USD at most", platform.TotalLimit)
+	case !profileName.MatchString(c.Profile) || !registryID.MatchString(c.Registry) || !registryID.MatchString(c.PublicRegistry):
+		return errors.New("the profile needs a name, and each registry a number")
 	case c.Parallel < 1 || c.Parallel > 4:
 		return errors.New("1 to 4 runs at the same time")
 	case !filepath.IsAbs(c.Root) || strings.ContainsAny(c.Root+c.Repo, " \n"):
@@ -161,23 +170,26 @@ func (c Config) latest(r *Run, list []*Attempt) *Attempt {
 	return nil
 }
 
-// add writes a new attempt, after a look at the cost of all others. It returns this cost.
-func (c Config) add(runs []*Run, a *Attempt) (others float64, err error) {
+// add writes a new attempt, after a look at the cost of this round. A round has all attempts
+// with this image. Earlier rounds do not count.
+func (c Config) add(runs []*Run, a *Attempt) error {
 	unlock, err := lock(filepath.Join(c.Root, "lock"), true)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer unlock.Close()
-	number := 1
+	number, others := 1, 0.0
 	for _, r := range runs {
 		list, err := c.attempts(r.Key)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		for _, old := range list {
-			others += old.USD
-			if digest(old.Image) == digest(a.Image) && old.Commit != a.Commit {
-				return 0, fmt.Errorf("%s has the same digest, but a different commit", r.Key)
+			if digest(old.Image) != digest(a.Image) {
+				continue
+			}
+			if others += old.USD; old.Commit != a.Commit {
+				return fmt.Errorf("%s has the same digest, but a different commit", r.Key)
 			}
 		}
 		if r.Key == a.Key {
@@ -185,15 +197,15 @@ func (c Config) add(runs []*Run, a *Attempt) (others float64, err error) {
 		}
 	}
 	// A result by hand is already paid.
-	if a.Result == running && others+a.USD > c.Limit {
-		return 0, fmt.Errorf("not started: %.2f USD are allocated, this run needs %.2f, and the limit is %.2f", others, a.USD, c.Limit)
+	if a.Result == running && others+a.USD > platform.RoundLimit {
+		return fmt.Errorf("not started: this round has %.2f USD, this run needs %.2f, and the limit is %d", others, a.USD, platform.RoundLimit)
 	}
 	dir := filepath.Join(c.folder(a.Key), strconv.Itoa(number))
 	if a.dir, err = os.MkdirTemp(c.Root, ".new-"); err == nil {
 		err = errors.Join(os.MkdirAll(c.folder(a.Key), 0o700), os.Mkdir(filepath.Join(a.dir, "runs"), 0o700), a.save(), os.Rename(a.dir, dir))
 	}
 	a.dir = dir
-	return others, err
+	return err
 }
 
 // lock takes a file. The programs of a run get the open file too, so it stays locked
@@ -246,8 +258,8 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	if sum := before.USD + before.open(chosen); sum > c.Limit {
-		return Report{}, fmt.Errorf("nothing started: the selected tests need up to %.2f USD together with the earlier attempts, and the limit is %.2f", sum, c.Limit)
+	if sum := before.USD + before.open(chosen); sum > platform.RoundLimit {
+		return Report{}, fmt.Errorf("nothing started: this round needs up to %.2f USD with its earlier attempts, and the limit is %d", sum, platform.RoundLimit)
 	}
 	if c.Bin == "" {
 		if s.tools, err = source(ctx, c.Repo, c.Commit); err != nil {
@@ -333,10 +345,6 @@ func (s *session) all(ctx context.Context, chosen []*Run) {
 				}
 				wait = wait || !known
 			}
-			for _, key := range r.After {
-				_, known := ended[key]
-				wait = wait || !known && slices.ContainsFunc(chosen, func(o *Run) bool { return o.Key == key })
-			}
 			if wait || open == s.Parallel {
 				return false
 			}
@@ -414,15 +422,14 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	a := &Attempt{Key: r.Key, Image: s.Image, Commit: s.Commit, Tools: s.tools, Began: time.Now().UTC(), USD: r.USD, Result: running}
+	a := &Attempt{Key: r.Key, Image: s.Image, Commit: s.Commit, Tools: s.tools, Profile: s.Profile, Registry: s.Registry, Began: time.Now().UTC(), USD: r.USD, Result: running}
 	if r.previous() {
 		a.Previous = s.Previous
 	}
-	others, err := s.add(s.runs, a)
-	if err != nil {
+	if err := s.add(s.runs, a); err != nil {
 		return false, err
 	}
-	args, end := s.expand(r.Command, a, s.Spent+others, "")
+	args, end := s.expand(r.Command, a, "")
 	if end == nil {
 		s.log(r.Key, fmt.Sprintf("starts, about %d minutes. Log: %s", r.Minutes, a.log()))
 		end = s.program(ctx, args, a, held)
@@ -480,7 +487,7 @@ func (s *session) clean(r *Run, a *Attempt, held *os.File) error {
 		}
 	}
 	for _, dir := range dirs {
-		args, err := s.expand(r.Cleanup, a, 0, dir)
+		args, err := s.expand(r.Cleanup, a, dir)
 		if err == nil {
 			err = s.program(context.Background(), args, a, held)
 		}
@@ -493,15 +500,15 @@ func (s *session) clean(r *Run, a *Attempt, held *os.File) error {
 }
 
 // expand makes the arguments of a command.
-func (s *session) expand(command string, a *Attempt, outside float64, dir string) (args []string, err error) {
-	usd := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
-	// An attempt of a different release keeps its own images.
-	values := map[string]string{"image": a.Image, "previous": a.Previous, "usd": usd(a.USD), "outside": usd(outside), "bin": s.Bin, "repo": s.Repo,
+func (s *session) expand(command string, a *Attempt, dir string) (args []string, err error) {
+	// An attempt of a different start keeps its own images and its own account.
+	values := map[string]string{"image": a.Image, "previous": a.Previous, "profile": a.Profile, "registry": a.Registry, "public_registry": s.PublicRegistry,
+		"usd": strconv.FormatFloat(a.USD, 'f', -1, 64), "bin": s.Bin, "repo": s.Repo,
 		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
 	command = strings.NewReplacer(
-		"{common}", "-profile default -registry 1249 -image {image} -allowance-usd {usd} -outside-usd {outside}",
+		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}",
 		"{program}", "-cli {cli} -home {home}",
-		"{start}", "image={image} usd={usd} outside={outside} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
+		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
 	for _, word := range strings.Fields(command) {
 		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {
 			m := place.FindStringSubmatch(name)

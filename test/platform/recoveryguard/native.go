@@ -453,7 +453,7 @@ func NativePlan(c Config) (string, error) {
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", strings.Join((&Driver{config: c}).logArgs(guard, word)[:3], " "), want)
 	}
-	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc of the second app. The source has only a different name:\n%s\n\nNot proven by a pass:\n- %s\n",
-		c.Minutes, c.Allowance, *c.Outside, text, strings.Join(NativeNotProven, "\n- "))
+	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc of the second app. The source has only a different name:\n%s\n\nNot proven by a pass:\n- %s\n",
+		c.Minutes, c.Allowance, text, strings.Join(NativeNotProven, "\n- "))
 	return b.String(), nil
 }

@@ -9,7 +9,7 @@ import (
 const image = "ghcr.io/bunnyway/magic-postgres-candidate:19.0-v2.rc1@sha256:abababababababababababababababababababababababababababababababab"
 
 func TestCommand(t *testing.T) {
-	good := []string{"-track", "s3-outage", "-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "2", "-outside-usd", "60"}
+	good := []string{"-track", "s3-outage", "-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "2"}
 	for _, x := range []struct {
 		args []string
 		code int
@@ -18,7 +18,7 @@ func TestCommand(t *testing.T) {
 		{nil, 2, "reliability plan"},
 		{[]string{"failover"}, 2, "reliability plan"},
 		{append([]string{"plan"}, good...), 0, `"endpoints": []`},
-		{append([]string{"plan"}, good[:10]...), 1, "cost of all other runs is unknown"},
+		{append([]string{"plan"}, good[:8]...), 1, "allowance"},
 		{append([]string{"plan", "-load-minutes", "5"}, good...), 1, "only the soak"},
 		{append(append([]string{"plan"}, good...), "-track", "soak", "-load-minutes", "1440", "-minutes", "1560"), 0, "mpg-rel-RUN-hook"},
 		{append([]string{"run", "-cleanup-minutes", "0"}, good...), 2, "from 1 to 600"},

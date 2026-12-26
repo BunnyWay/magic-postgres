@@ -1,0 +1,27 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "case": "backups",
+ "initial": "PREVIOUS",
+ "target": "IMAGE",
+ "rollback": "PREVIOUS",
+ "changes": [
+  {
+   "name": "update",
+   "command_seconds": 1.5630814750000002,
+   "proven_seconds": 68.559572037,
+   "poll_seconds": 10,
+   "downtime_seconds": 33.790114,
+   "start_seconds": 2.247345419
+  },
+  {
+   "name": "rollback",
+   "command_seconds": 1.721676233,
+   "proven_seconds": 79.741488012,
+   "poll_seconds": 10,
+   "downtime_seconds": 35.413162,
+   "start_seconds": 3.449033015
+  }
+ ]
+}

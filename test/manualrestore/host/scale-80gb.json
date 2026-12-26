@@ -17,9 +17,6 @@
   "budget": {
     "currency": "USD",
     "limit": 270,
-    "spent": 70,
-    "spent_basis": "allocated",
-    "spent_source": "35 USD before the 10 GB run, 25 USD for the 10 GB run, and 10 USD reserved for the live preflight",
     "allowance": {
       "usd": 270,
       "source": "The 25 USD of the 10 GB run, multiplied with the GB hours of the volumes: 200 GB for 38 hours against 60 GB for 12 hours"

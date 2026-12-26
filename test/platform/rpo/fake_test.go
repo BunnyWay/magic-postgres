@@ -46,12 +46,11 @@ func (w *world) at(seconds float64) time.Time {
 // newWorld has a writer with one order each second, an upload each 30 seconds, and
 // a crash after 131 seconds.
 func newWorld(class Class) *world {
-	outside := 60.0
 	w := &world{zero: time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second), missing: map[int64]bool{}, wrong: "0 0",
 		copyLine: "2|" + fakeSystem + "|19.0", copyChunk: fakeChunk, manifestRun: "0123abcd"}
 	w.spec = Spec{Run: "0123abcd", Class: class, Profile: "default", Registry: "1249",
 		Image:   platform.Repository + ":test@sha256:" + strings.Repeat("a", 64),
-		Minutes: 45, Cleanup: 60, Allowance: 2, Outside: &outside}
+		Minutes: 45, Cleanup: 60, Allowance: 2}
 	for n := int64(1); n <= 135; n++ {
 		o := scale.Order{N: n, Sent: w.at(float64(n))}
 		// Two orders have no answer, and Postgres does not answer after the crash.

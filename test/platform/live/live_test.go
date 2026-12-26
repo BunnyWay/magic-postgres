@@ -9,34 +9,55 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 func TestList(t *testing.T) {
-	var names []string
+	known := map[string]bool{}
 	for _, r := range must(List()) {
-		if test, _, _ := strings.Cut(r.Key, "/"); !slices.Contains(names, test) {
-			names = append(names, test)
+		for _, key := range r.Needs {
+			if !known[key] {
+				t.Errorf("%s starts before %s", r.Key, key)
+			}
+		}
+		known[r.Key] = true
+	}
+	// Without one of these, a release passes without its proof.
+	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
+		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
+		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/75mb", "restore-size/10gb",
+		"retention/plain", "retention/passphrase", "retention/default-days", "soak/24h", "soak/samples",
+		"staging-certificate/staging", "tls/outside", "update/plain", "update/backups"} {
+		if !known[key] {
+			t.Errorf("%s is not in the list", key)
 		}
 	}
-	slices.Sort(names)
-	if got := strings.Join(names, " "); got != "basic crash load quick-start restore restore-size retention soak staging-certificate tls update" {
-		t.Errorf("the list does not have exactly the 11 tests: %s", got)
+	file := func(name, text string) error {
+		_, err := load(fstest.MapFS{"tests/" + name + ".json": {Data: []byte(text)}})
+		return err
 	}
 	entry := func(rest string) error {
-		_, err := parse([]byte(`[{"name": "a", "gate": 3, "runs": [{"name": "b", "minutes": 1, "usd": 1, ` + rest + `}]}]`))
-		return err
+		return file("a", `{"name": "a", "gate": 3, "runs": [{"name": "b", "minutes": 1, "usd": 1, `+rest+`}]}`)
 	}
 	if err := entry(`"by_hand": ["step"], "missing": "a tool"`); err != nil {
 		t.Error(err)
 	}
+	if err := file("x", `{"name": "a", "gate": 3, "runs": []}`); err == nil || !strings.Contains(err.Error(), "same name") {
+		t.Errorf("a file with a different name: got %v", err)
+	}
+	good := `"command": "x", "cleanup": "x", "file": "x", "expect": {"result": "pass", "image": "{image}"}, "gone": "result"`
 	for problem, rest := range map[string]string{
 		"a command, or steps":   `"cases": ["X"]`,
 		"missing for a command": `"by_hand": ["step"]`,
 		"proof that all":        `"command": "x", "cleanup": "x", "file": "x", "expect": {"result": "pass"}`,
 		"have the image":        `"command": "x", "cleanup": "x", "file": "x", "expect": {"result": "pass", "cleanup": "complete"}, "gone": "cleanup"`,
-		"unknown value":         `"command": "{secret}", "cleanup": "x", "file": "x", "expect": {"result": "pass", "image": "{image}"}, "gone": "result"`,
-		"earlier run":           `"command": "x", "needs": ["c/d"]`,
+		"unknown value":         strings.Replace(good, "x", "{secret}", 1),
+		"run with a command":    `"command": "x", "needs": ["c/d"]`,
+		"waits for itself":      good + `, "needs": ["a/b"]`,
+		"two runs":              good + `}, {"name": "b"`,
 	} {
 		if err := entry(rest); err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("%s: got %v", problem, err)
@@ -48,7 +69,7 @@ func TestList(t *testing.T) {
 func TestComplete(t *testing.T) {
 	r := newRig(t)
 	report := r.start(t.Context())
-	r.want(report, "open", map[string]string{"load/load-and-replay": "missing", "quick-start/readme": "missing", "restore-size/80gb": "not necessary"})
+	r.want(report, "open", map[string]string{"load/load-and-replay": "missing", "quick-start/readme": "missing"})
 	if text := report.Text(); !strings.Contains(text, "**quick-start/readme: missing.**") || !strings.Contains(text, "Missing for a command: A script") {
 		t.Errorf("the table does not name the tests by hand:\n%s", text)
 	}
@@ -68,9 +89,15 @@ func TestComplete(t *testing.T) {
 		}
 	}
 	for first, later := range map[string]string{"end update-persistence": "start update-plain", "end update-persistence-previous": "start update-backups",
-		"end tls-outside": "start staging-certificate-staging", "end restore-size-75mb": "start restore-size-10gb", "deploy witness": "delete witness"} {
+		"end restore-size-75mb": "start restore-size-10gb", "deploy witness": "delete witness"} {
 		if a, b := slices.Index(calls, first), slices.Index(calls, later); a < 0 || b < a {
 			t.Errorf("%q must come before %q: %q", first, later, calls)
+		}
+	}
+	// Evidence that no run uses can mean that a file of the list is gone.
+	for _, e := range must(os.ReadDir("testdata")) {
+		if _, err := os.Stat(filepath.Join(r.home, "used", e.Name())); err != nil {
+			t.Errorf("no run of the list gives testdata/%s", e.Name())
 		}
 	}
 
@@ -81,7 +108,7 @@ func TestComplete(t *testing.T) {
 		t.Errorf("a passed test ran again: %q", calls)
 	}
 	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-a123456789ab.md"))))
-	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "| yes, evidence |", "copy_s_per_GB 103.838"} {
+	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "| yes, evidence |"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the table does not have %q:\n%s", want, text)
 		}
@@ -134,7 +161,7 @@ func TestMissingTest(t *testing.T) {
 	}
 	all := Report{}
 	for _, run := range must(List()) {
-		all.Rows = append(all.Rows, Row{Run: run, Last: &Attempt{Result: passed}, Needed: true})
+		all.Rows = append(all.Rows, Row{Run: run, Last: &Attempt{Result: passed}})
 	}
 	r.want(all, passed, nil)
 	for i := range all.Rows {
@@ -237,58 +264,67 @@ func TestLeftResources(t *testing.T) {
 	}
 }
 
+// TestCost shows that only this round counts, and that it starts below its limit.
 func TestCost(t *testing.T) {
 	r := newRig(t)
 	runs := must(List())
-	r.Limit = 50
+	earlier := Attempt{Key: "crash/fast", Image: name("19.0-v1.rc1", "e"), Commit: strings.Repeat("3", 40), Result: failed, Gone: "evidence", USD: 5000}
+	put(filepath.Join(r.Root, "crash-fast", "1", attemptFile), string(must(json.Marshal(earlier))))
+	open := must(r.Table(runs)).open(runs)
+	sidecar := runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == "basic/sidecar" })]
+	usual := sidecar.USD
+
+	// A complete round of 1000 USD and one cent does not start, and not one of its runs.
+	sidecar.USD = platform.RoundLimit - (open - usual) + 0.01
 	if _, err := r.Start(t.Context(), runs); err == nil || !strings.Contains(err.Error(), "nothing started") {
-		t.Errorf("got %v", err)
+		t.Errorf("a round above the limit: got %v", err)
 	}
-	r.Only, r.Limit = []string{"basic/sidecar"}, 3
-	r.mode("basic-sidecar", "fail")
-	r.start(t.Context())
-	if _, err := r.Start(t.Context(), runs); err == nil || !strings.Contains(err.Error(), "nothing started") {
-		t.Errorf("a failed attempt costs nothing: %v", err)
+	if calls := r.calls(); calls[0] != "" {
+		t.Errorf("started: %q", calls)
 	}
-	r.Spent = 499
-	if r.Check() == nil {
-		t.Error("the limit for all runs has no effect")
+
+	// A round of exactly 1000 USD starts. The 5000 USD of an earlier one do not count.
+	sidecar.USD -= 0.01
+	report, err := r.Start(t.Context(), runs)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, row := range report.Rows {
+		if row.Run.Command != "" && row.result() != passed {
+			t.Errorf("%s is %s", row.Run.Key, row.result())
+		}
+	}
+
+	// A failed attempt of this round counts, also directly before a start.
+	a := &Attempt{Key: "crash/slow", Image: r.Image, Commit: r.Commit, Result: running, USD: platform.RoundLimit - report.USD + 0.01}
+	if err := r.add(runs, a); err == nil || !strings.Contains(err.Error(), "not started") {
+		t.Errorf("an attempt above the limit: got %v", err)
+	}
+	a.USD -= 0.02
+	must(0, r.add(runs, a))
 }
 
 func TestRecord(t *testing.T) {
 	r := newRig(t)
 	runs, proof := must(List()), filepath.Join(r.home, "proof")
 	put(proof, "proof")
-	values := []Measured{{"first_query_s", 24}, {"first_backup_s", 35}}
+	const run = "load/load-and-replay"
+	values := []Measured{{"archive_delay_s", 60}, {"stop_s", 30}, {"missing_rows", 0}}
 	for problem, err := range map[string]error{
 		"not a run by hand": r.Record(runs, "basic/sidecar", passed, nil, proof, proof),
-		"is missing":        r.Record(runs, "quick-start/readme", passed, values[:1], proof, proof),
-		"absolute paths":    r.Record(runs, "quick-start/readme", passed, values, proof, ""),
-		"no value":          r.Record(runs, "quick-start/readme", passed, []Measured{{"x", 1}}, proof, proof),
+		"is missing":        r.Record(runs, run, passed, values[:2], proof, proof),
+		"absolute paths":    r.Record(runs, run, passed, values, proof, ""),
+		"no value":          r.Record(runs, run, passed, []Measured{{"x", 1}}, proof, proof),
 	} {
 		if err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("%s: got %v", problem, err)
 		}
 	}
-	must(0, r.Record(runs, "quick-start/readme", passed, values, proof, proof))
-	r.want(must(r.Table(runs)), "open", map[string]string{"quick-start/readme": passed})
-	values[0].Value = 301
-	must(0, r.Record(runs, "quick-start/readme", passed, values, proof, proof))
-	r.want(must(r.Table(runs)), failed, map[string]string{"quick-start/readme": failed})
-}
-
-// TestLargerRestore makes the replay 34% slower, as in the run of the candidate in AMS.
-func TestLargerRestore(t *testing.T) {
-	r := newRig(t)
-	file := filepath.Join(r.home, "evidence.json")
-	put(file, strings.Replace(string(must(os.ReadFile(file))), `"replay": 152.715`, `"replay": 204.75`, 1))
-	r.Only = []string{"restore-size"}
-	report := r.start(t.Context())
-	r.want(report, "open", map[string]string{"restore-size/10gb": passed, "restore-size/80gb": "missing"})
-	if !strings.Contains(report.Text(), "replay_s_per_GB 20.390, limit 16.700") {
-		t.Errorf("got\n%s", report.Text())
-	}
+	must(0, r.Record(runs, run, passed, values, proof, proof))
+	r.want(must(r.Table(runs)), "open", map[string]string{run: passed})
+	values[0].Value = 61
+	must(0, r.Record(runs, run, passed, values, proof, proof))
+	r.want(must(r.Table(runs)), failed, map[string]string{run: failed})
 }
 
 // TestSource refuses tools without a commit, and a product that is not in the image.

@@ -1,0 +1,31 @@
+{
+ "result": "pass",
+ "class": "manual-remote-storage",
+ "cleanup": "complete",
+ "ledger": {
+  "config": {
+   "image": "IMAGE"
+  }
+ },
+ "loss": {
+  "result": "pass",
+  "class": "platform",
+  "problems": [],
+  "blockers": [],
+  "loss": {
+   "lost": "2026-12-25T21:28:50.940413999Z",
+   "backup": "2026-12-25T21:25:36Z",
+   "confirmed": 836,
+   "uncertain": 0,
+   "missing": 25,
+   "survived": 811,
+   "after_backup": 811,
+   "active_ns": 169567912520,
+   "window_ns": 4944745590,
+   "longest_ns": 96589841,
+   "problems": []
+  },
+  "automatic_failover": "not-tested",
+  "fencing": "not-claimed"
+ }
+}

@@ -19,9 +19,8 @@ import (
 )
 
 func lossOf(d *host.Driver, class rpo.Class) *host.Driver {
-	outside := 0.0
 	c := fake.Config
-	d.Config = host.LossConfig(rpo.Spec{Class: class, Profile: c.Profile, Registry: c.Registry, Image: c.Image, Minutes: 30, Cleanup: 10, Allowance: 1, Outside: &outside})
+	d.Config = host.LossConfig(rpo.Spec{Class: class, Profile: c.Profile, Registry: c.Registry, Image: c.Image, Minutes: 30, Cleanup: 10, Allowance: 1})
 	return d
 }
 

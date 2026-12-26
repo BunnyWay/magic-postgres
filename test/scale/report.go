@@ -145,9 +145,9 @@ func NewReport(dir string, spec Spec) (*Report, error) {
 
 // Costs describes the cost for a person, and always with its origin. It is empty
 // if the cost is not checked.
-func (r *Report) Costs() (lines []string) {
+func (r *Report) Costs() []string {
 	b, e := r.Spec.Budget, r.Estimate
-	if !e.Checked || e.Cost == nil || b == nil || b.Spent == nil {
+	if !e.Checked || e.Cost == nil || b == nil {
 		return nil
 	}
 	origin := "origin not stated"
@@ -157,15 +157,7 @@ func (r *Report) Costs() (lines []string) {
 	case e.Basis == BasisAllowance && b.Allowance != nil:
 		origin = fmt.Sprintf("an allowance and not a calculation (%s)", b.Allowance.Source)
 	}
-	lines = append(lines, fmt.Sprintf("estimated cost: at most %.2f USD, %s", *e.Cost, origin))
-	origin = "origin not stated"
-	switch b.SpentBasis {
-	case SpentMeasured:
-		origin = fmt.Sprintf("measured (%s)", b.SpentSource)
-	case SpentAllocated:
-		origin = fmt.Sprintf("allocated and not measured (%s)", b.SpentSource)
-	}
-	return append(lines, fmt.Sprintf("earlier runs: %.2f USD, %s", *b.Spent, origin))
+	return []string{fmt.Sprintf("estimated cost: at most %.2f USD, %s", *e.Cost, origin)}
 }
 
 // OpenReport continues a run.

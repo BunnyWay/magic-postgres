@@ -135,8 +135,6 @@ func TestRefusals(t *testing.T) {
 		"cleanup too long":  {func(w *world) { w.evidence.Ended = w.at(110 * 60) }, "cleanup took more than"},
 		// The specification.
 		"too expensive": {func(w *world) { w.spec.Allowance = 6 }, "allowance_usd"},
-		"all runs":      {func(w *world) { *w.spec.Outside = 499 }, "all runs together"},
-		"unknown cost":  {func(w *world) { w.spec.Outside = nil }, "is unknown"},
 		"fast writer":   {func(w *world) { w.spec.PauseMS = 199 }, "pause_ms"},
 		"slow writer":   {func(w *world) { w.spec.PauseMS = 3001 }, "pause_ms"},
 		"other image":   {func(w *world) { w.spec.Image = "postgres:19" }, "target:"},

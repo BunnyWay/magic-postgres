@@ -179,7 +179,7 @@ func TestScale(t *testing.T) {
 	if code, out := do(append([]string{"plan", "-spec", spec, "-gb", "3"}, who...)...); code != 1 || !strings.Contains(out, "do not use -image and -gb") {
 		t.Errorf("%d\n%s", code, out)
 	}
-	if code, out := do(append([]string{"plan", "-spec", "../../scale-10gb.example.json"}, who...)...); code != 1 || !strings.Contains(out, "image:") || !strings.Contains(out, "spent is not set") || !strings.Contains(out, "allowance") {
+	if code, out := do(append([]string{"plan", "-spec", "../../scale-10gb.example.json"}, who...)...); code != 1 || !strings.Contains(out, "image:") || !strings.Contains(out, "allowance") {
 		t.Errorf("the example: %d\n%s", code, out)
 	}
 	if code, out := do("rehearse", "-dir", dir+"-rehearsal", "-repo", "../../../../..", "-spec", spec); code != 0 || !strings.Contains(out, "SIMULATED result=pass modes=[latest] cleanup=complete") {

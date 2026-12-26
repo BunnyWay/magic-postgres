@@ -1,0 +1,30 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "persistence",
+ "passed_steps": [
+  {
+   "name": "marker"
+  }
+ ],
+ "ledger": {
+  "class": "platform",
+  "closed": true,
+  "app": {
+   "kind": "app",
+   "name": "mpg-rel-0123abcd-persistence",
+   "state": "gone",
+   "id": "a1",
+   "volume": "v1"
+  },
+  "config": {
+   "track": "persistence",
+   "profile": "test",
+   "image": "IMAGE",
+   "registry": "42",
+   "minutes": 45,
+   "allowance_usd": 2
+  }
+ }
+}

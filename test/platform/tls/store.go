@@ -90,8 +90,8 @@ func loadLedger(dir string) (*reliability.Ledger, error) {
 	return &l, nil
 }
 
-// reserve makes the folder of a new run. The allowances of all runs in root count,
-// also of closed ones and those of the other tools.
+// reserve makes the folder of a new run. Open runs of the other
+// tools count too.
 func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledger, st state, err error) {
 	if err := safeRoot(root, class); err != nil {
 		return "", nil, st, err
@@ -105,21 +105,18 @@ func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledg
 	if err != nil {
 		return "", nil, st, platform.Plain("the root folder is not readable")
 	}
-	sum, open := *s.Outside+s.Allowance, 0
+	open := 0
 	for _, e := range entries {
 		if e.Name() == "lock" || !e.IsDir() && !runName.MatchString(e.Name()) {
 			continue
 		}
 		old, err := loadLedger(filepath.Join(root, e.Name()))
 		if err != nil {
-			return "", nil, st, err // An unknown run has an unknown cost.
+			return "", nil, st, err // An unknown run can be open.
 		}
-		if sum += old.Config.Allowance; !old.Closed {
+		if !old.Closed {
 			open++
 		}
-	}
-	if sum > platform.TotalLimit {
-		return "", nil, st, platform.Plain(fmt.Sprintf("all runs together would cost %.2f USD, and the limit is %d USD", sum, platform.TotalLimit))
 	}
 	if open >= maxOpen {
 		return "", nil, st, platform.Plain(fmt.Sprintf("%d runs are open in this folder", open))

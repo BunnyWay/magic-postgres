@@ -56,7 +56,7 @@ The start of a step removes its old result. So a failed repetition never hides b
 
 ### 1. Specification
 
-Each run on the platform needs all fields, at any size. Only `allow_large` is for sizes above 1 GiB. A large local run, and a run with a budget, need all fields too. `preflight` reports all problems at once, and creates nothing on the platform. It refuses this example until you replace the image, the prices, and `spent`. If you do not know all prices, use an allowance.
+Each run on the platform needs all fields, at any size. Only `allow_large` is for sizes above 1 GiB. A large local run, and a run with a budget, need all fields too. `preflight` reports all problems at once, and creates nothing on the platform. It refuses this example until you replace the image and the prices. If you do not know all prices, use an allowance.
 
 ```json
 {
@@ -72,17 +72,14 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
   "volume_speed": "10MB",
   "max_hours": 24,
   "budget": {
-    "currency": "USD", "limit": 50, "spent": null,
+    "currency": "USD", "limit": 50,
     "volume_gb_hour": 0, "storage_gb_hour": 0, "compute_hour": 0, "transfer_gb": 0
   }
 }
 ```
 
 - `disposable` confirms two things: the run uses only its own resources, and no customer data. The internal account is good for this.
-- `limit` is for this run. It is always necessary.
-- `spent` is for all earlier runs, also the open ones. All runs together can cost 500 USD at most.
-- `spent_basis` is `measured` or `allocated`. `allocated` is the sum of `estimate.cost` from the reports of all earlier runs. Only a cost from the platform is `measured`.
-- `spent_source` tells where the amount comes from. For the first run, use `0`, `allocated`, and "No earlier run."
+- `limit` is for this run, and 1000 USD at most. It is always necessary. Other runs do not count.
 - A price of zero needs a reason: `"free": {"transfer_gb": "The storage is in the same region."}`.
 - `max_hours` is the time limit. After it, no command uses the database, and `plan` refuses. `own`, `found`, `cleanup`, and `report` still work.
 
@@ -102,18 +99,16 @@ An allowance replaces the prices that you do not know. It is a careful guess for
 ```json
   "budget": {
     "currency": "USD", "limit": 50,
-    "spent": null, "spent_basis": "allocated", "spent_source": "",
     "allowance": {"usd": 0, "source": ""}
   }
 ```
 
 - `source` tells how you found the amount, for example "Twice the cost of a similar app."
-- The allowance is the estimated cost of the run. It must fit into `limit`, and with `spent` into 500 USD.
+- The allowance is the estimated cost of the run. It must fit into `limit`.
 - Leave out an unknown price. A price of zero still needs a reason in `free`.
 - The allowance cannot be below the cost from the prices that you give.
-- `spent_basis` and `spent_source` are necessary.
 
-`estimate` in `report.json` has the `cost`, and its `basis`: `prices` or `allowance`. `checked` means that the estimate is below the limits, and not that somebody measured it. `preflight` and `report` show the origin of both amounts.
+`estimate` in `report.json` has the `cost`, and its `basis`: `prices` or `allowance`. `checked` means that the estimate is below the limits, and not that somebody measured it. `preflight` and `report` show its origin.
 
 #### Calculated cost
 
@@ -156,7 +151,7 @@ With all prices and no allowance, the cost is the worst case, and not the likely
 The [host driver](../manualrestore/host/README.md#large-run) does a run with up to 10 GB, and has a plan for 80 GB, but it does not measure the loss. `script.go` has the same steps as scripts for `psql`, because its apps have no address. A complete runner does not exist yet. It must do this:
 
 - **Before each creation:** run `preflight`. Read the free volume size and the region on the same day. Exact prices are not necessary, see "Allowance".
-- **Cost:** all runs together cost 500 USD at most. This limit is stronger than the estimate and the limit of a run. Before each creation, add the open estimates to the measured cost. If the platform does not show the cost, use the estimates of all runs. Stop when the sum is above the limit. Never report an estimate as a measured cost.
+- **Cost:** the estimate must fit into `limit`. Never report an estimate as a measured cost.
 - **Names:** each resource name starts with the name of the run. Run `plan` before the creation, and `own` directly after it. Use a new name for each repetition.
 - **Lost answers:** a resource can exist although its creation failed. `cleanup` lists such names with `?`. Search the platform for this kind and exactly this name. If it exists, record it with `own`. If you find two, record both. This also works after the time limit. Never search with only a part of the name.
 - **Resources without a plan:** see "Manual comparison" below.

@@ -167,7 +167,6 @@ func TestScaleRefused(t *testing.T) {
 		"max_hours: 12":          func(s *scale.Spec) { s.MaxHours = 13 },
 		"25 USD at most":         func(s *scale.Spec) { s.Budget.Limit = 26 },
 		"budget: not set":        func(s *scale.Spec) { s.Budget = nil },
-		"spent is not set":       func(s *scale.Spec) { s.Budget.Spent = nil },
 		"seed":                   func(s *scale.Spec) { s.Seed = "'; drop" },
 		"disposable":             func(s *scale.Spec) { s.Disposable = false },
 		"image: use a name with": func(s *scale.Spec) { s.Image = "x" },

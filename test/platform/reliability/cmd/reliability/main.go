@@ -18,7 +18,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 45] [-load-minutes N]
+const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-minutes 45] [-load-minutes N]
       Dry run: shows the names and the settings. Starts nothing.
 reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Creates the resources of one test, and removes them.
@@ -52,14 +52,6 @@ func run(args []string, out, problems io.Writer) int {
 		flags.IntVar(&c.Minutes, "minutes", 45, "time limit of the test, without the cleanup")
 		flags.IntVar(&c.Load, "load-minutes", 0, "how long the soak writes, as a part of -minutes")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
-		flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
-			var usd float64
-			if _, err := fmt.Sscan(s, &usd); err != nil {
-				return err
-			}
-			c.Outside = &usd
-			return nil
-		})
 	}
 	var cli host.Process
 	limits := host.Normal

@@ -10,14 +10,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"syscall"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
-const usage = `rpo plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 60] [-cleanup-minutes 60] [-pause-ms 200] [-hold-seconds 0]
+const usage = `rpo plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-minutes 60] [-cleanup-minutes 60] [-pause-ms 200] [-hold-seconds 0]
       Dry run: shows the names and the settings. Starts nothing.
 rpo run  (the same options) -dir NEW_FOLDER -cli /PATH/bunny -home /HOME [-repo .]
       Creates one zone and two private apps, measures the loss of a crash, removes
@@ -61,11 +60,6 @@ func run(args []string, out, problems io.Writer) int {
 			flags.IntVar(&s.PauseMS, "pause-ms", 200, "")
 			flags.IntVar(&s.HoldS, "hold-seconds", 0, "")
 			flags.Float64Var(&s.Allowance, "allowance-usd", 0, "")
-			flags.Func("outside-usd", "", func(text string) error {
-				usd, err := strconv.ParseFloat(text, 64)
-				s.Outside = &usd
-				return err
-			})
 		},
 		"dir": func() { flags.StringVar(&dir, "dir", "", "") },
 		"cli": func() {

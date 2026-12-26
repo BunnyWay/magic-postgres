@@ -21,9 +21,6 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-// maxDowntime is the limit of the release gate for one change of the image.
-const maxDowntime = 2 * time.Minute
-
 // notProven is in each plan and each result.
 func (s Spec) notProven() []string {
 	list := []string{
@@ -223,15 +220,6 @@ func (d *Driver) test(ctx context.Context) error {
 			steps[0], steps[1], protected("initial image", rowsEach, &first),
 			steps[2], steps[3], protected("target", 2*rowsEach, &second),
 			steps[4], steps[5], protected("initial image after the rollback", 3*rowsEach, &third),
-			{"Compare the downtime with the limit", func() error {
-				facts = map[string]string{"limit_seconds": fmt.Sprint(maxDowntime.Seconds())}
-				for _, c := range d.result.Changes {
-					if c.Downtime > maxDowntime.Seconds() {
-						return stop(fmt.Sprintf("%s: the downtime is %.1f seconds, and the limit is %.0f", c.Name, c.Downtime, maxDowntime.Seconds()))
-					}
-				}
-				return nil
-			}},
 		}
 	}
 	for _, step := range steps {

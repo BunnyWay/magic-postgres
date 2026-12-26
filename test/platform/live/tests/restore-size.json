@@ -1,0 +1,13 @@
+{"name": "restore-size", "gate": 4, "about": "Backup and restore of 10 GB with the test helper", "runs": [
+  {"name": "75mb", "cases": ["MC-RESTORE-75MB"], "minutes": 13, "usd": 5,
+   "about": "A small run with the same scripts, before the expensive one.",
+   "command": "{repo}/test/platform/live/start.sh drill size=75MB volume=2GB hours=2 {start}",
+   "cleanup": "{bin}/drill cleanup -dir {dir} {program}",
+   "file": "run/evidence/summary.json",
+   "expect": {"result": "pass", "class": "manual-remote-storage", "ledger.config.image": "{image}", "scale.integrity": "good", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "10gb", "cases": ["MC-RESTORE-10GB"], "minutes": 130, "usd": 25, "needs": ["restore-size/75mb"],
+   "command": "{repo}/test/platform/live/start.sh drill size=10GB volume=30GB hours=10 {start}",
+   "cleanup": "{bin}/drill cleanup -dir {dir} {program}",
+   "file": "run/evidence/summary.json",
+   "expect": {"result": "pass", "class": "manual-remote-storage", "ledger.config.image": "{image}", "scale.integrity": "good", "scale.orders_missing": "0", "cleanup": "complete"}, "gone": "cleanup"}
+]}

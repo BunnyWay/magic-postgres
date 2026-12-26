@@ -40,7 +40,7 @@ const (
 
 // Cost keeps an allocated amount apart from a measured one.
 type Cost struct {
-	// Allocated is what the run takes from the total. It is an estimate, and
+	// Allocated is the estimate or the allowance of the run, and
 	// never an observation.
 	Allocated float64     `json:"allocated_usd"`
 	Basis     scale.Basis `json:"allocated_basis"`
@@ -55,8 +55,7 @@ func (r *Run) cost(now, end time.Time) Cost {
 	if a := r.Spec.Allowance; a != nil {
 		c.Basis, c.Source = scale.BasisAllowance, a.Source
 	}
-	bill := r.newest(scale.SpentMeasured)
-	if r.Spend[0].Basis == scale.SpentMeasured && !r.Closed.IsZero() && bill.At.After(end) {
+	if bill := r.bill(); bill != nil && !r.Closed.IsZero() && bill.At.After(end) {
 		grown := *bill.USD - *r.Spend[0].USD
 		c.Measured = &grown
 	}
@@ -176,7 +175,7 @@ func (s *Session) Evidence() (*Evidence, error) {
 		add("the run is not closed, so resources can still exist")
 	}
 	// A run that started without a bill does not need one at the end.
-	if e.Cost = r.cost(s.now(), last); r.Spend[0].Basis == scale.SpentMeasured && e.Cost.Measured == nil {
+	if e.Cost = r.cost(s.now(), last); len(r.Spend) > 0 && e.Cost.Measured == nil {
 		add("the cost was not measured after the cleanup")
 	}
 	switch {

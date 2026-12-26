@@ -10,7 +10,7 @@ const image = "ghcr.io/bunnyway/magic-postgres-candidate:19.0-v2.rc1@sha256:abab
 
 // TestCommand starts no program: each run ends before its first command.
 func TestCommand(t *testing.T) {
-	good := []string{"-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "2", "-outside-usd", "340"}
+	good := []string{"-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "2"}
 	nowhere := []string{"-cli", "/nowhere/bunny", "-home", "/nowhere"}
 	for _, x := range []struct {
 		args []string
@@ -21,7 +21,7 @@ func TestCommand(t *testing.T) {
 		{[]string{"--help"}, 0, "recoveryguard cleanup"},
 		{[]string{"restore"}, 2, "recoveryguard plan"},
 		{append([]string{"plan"}, good...), 0, `"command": [`},
-		{append([]string{"plan"}, good[:8]...), 1, "cost of all other runs is unknown"},
+		{append([]string{"plan"}, good[:6]...), 1, "allowance"},
 		{append([]string{"plan"}, append(good, nowhere...)...), 2, "not defined"},
 		{append([]string{"run"}, good...), 1, "absolute paths"},
 		{append(append([]string{"run"}, good...), nowhere...), 1, "root folder"},

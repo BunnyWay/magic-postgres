@@ -161,7 +161,7 @@ func (r *Restore) Run(ctx context.Context, root string, c Config) (s RestoreSumm
 
 // RunGroups runs some groups at the same time, each one in its folder below root. create
 // returns a new driver, because each group has its own state. The allowance is for each
-// group, and those of all other groups count as outside.
+// group.
 func RunGroups(ctx context.Context, root string, c Config, groups []string, create func(group string) *Restore) ([]RestoreSummary, error) {
 	if err := c.Check(); err != nil {
 		return nil, err
@@ -171,22 +171,11 @@ func RunGroups(ctx context.Context, root string, c Config, groups []string, crea
 			return nil, platform.Plain("the root folder is not usable")
 		}
 	}
-	before, err := spent(append(groupDirs(root), root)...)
-	if err != nil {
-		return nil, err
-	}
 	results, problems := make([]RestoreSummary, len(groups)), make([]error, len(groups))
 	var all sync.WaitGroup
 	for i, group := range groups {
-		own, err := spent(filepath.Join(root, group))
-		if err != nil {
-			problems[i] = err
-			continue
-		}
-		one, outside := c, *c.Outside+before-own+c.Allowance*float64(len(groups)-1)
-		one.Outside = &outside
 		all.Go(func() {
-			s, err := create(group).Run(ctx, filepath.Join(root, group), one)
+			s, err := create(group).Run(ctx, filepath.Join(root, group), c)
 			if results[i] = s; err != nil {
 				problems[i] = fmt.Errorf("%s: %w", group, err)
 			}
@@ -761,7 +750,7 @@ func RestorePlan(c Config, groups []string) (string, error) {
 		}
 	}
 	text, err := c.settings("NAME", s3Host, "ZONE", map[string]string{"BACKUP_NAME": "ID1"}, false)
-	fmt.Fprintf(&b, "\nLimits: %d minutes for each group, then the cleanup. %.2f USD for each of %d groups, and %.2f USD for the runs outside.\n\nbunny.jsonc of an app with a lost volume. The source has no BACKUP_NAME:\n%s\n\nNot proven by a pass:\n- %s\n",
-		c.Minutes, c.Allowance, len(groups), *c.Outside, text, strings.Join(RestoreNotProven, "\n- "))
+	fmt.Fprintf(&b, "\nLimits: %d minutes for each group, then the cleanup. %.2f USD for each of %d groups.\n\nbunny.jsonc of an app with a lost volume. The source has no BACKUP_NAME:\n%s\n\nNot proven by a pass:\n- %s\n",
+		c.Minutes, c.Allowance, len(groups), text, strings.Join(RestoreNotProven, "\n- "))
 	return b.String(), err
 }

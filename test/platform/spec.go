@@ -26,9 +26,9 @@ import (
 )
 
 const (
-	// TotalLimit is the most that all runs together can cost, in USD. The runs of
-	// the package scale count too, so both have the same limit.
-	TotalLimit = scale.TotalLimit
+	// RoundLimit is the most that one complete round of live tests can cost, in USD.
+	// The command live compares the sum of a round with it, and each run its own cost.
+	RoundLimit = scale.RoundLimit
 
 	// Repository is the only package that a run accepts. It is private, see
 	// docs/private-release.md.
@@ -47,11 +47,9 @@ const (
 	// folder templates.
 	minVolume = 1
 	maxVolume = 100
-	// priceAge, spendAge, and allocationAge are how old a price, a measured cost,
-	// and a sum of allocations can be.
-	priceAge      = 24 * time.Hour
-	spendAge      = time.Hour
-	allocationAge = 24 * time.Hour
+	// priceAge and spendAge are how old a price and a bill can be.
+	priceAge = 24 * time.Hour
+	spendAge = time.Hour
 	// skew is the largest expected difference between two clocks.
 	skew = 2 * time.Second
 )
@@ -123,38 +121,27 @@ type Prices struct {
 	Free map[string]string `json:"free,omitempty"`
 }
 
-// Spend is the cost of the test runs since the first one. USD is nil if it is
-// unknown, and an unknown cost refuses.
-//
-//   - Measured: a bill of all runs, also of this one.
-//   - Allocated: the sum of the estimates of all other runs, also of the open
-//     ones and of those outside of the folder. It is never a measured cost.
+// Spend is one look at the bill of the account. Only its growth during the run counts,
+// and never the cost of earlier runs. USD is nil if it is unknown.
 type Spend struct {
-	USD    *float64         `json:"usd"`
-	Basis  scale.SpentBasis `json:"basis"`
-	At     time.Time        `json:"at"`
-	Source string           `json:"source"`
+	USD    *float64  `json:"usd"`
+	At     time.Time `json:"at"`
+	Source string    `json:"source"`
 }
 
 func (s Spend) check(now time.Time) error {
 	switch {
 	case s.USD == nil:
-		return errors.New("spent: unknown. Give the bill, or the sum of the estimates, of all earlier runs")
-	case s.Basis != scale.SpentMeasured && s.Basis != scale.SpentAllocated:
-		return fmt.Errorf("spent: basis: use %s or %s", scale.SpentMeasured, scale.SpentAllocated)
+		return errors.New("bill: unknown. Give its amount")
 	case !(*s.USD >= 0 && *s.USD <= math.MaxFloat64):
-		return errors.New("spent: not an amount")
+		return errors.New("bill: not an amount")
 	case s.At.After(now.Add(skew)):
-		return errors.New("spent: the time is in the future")
+		return errors.New("bill: the time is in the future")
 	}
-	age := spendAge
-	if s.Basis == scale.SpentAllocated {
-		age = allocationAge
+	if now.Sub(s.At) > spendAge {
+		return fmt.Errorf("bill: older than %v. Look at it again", spendAge)
 	}
-	if now.Sub(s.At) > age {
-		return fmt.Errorf("spent: older than %v. Look at all runs again", age)
-	}
-	return checkText("spent: source", s.Source)
+	return checkText("bill: source", s.Source)
 }
 
 //go:embed examples
@@ -215,19 +202,11 @@ func (s Spec) Digest() string {
 
 // scale returns the same run for the package scale. Its checks apply to each
 // template and size.
-func (s Spec) scale(spend Spend, reserved float64) scale.Spec {
+func (s Spec) scale() scale.Spec {
 	budget := &scale.Budget{
 		Currency: "USD", Limit: s.Limit,
 		VolumeGBHour: s.Prices.VolumeGBHour, StorageGBHour: s.Prices.StorageGBHour,
 		ComputeHour: s.Prices.ComputeHour, TransferGB: s.Prices.TransferGB,
-	}
-	if spend.USD != nil {
-		all := *spend.USD + reserved
-		budget.Spent, budget.SpentBasis, budget.SpentSource = &all, spend.Basis, strings.TrimSpace(spend.Source)
-		if reserved > 0 { // A sum with an estimate is not a measured cost.
-			budget.SpentBasis = scale.SpentAllocated
-			budget.SpentSource += fmt.Sprintf(", and %.2f USD for runs with a late bill", reserved)
-		}
 	}
 	if a := s.Allowance; a != nil {
 		budget.Allowance = &scale.Allowance{USD: a.USD, Source: strings.TrimSpace(a.Source)}
@@ -259,7 +238,7 @@ func (s Spec) Cost(hours float64) (float64, bool) {
 		return 0, false
 	case a == nil:
 		return priced, true
-	case !(a.USD > 0 && a.USD <= TotalLimit) || !(planned > 0 && planned <= 1e6):
+	case !(a.USD > 0 && a.USD <= RoundLimit) || !(planned > 0 && planned <= 1e6):
 		return 0, false
 	}
 	return max(priced, a.USD*hours/planned), true
@@ -286,7 +265,7 @@ func (s Spec) priced(hours float64) (usd float64, all, valid bool) {
 		return *v
 	}
 	for _, v := range p.list() {
-		if v != nil && !(*v >= 0 && *v <= TotalLimit) {
+		if v != nil && !(*v >= 0 && *v <= RoundLimit) {
 			return 0, false, false
 		}
 	}
@@ -303,9 +282,8 @@ func (p Prices) list() []*float64 {
 	return []*float64{p.VolumeGBHour, p.StorageGBHour, p.ComputeHour, p.TransferGB, p.EndpointHour}
 }
 
-// Preflight returns all reasons to refuse a new run. reserved is what other runs
-// can still cost.
-func (s Spec) Preflight(now time.Time, spend Spend, reserved float64) (problems []string) {
+// Preflight returns all reasons to refuse a new run. Nil is a run without a bill.
+func (s Spec) Preflight(now time.Time, spend *Spend) (problems []string) {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	check := func(err error) {
 		if err != nil {
@@ -361,18 +339,20 @@ func (s Spec) Preflight(now time.Time, spend Spend, reserved float64) (problems 
 	reason, free := p.Free["endpoint_hour"]
 	switch e := p.EndpointHour; {
 	case e == nil && s.Allowance != nil && !free:
-	case e == nil || !(*e >= 0 && *e <= TotalLimit):
+	case e == nil || !(*e >= 0 && *e <= RoundLimit):
 		add("prices: endpoint_hour is not a price")
 	case *e == 0 && strings.TrimSpace(reason) == "":
 		add("prices: endpoint_hour is zero. Give the reason in free")
 	case *e > 0 && free:
 		add("prices: free has a reason for endpoint_hour, but the price is not zero")
 	}
-	if !(s.Limit > 0 && s.Limit <= TotalLimit) {
-		add("limit_usd: use more than 0, and %d at most", TotalLimit)
+	if !(s.Limit > 0 && s.Limit <= RoundLimit) {
+		add("limit_usd: use more than 0, and %d at most", RoundLimit)
 	}
-	check(spend.check(now))
-	problems = append(problems, s.scale(spend, reserved).Preflight()...)
+	if spend != nil {
+		check(spend.check(now))
+	}
+	problems = append(problems, s.scale().Preflight()...)
 
 	cost, known := s.Cost(s.WorkHours + s.CleanupHours)
 	if !known {
@@ -384,9 +364,6 @@ func (s Spec) Preflight(now time.Time, spend Spend, reserved float64) (problems 
 	}
 	if !(cost <= s.Limit) {
 		add("budget: the estimate is %.2f USD, and the limit is %.2f USD", cost, s.Limit)
-	}
-	if spend.USD == nil || !(reserved >= 0) || !(*spend.USD+reserved+cost <= TotalLimit) {
-		add("budget: all runs together must cost %d USD at most. This run needs %.2f USD", TotalLimit, cost)
 	}
 	return problems
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # start.sh update|drill|tls|acme|tls-cleanup NAME=VALUE...
 # Makes the specification of one tool, and starts this tool. For tls, it also makes the second
-# computer, and removes it. tests.json has the calls. The READMEs of the tools explain each value.
+# computer, and removes it. The folder tests has the calls. The READMEs of the tools explain each value.
 set -euo pipefail
 umask 077
 what=$1; shift
@@ -10,15 +10,15 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 spec=$folder/spec.json runs=$folder/runs witness=$folder/witness pause=${LIVE_PAUSE:-10}
 name=$witness/name pod=$witness/pod
 
-json() { timeout 60 "$cli" "$@" --profile default --output json </dev/null 2>/dev/null; }
+json() { timeout 60 "$cli" "$@" --profile "$profile" --output json </dev/null 2>/dev/null; }
 
 # The second computer: an app in UK without an endpoint. Its name is on the disk before the deploy.
 witness_id() { jq -er .id "$witness/.bunny/app.json" 2>/dev/null; }
 make_witness() {
   mkdir "$witness"
   echo "mpg-tls-witness-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ')" >"$name"
-  jq -n --arg name "$(<"$name")" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
-    containers: {go: {registry: "1155", command: ["sleep", "infinity"],
+  jq -n --arg name "$(<"$name")" --arg registry "$public_registry" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
+    containers: {go: {registry: $registry, command: ["sleep", "infinity"],
       image: "docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a"}}}}' >"$witness/bunny.jsonc"
   echo "makes the second computer $(<"$name")"
   (cd "$witness" && json apps deploy --container go >/dev/null) || return 1
@@ -36,7 +36,7 @@ make_witness() {
 inside() { # A session can close too early, so it tries three times.
   local try
   for try in 1 2 3; do
-    timeout "${limit:-30}" "$cli" apps exec --id "$(witness_id)" --pod "$(<"$pod")" --container go --profile default -- sh -c "$1" </dev/null 2>/dev/null && return
+    timeout "${limit:-30}" "$cli" apps exec --id "$(witness_id)" --pod "$(<"$pod")" --container go --profile "$profile" -- sh -c "$1" </dev/null 2>/dev/null && return
   done
   return 1
 }
@@ -90,8 +90,8 @@ public() { # The specification has the address of this computer, so it does not 
   "$cli" apps endpoints add --help >"$folder/add.txt"
   "$cli" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
-    --argjson usd "$usd" --argjson outside "$outside" --argjson minutes "$1" '
-    {profile: "default", registry: "1249", minutes: 45, allowance_usd: $usd, outside_usd: $outside, image: $image, canary: $canary,
+    --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" '
+    {profile: $profile, registry: $registry, minutes: 45, allowance_usd: $usd, image: $image, canary: $canary,
      allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}}' >"$spec"
 }
 
@@ -100,19 +100,19 @@ update)
   # The answer to a reader without a login. The tool wants 401 or 403.
   code=$(curl -q -sS -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:bunnyway/magic-postgres-candidate:pull")
   jq -n --arg initial "$previous" --arg target "$image" --argjson code "$code" --arg now "$(date -u +%FT%TZ)" \
-    --arg one "$previous_canary" --arg two "$canary" --argjson usd "$usd" --argjson outside "$outside" '
-    {profile: "default", registry: "1249", minutes: 60, allowance_usd: $usd, outside_usd: $outside, rollback: $initial,
+    --arg one "$previous_canary" --arg two "$canary" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" '
+    {profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial,
      initial: {image: $initial, manifest: "", anonymous_status: $code, checked_at: $now, canary: $one},
      target: {image: $target, manifest: "", anonymous_status: $code, checked_at: $now, canary: $two}}' >"$spec"
   options=(); [ "$case" = plain ] || options=(-backups)
   exec "$bin/update" run "${options[@]}" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
   ;;
 drill)
-  jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" --argjson outside "$outside" '
-    .image = $image | .size = $size | .source_volume = $volume | .restore_volume = $volume | .max_hours = $hours | .budget.spent = $outside |
-    .budget.spent_source = "The sum of the command live" | .budget.allowance = {usd: $usd, source: "The list of the live tests"}' \
+  jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" '
+    .image = $image | .size = $size | .source_volume = $volume | .restore_volume = $volume | .max_hours = $hours |
+    .budget.allowance = {usd: $usd, source: "The list of the live tests"}' \
     "$repo/test/manualrestore/host/scale-10gb.example.json" >"$spec"
-  exec "$bin/drill" run -dir "$runs/run" -spec "$spec" -cli "$cli" -home "$home" -repo "$repo" -profile default -registry 1249
+  exec "$bin/drill" run -dir "$runs/run" -spec "$spec" -cli "$cli" -home "$home" -repo "$repo" -profile "$profile" -registry "$registry"
   ;;
 acme)
   trap 'stopped=1; [ -z "$tool" ] || kill -TERM "$tool" 2>/dev/null || true' TERM INT HUP

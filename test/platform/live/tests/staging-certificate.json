@@ -1,0 +1,8 @@
+{"name": "staging-certificate", "gate": 5, "about": "Certificate from the staging directory of Let's Encrypt", "runs": [
+  {"name": "staging", "cases": ["MC-ACME-STAGING"], "minutes": 6, "usd": 1, "needs": ["update/persistence"],
+   "option": "accept-staging-terms",
+   "command": "{repo}/test/platform/live/start.sh acme {start} canary={evidence:update/persistence}",
+   "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
+   "file": "*/evidence/acme.json",
+   "expect": {"result": "pass", "class": "platform", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"}
+]}

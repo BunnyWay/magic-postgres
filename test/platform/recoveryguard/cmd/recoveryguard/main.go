@@ -19,7 +19,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `recoveryguard plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -outside-usd N [-minutes 30]
+const usage = `recoveryguard plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-minutes 30]
       Dry run: shows the names, the cases, and the settings. Starts nothing.
 recoveryguard run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one zone and two private apps, tests the refusal, and removes everything.
@@ -59,14 +59,6 @@ func run(args []string, out, problems io.Writer) int {
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.IntVar(&c.Minutes, "minutes", 30, "time limit of the test, without the cleanup")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
-		flags.Func("outside-usd", "sum for all runs outside of the root folder, also the open ones", func(s string) error {
-			var usd float64
-			if _, err := fmt.Sscan(s, &usd); err != nil {
-				return err
-			}
-			c.Outside = &usd
-			return nil
-		})
 	case "cleanup":
 		flags.Func("dir", "folder of the run, with an absolute path. Use it two times for both folders", func(s string) error {
 			dirs = append(dirs, s)

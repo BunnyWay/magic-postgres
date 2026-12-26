@@ -1,0 +1,7 @@
+{"name": "tls", "gate": 5, "about": "Access from outside with TLS and a list of addresses. Opens port 5432 for about 30 seconds.", "runs": [
+  {"name": "outside", "cases": ["MC-EXTERNAL-TLS"], "minutes": 10, "usd": 3, "needs": ["update/persistence"],
+   "command": "{repo}/test/platform/live/start.sh tls {start} canary={evidence:update/persistence}",
+   "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
+   "file": "*/evidence/tls.json",
+   "expect": {"result": "pass", "class": "platform", "denial_from_second_computer": "proven", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"}
+]}

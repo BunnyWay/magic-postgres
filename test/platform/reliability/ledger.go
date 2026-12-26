@@ -47,9 +47,9 @@ type Config struct {
 	Load int `json:"load_minutes,omitzero"`
 	// Allowance is a careful guess for this run, and never a measured cost.
 	Allowance float64 `json:"allowance_usd"`
-	// Outside is the sum for all runs that are not in the same root folder, also
-	// for the open ones. Nil refuses.
-	Outside *float64 `json:"outside_usd"`
+	// Outside is only in older ledgers and results. Without it, one closed run stops all new
+	// runs in its folder. Nothing reads the value.
+	Outside *float64 `json:"outside_usd,omitzero"`
 }
 
 const (
@@ -84,8 +84,6 @@ func (c Config) Check() error {
 		return platform.Plain(fmt.Sprintf("the test needs a limit from 1 to %d minutes", maxMinutes))
 	case !(c.Allowance > 0 && c.Allowance <= maxAllowance):
 		return platform.Plain(fmt.Sprintf("the allowance must be above 0, and %d USD at most", maxAllowance))
-	case c.Outside == nil || !(*c.Outside >= 0 && *c.Outside <= platform.TotalLimit):
-		return platform.Plain("the cost of all other runs is unknown")
 	}
 	return c.target(Resource{ID: "check", Name: "check"}).Check()
 }
@@ -277,9 +275,7 @@ func lock(path, busy string) (unlock func(), err error) {
 	}, nil
 }
 
-// reserve makes the folder of a new run in root. It compares the allowances of all
-// runs in root, and of those outside, with the limit for all runs. An allowance
-// always counts, also after the end of its run.
+// reserve makes the folder of a new run in root. It permits only some open runs in root.
 func reserve(root string, c Config, class string) (dir string, l *Ledger, err error) {
 	if err := safeRoot(root, class); err != nil {
 		return "", nil, err
@@ -293,22 +289,18 @@ func reserve(root string, c Config, class string) (dir string, l *Ledger, err er
 	if err != nil {
 		return "", nil, platform.Plain("the root folder is not readable")
 	}
-	sum, open := *c.Outside+c.Allowance, 0
+	open := 0
 	for _, e := range entries {
 		if e.Name() == "lock" || !e.IsDir() && !runName.MatchString(e.Name()) {
 			continue
 		}
 		old, err := loadLedger(filepath.Join(root, e.Name()))
 		if err != nil {
-			return "", nil, err // An unknown run has an unknown cost.
+			return "", nil, err // An unknown run can be open.
 		}
-		sum += old.Config.Allowance
 		if !old.Closed {
 			open++
 		}
-	}
-	if sum > platform.TotalLimit {
-		return "", nil, platform.Plain(fmt.Sprintf("all runs together would cost %.2f USD, and the limit is %d USD", sum, platform.TotalLimit))
 	}
 	if open >= maxOpen {
 		return "", nil, platform.Plain(fmt.Sprintf("%d runs are open in this folder. End one, or use cleanup", open))
@@ -417,7 +409,7 @@ func Plan(c Config) (string, error) {
 	for _, r := range l.all() {
 		fmt.Fprintf(&b, "- %s %s\n", r.Kind, r.Name)
 	}
-	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run, and %.2f USD for the runs outside.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
-		c.Minutes, c.Allowance, *c.Outside, text, strings.Join(notProven(c.Track), "\n- "))
+	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
+		c.Minutes, c.Allowance, text, strings.Join(notProven(c.Track), "\n- "))
 	return b.String(), nil
 }

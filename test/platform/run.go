@@ -4,13 +4,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 // Kind is the type of a resource.
@@ -146,10 +143,8 @@ type Run struct {
 	// Simulated tells that all answers are from a stand-in.
 	Simulated bool `json:"simulated"`
 	Spec      Spec `json:"spec"`
-	// Estimate is the worst case in USD, or the allowance. Reserved is what older
-	// runs can still cost, because the bill comes later.
+	// Estimate is the worst case in USD, or the allowance.
 	Estimate float64 `json:"estimate_usd"`
-	Reserved float64 `json:"reserved_usd"`
 
 	Started time.Time `json:"started"`
 	// After WorkUntil, no creation starts. The cleanup must end before
@@ -158,6 +153,7 @@ type Run struct {
 	CleanupUntil time.Time `json:"cleanup_until"`
 	Closed       time.Time `json:"closed,omitzero"`
 
+	// Spend has all looks at the bill. It is empty for a run that started without one.
 	Spend       []Spend      `json:"spend"`
 	Image       *ImageCheck  `json:"image"`
 	Entries     []*Entry     `json:"resources"`
@@ -179,9 +175,6 @@ const (
 	// settle is how long a resource can need to appear in a list, or to
 	// disappear. The real time is unknown.
 	settle = 15 * time.Minute
-	// billingDelay is how long the cost of a closed run can be missing in the
-	// measured cost. The real time is unknown.
-	billingDelay = 48 * time.Hour
 )
 
 var roleName = regexp.MustCompile(`^[a-z][a-z0-9]{0,11}\z`)
@@ -253,26 +246,15 @@ func (r *Run) working(now time.Time) error {
 	return nil
 }
 
-// newest returns the last amount of this kind, or nil.
-func (r *Run) newest(basis scale.SpentBasis) *Spend {
-	for i := len(r.Spend) - 1; i >= 0; i-- {
-		if r.Spend[i].Basis == basis {
-			return &r.Spend[i]
-		}
+// bill returns the last look at the bill, or nil.
+func (r *Run) bill() *Spend {
+	if len(r.Spend) == 0 {
+		return nil
 	}
-	return nil
+	return &r.Spend[len(r.Spend)-1]
 }
 
-// others is the cost of all runs before and beside this one.
-func (r *Run) others() float64 {
-	usd := *r.Spend[0].USD
-	if a := r.newest(scale.SpentAllocated); a != nil {
-		usd = max(usd, *a.USD)
-	}
-	return usd + r.Reserved
-}
-
-// allocation is what this run takes from the total. Resources that exist after
+// allocation is the estimated cost of this run. Resources that exist after
 // the planned time continue to cost money, so it grows until the end.
 func (r *Run) allocation(now time.Time) float64 {
 	if !r.Closed.IsZero() {
@@ -281,44 +263,28 @@ func (r *Run) allocation(now time.Time) float64 {
 	return r.Estimate * max(1, float64(now.Sub(r.Started))/float64(r.CleanupUntil.Sub(r.Started)))
 }
 
-// committed is the worst case of all runs until this one, in full cents. The
-// next run inherits it. A bill can only make it larger.
-func (r *Run) committed(now time.Time) float64 {
-	usd := r.others() + r.allocation(now)
-	if m := r.newest(scale.SpentMeasured); m != nil {
-		usd = max(usd, *m.USD)
-	}
-	return math.Ceil(usd*100-1e-6) / 100
-}
-
-// affordable compares the worst case until the end of the cleanup with both
-// limits. It needs one amount that is not old. An older bill still counts.
+// affordable compares the worst case until the end of the cleanup with the limit of the
+// run. A run that started with a bill needs a new look at it.
 func (r *Run) affordable(now time.Time) error {
-	first, bill, others := r.Spend[0], r.newest(scale.SpentMeasured), r.newest(scale.SpentAllocated)
-	billed := bill != nil && bill.check(now) == nil
-	if !billed && (others == nil || others.check(now) != nil) {
-		return fmt.Errorf("the cost is not known now: %w", r.Spend[len(r.Spend)-1].check(now))
+	bill := r.bill()
+	if bill != nil {
+		if err := bill.check(now); err != nil {
+			return fmt.Errorf("the cost is not known now: %w", err)
+		}
 	}
 	open, known := r.Spec.Cost(max(0, r.CleanupUntil.Sub(now).Hours()))
 	if !known {
 		return errors.New("the cost is unknown")
 	}
 	own := open
-	if first.Basis == scale.SpentMeasured {
-		own += *bill.USD - *first.USD
+	if bill != nil {
+		own += *bill.USD - *r.Spend[0].USD
 	}
-	if r.Spec.Allowance != nil || first.Basis != scale.SpentMeasured || !billed {
+	if r.Spec.Allowance != nil || bill == nil {
 		own = max(own, r.Estimate) // Nothing proves that the run is cheaper.
 	}
 	if !(own <= r.Spec.Limit) {
 		return fmt.Errorf("this run can cost %.2f USD, and its limit is %.2f USD. Start the cleanup", own, r.Spec.Limit)
-	}
-	all := r.others() + own
-	if bill != nil {
-		all = max(all, *bill.USD+r.Reserved+open)
-	}
-	if !(all <= TotalLimit) {
-		return fmt.Errorf("all runs can cost %.2f USD, and the limit is %d USD. Start the cleanup", all, TotalLimit)
 	}
 	return nil
 }
@@ -327,12 +293,15 @@ func (r *Run) recordSpend(s Spend, now time.Time) error {
 	if err := s.check(now); err != nil {
 		return err
 	}
-	last := r.Spend[len(r.Spend)-1]
-	if !s.At.After(last.At) {
-		return errors.New("spent: a newer amount exists")
+	last := r.bill()
+	if last == nil {
+		return errors.New("bill: the run started without one")
 	}
-	if old := r.newest(s.Basis); old != nil && *s.USD < *old.USD {
-		return errors.New("spent: less than before. Give the cost of all runs since the first one, and not of one month")
+	if !s.At.After(last.At) {
+		return errors.New("bill: a newer look exists")
+	}
+	if *s.USD < *last.USD {
+		return errors.New("bill: less than before. Give the bill of the account, and not of one month")
 	}
 	r.Spend = append(r.Spend, s)
 	return nil
@@ -654,8 +623,8 @@ func (r *Run) resume(now time.Time) error {
 	if err := r.working(now); err != nil {
 		return err
 	}
-	// A pause changes a bill, but not an allocation: it is for the whole run.
-	if r.newest(scale.SpentAllocated) == nil && !r.Spend[len(r.Spend)-1].At.After(p.At) {
+	// A pause changes a bill, but not an allowance: it is for the whole run.
+	if bill := r.bill(); bill != nil && !bill.At.After(p.At) {
 		return errors.New("measure the cost again after the pause")
 	}
 	if err := r.affordable(now); err != nil {
