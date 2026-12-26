@@ -1,6 +1,7 @@
 {
  "result": "pass",
  "class": "platform",
+ "case": "production",
  "cleanup": "complete",
  "image": "IMAGE",
  "denial_from_second_computer": "not-tested",
@@ -8,7 +9,7 @@
  "passed_steps": [
   {
    "facts": {
-    "seconds": "53"
+    "first_certificate_seconds": "53"
    }
   }
  ]

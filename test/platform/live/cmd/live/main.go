@@ -28,7 +28,7 @@ live record OPTIONS -only TEST/RUN -result pass|fail -evidence FILE -gone FILE [
                       Saves the result of a test by hand.
 OPTIONS: -image NAME:TAG@sha256:DIGEST -previous NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
          -profile NAME -registry ID -public-registry ID
-         [-only TEST[/RUN],...] [-parallel 4] [-accept-staging-terms] [-cli PATH] [-home PATH] [-repo .]
+         [-only TEST[/RUN],...] [-parallel 4] [-cli PATH] [-home PATH] [-repo .]
 -image can also be bunnyway/magic-postgres:TAG@sha256:DIGEST, but only with -only quick-start,retention/default-days.
 The code is 0 if the verdict is pass, 1 for a failure, 2 for a wrong command, and 3 if a result is missing.
 `
@@ -59,7 +59,6 @@ func run(args []string, out, problems io.Writer) int {
 	flags.StringVar(&c.Home, "home", os.Getenv("HOME"), "")
 	flags.StringVar(&c.Repo, "repo", ".", "")
 	flags.Func("only", "", func(s string) error { c.Only = append(c.Only, strings.Split(s, ",")...); return nil })
-	staging := flags.Bool("accept-staging-terms", false, "")
 	var result, evidence, gone string
 	var values []live.Measured
 	if args[0] == "record" {
@@ -79,9 +78,6 @@ func run(args []string, out, problems io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintln(problems, "live:", err)
 		return 1
-	}
-	if *staging {
-		c.Options = append(c.Options, "accept-staging-terms")
 	}
 	runs, err := live.List()
 	if err != nil {
