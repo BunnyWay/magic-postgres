@@ -31,9 +31,10 @@ import (
 // production directory.
 const (
 	directory = "https://acme-staging-v02.api.letsencrypt.org/directory"
-	// profile is the only one with a certificate for an IP address.
-	profile  = "shortlived"
-	httpPort = 80
+	// noDirectory leads to nobody. The image asks an authority without a setting, so the
+	// app has this one until the proof of port 80. If not, it asks the production directory.
+	noDirectory = "https://127.0.0.1:1/directory"
+	httpPort    = 80
 	// rootsDir is on the volume. The image checks a new certificate with the authorities
 	// of the system, and nobody trusts staging. SSL_CERT_DIR adds this folder.
 	rootsDir = "/var/lib/postgresql/staging-roots"
@@ -76,8 +77,8 @@ func (d *Driver) testACME(ctx context.Context) error {
 		}},
 		{"The database is not public, and the staging roots on the volume", func() (map[string]string, error) {
 			got, err := d.inside(ctx, func(got map[string]string) error {
-				if got["asked"] != "never" || got["port80"] != "closed" {
-					return stop("the image asked an authority or opened port 80 without the settings")
+				if got["port80"] != "closed" {
+					return stop("the image opened port 80 without an authority")
 				}
 				return nil
 			})
@@ -100,7 +101,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 			}
 			return map[string]string{"port_80": "random answer of the container", "port_5432_without_ALLOWED_IPS": string(o)}, nil
 		}},
-		{"Set ACME. The list applies before the certificate, and then it arrives", func() (map[string]string, error) {
+		{"Set the list and staging. The list applies before the certificate, and then it arrives", func() (map[string]string, error) {
 			if err := d.order(ctx); err != nil {
 				return nil, err
 			}
@@ -388,8 +389,7 @@ func (d *Driver) shut80(ctx context.Context) error {
 // only in the file, and never an argument.
 func (d *Driver) order(ctx context.Context) error {
 	file := filepath.Join(d.dir, privateDir, "acme.env")
-	env := "ALLOWED_IPS=" + d.spec.Allow + "\nACME_DIRECTORY=" + directory + "\nACME_ACCEPT_TERMS=yes\nACME_LISTEN=0.0.0.0:80\nACME_PUBLIC_IPS=" +
-		d.state.Endpoint.Address + "\nACME_PROFILE=" + profile + "\nSSL_CERT_DIR=" + rootsDir + "\n"
+	env := "ALLOWED_IPS=" + d.spec.Allow + "\nACME_DIRECTORY=" + directory + "\nSSL_CERT_DIR=" + rootsDir + "\n"
 	if err := os.WriteFile(file, []byte(env), 0o600); err != nil {
 		return err
 	}

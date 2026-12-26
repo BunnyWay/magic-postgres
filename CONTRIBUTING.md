@@ -63,7 +63,7 @@ Each part has one responsibility:
 ## Add a setting
 
 1. Add one entry in `internal/settings`. A secret needs `Secret: true`.
-2. If no part uses the setting yet, add it to the `notReady` list, and to the README.
+2. Add a setting only together with the part that uses it. If it can have no effect, give a warning such as `MP103`.
 3. Run `make generate`. A test fails if the table is old. Do not edit the table by hand.
 
 A problem or a log line never contains the value of a setting.

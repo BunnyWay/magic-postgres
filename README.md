@@ -25,7 +25,7 @@ Tested only in part:
 
 - **Restore of 10 GB.** Our test helper did it, and not the image.
 - **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the same code passed, but it ran on a local computer. Above 100 GB of backups, it does not work, and the storage grows.
-- **Automatic certificate.** It passed with the test directory of Let's Encrypt. No test has a renewal.
+- **Automatic certificate.** With a public endpoint, the image gets and renews a certificate from [Let's Encrypt](docs/outside.md#certificate), and accepts its terms for you. This flow and the renewal passed only local tests with a test authority, and not with the production directory of Let's Encrypt.
 
 [What is supported](docs/support.md) has the proof and the limits of each part. The [test evidence](docs/maintainers/release-gates.md#evidence-ledger) has the runs.
 
@@ -188,7 +188,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 - **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
 - **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
 - **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs `RESTORE_APPROVAL`. Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
-- **No effect yet:** `TLS_DOMAIN` without `ACME_DIRECTORY`. A wrong value still stops the start.
+- **Only with an Anycast endpoint:** `TLS_DOMAIN` and `ACME_DIRECTORY`. The [automatic certificate](docs/outside.md#certificate) needs none of them.
 
 <details>
 <summary>All settings of the current source</summary>
@@ -213,14 +213,10 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `RESTORE_TO` | Newest data | The moment to restore, for example `2025-01-31T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
 | `ALLOWED_IPS` | Nobody | IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody. |
-| `TLS_DOMAIN` | None | The domain name for the TLS certificate. |
-| `TLS_CERTIFICATE` | None | Your own TLS certificate for connections from outside, in PEM format. |
+| `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
+| `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `ACME_DIRECTORY` | None | Gets the TLS certificate from this ACME authority. It is the `https://` address of its directory. It needs the next two settings, and a name. |
-| `ACME_ACCEPT_TERMS` | None | `yes` accepts the terms of the authority. Read them first. |
-| `ACME_LISTEN` | None | Where the container answers the checks of the authority, for example `0.0.0.0:80`. Port 80 of the public address must lead to it. |
-| `ACME_PUBLIC_IPS` | None | The public IPv4 addresses for the certificate, separated by commas. Use `TLS_DOMAIN` instead if you have a domain. |
-| `ACME_PROFILE` | None | The type of the certificate, for example `shortlived`. Some authorities need it for an IP address. |
+| `ACME_DIRECTORY` | `https://acme-v02.api.letsencrypt.org/directory` | The authority for the automatic certificate. Change it only for a test. The image accepts the terms of the authority for you. |
 | `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
 | `SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |

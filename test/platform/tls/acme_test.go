@@ -198,7 +198,7 @@ func TestACME(t *testing.T) {
 			if s.Cleanup != "complete" || s.Endpoint != endRemoved {
 				t.Errorf("cleanup %q, endpoint %q", s.Cleanup, s.Endpoint)
 			}
-			if f.pushed && (!strings.Contains(f.env, "ACME_DIRECTORY=https://acme-staging-v02.") || !strings.Contains(f.env, "ACME_PUBLIC_IPS="+public+"\n")) {
+			if f.pushed && !strings.Contains(f.env, "ACME_DIRECTORY=https://acme-staging-v02.") {
 				t.Error("the settings are wrong")
 			}
 			if fault == "port 80 of a different app" && f.pushed {

@@ -20,15 +20,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/internal/access"
 	"github.com/BunnyWay/magic-postgres/internal/acmecert"
-	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 )
 
 const (
-	client = "198.51.100.7/32"
 	// leak is in each error of the authority, and must be nowhere else.
 	leak        = "TEXT-OF-THE-AUTHORITY"
 	certainLife = 160 * time.Hour
@@ -78,7 +75,7 @@ func (s *signer) Obtain(_ context.Context, o acmecert.Order, _ *acmecert.Challen
 	if err != nil {
 		return nil, err
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{DNSNames: csr.DNSNames, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(certainLife),
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{DNSNames: csr.DNSNames, IPAddresses: csr.IPAddresses, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(certainLife),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, s.root, csr.PublicKey, s.key)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), err
 }
@@ -152,6 +149,9 @@ type place struct {
 	signer *signer
 	log    journal
 	hook   *double
+	// address replaces the domain. blocked is a problem on this side.
+	address string
+	blocked bool
 
 	database *running
 	renewal  *renewal
@@ -177,14 +177,22 @@ func (p *place) start() {
 	fatal(err)
 	active, err := tlsconfig.OpenFolder(filepath.Join(p.folder, "active"), data, tlsconfig.NoGroup)
 	fatal(err)
-	names, err := tlsconfig.NewNames("db.example.com", nil)
+	domain, addresses := "db.example.com", []netip.Addr(nil)
+	if p.address != "" {
+		domain, addresses = "", []netip.Addr{netip.MustParseAddr(p.address)}
+	}
+	names, err := tlsconfig.NewNames(domain, addresses)
 	fatal(err)
 	endpoint, err := acmecert.NewEndpoint(names, true, netip.MustParseAddrPort("127.0.0.1:1"))
 	fatal(err)
 	roots := x509.NewCertPool()
 	roots.AddCert(p.signer.root)
-	issuer, err := acmecert.NewIssuer(acmecert.Config{Authority: p.signer, Endpoint: endpoint, Roots: roots})
+	var issuer tlsconfig.Issuer
+	issuer, err = acmecert.NewIssuer(acmecert.Config{Authority: p.signer, Endpoint: endpoint, Roots: roots})
 	fatal(err)
+	if p.blocked {
+		issuer = nobody{}
+	}
 	manager, err := tlsconfig.New(tlsconfig.Config{Store: store, Active: active, Names: names, Issuer: issuer, Roots: roots})
 	fatal(err)
 	state, err := manager.Prepare()
@@ -193,7 +201,10 @@ func (p *place) start() {
 	s.operations.hook = p.hook
 	p.database = &running{t: p.t, file: state.File, done: make(chan struct{})}
 	fatal(p.database.Reload())
-	p.renewal = &renewal{manager: manager, say: s.say, plan: acmecert.NewPlan(account, "https://authority.example.com/", endpoint, "")}
+	p.renewal = &renewal{manager: manager, say: s.say, plan: acmecert.NewPlan(account, "https://authority.example.com/", endpoint), open: true}
+	if p.blocked {
+		p.renewal.plan = nil
+	}
 	p.stop = p.renewal.run(p.database)
 }
 
@@ -339,27 +350,147 @@ func TestEndOfPostgres(t *testing.T) {
 	})
 }
 
-// TestACMENeedsThePlace shows that nothing happens if the answer cannot stay,
-// or without a list of clients.
-func TestACMENeedsThePlace(t *testing.T) {
-	environ := []string{"ACME_DIRECTORY=https://authority.example.com/", "ACME_ACCEPT_TERMS=yes", "ACME_LISTEN=0.0.0.0:80", "TLS_DOMAIN=db.example.com"}
-	const data = "/var/lib/postgresql/19/docker"
-	values, problems, _ := settings.Load(append(environ, "ALLOWED_IPS="+client))
-	if len(problems) > 0 {
-		t.Fatal(problems)
+// app is a supervisor directly before the start of Postgres, with a folder that
+// can stand for a volume.
+func app(t *testing.T, log *bytes.Buffer, environ ...string) *supervisor {
+	t.Helper()
+	values, problems, warnings := settings.Load(environ)
+	if len(problems)+len(warnings) > 0 {
+		t.Fatal(problems, warnings)
 	}
-	for _, volume := range []string{"", data} {
-		s := &supervisor{values: values, data: data, volume: volume}
-		var p *tlsconfig.Problem
-		if err := s.automatic(); !errors.As(err, &p) || p.Reason != reasonVolume || s.outside.renewal != nil {
-			t.Errorf("%q: %v", volume, err)
+	folder := t.TempDir()
+	return &supervisor{log: log, values: values, volume: folder, data: filepath.Join(folder, "docker")}
+}
+
+const (
+	anycast = "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:5432,9.9.9.9:80"
+	node    = "BUNNYNET_MC_HOSTIP=5.5.5.5"
+	allowed = "ALLOWED_IPS=198.51.100.7"
+)
+
+// TestAutomatic shows which start asks an authority, and what the others say. No
+// part here connects to an authority.
+func TestAutomatic(t *testing.T) {
+	const pair = "=-----BEGIN -----END "
+	for name, c := range map[string]struct {
+		environ []string
+		change  func(*supervisor)
+		// names are empty if there is no plan for an authority.
+		names string
+		says  string
+	}{
+		"address":                     {environ: []string{node, anycast, allowed}, names: "9.9.9.9"},
+		"no list":                     {environ: []string{node, anycast}, names: "9.9.9.9"},
+		"domain":                      {environ: []string{node, anycast, allowed, "TLS_DOMAIN=db.example.com"}, names: "db.example.com"},
+		"no port 80":                  {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:5432", allowed}, says: "MP614"},
+		"no port 80, domain":          {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:5432", "TLS_DOMAIN=db.example.com"}, says: "MP614"},
+		"computer":                    {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=5.5.5.5:5432,5.5.5.5:80", allowed}},
+		"only port 80":                {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:80", allowed}},
+		"web app":                     {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:80,9.9.9.9:443", allowed}},
+		"other port of Postgres":      {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:6432,9.9.9.9:80", allowed}},
+		"web app, domain":             {environ: []string{node, "BUNNYNET_MC_PUBLIC_ENDPOINTS=9.9.9.9:80,9.9.9.9:443", "TLS_DOMAIN=db.example.com"}, says: "MP103"},
+		"no variable":                 {environ: []string{allowed}},
+		"private domain":              {environ: []string{node, anycast, allowed, "TLS_DOMAIN=db.local"}, says: "Set TLS_DOMAIN to a domain name"},
+		"private domain, no variable": {environ: []string{"TLS_DOMAIN=db.local", allowed}, says: "MP103"},
+		"domain, no variable":         {environ: []string{"TLS_DOMAIN=db.example.com"}, says: "MP103"},
+		"own certificate, no list":    {environ: []string{node, anycast, "TLS_CERTIFICATE" + pair, "TLS_KEY" + pair}, says: "MP609"},
+		"no volume":                   {environ: []string{node, anycast, allowed}, change: func(s *supervisor) { s.volume = "" }, says: "MP614"},
+		"volume at PGDATA":            {environ: []string{node, anycast, allowed}, change: func(s *supervisor) { s.volume = s.data }, says: "MP614"},
+		"unsafe folder": {environ: []string{node, anycast, allowed}, says: "MP614", change: func(s *supervisor) {
+			if err := errors.Join(os.Mkdir(s.data+".acme", 0o700), os.Chmod(s.data+".acme", 0o777)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var log bytes.Buffer
+			s := app(t, &log, c.environ...)
+			if c.change != nil {
+				c.change(s)
+			}
+			if s.values.IsSet(settings.TLSCertificate) {
+				s.secure(c.environ)
+			} else {
+				s.automatic(c.environ)
+			}
+			var names string
+			if w := s.outside.renewal; w != nil && w.plan != nil {
+				names = w.names.Domain()
+				for _, a := range w.names.Addresses() {
+					names += a.String()
+				}
+			}
+			if names != c.names {
+				t.Errorf("the names are %q", names)
+			}
+			if text := log.String(); (c.says == "") != (text == "") || !strings.Contains(text, c.says) {
+				t.Errorf("the log is:\n%s", text)
+			}
+			if w := s.outside.renewal; c.says == "MP614" && w != nil && w.run(nil) == nil {
+				t.Error("there is no end")
+			}
+			if (strings.HasPrefix(name, "no port 80") || name == "private domain") && s.outside.renewal != nil {
+				t.Error("the certificate of an authority stays in use")
+			}
+		})
+	}
+}
+
+// TestProblemHere shows that a problem on this side keeps the last certificate of
+// the authority in use, and asks nobody.
+func TestProblemHere(t *testing.T) {
+	at(t, func(t *testing.T, p *place) {
+		p.start()
+		p.sleep(time.Minute)
+		good := p.renewal.manager.State()
+		if good.Waiting {
+			t.Fatal("there is no certificate")
 		}
-	}
-	var log bytes.Buffer
-	s := &supervisor{log: &log, data: data, volume: "/var/lib/postgresql"}
-	s.values, _, _ = settings.Load(environ)
-	s.secure(environ)
-	if s.outside.renewal != nil || s.server != nil || s.outside.rules != access.Pod || !strings.Contains(log.String(), message.CertificateUnused.Code) {
-		t.Errorf("%+v\n%s", s.outside, log.String())
-	}
+		p.stop()
+		p.blocked = true
+		p.start()
+		p.sleep(2 * certainLife)
+		p.shows("with a problem here", good)
+		tells := strings.Join((&outside{manager: p.renewal.manager, renewal: p.renewal}).instructions(), " ")
+		if !strings.Contains(tells, "until you correct the problem in MP614") || strings.Contains(tells, "until a new certificate arrives") {
+			t.Errorf("after the end, the instructions are %q", tells)
+		}
+		if p.signer.asked != 1 {
+			t.Errorf("%d requests", p.signer.asked)
+		}
+	})
+}
+
+// TestInstructionsAfterAProblemHere shows that clients can check the self-signed
+// certificate if no other one is on its way.
+func TestInstructionsAfterAProblemHere(t *testing.T) {
+	at(t, func(t *testing.T, p *place) {
+		p.blocked = true
+		p.start()
+		tells := strings.Join((&outside{manager: p.renewal.manager, renewal: p.renewal}).instructions(), "\n")
+		for _, want := range []string{"`sslmode=verify-ca` and `sslrootcert=server.crt`", "BEGIN CERTIFICATE", p.renewal.manager.State().Fingerprint} {
+			if !strings.Contains(tells, want) {
+				t.Errorf("%q is not in the instructions:\n%s", want, tells)
+			}
+		}
+		if strings.Contains(tells, "arrives") {
+			t.Errorf("the customer waits for nothing:\n%s", tells)
+		}
+	})
+}
+
+// TestNewAddress has a different public address after a restart.
+func TestNewAddress(t *testing.T) {
+	at(t, func(t *testing.T, p *place) {
+		for i, address := range []string{"9.9.9.9", "8.8.8.8"} {
+			p.address = address
+			p.start()
+			p.sleep(time.Minute)
+			c, _ := p.database.Certificate(t.Context())
+			if len(c.IPAddresses) != 1 || c.IPAddresses[0].String() != address || p.signer.asked != i+1 {
+				t.Errorf("%s: the certificate is for %v, after %d requests", address, c.IPAddresses, p.signer.asked)
+			}
+			p.stop()
+		}
+	})
 }

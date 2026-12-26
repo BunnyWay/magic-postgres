@@ -1,6 +1,14 @@
 # acmecert
 
-Gets and renews the certificate of a public authority. `tlsconfig` checks, stores, and publishes it. `internal/supervisor/renewal.go` connects it with the database, only if the customer sets the `ACME_` settings. **It got one certificate from the staging directory of Let's Encrypt on Magic Containers. No test has the production directory or a renewal with a real authority.**
+Gets and renews the certificate of a public authority. `tlsconfig` checks, stores, and publishes it. `internal/supervisor/renewal.go` connects it with the database. No setting is necessary:
+
+1. The platform sets `BUNNYNET_MC_PUBLIC_ENDPOINTS` when it creates the container. `internal/settings/acme.go` finds the Anycast address there. It skips the address of the computer, and IPv6. The platform does not tell where a port leads, so only an address with public port 5432 is for Postgres.
+2. If the address has port 80, the image orders a certificate with the profile `shortlived` from Let's Encrypt. It accepts the terms for the customer. `TLS_DOMAIN` replaces the address, and `ACME_DIRECTORY` the authority.
+3. Port 80 of the container is open only during an order.
+
+With `TLS_CERTIFICATE`, without the variable, without public port 5432, without port 80, with a private domain, or without a volume, nobody asks an authority. Without port 80 or with a private domain, Postgres uses the self-signed certificate, also if the volume has one of the authority. Without public port 5432, the start is the same as without the variable: the self-signed certificate with `ALLOWED_IPS`, and no TLS without it.
+
+**The automatic flow and the renewal have no live proof yet.** An older image got one certificate from the staging directory on Magic Containers, with settings that do not exist any more.
 
 | Part | Responsibility |
 |---|---|
@@ -11,7 +19,7 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 | `Authority` | The seam for the ACME library. |
 | `ACME` | Connects [acmez](https://github.com/mholt/acmez) to the seam. |
 | `Account` | The account keys, on the volume and outside the database folder. |
-| `Plan` | The time of the next request, next to the account keys. |
+| `Plan` | The time of the next request and the last failed checks, next to the account keys. |
 
 ## Rules
 
@@ -30,13 +38,15 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 | Certificate that nobody can use | 34 hours |
 | `Later` from the authority | Its time, up to 48 hours |
 
-Each pause after a failure also gets a random part of up to a quarter. The `Plan` is on the volume before each request, so a crash or a restart does not make the pause shorter. If the volume does not accept it, nobody asks the authority. A different setup has its own plan.
+Each pause after a failure also gets a random part of up to a quarter. The `Plan` is on the volume before each request, so a crash or a restart does not make the pause shorter. If the volume does not accept it, nobody asks the authority.
+
+Each name has its own plan for each authority, because Let's Encrypt counts in this way: 5 failed checks of a name in one hour. After 5 failures, the next request waits until the first of them is one hour old. A success does not remove them from the plan. A change of a setting never makes the pause of a name shorter.
 
 ## The ACME library
 
 `acmez` does the protocol. The bridge adds these rules:
 
-- There is no default authority. `NewACME` needs its address, and `AcceptTerms`.
+- `NewACME` needs the address of the authority. The default is in the settings.
 - Each authority has its own account key. The key is on the volume before the authority gets it.
 - An unsafe or damaged key file stops the requests. The image does not replace it.
 - The only check is HTTP-01. A profile that the authority does not have is a failure.
@@ -53,4 +63,4 @@ Each pause after a failure also gets a random part of up to a quarter. The `Plan
 | `TestRefusals`, `TestRetryAfter` | Pebble with changed answers | The rules above |
 | All others | A fake in memory | The guard and the controller, with the clock of `testing/synctest` |
 
-No test connects to a different computer.
+No test connects to a different computer. In each container of the tests, the names of Let's Encrypt lead to `127.0.0.1`.

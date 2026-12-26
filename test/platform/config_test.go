@@ -96,7 +96,7 @@ func TestTemplates(t *testing.T) {
 		r, name = configured(t, Standalone)
 		text := filled(t, "standalone/external.template.jsonc", r, name)
 		r.refused(r.CheckConfig(name, []byte(strings.Replace(text, "192.0.2.1", "0.0.0.0/0", 1))), "ALLOWED_IPS")
-		r.refused(r.CheckConfig(name, []byte(strings.Replace(text, `"TLS_KEY"`, `"X"`, 1))), "TLS_KEY")
+		r.refused(r.CheckConfig(name, []byte(strings.Replace(text, `, { "public": 80, "container": 80 }`, "", 1))), "two public ports")
 		r.refused(r.CheckConfig(name, []byte(filled(t, "standalone/app.template.jsonc", r, name))), "public")
 	})
 	t.Run("no zone", func(t *testing.T) {

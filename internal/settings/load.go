@@ -110,7 +110,10 @@ func (v Values) combinations() (problems []string) {
 	if v.IsSet(TLSCertificate) && v.IsSet(TLSDomain) {
 		problems = append(problems, TLSDomain+" and "+TLSCertificate+" must not be set together. Select one.")
 	}
-	return append(problems, v.acme()...)
+	if v.IsSet(TLSCertificate) && v.IsSet(ACMEDirectory) {
+		problems = append(problems, ACMEDirectory+" and "+TLSCertificate+" must not be set together. Select one.")
+	}
+	return problems
 }
 
 // known tells if a name is a setting, or the "_FILE" name of one.

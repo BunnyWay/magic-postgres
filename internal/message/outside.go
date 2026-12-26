@@ -22,7 +22,7 @@ var (
 	})
 	CertificateNew = add(Message{
 		Code: "MP608", Level: Info,
-		What: "Postgres uses a new certificate. Connections from outside are possible.",
+		What: "Postgres uses a new certificate.",
 		Data: "The database did not stop, and open connections continue.",
 		Next: "If your clients have a copy of the old certificate, replace it.",
 	})
@@ -55,5 +55,11 @@ var (
 		What: "The image cannot keep the certificate of the authority on the volume.",
 		Data: "Connections work. After a restart, Postgres can use a self-signed certificate for some time.",
 		Next: "Correct the volume before you start the container again.",
+	})
+	CertificateImpossible = add(Message{
+		Code: "MP614", Level: Warning,
+		What: "The image cannot get a certificate from an authority, so it does not ask for one.",
+		Data: "This has no effect on the data or on the access. Postgres uses its last certificate, or a self-signed one.",
+		Next: "Correct the problem above, then start the container again. Until then, sslmode=verify-full can fail.",
 	})
 )

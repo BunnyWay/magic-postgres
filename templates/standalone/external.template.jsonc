@@ -1,4 +1,5 @@
-// Postgres alone, open to the addresses in ALLOWED_IPS, with your certificate.
+// Postgres alone, open to the addresses in ALLOWED_IPS. The image gets its
+// certificate from Let's Encrypt, and accepts its terms for you.
 // Guide: docs/magic-containers.md
 //
 // The CLI refuses this file until "size" is a number.
@@ -24,13 +25,11 @@
           "S3_BUCKET": "REPLACE_STORAGE_ZONE",
           "S3_SECRET_KEY": "SECRET_S3_SECRET_KEY",
           // The addresses of your clients, separated by commas. Never /0.
-          "ALLOWED_IPS": "REPLACE_ALLOWED_IPS",
-          "TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE",
-          "TLS_KEY": "SECRET_TLS_KEY"
+          "ALLOWED_IPS": "REPLACE_ALLOWED_IPS"
         },
-        // This makes the port public.
+        // This makes both ports public. Port 80 is only for the checks of Let's Encrypt.
         "endpoints": [
-          { "type": "anycast", "ports": [{ "public": 5432, "container": 5432 }] }
+          { "type": "anycast", "ports": [{ "public": 5432, "container": 5432 }, { "public": 80, "container": 80 }] }
         ],
         // Whole GB, from 1 to 100. You can make it larger later, but not smaller.
         "volumes": [

@@ -82,6 +82,8 @@ type app struct {
 	authority     *authority
 	store, active *tlsconfig.Folder
 	jitter        func(time.Duration) time.Duration
+	// names are for the next start.
+	names tlsconfig.Names
 	// plan is nil without a place on the volume.
 	plan *Plan
 
@@ -123,7 +125,7 @@ func (a *app) lastErr(k Kind) (err error) {
 
 func newApp(t *testing.T) *app {
 	t.Helper()
-	a := &app{t: t, authority: newAuthority(t), jitter: func(most time.Duration) time.Duration { return most / 2 }}
+	a := &app{t: t, names: names(t, "", "9.9.9.9"), authority: newAuthority(t), jitter: func(most time.Duration) time.Duration { return most / 2 }}
 	folder := t.TempDir()
 	for name, f := range map[string]**tlsconfig.Folder{"store": &a.store, "active": &a.active} {
 		var err error
@@ -138,7 +140,7 @@ func newApp(t *testing.T) *app {
 // start does what the supervisor will do.
 func (a *app) start() {
 	a.t.Helper()
-	n := names(a.t, "", "9.9.9.9")
+	n := a.names
 	issuer := newIssuer(a.t, a.authority, n)
 	var err error
 	if a.manager, err = tlsconfig.New(tlsconfig.Config{Store: a.store, Active: a.active, Names: n, Issuer: issuer, Roots: a.authority.roots()}); err != nil {

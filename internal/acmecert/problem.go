@@ -12,7 +12,6 @@ import "github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 // These reasons add to those of tlsconfig. The type is the same, so that a
 // caller needs only one way to show them.
 const (
-	ReasonTerms     tlsconfig.Reason = "nobody accepted the terms of the authority"
 	ReasonDirectory tlsconfig.Reason = "the address of the authority is not correct"
 	ReasonAccount   tlsconfig.Reason = "the image cannot use the key of its account at the authority"
 	ReasonEndpoint  tlsconfig.Reason = "the address for the checks of the authority is not correct"

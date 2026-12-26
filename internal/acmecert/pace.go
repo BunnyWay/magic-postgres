@@ -3,6 +3,7 @@ package acmecert
 import (
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
@@ -12,6 +13,9 @@ import (
 // The limits of Let's Encrypt are the reason for these values: 5 failed checks
 // of a name in one hour, and 5 certificates with the same names in 7 days.
 const (
+	mostChecks  = 5
+	checkWindow = time.Hour
+
 	// startSpread keeps many apps that start together apart.
 	startSpread = 30 * time.Second
 	// longestSpread limits the random delay of a renewal.
@@ -34,6 +38,39 @@ type pace struct {
 	jitter   func(most time.Duration) time.Duration
 	failures int
 	next     time.Time
+	// checks are the last failed checks of the names, the oldest first. A success
+	// does not remove them, because the authority still counts them.
+	checks []time.Time
+}
+
+// begin counts a request as a failed check before its end, at the latest time that
+// is possible.
+func (p *pace) begin() {
+	p.checks = append(p.checks, wall().Add(requestTime))
+	p.checks = p.checks[max(0, len(p.checks)-mostChecks):]
+}
+
+// end corrects what begin counted.
+func (p *pace) end(failed bool) {
+	last := len(p.checks) - 1
+	if failed {
+		p.checks[last] = wall()
+	} else {
+		p.checks = p.checks[:last]
+	}
+}
+
+// hold makes the next request wait until the authority permits one more failed
+// check.
+func (p *pace) hold() {
+	if len(p.checks) >= mostChecks {
+		p.next = latest(p.next, p.checks[len(p.checks)-mostChecks].Add(checkWindow))
+	}
+}
+
+// forget removes the checks that do not count any more.
+func (p *pace) forget() {
+	p.checks = slices.DeleteFunc(p.checks, func(at time.Time) bool { return wall().Sub(at) >= checkWindow })
 }
 
 // spread returns a random time up to "most".
@@ -57,27 +94,28 @@ func (p *pace) resume(plan *Plan) {
 	if plan == nil {
 		return
 	}
-	failures, next, err := plan.load()
-	switch {
-	case err != nil:
-		// Nobody knows what happened before, so this counts as a failure.
+	before, err := plan.load()
+	if err != nil {
+		// Nobody knows what happened before, so this counts as all failures that are
+		// possible.
+		p.checks = slices.Repeat([]time.Time{wall()}, mostChecks)
 		p.bad(err, false)
-	case !next.IsZero():
-		p.failures = failures
-		// The clock from before can be wrong.
-		if latest := wall().Add(longestPause); next.After(latest) {
-			next = latest
-		}
-		if next.After(p.next) {
-			p.next = next
-		}
+		return
 	}
+	p.failures = before.Failures
+	// The clock from before can be wrong.
+	p.next = latest(p.next, earliest(before.Next, wall().Add(longestPause)))
+	for _, at := range before.Checks {
+		p.checks = append(p.checks, earliest(at, wall().Add(requestTime)))
+	}
+	p.hold()
 }
 
 // good plans the renewal of a certificate.
 func (p *pace) good(renewAt, ends time.Time) {
 	p.failures = 0
 	p.next = renewAt.Add(p.spread(min(ends.Sub(renewAt)/10, longestSpread)))
+	p.hold()
 }
 
 // bad plans the next try after a failure. "spent" tells that the authority gave
@@ -102,6 +140,7 @@ func (p *pace) bad(err error, spent bool) {
 		wait = max(wait, min(later.After, longestLater))
 	}
 	p.next = wall().Add(wait + p.spread(wait/4))
+	p.hold()
 }
 
 // unreachable tells that the authority could not connect to port 80.
@@ -114,3 +153,17 @@ func (p *pace) due() bool { return !wall().Before(p.next) }
 
 // wall is the time without the part that stops while the node sleeps.
 func wall() time.Time { return time.Now().Round(0) }
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func earliest(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}

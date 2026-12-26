@@ -8,7 +8,7 @@ The first two templates passed the steps of this guide on Magic Containers. **No
 |---|---|---|
 | `sidecar/app.template.jsonc` | Your app and Postgres in one pod | None |
 | `standalone/app.template.jsonc` | Postgres alone. Only the console can connect. | None |
-| `standalone/external.template.jsonc` | Postgres alone, for clients on a list | Port 5432, with your certificate |
+| `standalone/external.template.jsonc` | Postgres alone, for clients on a list | Port 5432, and port 80 for the certificate |
 
 All of them have one region, one instance, and a volume at `/var/lib/postgresql`. **Do not change these.** Each other instance gets its own empty volume.
 
@@ -64,7 +64,7 @@ Choose your own name. `bunny storage regions` lists the regions. The key can rea
    |---|---|---|
    | Sidecar | `sidecar/app.template.jsonc` | `sidecar/env.template` |
    | Standalone | `standalone/app.template.jsonc` | `standalone/env.template` |
-   | Standalone, open | `standalone/external.template.jsonc` | `standalone/external.env.template` |
+   | Standalone, open | `standalone/external.template.jsonc` | `standalone/env.template` |
 
 2. Replace each `REPLACE_…`, see [The values](#the-values). For the size, also remove the quotes.
 3. Keep a copy of the secrets in your password manager. **Without `BACKUP_PASSPHRASE`, nobody can read the backups.**
@@ -145,30 +145,41 @@ bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 -
 
 Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
-1. Get a certificate for a domain name, for example `db.example.com`. This template does not get one itself: see [the parts that are off](#parts-that-are-off).
-2. Write the certificate and the key into `.env`, between the quotes.
-3. Set `ALLOWED_IPS` to the IPv4 addresses of your clients. `check.sh` refuses `/0`.
-4. Deploy the new app. Then find the address, and create an A record for it:
+**The image gets its certificate from Let's Encrypt, and accepts the terms of Let's Encrypt for you.** You set nothing for this. The endpoint has port 80 only for the checks. Keep public port 5432: with a different one, [set your own certificate](outside.md#what-the-certificate-needs). The automatic flow and the renewal have [no live proof yet](outside.md#certificate).
+
+1. Set `ALLOWED_IPS` to the IPv4 addresses of your clients. `check.sh` refuses `/0`.
+2. Deploy the new app. Then find the address:
 
    ```sh
    bunny apps endpoints list
    ```
 
-5. Connect with a full check of the certificate. `system` needs `psql` 16 or later. For your own authority, use the path of its certificate.
+3. Wait for the message in the log. `HOST` must be a name in the certificate:
+
+   | Certificate | Message | `HOST` |
+   |---|---|---|
+   | Automatic | `MP608`. Before it, only `sslmode=require` works. | The public address |
+   | Automatic, with `TLS_DOMAIN` | `MP608`, after the change of the setting | Your domain |
+   | Your own | `MP605`, at the start | A domain or an address in your certificate |
+
+   After a restart, the certificate is already on the volume. Then `MP608` does not come, and `MP605` has the steps.
+4. Connect with a full check of the certificate. `system` needs `psql` 16 or later. If your own certificate is from your own authority, use the path of its certificate instead of `system`. With a different public port, add `port=PORT`.
 
    ```sh
-   psql "host=db.example.com user=postgres dbname=postgres sslmode=verify-full sslrootcert=system"
+   psql "host=HOST user=postgres dbname=postgres sslmode=verify-full sslrootcert=system"
    ```
 
-6. Prove that the door is closed for all others. Both must fail:
+5. Prove that the door is closed for all others. Both must fail:
    - the same command from an address that is not on the list;
    - `sslmode=disable` from an address on the list.
 
-**If step 6 fails, remove the endpoint immediately** with `bunny apps endpoints remove ENDPOINT_ID`. If an address on the list cannot connect, the platform possibly hides it. Do not make the list wider.
+**If step 5 fails, remove the endpoint immediately** with `bunny apps endpoints remove ENDPOINT_ID`. If an address on the list cannot connect, the platform possibly hides it. Do not make the list wider.
 
 `sslmode=require` encrypts, but does not check the server. For daily work, create [a user for your app](extensions.md#a-user-for-your-app).
 
-**Renew the certificate yourself.** Change both values with a file, [as below](#a-secret). Put each value between double quotes. An expired certificate closes the access with `MP606`.
+**For a domain name,** create an A record with the address. Then set `TLS_DOMAIN`, [as below](#a-setting-that-is-not-a-secret), and do the steps 3 to 5 again.
+
+**For your own certificate,** add `"TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE"` and `"TLS_KEY": "SECRET_TLS_KEY"` to `env` before the deploy. Write both values into `.env`, between double quotes. For a domain in it, create an A record with the address. You can then remove port 80. Renew this certificate yourself: change both values with a file, [as below](#a-secret). If it expires, the access closes with `MP606`.
 
 ## Change something later
 
@@ -320,7 +331,6 @@ More: [Backups](backups.md).
 |---|---|---|
 | Automatic restore | Each restore needs an approval. | The proof of a single instance. See [Restore](restore.md#limits). |
 | Proof of a single instance | A lock finds a second container only on the same volume. Run only one app for each backup ID. | S3 has no safe lock. |
-| Certificate from Let's Encrypt (ACME) | Off without the `ACME_` settings. It passed one run with the test directory of Let's Encrypt. | No test has the production directory, a renewal, or a domain name. See [Connect from outside](outside.md#certificate-from-an-authority). |
 
 ## What is not proven
 
@@ -331,6 +341,7 @@ Postgres also stopped cleanly under load: in 3.3 and 5.4 seconds, with 50 update
 Each point below still needs a test there with your approval:
 
 - The template with a public endpoint, and the command that adds an endpoint for your app.
+- The automatic certificate from the production directory of Let's Encrypt, its renewal, and a domain name.
 - The steps in the dashboard to [move or add a volume](#the-volume).
 - A deploy, `apps console`, and `apps env push` with the Bunny CLI 0.25.1. The tests used [an older build](#before-you-start).
 - The steps to add a registry. The tests used one that existed.

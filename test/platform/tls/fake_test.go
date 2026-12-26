@@ -269,6 +269,10 @@ func (f *fake) deploy(dir string) (string, int) {
 		return hunter, 1
 	}
 	db := file.App.Containers[database]
+	if len(db.Endpoints) > 0 && db.Env["ACME_DIRECTORY"] != noDirectory {
+		// The image would ask the production directory of Let's Encrypt.
+		return hunter, 1
+	}
 	f.number++
 	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry,
 		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}}

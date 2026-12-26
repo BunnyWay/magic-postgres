@@ -31,7 +31,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 |---|---|---|---|
 | `MP101` | REFUSED | Some settings are wrong. The log lists all of them, without the values. | Correct them. |
 | `MP102` | WARNING | A name is unknown, probably a typing error. | Correct or remove it. |
-| `MP103` | WARNING | This version does not use some settings. | Do not rely on them. |
+| `MP103` | WARNING | `TLS_DOMAIN` or `ACME_DIRECTORY` has no effect, because the app has no Anycast address for Postgres. | Add the [endpoint](outside.md#what-the-certificate-needs), or remove the setting. |
 | `MP104` | WARNING | The image ignores options of the official image. | See [Official Postgres image](official-image.md). |
 
 ## Start and stop
