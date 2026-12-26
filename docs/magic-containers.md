@@ -16,7 +16,7 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
-- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](versioning.md). There is no release yet, only test images with a tag `candidate-…`. Use the digest from the summary of "Verify", see [Private release](private-release.md).
+- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](versioning.md). There is no release yet, only candidates, for example `19.0-v1.rc1`. Use the digest from the summary of "Verify", see [Private release](private-release.md).
 - **Pull access,** see the next section.
 - **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
 - **Bunny CLI 0.22.0.** The `apps` commands are a preview, and a different version can behave differently.

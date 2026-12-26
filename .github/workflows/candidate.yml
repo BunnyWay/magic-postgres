@@ -13,11 +13,16 @@ on:
         description: Push to the private package. Without it, the run only builds the image.
         type: boolean
         default: false
+      tag:
+        description: The next candidate tag, for example 19.0-v1.rc1. Only needed to publish.
+        type: string
+        default: ""
 
 permissions: {}
 
+# One group with the release tags, so that the next number cannot change during a run.
 concurrency:
-  group: candidate
+  group: image-tags
   cancel-in-progress: false
 
 jobs:
@@ -37,6 +42,7 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           PUBLISH: ${{ inputs.publish }}
+          TAG: ${{ inputs.tag }}
           PUBLISH_SWITCH: ${{ vars.PRIVATE_CANDIDATE_PUBLISH }}
           GH_TOKEN: ${{ github.token }}
 
@@ -65,6 +71,7 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           SOURCE: source
+          TAG: ${{ inputs.tag }}
           ARCHIVE: ${{ inputs.publish && format('{0}/candidate.tar', runner.temp) || '' }}
       - if: inputs.publish
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -102,6 +109,7 @@ jobs:
         run: bash .github/scripts/publish.sh
         env:
           COMMIT: ${{ inputs.commit }}
+          TAG: ${{ inputs.tag }}
           ARCHIVE: ${{ runner.temp }}/candidate/candidate.tar
           ARCHIVE_SHA256: ${{ needs.build.outputs.archive-sha256 }}
           IMAGE_ID: ${{ needs.build.outputs.image-id }}

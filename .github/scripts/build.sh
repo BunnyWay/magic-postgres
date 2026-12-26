@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the candidate from the source of COMMIT. It runs no tests: the full
 # suite ran on this commit before. It needs no token, and it never pushes.
-# Input: COMMIT, SOURCE (a checkout of COMMIT). With ARCHIVE, it writes the image to this file.
+# Input: COMMIT, SOURCE (a checkout of COMMIT). With ARCHIVE, it writes the image to
+# this file, and TAG must agree with the image.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_commit
@@ -27,9 +28,11 @@ labeled=$(build --label "org.opencontainers.image.revision=$COMMIT" \
   --label "org.opencontainers.image.base.digest=sha256:$base" -t "$candidate") || exit 1
 [[ $labeled == "$base" ]] || refuse "The base image changed during the build."
 # "Verify" needs these values after the push, so a missing one must stop here.
-image_facts "$candidate"
+facts=$(image_facts "$candidate") || exit 1
+echo "$facts"
 
 if [[ -n ${ARCHIVE:-} ]]; then
+  need_version "$facts"
   docker save --output "$ARCHIVE" "$candidate"
   sum=$(sha256sum "$ARCHIVE")
   id=$(docker image inspect --format '{{.Id}}' "$candidate")

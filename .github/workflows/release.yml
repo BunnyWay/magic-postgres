@@ -11,18 +11,19 @@ on:
         type: string
         required: true
       digest:
-        description: The digest that passed all release gates, with sha256.
+        description: The digest of the last candidate, after all release gates, with sha256.
         type: string
         required: true
       tag:
-        description: PostgreSQL version and UTC build time, for example 19.0-20261225T1114Z.
+        description: PostgreSQL version and the next release number, for example 19.0-v1.
         type: string
         required: true
 
 permissions: {}
 
+# One group with the candidates, so that the last candidate cannot change during a run.
 concurrency:
-  group: release
+  group: image-tags
   cancel-in-progress: false
 
 jobs:

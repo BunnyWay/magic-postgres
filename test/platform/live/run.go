@@ -77,8 +77,6 @@ func (c Config) Check() error {
 		return errors.New("both images have the same digest, so there is no update")
 	case len(c.Commit) != 40 || strings.Trim(c.Commit, "0123456789abcdef") != "":
 		return errors.New("the commit needs 40 characters")
-	case strings.Contains(c.Image, ":candidate-") && !strings.Contains(c.Image, ":candidate-"+c.Commit+"-"):
-		return errors.New("the tag of the image has a different commit")
 	case !(c.Spent >= 0 && c.Limit > 0 && c.Spent+c.Limit <= platform.TotalLimit):
 		return fmt.Errorf("the cost of earlier runs and the limit must be known, and together %d USD at most", platform.TotalLimit)
 	case c.Parallel < 1 || c.Parallel > 4:

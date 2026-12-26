@@ -11,9 +11,9 @@ import (
 
 func TestCodes(t *testing.T) {
 	root, commit := filepath.Join(t.TempDir(), "root"), strings.Repeat("1", 40)
-	image := platform.Repository + ":candidate-" + commit + "-1@sha256:" + strings.Repeat("ab", 32)
+	image := platform.Repository + ":19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	with := func(command string, more ...string) []string {
-		return append([]string{command, "-image", image, "-previous", platform.Repository + ":old@sha256:" + strings.Repeat("cd", 32),
+		return append([]string{command, "-image", image, "-previous", platform.Repository + ":19.0-v1@sha256:" + strings.Repeat("cd", 32),
 			"-commit", commit, "-root", root, "-spent-usd", "100", "-limit-usd", "100"}, more...)
 	}
 	for name, x := range map[string]struct {
@@ -27,8 +27,7 @@ func TestCodes(t *testing.T) {
 		"plan":              {with("plan"), 0, "Starts nothing"},
 		"plan of one":       {with("plan", "-only", "tls"), 0, "| tls/outside |"},
 		"no such test":      {with("plan", "-only", "x"), 1, "no test has the name"},
-		"no digest":         {with("run", "-image", platform.Repository+":v1"), 1, "DIGEST"},
-		"other commit":      {with("run", "-commit", strings.Repeat("2", 40)), 1, "different commit"},
+		"no digest":         {with("run", "-image", platform.Repository+":19.0-v2.rc1"), 1, "DIGEST"},
 		"unknown cost":      {with("run", "-spent-usd", "-1"), 1, "must be known"},
 		"no production":     {with("run", "-accept-production-terms"), 2, "live plan"},
 		"no results":        {with("table"), 3, "verdict=open"},

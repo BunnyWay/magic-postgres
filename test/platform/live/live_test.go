@@ -91,7 +91,7 @@ func TestComplete(t *testing.T) {
 	}
 
 	// The same folder with a different image: nothing counts.
-	r.Image, r.Commit = name("candidate-"+strings.Repeat("2", 40)+"-1", "d"), strings.Repeat("2", 40)
+	r.Image, r.Commit = name("19.0-v2.rc2", "d"), strings.Repeat("2", 40)
 	report, err := r.Table(must(List()))
 	if err != nil {
 		t.Fatal(err)

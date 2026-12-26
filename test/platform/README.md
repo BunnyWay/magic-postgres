@@ -12,7 +12,7 @@ One command does all live tests of a release on one image. It starts the tools o
 go build -o /tmp/live ./test/platform/live/cmd/live
 options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    # the image of the release
   -previous ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST        # the last good image, for the update
-  -commit COMMIT                                                               # 40 characters, the source of the image
+  -commit COMMIT                                                               # 40 characters, from the summary of "Verify"
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
   -spent-usd N                                                                 # the sum of all runs before this release
   -limit-usd 120)                                                              # for this release

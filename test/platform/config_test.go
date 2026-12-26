@@ -20,7 +20,7 @@ func filled(t *testing.T, path string, r *rig, name string) string {
 	_, digest, _ := strings.Cut(spec.Image, "@sha256:")
 	return strings.NewReplacer(
 		"REPLACE_APP_NAME", name, "REPLACE_REGION", spec.Region,
-		"REPLACE_TAG", "v1", "REPLACE_DIGEST", digest,
+		"REPLACE_TAG", "19.0-v2.rc1", "REPLACE_DIGEST", digest,
 		"REPLACE_GHCR_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
 		"REPLACE_S3_ENDPOINT", "https://s3.example.com",
 		"REPLACE_STORAGE_ZONE", r.run().ID+"-backup", `"REPLACE_SIZE_GB"`, "5",
@@ -61,8 +61,8 @@ func TestTemplates(t *testing.T) {
 				"other region":     {`["DE"]`, `["NY"]`, "region"},
 				"two regions":      {`["DE"]`, `["DE", "NY"]`, "region"},
 				"two instances":    {`"max": 1`, `"max": 2`, "instance"},
-				"other tag":        {"magic-postgres-candidate:v1@", "magic-postgres-candidate:v2@", "image"},
-				"no digest":        {"magic-postgres-candidate:v1@sha256:0123456789abcdef", "magic-postgres-candidate:v1", "image"},
+				"other tag":        {"magic-postgres-candidate:19.0-v2.rc1@", "magic-postgres-candidate:19.0-v2.rc2@", "image"},
+				"no digest":        {"magic-postgres-candidate:19.0-v2.rc1@sha256:0123456789abcdef", "magic-postgres-candidate:19.0-v2.rc1", "image"},
 				"no registry":      {`"registry": "11"`, `"registry": ""`, "registry"},
 				"larger volume":    {`"size": 5`, `"size": 6`, "volume"},
 				"size as text":     {`"size": 5`, `"size": "5"`, "form"},

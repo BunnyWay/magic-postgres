@@ -228,7 +228,7 @@ func name(tag, letter string) string {
 func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
-	r.Config = Config{Image: name("candidate-"+strings.Repeat("1", 40)+"-1", "a"), Previous: name("canary", "c"), Commit: strings.Repeat("1", 40),
+	r.Config = Config{Image: name("19.0-v2.rc1", "a"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
 		Root: filepath.Join(home, "root"), Spent: 100, Limit: 200, Parallel: 4, Options: []string{"accept-staging-terms"},
 		CLI: filepath.Join(home, "path", "bunny"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())

@@ -40,6 +40,7 @@ case "$1" in
   save) echo image >"$3" ;;
   pull) [[ $PULL_FAILS == no ]] ;;
   buildx)
+    if [[ $3 == inspect && $4 != --format ]]; then echo "${REGISTRY_ANSWER/TAG/$4}" >&2; [[ $REGISTRY_ANSWER == Name:* ]]; exit; fi
     [[ $3 != "$TAG_FAILS_AT" ]] || exit 1
     [[ $3 != create || $OPENS == no ]] || touch "$CALLS.public"
     [[ $3 != inspect ]] || echo "$TAGGED" ;;
@@ -87,6 +88,18 @@ metadata() { # digest of the base image
 package='{"name":"magic-postgres-candidate","package_type":"container","visibility":"private","owner":{"login":"BunnyWay"},"repository":{"full_name":"BunnyWay/magic-postgres","private":true}}'
 workflow_package=${package%,\"repository\"*}\}
 
+# The versions of the package: "DIGEST TAG..." for each one. The digest is one letter.
+versions() {
+  local version digest tags
+  printf 'VERSIONS='
+  for version in "$@"; do
+    read -r digest tags <<<"$version"
+    printf '{"digest":"sha256:%s","tags":["%s"]}' "$(repeat "$digest" 64)" "${tags// /\",\"}"
+  done
+}
+old="1 candidate-$sha-7-1" canary="2 canary-e8159a0-7" # Tags from before the numbers.
+candidate=19.0-v1.rc1 release=19.0-v1
+
 # The good state. Each case changes one thing.
 good=(
   "PATH=$work/bin:$PATH" "CALLS=$work/calls" "HOME=$work" "TMPDIR=$work"
@@ -101,13 +114,13 @@ good=(
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
   "METADATA=$(metadata "${base#*:}")"
-  ANONYMOUS=403 VERSIONS= VERSIONS_FAIL=no GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
+  ANONYMOUS=403 VERSIONS_FAIL=no "REGISTRY_ANSWER=ERROR: TAG: not found" GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
   "ARCHIVE_SHA256=${archive_sum%% *}" "IMAGE_ID=sha256:$(repeat b 64)" "LOCAL_ID=sha256:$(repeat b 64)" "LOCAL_REVISION=$sha"
-  "DIGEST=sha256:$(repeat c 64)" "TAG=candidate-$sha-7-1" VERIFY_PAUSE=0
+  "DIGEST=sha256:$(repeat c 64)" "TAG=$candidate" VERIFY_PAUSE=0
+  "$(versions "3 bootstrap" "$canary" "$old")"
   PULL_FAILS=no TAG_FAILS_AT=never OPENS=no "TAGGED=sha256:$(repeat c 64)"
 )
-listed='VERSIONS={"digest":"sha256:'$(repeat c 64)'","tags":["candidate-'$sha'-7-1"]}'
-release=19.0-20261225T1114Z
+listed=$(versions "$old" "c $candidate")
 
 failures=0
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
@@ -240,10 +253,9 @@ refuses "switch off before a second attempt" "Publication is off" publish PUBLIS
 refuses "changed archive" "archive changed" publish "ARCHIVE_SHA256=$(repeat 0 64)"
 refuses "different image" "not the image of the build" publish "LOCAL_ID=sha256:$(repeat d 64)"
 refuses "image of a different commit" "different commit" publish "LOCAL_REVISION=$scripts_sha"
-refuses "existing tag" "exists already" publish "$listed"
 run publish X= || fail "publish"
 [[ $(grep -c '^docker push' "$work/calls") == 1 ]] || fail "not exactly one push"
-grep -qx "docker push --quiet ghcr.io/bunnyway/magic-postgres-candidate:candidate-$sha-7-1" "$work/calls" || fail "wrong push"
+grep -qx "docker push --quiet ghcr.io/bunnyway/magic-postgres-candidate:$candidate" "$work/calls" || fail "wrong push"
 last_check=$(grep -n '^curl' "$work/calls" | tail -1 | cut -d: -f1)
 [[ $last_check -lt $(grep -n '^docker push' "$work/calls" | cut -d: -f1) ]] || fail "no privacy check before the push"
 before_push=$(grep -B2 '^docker push' "$work/calls" | head -2)
@@ -253,14 +265,17 @@ if grep -q token-for-tests "$work/calls" "$work/log" "$work/output"; then fail "
 [[ -z $(find "$work" -mindepth 1 -name 'tmp.*') ]] || fail "the login stays on the disk"
 
 # Verification.
-refuses "tag of a different commit" "wrong format" verify "TAG=candidate-$scripts_sha-7-1"
+for tag in "" "$release" "candidate-$sha-7-1" 19.0-v1.rc0; do
+  refuses "verify: tag '$tag'" "The tag has a wrong format" verify "$listed" "TAG=$tag"
+done
+refuses "verify: version of the image" "PostgreSQL version in the image is different" verify "$(versions "c 19.1-v1.rc1")" TAG=19.1-v1.rc1
 refuses "digest is not in the list" "do not belong together" verify
 refuses "tag moved" "do not belong together" verify "${listed/cccc/dddd}"
-refuses "second tag on the digest" "do not belong together" verify "${listed/\"]/\",\"latest\"]}"
+refuses "second tag on the digest" "do not belong together" verify "$(versions "$old" "c $candidate latest")"
 refuses "downloaded image is different" "not the image of the build" verify "$listed" "LOCAL_ID=sha256:$(repeat d 64)"
 run verify "$listed" || fail "verify"
 grep -q "magic-postgres-candidate@sha256:$(repeat c 64)" "$work/summary" || fail "no digest in the summary"
-grep -qF "Commit \`$sha\`, tag \`candidate-$sha-7-1\`." "$work/summary" || fail "wrong commit in the summary"
+grep -qF "Commit \`$sha\`, tag \`$candidate\`." "$work/summary" || fail "wrong commit in the summary"
 for row in "Build time (UTC) | 2026-12-25T11:14:05Z" "Base image | postgres@$base" "Git revision | $sha" "Debian | Debian GNU"; do
   grep -qF "| $row" "$work/summary" || fail "no row in the summary: $row"
 done
@@ -285,37 +300,81 @@ grep -q "^docker build .*image.revision=$sha .*image.base.digest=$base -t magic-
 grep -q "^docker save .* magic-postgres-candidate:$sha$" "$work/calls" || fail "build: exported a different image"
 run build ARCHIVE= || fail "build without an archive"
 if grep -q '^docker save' "$work/calls"; then fail "build: exported without a request"; fi
+run build ARCHIVE= TAG= || fail "build without a tag"
+for tag in 18.0-v1.rc1 19.1-v1.rc1; do
+  refuses "build: version of $tag" "PostgreSQL version in the image is different" build "TAG=$tag"
+done
 refuses "source of a different commit" "source is from a different commit" build "SOURCE_COMMIT=$scripts_sha"
 refuses "no commit" "wrong format" build COMMIT=
 refuses "the build fails" "build failed" build BUILD_FAILS=yes
 refuses "no base image" "show its base image" build 'METADATA={}'
 refuses "base image changed" "changed during the build" build "SECOND_METADATA=$(metadata "$(repeat 0 64)")"
 
-# The release tag: both jobs refuse a wrong input or an existing tag.
+# The candidate tag: the package decides which one is next.
+later=$(versions "$old" "4 19.0-v1.rc1" "5 19.0-v1.rc2 19.0-v1")
+for script in authorize publish; do
+  accepts "$script: first candidate of the second release" "$script" "$later" TAG=19.0-v2.rc1
+  accepts "$script: first candidate with a new PostgreSQL" "$script" "$later" TAG=19.1-v2.rc1
+  accepts "$script: tenth candidate" "$script" "$(versions "4 19.0-v1.rc8" "5 19.0-v1.rc9" "6 19.0-v1.rc2")" TAG=19.0-v1.rc10
+  accepts "$script: second candidate with a new PostgreSQL" "$script" "$listed" TAG=19.1-v1.rc2
+  for tag in "" latest 19 19.0 "$release" "candidate-$sha-7-1" 19.0-20261225T1114Z 19.0-v1.rc 19.0-v1.rc0 19.0-v0.rc1 19.0-v01.rc1 \
+    19.0-v1.rc01 19-v1.rc1 19rc1-v1.rc1 19.0-v1-rc1 "$candidate"$'\n'; do
+    refuses "$script: tag '$tag'" "The tag has a wrong format" "$script" "TAG=$tag"
+  done
+  for tag in 19.0-v1.rc2 19.0-v2.rc1 19.1-v3.rc1; do
+    refuses "$script: $tag is not the first one" "not the next one" "$script" "TAG=$tag"
+  done
+  for tag in 19.0-v1.rc3 19.0-v2.rc2 19.0-v3.rc1 19.1-v1.rc1 20.0-v1.rc3; do
+    refuses "$script: $tag after a release" "not the next one" "$script" "$later" "TAG=$tag"
+  done
+  refuses "$script: existing tag" "exists already" "$script" "$listed"
+  refuses "$script: the candidate has a release tag" "exists already" "$script" "$later"
+  refuses "$script: the list fails" "does not show the versions" "$script" VERSIONS_FAIL=yes
+done
+refuses "wrong list before a push" "list of the versions is not clear" publish VERSIONS=
+
+# The release tag: both jobs refuse a wrong input, an existing tag, a wrong number,
+# and each digest that is not the last candidate.
 for script in release-check release-tag; do
   refuses "$script: switch off" "Publication is off" "$script" PUBLISH_SWITCH=
-  for tag in "" latest 19 19.0 "candidate-$sha-7-1" 19beta1-20261225T1114Z 19.0-20261225T1114 19.0-20261225 "$release-1" "$release"$'\n'; do
+  for tag in "" latest 19 19.0 "candidate-$sha-7-1" 19.0-20261225T1114Z 19beta1-v1 19.0-v0 19.0-v01 19.0-1 "$candidate" "$release-1" "$release"$'\n'; do
     refuses "$script: tag '$tag'" "The tag has a wrong format" "$script" "TAG=$tag"
   done
   refuses "$script: no digest" "digest has a wrong format" "$script" DIGEST=
   refuses "$script: a tag as the digest" "digest has a wrong format" "$script" "DIGEST=$release"
-  refuses "$script: existing tag" "exists already" "$script" "$listed"'{"digest":"sha256:1","tags":["'$release'"]}'
-  refuses "$script: existing tag on this digest" "exists already" "$script" "${listed/\"]/\",\"$release\"]}"
-  for list in VERSIONS= VERSIONS={ VERSIONS=null "${listed/cccc/dddd}" "$listed${listed#*=}" "$listed"'{"digest":"sha256:1","tags":null}' \
+  accepts "$script: second candidate" "$script" "$(versions "4 $candidate" "c 19.0-v1.rc2")"
+  accepts "$script: second release" "$script" "$(versions "5 19.0-v1.rc1 19.0-v1" "c 19.0-v2.rc1")" TAG=19.0-v2
+  refuses "$script: existing tag" "exists already" "$script" "$(versions "4 $release" "c $candidate")"
+  refuses "$script: existing tag on this digest" "exists already" "$script" "$(versions "c $candidate $release")"
+  for tag in 19.0-v2 19.1-v3; do
+    refuses "$script: $tag as the first release" "not the next one" "$script" "TAG=$tag"
+  done
+  refuses "$script: number of a release with a different PostgreSQL" "not the next one" "$script" "$(versions "4 18.0-v1" "c $candidate")"
+  last="not the last candidate"
+  refuses "$script: digest of an earlier candidate" "$last" "$script" "$(versions "c $candidate" "4 19.0-v1.rc2")"
+  refuses "$script: digest without a candidate tag" "$last" "$script" "$(versions "4 $candidate" "c other")"
+  refuses "$script: no candidate" "$last" "$script" "$(versions "$old" "c candidate-$sha-8-1")"
+  refuses "$script: digest is not in the list" "$last" "$script" "$(versions "4 $candidate")"
+  refuses "$script: the last candidate has a different PostgreSQL" "$last" "$script" "$(versions "4 $candidate" "c 19.1-v1.rc2")"
+  for list in VERSIONS= VERSIONS={ VERSIONS=null "$listed${listed#*=}" "$listed"'{"digest":"sha256:1","tags":null}' \
     "$listed"'{"digest":"sha256:1","tags":"'$release'"}' "$listed"'{"message":"Not Found"}'; do
-    refuses "$script: list '$list'" "does not show the digest clearly" "$script" "$list"
+    refuses "$script: list '$list'" "list of the versions is not clear" "$script" "$list"
   done
   refuses "$script: the list fails" "does not show the versions" "$script" VERSIONS_FAIL=yes
 done
 
+# The list of GitHub can be old, so the registry has the last word.
+for script in publish release-tag; do
+  refuses "$script: the registry has the tag" "exists already" "$script" "REGISTRY_ANSWER=Name: TAG"
+  for answer in "" "ERROR: TAG: 401 Unauthorized" "ERROR: other: not found"; do
+    refuses "$script: registry answer '$answer'" "does not say that the tag is free" "$script" "REGISTRY_ANSWER=$answer"
+  done
+done
+
 # The tag must agree with the content of the image.
 bad_facts release-check
-accepts "seconds in the tag" release-check TAG=19.0-20261225T111405Z
-for tag in 18.0-20261225T1114Z 19.1-20261225T1114Z 1.0-20261225T1114Z; do
-  refuses "version of $tag" "PostgreSQL version in the image is different" release-check "TAG=$tag"
-done
-for tag in 19.0-20261225T1115Z 19.0-20261224T1114Z 19.0-20261225T111406Z 19.0-20261225T0514Z; do
-  refuses "time of $tag" "build time of the image is different" release-check "TAG=$tag"
+for tag in 18.0-v1 19.1-v1 1.0-v1; do
+  refuses "version of $tag" "PostgreSQL version in the image is different" release-check "$(versions "c $tag.rc1")" "TAG=$tag"
 done
 for version in 19beta1 19rc1 20devel; do
   refuses "version $version" "no stable PostgreSQL version" release-check "VERSION_ROWS=${rows/(PostgreSQL) 19.0/(PostgreSQL) $version}"
@@ -328,6 +387,7 @@ if grep -qE '^docker (push|build|buildx|tag)' "$work/calls"; then fail "the rele
 run release-tag X= || fail "release tag"
 remote=ghcr.io/bunnyway/magic-postgres-candidate
 [[ $(grep '^docker' "$work/calls") == "docker login ghcr.io --username person --password-stdin
+docker buildx imagetools inspect $remote:$release
 docker buildx imagetools create --prefer-index=false --tag $remote:$release $remote@sha256:$(repeat c 64)
 docker buildx imagetools inspect --format {{.Manifest.Digest}} $remote:$release" ]] || fail "the release does more than one tag"
 [[ $(grep -B1 '^docker buildx imagetools create' "$work/calls" | head -1) == *"/commits/$sha/statuses?per_page=100" ]] || fail "the full suite is not the last check before the tag"
@@ -373,6 +433,8 @@ if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize
 [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 1 && $(grep -c ' ref:' candidate.yml) == 1 ]] || fail "the source is not the input commit"
 [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
 if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
+[[ $(grep -c '^          TAG: ${{ inputs.tag }}$' candidate.yml) == 3 ]] || fail "a candidate script does not get the tag"
+[[ $(grep -lx '  group: image-tags' ./*.yml | xargs) == "./candidate.yml ./release.yml" ]] || fail "a candidate and a release can run together"
 for name in commit digest tag; do
   [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 2 ]] || fail "a release script does not get the input $name"
 done

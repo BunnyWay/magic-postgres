@@ -4,7 +4,9 @@
 # Input: COMMIT, DIGEST, TAG, PUBLISH_SWITCH, GH_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
 login
+need_free_tag
 # The last checks before the tag. Keep nothing between these lines.
 need_release
 # Without this option, the registry gets a new index with a different digest.
