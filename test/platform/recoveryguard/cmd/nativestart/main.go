@@ -29,10 +29,11 @@ nativestart run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
       It never restores a backup, and never sets an approval.
 nativestart restore-plan  (the options of plan) [-group G]
       Dry run of the restore cases.
-nativestart restore  (the options of run) [-group G] [-files 900]
-      Restores lost volumes with the approval from the log. The groups lost, copy,
-      interrupted, and load run at the same time, each one in its own folder below the root
-      folder. The group load also restarts its source during writes.
+nativestart restore  (the options of run) [-group G] [-files 900] [-repo .]
+      Restores lost volumes with the approval from the log. The group load also restarts
+      its source during writes. The group deletion lets the image delete old backups, and
+      needs Docker. All groups run at the same time, each one in its own folder below the
+      root folder.
       The allowance is for each group.
 nativestart cleanup -root FOLDER -cli /PATH/bunny -home /HOME
       Removes what all dead runs below the root folder left. It leaves a run that works.
@@ -61,7 +62,7 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	var c recoveryguard.Config
 	var cli host.Process
-	var root, group string
+	var root, group, repo string
 	files, groups, minutes := 0, recoveryguard.GroupNames, 30
 	if restore {
 		minutes = 45
@@ -69,6 +70,7 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	if args[0] == "restore" {
 		flags.IntVar(&files, "files", recoveryguard.DefaultFiles, "change files for the interrupted restore")
+		flags.StringVar(&repo, "repo", ".", "this repository, for the group deletion")
 	}
 	if args[0] != "cleanup" {
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
@@ -123,7 +125,7 @@ func run(args []string, out, problems io.Writer) int {
 		fine := host.Normal
 		fine.Poll = 5 * time.Second // The times to the first query depend on it.
 		results, err := recoveryguard.RunGroups(ctx, root, c, groups, func(group string) *recoveryguard.Restore {
-			return &recoveryguard.Restore{Driver: driver("["+group+"] ", fine), Group: group, Files: files}
+			return &recoveryguard.Restore{Driver: driver("["+group+"] ", fine), Group: group, Files: files, Repo: repo}
 		})
 		for _, s := range results {
 			fmt.Fprintf(out, "group=%s result=%s class=%s times=%v fencing=%s cleanup=%s\n", s.Group, s.Result, s.Class, s.Times, s.Fencing, s.Cleanup)

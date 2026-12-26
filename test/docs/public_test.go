@@ -22,7 +22,7 @@ var exceptions = map[string][]string{
 	"internal/tuning/README.md":             {"budget", "commit", "date of a run"},
 	"test/manualrestore/host/README.md":     {"private image"},
 	"test/platform/README.md":               {"budget", "old test image", "private image"},
-	"test/platform/recoveryguard/NATIVE.md": {"commit", "internal ID", "private image"},
+	"test/platform/recoveryguard/NATIVE.md": {"internal ID", "private image"},
 	"test/platform/recoveryguard/README.md": {"commit", "digest", "internal ID", "private image"},
 	"test/platform/reliability/README.md":   {"commit", "date of a run", "digest", "internal ID", "private image"},
 	"test/platform/rpo/README.md":           {"private image"},

@@ -69,10 +69,10 @@ go run ./test/platform/retention/cmd/retention run -dir /NEW/FOLDER -cli /PATH/b
 - It creates one zone `mpg-ret-*`. The ID is in `zone.json` before the first file. At the end, three lists must have neither the ID nor the name.
 - The folder must be new, and outside of a repository. The result is in `evidence/summary.json`, without a secret.
 - The deletion is the code of this folder, not of the image. The image has only the backup tool, the archive command, and Postgres. So use the revision of the image.
-- After a signal, the zone goes too, but local containers with the label `magic-postgres-test` can stay.
+- After a signal, the zone, the local containers, and their volumes go too.
 - If the process dies: `retention cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile default`.
 
-What a live run does not prove: the TLS connection of the backup tool itself to Bunny, a run on Magic Containers, the normal program of the image with Bunny, and R6 to R9.
+What this run does not prove: the TLS connection of the backup tool itself to Bunny, a run on Magic Containers, the normal program of the image with Bunny, and R6 to R9. The group `deletion` of [nativestart](../recoveryguard/NATIVE.md#deletion-of-old-backups) proves the first three with the same backups.
 
 What Bunny does differently from the stand-in:
 

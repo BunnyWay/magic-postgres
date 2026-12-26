@@ -24,6 +24,9 @@ import (
 type Zone struct {
 	base, name, key, region string
 	http                    *http.Client
+	// Grows is true if the image writes to the zone. Then Audit permits new files of the image,
+	// but no new file of an old backup.
+	Grows bool
 
 	mu sync.Mutex
 	// there has the uploaded files that nobody asked to delete.
@@ -87,7 +90,7 @@ func Local(address, name, key, region string, ca []byte) (*Zone, error) {
 }
 
 func connect(base, name, key, region string, ca *x509.CertPool) (*Zone, error) {
-	if !zonePattern.MatchString(name) {
+	if !zonePattern.MatchString(name) && !runZone.MatchString(name) {
 		return nil, errors.New("the zone must have a name of this test")
 	}
 	client := &http.Client{
@@ -274,6 +277,34 @@ func (z *Zone) Upload(ctx context.Context, f Fixture, content map[string][]byte)
 	return err
 }
 
+// VolumeKey is the volume of the database. It is in the zone only until the app has it.
+const VolumeKey = "volume.tgz"
+
+// SendVolume lends the volume to the zone.
+func (z *Zone) SendVolume(ctx context.Context, data []byte) error {
+	_, err := z.do(ctx, http.StatusOK, http.MethodPut, VolumeKey, nil, data)
+	return err
+}
+
+// RemoveVolume removes it again.
+func (z *Zone) RemoveVolume(ctx context.Context) error {
+	_, err := z.do(ctx, http.StatusNoContent, http.MethodDelete, VolumeKey, nil, nil)
+	return err
+}
+
+// permits tells if the image can write this new file. An old backup or an old change file must
+// not come back.
+func (s Selection) permits(f Fixture, key string) bool {
+	name, ok := strings.CutPrefix(key, f.Root())
+	if !ok {
+		return strings.HasPrefix(key, strings.TrimSuffix(f.Root(), "repo/"))
+	}
+	if m := walFile.FindStringSubmatch(strings.TrimPrefix(name, archive)); m != nil && m[1] < s.Base.First {
+		return false
+	}
+	return !slices.ContainsFunc(s.Old, func(label string) bool { return strings.HasPrefix(name, backups+label+"/") })
+}
+
 // Audit compares the complete zone with the selection. Each file that stays must have
 // exactly its old content. An old file is either gone or not changed. It returns the
 // number of old files that are still there, and with done, one is an error.
@@ -289,18 +320,23 @@ func (z *Zone) Audit(ctx context.Context, f Fixture, s Selection, done bool) (le
 		}
 		return err
 	}
+	for _, o := range s.Delete {
+		if _, ok := found[f.Root()+o.Key]; ok {
+			left++
+		}
+	}
 	for _, o := range s.Keep {
 		if _, ok := found[f.Root()+o.Key]; !ok {
-			return 0, fmt.Errorf("%s is gone, but it must stay", o.Key)
+			return left, fmt.Errorf("%s is gone, but it must stay", o.Key)
 		}
 		if err := same(o); err != nil {
-			return 0, err
+			return left, err
 		}
 		delete(found, f.Root()+o.Key)
 	}
 	for _, name := range s.Info {
 		if found[f.Root()+name] == 0 {
-			return 0, fmt.Errorf("%s is gone, but it must stay", name)
+			return left, fmt.Errorf("%s is gone, but it must stay", name)
 		}
 		delete(found, f.Root()+name)
 	}
@@ -308,13 +344,15 @@ func (z *Zone) Audit(ctx context.Context, f Fixture, s Selection, done bool) (le
 		if _, ok := found[f.Root()+o.Key]; !ok {
 			continue
 		}
-		left++
 		if err := same(o); err != nil {
 			return left, err
 		}
 		delete(found, f.Root()+o.Key)
 	}
 	for key, size := range found {
+		if z.Grows && s.permits(f, key) {
+			continue
+		}
 		// Bunny S3 also lists the names of folders, with files and without.
 		if !strings.HasSuffix(key, "/") || !f.made(key, size) {
 			return left, fmt.Errorf("nobody knows the file %q", key)

@@ -9,7 +9,9 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,9 @@ func Need(t *testing.T) {
 }
 
 func run(stdin io.Reader, args ...string) (string, error) {
+	if i, id := slices.Index(args, "--label"), os.Getenv(RunVariable); i > 0 && id != "" && args[0] != "build" {
+		args = slices.Insert(slices.Clone(args), i, "--label", RunVariable+"="+id)
+	}
 	cmd := exec.Command("docker", args...)
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer

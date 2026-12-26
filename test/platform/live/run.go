@@ -188,6 +188,13 @@ func (c Config) latest(r *Run, list []*Attempt) *Attempt {
 	}
 	for _, a := range slices.Backward(list) {
 		if a.Text == text && same(a.Image, c.Image) && (!r.previous() || digest(a.Previous) == digest(c.Previous)) {
+			// A newer list can want more than the evidence of an old pass has. Without a file, there is no pass.
+			if a.Result == passed && strings.HasPrefix(a.Evidence, filepath.Join(a.dir, "runs")) {
+				text, err := os.ReadFile(a.Evidence)
+				if _, _, problems := r.read(text, a.Image, a.Previous, a.Text); err != nil || len(problems) > 0 {
+					return nil
+				}
+			}
 			return a
 		}
 	}

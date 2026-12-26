@@ -39,7 +39,7 @@ const short = 5 * time.Second
 func driver(f *fake) *Driver {
 	fast := host.Normal
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 2*time.Minute, 2*time.Minute
-	return &Driver{CLI: f, Class: "simulated", Time: fast, Log: func(string) {}}
+	return &Driver{CLI: f, Class: "simulated", Time: fast, Log: func(string) {}, RemoveDocker: func(string) error { return nil }}
 }
 
 // safe proves that no secret left the private folder, and that no command changed a
@@ -289,8 +289,8 @@ func TestPermitted(t *testing.T) {
 // no secret is there. Each script fits into one command: 2400 bytes passed live.
 func TestSettings(t *testing.T) {
 	c := config()
-	one, _ := c.settings("x", s3Host, "z", named("p"), false)
-	two, _ := c.settings("x", s3Host, "z", named("p"), true)
+	one, _ := c.settings("x", s3Host, "z", named("p"), nil)
+	two, _ := c.settings("x", s3Host, "z", named("p"), idle)
 	if !platform.NameFirst(one) || !platform.NameFirst(two) {
 		t.Error("the guard of the test host refuses the order of the fields")
 	}

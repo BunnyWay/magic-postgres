@@ -67,12 +67,15 @@ type restoreFake struct {
 	ended atomic.Bool
 	// quit ends a batch that waits for a restart.
 	quit func() bool
-	// source is the name of the first app.
-	source string
+	// source is the name of the first app, and passphrase is its setting.
+	source, passphrase string
+	// owner has the volume that restores each place, and done tells if it ended.
+	owner map[string]string
+	done  map[string]bool
 }
 
 func newRestoreFake(broken string) *restoreFake {
-	f := &restoreFake{fake: newFake(), broken: broken, disks: map[string]*disk{}, files: map[string]map[string]string{}, rows: map[string]int{}, orders: map[string][][2]int{}, quit: func() bool { return false }}
+	f := &restoreFake{fake: newFake(), broken: broken, disks: map[string]*disk{}, files: map[string]map[string]string{}, rows: map[string]int{}, orders: map[string][][2]int{}, owner: map[string]string{}, done: map[string]bool{}, quit: func() bool { return false }}
 	f.started, f.stopped = f.start, func(*fakeApp) {}
 	f.logs = func(a *fakeApp) string { return f.disks[a.id].log }
 	f.exec = f.script
@@ -97,7 +100,7 @@ func (f *restoreFake) backup(d *disk) {
 func (f *restoreFake) start(a *fakeApp) {
 	d, env := f.disks[a.id], a.db.Env
 	if f.source == "" {
-		f.source = a.name
+		f.source, f.passphrase = a.name, env["BACKUP_PASSPHRASE"]
 	}
 	if d == nil {
 		d = &disk{}
@@ -147,7 +150,18 @@ func (f *restoreFake) start(a *fakeApp) {
 	if d.state = ""; approval != "" {
 		d.state = "in the settings, but without an effect. Remove RESTORE_APPROVAL."
 	}
+	owner := f.owner[d.place]
 	switch {
+	case d.open && owner != "" && owner != a.id && f.broken != "old volume opens" && !(f.broken == "old volume opens later" && f.done[d.place]):
+		reason := "an earlier restore did not end: a restore to a different volume has the ID x"
+		if f.done[d.place] && f.broken != "wrong reason" {
+			reason = "this volume is older than the last restore: that restore has the ID x"
+		}
+		if f.broken == "old volume writes" {
+			f.files[d.place]["new"] = "x"
+		}
+		say(message.RestoreUnsettled, reason)
+		return
 	case d.open:
 		if f.broken == "restores again" {
 			say(message.Restoring)
@@ -157,11 +171,15 @@ func (f *restoreFake) start(a *fakeApp) {
 		return
 	case valid:
 		say(message.Restoring)
+		if from == d.place {
+			f.owner[d.place] = a.id
+		}
 		if !d.begun && f.interrupted {
 			d.begun = true
 			return
 		}
 		say(message.Restored)
+		f.done[d.place] = true
 		if d.orders = slices.Clone(f.orders[from]); f.broken == "lost order" {
 			d.orders[0][0]++
 		} else if f.broken == "lost unknown order" { // It is in the batch of the restart, and nobody confirmed it.
@@ -372,6 +390,13 @@ var batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) 
 func (f *restoreFake) zone(r *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, listFile) {
+		text := cipherMark + "x"
+		if (f.passphrase == "") != (f.broken == "other encryption") {
+			text = "[backup:current]"
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(text))}, nil
+	}
 	q, keys := r.URL.Query(), []string{}
 	for place, files := range f.files {
 		for name := range files {
@@ -395,21 +420,24 @@ func restore(f *restoreFake, group string) *Restore {
 	return &Restore{Driver: d, Group: group, Files: 250}
 }
 
+// withApproval are the groups that restore. TestDeletion has the other one.
+var withApproval = []string{groupLost, groupCopy, groupInterrupted}
+
 func TestRestore(t *testing.T) {
 	fakes, runs := map[string]*restoreFake{}, map[string]*Restore{}
-	for _, group := range GroupNames {
+	for _, group := range withApproval {
 		fakes[group] = newRestoreFake("")
 		runs[group] = restore(fakes[group], group)
 	}
 	dir := root(t)
-	results, err := RunGroups(t.Context(), dir, config(), GroupNames, func(group string) *Restore { return runs[group] })
+	results, err := RunGroups(t.Context(), dir, config(), withApproval, func(group string) *Restore { return runs[group] })
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, s := range results {
 		d := runs[s.Group].Driver
 		clean(t, fakes[s.Group].fake, d)
-		if s.Group != GroupNames[i] || s.Result != "pass" || len(s.Apps) != Groups[s.Group] || s.Fencing != "not-claimed" || s.Cleanup != "complete" {
+		if s.Encrypted == (s.Group == groupInterrupted) || s.Group != GroupNames[i] || s.Result != "pass" || len(s.Apps) != Groups[s.Group] || s.Fencing != "not-claimed" || s.Cleanup != "complete" {
 			t.Errorf("%+v", s)
 		}
 		if _, err := os.Stat(filepath.Join(d.source.dir, RestoreResultFile)); err != nil {
@@ -449,12 +477,17 @@ func TestRestoreFaults(t *testing.T) {
 		"writer ends at once":            {groupLoad, "the writer ended first"},
 		"writer ends before the restart": {groupLoad, "no clean stop in the log"},
 		"restart is late":                {groupLoad, "not during the writes"},
+		"old volume opens":               {groupInterrupted, "while the restore is open: THE IMAGE CREATED, RESTORED, OR OPENED A DATABASE: MP201"},
+		"old volume opens later":         {groupInterrupted, "after the restore: THE IMAGE CREATED, RESTORED, OR OPENED A DATABASE: MP201"},
+		"old volume writes":              {groupInterrupted, "S3 CHANGED"},
+		"wrong reason":                   {groupInterrupted, "correct reason"},
+		"other encryption":               {groupInterrupted, "setting of the passphrase"},
 	} {
 		t.Run(broken, func(t *testing.T) {
 			t.Parallel()
 			f := newRestoreFake(broken)
 			r := restore(f, x[0])
-			if slices.Contains([]string{"setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart"}, broken) {
+			if slices.Contains([]string{"setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart", "wrong reason"}, broken) {
 				r.Time.Ready = short
 			}
 			s, err := r.Run(t.Context(), root(t), config())
@@ -520,8 +553,8 @@ func TestRestoreKilled(t *testing.T) {
 
 // TestRestoreInterrupted stops the run at some commands. The cleanup removes everything.
 func TestRestoreInterrupted(t *testing.T) {
-	for _, group := range []string{groupCopy, groupLoad} {
-		for at := 5; at < 200; at += 13 {
+	for _, group := range []string{groupCopy, groupInterrupted, groupLoad} {
+		for at := 5; at < 400; at += 13 {
 			f := newRestoreFake("")
 			r := restore(f, group)
 			ctx, cancel := context.WithCancel(t.Context())

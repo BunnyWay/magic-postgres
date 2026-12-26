@@ -9,8 +9,12 @@ import (
 	"time"
 )
 
-// zonePattern keeps the test away from the zones of all other runs.
-var zonePattern = regexp.MustCompile(`^mpg-ret-[a-z0-9]{12}\z`)
+// zonePattern keeps the test away from the zones of all other runs. runZone is the zone of the
+// group deletion of nativestart.
+var (
+	zonePattern = regexp.MustCompile(`^mpg-ret-[a-z0-9]{12}\z`)
+	runZone     = regexp.MustCompile(`^mpg-rel-[0-9a-f]{8}-s3\z`)
+)
 
 // inventoryAge is how old the list of zones can be.
 const inventoryAge = 15 * time.Minute

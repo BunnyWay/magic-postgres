@@ -17,6 +17,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
 )
 
@@ -29,6 +30,12 @@ type Restore struct {
 	// Files is how many change files the source of the group "interrupted" writes. The
 	// restore repeats them, so it still works when the stop arrives.
 	Files int
+	// Repo is the folder of the repository, for the group "deletion".
+	Repo string
+	// Test runs one test of the package retention on this computer. Connect opens the zone.
+	// Nil is the real one.
+	Test    func(ctx context.Context, run string, env ...string) (string, error)
+	Connect func(zone, key string) (*retention.Zone, error)
 
 	// place is the generated name of the backups of the source, and label is its last
 	// backup. moment is between the second and the third part of the rows.
@@ -36,6 +43,7 @@ type Restore struct {
 	// zoneFiles are the files of the source after its stop.
 	zoneFiles map[string]string
 	times     map[string]string
+	encrypted bool
 }
 
 // The groups can run at the same time, each one in its own root folder.
@@ -44,13 +52,14 @@ const (
 	groupCopy        = "copy"
 	groupInterrupted = "interrupted"
 	groupLoad        = "load"
+	groupDeletion    = "deletion"
 )
 
 // Groups has all groups with the number of their apps.
-var Groups = map[string]int{groupLost: 3, groupCopy: 3, groupInterrupted: 2, groupLoad: 2}
+var Groups = map[string]int{groupLost: 3, groupCopy: 3, groupInterrupted: 2, groupLoad: 2, groupDeletion: 1}
 
 // GroupNames has the groups in a fixed order.
-var GroupNames = []string{groupLost, groupCopy, groupInterrupted, groupLoad}
+var GroupNames = []string{groupLost, groupCopy, groupInterrupted, groupLoad, groupDeletion}
 
 func groupDirs(root string) (dirs []string) {
 	for _, name := range GroupNames {
@@ -76,10 +85,14 @@ const (
 	codeStopped  = "MP412"
 	codeNeeded   = "MP420"
 	codeWrong    = "MP417"
+	codeOld      = "MP409"
 
 	rowsEach = 500
 	filesOne = 100
 	objects  = "magic-postgres/"
+	// listFile is a file of the backup tool. It begins with cipherMark if it is encrypted.
+	listFile   = "/repo/backup/main/backup.info"
+	cipherMark = "Salted__"
 
 	query = "psql -XAtqw -P pager=off -v ON_ERROR_STOP=1 -U postgres -d postgres"
 	// firstScript gets no answer from the server of a creation or of a restore.
@@ -103,7 +116,17 @@ func filesScript(n int) string {
 
 // restoreSearches are more words that the restore cases can look for. "setting" is
 // for a search that does not know a word with a "_".
-var restoreSearches = []string{codeWrong, codeRestored, codeHeld, codeStopped, approvalName, "setting", wordStarts, wordAsked, wordEnded, wordCut}
+var restoreSearches = []string{codeWrong, codeRestored, codeHeld, codeStopped, codeOld, wordOpen, wordOlder,
+	codeDeleted, codeKept, codeDamaged, wordReason, approvalName, "setting", wordStarts, wordAsked, wordEnded, wordCut}
+
+// The reasons of the image for MP409, and one word of each for the search.
+const (
+	wordOpen   = "different"
+	reasonOpen = "[magic] - an earlier restore did not end: a restore to a different volume"
+
+	wordOlder   = "older"
+	reasonOlder = "[magic] - this volume is older than the last restore"
+)
 
 var (
 	requested    = regexp.MustCompile(`(?m)^Your request +done at \S+: ([0-9]{8}-[0-9]{6}F(?:_[0-9]{8}-[0-9]{6}[DI])?)$`)
@@ -114,6 +137,7 @@ var (
 
 // RestoreNotProven is in each plan and each result.
 var RestoreNotProven = []string{
+	"The state of the old volume after its refusal. Its app ends again and again, so only the log and S3 show it.",
 	"A sudden loss of the source. It stops cleanly, so all its changes are in S3.",
 	"A new volume in the same app. Each empty volume is in a new app, so the used approval is also from a different app. Only a local test has the same app: TestApproval in test/image.",
 	"Fencing. The run itself makes sure that only one volume restores.",
@@ -128,6 +152,8 @@ type RestoreSummary struct {
 	Class  string `json:"class"`
 	Group  string `json:"group"`
 	Image  string `json:"image"`
+	// Encrypted is what a file of the backups shows, and not the setting.
+	Encrypted bool `json:"encrypted"`
 	// Times has the seconds from the deploy, and from the approval, to the first query.
 	Times     map[string]string     `json:"times"`
 	Takeover  string                `json:"automatic_takeover"`
@@ -147,8 +173,8 @@ func (r *Restore) Run(ctx context.Context, root string, c Config) (s RestoreSumm
 		return s, platform.Plain(fmt.Sprintf("the group must be one of %v, and it needs change files", GroupNames))
 	}
 	err = r.session(ctx, root, c, apps, RestoreResultFile, r.test, func(end outcome) any {
-		s = RestoreSummary{Result: end.result, Class: r.Class, Group: r.Group, Image: c.Image, Times: r.times, Takeover: "not-tested",
-			Fencing: "not-claimed", Passed: r.steps, NotProven: RestoreNotProven, Cleanup: end.cleanup, Problems: end.problems, Ended: end.ended}
+		s = RestoreSummary{Result: end.result, Class: r.Class, Group: r.Group, Image: c.Image, Encrypted: r.encrypted, Times: r.times, Takeover: "not-tested",
+			Fencing: "not-claimed", Passed: r.steps, NotProven: notProven(r.Group), Cleanup: end.cleanup, Problems: end.problems, Ended: end.ended}
 		for _, u := range r.units {
 			s.Apps = append(s.Apps, u.book)
 		}
@@ -198,6 +224,10 @@ func (r *Restore) test(ctx context.Context) error {
 	if err := r.version(ctx, r.source); err != nil {
 		return err
 	}
+	if r.Group == groupDeletion {
+		return r.deletion(ctx)
+	}
+	r.plain = r.Group == groupInterrupted
 	r.source.env = map[string]string{} // So the ID of the app is the backup name.
 	parts := []part{
 		{"Create one zone without a pull zone", func() (map[string]string, error) { return r.zone(ctx) }},
@@ -258,9 +288,19 @@ func (r *Restore) test(ctx context.Context) error {
 		parts = append(parts[:4:4], part{"Write many change files", func() (map[string]string, error) { return r.manyFiles(ctx) }}, parts[4],
 			refuse("Interrupted restore", u, lost),
 			part{"Interrupted restore: stop the container during the restore", func() (map[string]string, error) { return r.interrupt(ctx, u) }},
+			part{"Old volume: it refuses while the restore is open", func() (map[string]string, error) {
+				return r.oldVolume(ctx, wordOpen, reasonOpen)
+			}},
 			part{"Interrupted restore: the same approval continues on the same volume", func() (map[string]string, error) {
+				if err := r.again(ctx, u); err != nil {
+					return nil, err
+				}
 				return r.finish(ctx, u, rows, "on", 2)
-			}}, again("Interrupted restore", u))
+			}}, again("Interrupted restore", u),
+			part{"Stop the restored app", func() (map[string]string, error) { return nil, r.stopUnit(ctx, u) }},
+			part{"Old volume: it refuses after the restore", func() (map[string]string, error) {
+				return r.oldVolume(ctx, wordOlder, reasonOlder)
+			}})
 	case groupLoad:
 		load, orders := r.newLoad(), ""
 		compare := func(name string, u *unit) part {
@@ -390,7 +430,20 @@ func (r *Restore) lose(ctx context.Context) (map[string]string, error) {
 	if err == nil && len(under(r.zoneFiles, objects+r.place+"/")) == 0 {
 		err = stop("the zone has no files below the generated name of the source")
 	}
-	return map[string]string{"files": strconv.Itoa(len(r.zoneFiles))}, err
+	if err != nil {
+		return nil, err
+	}
+	begin := ""
+	if err := r.until(ctx, r.Time.Ready, "file of the backups", func() (err error) {
+		begin, err = r.first(ctx, objects+r.place+listFile, len(cipherMark))
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if r.encrypted = begin == cipherMark; r.encrypted == r.plain || r.plain && begin[0] != '[' {
+		return nil, stop(fmt.Sprintf("the backups do not fit to the setting of the passphrase: encrypted=%t", r.encrypted))
+	}
+	return map[string]string{"files": strconv.Itoa(len(r.zoneFiles)), "encrypted": strconv.FormatBool(r.encrypted)}, nil
 }
 
 // jobs wants the job of the source in the list. It must run, or not run.
@@ -653,8 +706,8 @@ func different(before, now map[string]string) []string {
 	return slices.Sorted(maps.Keys(names))
 }
 
-// interrupt sets the approval, and stops the container after the begin of the restore.
-// The platform starts it again itself, with the same settings and the same volume.
+// interrupt sets the approval, and stops the app after the begin of the restore. So the
+// restore stays open, and nothing runs. finish proves with a second begin that it did not end.
 func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, error) {
 	slow := r.Time.Poll
 	defer func() { r.Time.Poll = slow }()
@@ -664,42 +717,71 @@ func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, er
 		found, err := r.search(ctx, u, code)
 		return found[code], err
 	}
-	begins := 0
-	if err := r.until(ctx, r.Time.Ready, "begin of the restore", func() (err error) {
-		if begins, err = count(codeRestores); err == nil && begins == 0 {
+	if err := r.until(ctx, r.Time.Ready, "begin of the restore", func() error {
+		begins, err := count(codeRestores)
+		if err == nil && begins == 0 {
 			err = platform.Plain("the log does not show " + codeRestores + " yet")
 		}
 		return err
 	}); err != nil {
 		return nil, errors.Join(err, sent)
 	}
-	sent = r.changed(ctx, u, r.restartArgs(u))
-	r.Time.Poll = slow
+	if err := r.stopUnit(ctx, u); err != nil {
+		return nil, err
+	}
 	facts := map[string]string{}
-	err := r.until(ctx, r.Time.Ready, "second begin of the restore", func() error {
-		next, err := count(codeRestores)
-		if err != nil {
-			return err
-		}
+	return facts, r.until(ctx, r.Time.Ready, "log after the stop", func() error {
 		done, err := count(codeRestored)
 		if err != nil {
 			return err
 		}
-		if next > begins {
-			// Two begins and one end: the first restore did not end. finish counts the end.
-			facts["begins"] = strconv.Itoa(next)
-			return nil
-		}
 		if done > 0 {
 			return stop("the restore ended before the stop, so this case is not proven. Use more change files")
 		}
-		return platform.Plain("the log does not show a second begin yet")
+		stopped, err := count(codeStopped)
+		facts[codeStopped] = strconv.Itoa(stopped) // Only a fact: the last lines of a container can be lost.
+		return err
 	})
+}
+
+// oldVolume starts the source again with its own volume, which is older now. The image must
+// refuse for this reason, open no database, and leave S3 as it is.
+func (r *Restore) oldVolume(ctx context.Context, word, reason string) (map[string]string, error) {
+	u := r.source
+	before, err := r.stored(ctx, objects)
 	if err != nil {
-		return nil, errors.Join(err, sent)
+		return nil, err
 	}
-	stopped, err := count(codeStopped)
-	facts[codeStopped] = strconv.Itoa(stopped) // Only a fact: the last lines of a container can be lost.
+	if err := r.again(ctx, u); err != nil {
+		return nil, err
+	}
+	facts, err := r.refusal(ctx, u, []string{codeOld}, quietLooks)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.until(ctx, r.Time.Ready, "reason of the refusal", func() error {
+		answer, err := r.logs(ctx, u, word)
+		if err != nil {
+			return err
+		}
+		found := false
+		err = host.LogTexts(answer, func(s string) { found = found || strings.Contains(s, reason) })
+		if err == nil && !found {
+			err = platform.Plain("the log does not show the correct reason")
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	facts["reason"] = strings.TrimPrefix(reason, "[magic] - ")
+	if err := r.stopUnit(ctx, u); err != nil {
+		return nil, err
+	}
+	after, err := r.stored(ctx, objects)
+	if err == nil && !maps.Equal(before, after) {
+		err = stop("S3 CHANGED DURING THE REFUSAL")
+	}
+	facts["files_unchanged"] = strconv.Itoa(len(after))
 	return facts, err
 }
 
@@ -733,6 +815,10 @@ func RestorePlan(c Config, groups []string) (string, error) {
 		}
 		d.source = d.units[0]
 		fmt.Fprintf(&b, "\nGroup %s, in the folder %[1]s of the root folder:\n- zone %s\n", group, d.source.book.Zone.Name)
+		if group == groupDeletion {
+			fmt.Fprintf(&b, "- app  %s: the backup name of the invented backups, no passphrase, and a program that waits for the database\n", d.source.book.App.Name)
+			continue
+		}
 		for i, u := range d.units {
 			u.env = []map[string]string{{}, named("ID1"), map[string]string{"BACKUP_NAME": "ID1", approvalName: "ID2/ID1/APPROVAL"}}[i]
 			if group == groupCopy {
@@ -746,8 +832,19 @@ func RestorePlan(c Config, groups []string) (string, error) {
 			fmt.Fprintf(&b, "  bunny %s\n", strings.Join(args, " "))
 		}
 	}
-	text, err := c.settings("NAME", s3Host, "ZONE", map[string]string{"BACKUP_NAME": "ID1"}, false)
+	if slices.Contains(groups, groupInterrupted) {
+		fmt.Fprintf(&b, "\nThe group %s has no BACKUP_PASSPHRASE. It also starts the source again two times, and the image must refuse.\n", groupInterrupted)
+	}
+	text, err := c.settings("NAME", s3Host, "ZONE", map[string]string{"BACKUP_NAME": "ID1"}, nil)
+	var missing []string
+	for _, group := range groups {
+		for _, line := range notProven(group) {
+			if !slices.Contains(missing, line) {
+				missing = append(missing, line)
+			}
+		}
+	}
 	fmt.Fprintf(&b, "\nLimits: %d minutes for each group, then the cleanup. %.2f USD for each of %d groups.\n\nbunny.jsonc of an app with a lost volume. The source has no BACKUP_NAME:\n%s\n\nNot proven by a pass:\n- %s\n",
-		c.Minutes, c.Allowance, len(groups), text, strings.Join(RestoreNotProven, "\n- "))
+		c.Minutes, c.Allowance, len(groups), text, strings.Join(missing, "\n- "))
 	return b.String(), err
 }

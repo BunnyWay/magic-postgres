@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -15,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
@@ -247,39 +244,11 @@ func (l *live) need(id string, pass bool, detail string) {
 	fmt.Fprintf(l.out, "%s %s: %s\n", id, l.r.Needs[id].Result, detail)
 }
 
-// test starts Go tests with the password in the environment. It removes the password from
-// their output, and saves the rest.
+// test starts Go tests with the zone in their environment, and saves their output.
 func (l *live) test(ctx context.Context, log string, count int, limit time.Duration, pkg, run string, env ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "go", "test", fmt.Sprintf("-count=%d", count), "-v", "-timeout="+limit.String(), "-run="+run, pkg)
-	cmd.Dir = l.repo
-	cmd.Env = append(os.Environ(), append(env, "BUNNY_S3_ENDPOINT="+retention.Host, "BUNNY_S3_ZONE="+l.sandbox.Book.Name, "BUNNY_S3_KEY="+l.key)...)
-	// The end of ctx stops the whole group, so no test uses the zone during its removal.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
-	reader, writer := io.Pipe()
-	cmd.Stdout, cmd.Stderr = writer, writer
-	var text strings.Builder
-	text.WriteString("\n")
-	done := make(chan error, 1)
-	go func() {
-		lines := bufio.NewScanner(reader)
-		lines.Buffer(nil, 1<<20)
-		for lines.Scan() {
-			line := strings.ReplaceAll(lines.Text(), l.key, "[removed]")
-			fmt.Fprintln(&text, line)
-			fmt.Fprintln(l.out, line)
-		}
-		reader.CloseWithError(lines.Err())
-		done <- lines.Err()
-	}()
-	err := cmd.Run()
-	writer.Close()
-	err = cmp.Or(err, <-done)
-	if err != nil {
-		err = fmt.Errorf("%s: %w", pkg, err)
-	}
-	return text.String(), errors.Join(err, os.WriteFile(filepath.Join(l.sandbox.Dir, "evidence", log), []byte(text.String()), 0o600))
+	env = append(env, "BUNNY_S3_ENDPOINT="+retention.Host, "BUNNY_S3_ZONE="+l.sandbox.Book.Name, "BUNNY_S3_KEY="+l.key)
+	text, err := retention.GoTest(ctx, l.repo, l.sandbox.Book.Name, l.key, l.out, count, limit, pkg, run, env...)
+	return text, errors.Join(err, os.WriteFile(filepath.Join(l.sandbox.Dir, "evidence", log), []byte(text), 0o600))
 }
 
 func sandbox(cli drill.Process, profile, dir string, out io.Writer) retention.Sandbox {

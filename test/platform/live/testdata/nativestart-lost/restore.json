@@ -4,6 +4,7 @@
  "cleanup": "complete",
  "image": "IMAGE",
  "group": "lost",
+ "encrypted": "true",
  "times": {
   "lost_volume_approval_to_first_query": "49.6",
   "lost_volume_deploy_to_first_query": "86.2",
