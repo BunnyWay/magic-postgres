@@ -2,7 +2,7 @@
 
 This package proves a backup and a restore with a large database, for example 80 GB. It uses only a connection text, so it does not depend on the image.
 
-**State:** tested with 142 MB on a local computer, and with 10 GB and 80 GB on Magic Containers. The 80 GB run used only the old image `e8159a0`.
+**State:** tested with 142 MB on a local computer, and with 10 GB and 80 GB on Magic Containers. The 80 GB run used only an earlier build of the image.
 
 ## Small run
 
@@ -16,7 +16,7 @@ go test -short ./test/scale/...   # only the tests without Docker
 `scale preflight -dir D` without a specification starts such a run. It is **local only**:
 
 - The region is `local`, the runtime is `docker`, and the size is 1 GiB at most.
-- It needs no budget. The report has `"cost": null` and `"checked": false`: the cost is unknown, and not zero.
+- It needs no `"budget"`. The report has `"cost": null` and `"checked": false`: the cost is unknown, and not zero.
 - It accepts only a database on this computer, and `plan` refuses.
 
 ## What it checks
@@ -56,7 +56,7 @@ The start of a step removes its old result. So a failed repetition never hides b
 
 ### 1. Specification
 
-Each run on the platform needs all fields, at any size. Only `allow_large` is for sizes above 1 GiB. A large local run, and a run with a budget, need all fields too. `preflight` reports all problems at once, and creates nothing on the platform. It refuses this example until you replace the image and the prices. If you do not know all prices, use an allowance.
+Each run on the platform needs all fields, at any size. Only `allow_large` is for sizes above 1 GiB. A large local run, and a run with `"budget"`, need all fields too. `preflight` reports all problems at once, and creates nothing on the platform. It refuses this example until you replace the image and the prices. If you do not know all prices, see [Cost without prices](#cost-without-prices).
 
 ```json
 {
@@ -78,8 +78,8 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
 }
 ```
 
-- `disposable` confirms two things: the run uses only its own resources, and no customer data. The internal account is good for this.
-- `limit` is for this run, and 1000 USD at most. It is always necessary. Other runs do not count.
+- `disposable` confirms two things: the run uses only its own resources, and no customer data. Use an account without customer data.
+- `limit` is for this run, in USD, and 1000 at most. It is always necessary. Other runs do not count.
 - A price of zero needs a reason: `"free": {"transfer_gb": "The storage is in the same region."}`.
 - `max_hours` is the time limit. After it, no command uses the database, and `plan` refuses. `own`, `found`, `cleanup`, and `report` still work.
 
@@ -89,9 +89,9 @@ A volume of the platform has 100 GB at most, and the usual rule wants 1.5 times 
 
 **Only the [host driver](../manualrestore/host/README.md#80-gb) can do this run**, because it watches the free space. The commands of `scale` refuse it.
 
-#### Allowance
+#### Cost without prices
 
-An allowance replaces the prices that you do not know. It is a careful guess for the **whole** run, with the cleanup:
+`"allowance"` replaces the prices that you do not know. It is a careful guess for the **whole** run, with the cleanup:
 
 ```json
   "budget": {
@@ -101,15 +101,15 @@ An allowance replaces the prices that you do not know. It is a careful guess for
 ```
 
 - `source` tells how you found the amount, for example "Twice the cost of a similar app."
-- The allowance is the estimated cost of the run. It must fit into `limit`.
+- This amount is the estimated cost of the run. It must fit into `limit`.
 - Leave out an unknown price. A price of zero still needs a reason in `free`.
-- The allowance cannot be below the cost from the prices that you give.
+- The amount cannot be below the cost from the prices that you give.
 
-`estimate` in `report.json` has the `cost`, and its `basis`: `prices` or `allowance`. `checked` means that the estimate is below the limits, and not that somebody measured it. `preflight` and `report` show its origin.
+`estimate` in `report.json` has the `cost`, and its `basis`: `"prices"` or `"allowance"`. `checked` means that the estimate is below the limits, and not that somebody measured it. `preflight` and `report` show its origin.
 
 #### Calculated cost
 
-With all prices and no allowance, the cost is the worst case, and not the likely one:
+With all prices and no `"allowance"`, the cost is the worst case, and not the likely one:
 
 - all resources exist until `max_hours`, and 2 more hours for the cleanup;
 - S3 stores 4 times the size, because the change files need more space than the data;
@@ -147,7 +147,7 @@ With all prices and no allowance, the cost is the worst case, and not the likely
 
 The [host driver](../manualrestore/host/README.md#large-run) does a run with up to 10 GB, or with 80 GB, but it does not measure the loss. `script.go` has the same steps as scripts for `psql`, because its apps have no address. They load and check the data in several connections. A complete runner does not exist yet. It must do this:
 
-- **Before each creation:** run `preflight`. Read the free volume size and the region on the same day. Exact prices are not necessary, see "Allowance".
+- **Before each creation:** run `preflight`. Read the free volume size and the region on the same day. Exact prices are not necessary, see [Cost without prices](#cost-without-prices).
 - **Cost:** the estimate must fit into `limit`. Never report an estimate as a measured cost.
 - **Names:** each resource name starts with the name of the run. Run `plan` before the creation, and `own` directly after it. Use a new name for each repetition.
 - **Lost answers:** a resource can exist although its creation failed. `cleanup` lists such names with `?`. Search the platform for this kind and exactly this name. If it exists, record it with `own`. If you find two, record both. This also works after the time limit. Never search with only a part of the name.
@@ -166,7 +166,7 @@ Do this at the end of each run, also after the time limit:
 2. Compare them with `cleanup`.
 3. If a resource is not in `cleanup`, open it on the platform. Compare its name, its creation time, and the app that uses it.
 4. If its name starts with the complete name of the run, record it: `own` if `cleanup` shows the name with `?`, and `found` if not. Give the evidence in `-reason`.
-5. If it has a different name, no command accepts it. It can belong to somebody else, because the account is not only for this test. Do not change or delete it. If it appeared during the run, ask the owner of the account.
+5. If it has a different name, no command accepts it. It can belong to somebody else, if the account is not only for this test. Do not change or delete it. If it appeared during the run, ask the owner of the account.
 6. Run `cleanup` again. It marks the resources from `found`. Compare each one again before you delete it.
 
 `own` and `found` refuse an ID or a kind with control characters, and one ID with two names. If `cleanup` refuses the whole list, then somebody changed `report.json`. Delete nothing until you know why.

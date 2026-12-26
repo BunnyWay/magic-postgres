@@ -2,11 +2,11 @@
 
 It does the steps of [the drill](../README.md) from the computer of the operator: it creates one storage zone and two private apps, runs the drill inside them, and removes everything.
 
-**State: the small drill passed with bunny.net**, with `pitr`, `latest`, and the cleanup, on an older image. The [large run](#large-run) uses the image itself, and passed there with 2 GB. **Its run with [80 GB](#80-gb) is prepared, and nobody did it yet.** An older form of this tool restored 10 GB and 80 GB with `recover.sh`: see the release gates, `docs/maintainers/release-gates.md`.
+**State: the small drill passed with bunny.net**, with `pitr`, `latest`, and the cleanup, on an older image. The [large run](#large-run) uses the image itself, and passed there with 2 GB. **Its run with [80 GB](#80-gb) is prepared, and nobody did it yet.** An older form of this tool restored 10 GB and 80 GB with `recover.sh`.
 
 ```sh
 go run ./test/manualrestore/host/cmd/drill rehearse -dir /tmp/drill-rehearsal
-go run ./test/manualrestore/host/cmd/drill plan -profile default -registry 1249 \
+go run ./test/manualrestore/host/cmd/drill plan -profile default -registry REGISTRY_ID \
   -image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 ```
 
@@ -18,7 +18,7 @@ run=$up/$(date -u +%Y%m%d-%H%M%S)             # must not exist: the driver makes
 mkdir -p -m 700 "$up"
 go build -o "$up/drill" ./test/manualrestore/host/cmd/drill
 "$up/drill" run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249 -image NAME:TAG@sha256:DIGEST
+  -profile default -registry REGISTRY_ID -image NAME:TAG@sha256:DIGEST
 
 # Only if it died, or ended with NOT REMOVED. You can repeat it.
 "$up/drill" cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"
@@ -78,13 +78,13 @@ It uses only the normal ways of the image: the schedule makes the backup, and th
 
 ```sh
 cp test/manualrestore/host/scale.example.json "$up/spec.json"    # then fill it in
-"$up/drill" plan -spec "$up/spec.json" -profile default -registry 1249
+"$up/drill" plan -spec "$up/spec.json" -profile default -registry REGISTRY_ID
 go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /tmp/large-rehearsal
 "$up/drill" run -dir "$run" -spec "$up/spec.json" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249
+  -profile default -registry REGISTRY_ID
 ```
 
-- Fill in the image and the allowance: see [Budget](../../scale/README.md#1-specification). The example is refused until then.
+- Fill in the image and `"allowance"`: see [Specification](../../scale/README.md#1-specification). The example is refused until then.
 - `cleanup` is the same command as above, and needs no specification.
 - The [list of the live tests](../../platform/README.md) has this run with 2 GB, and then with 80 GB.
 
@@ -94,7 +94,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 | Region | `region` is only for the apps. The zone is always in DE, because the SSD tier exists only there. |
 | Volumes | 2, with the same size: 3 times the data at least, and 40 GB at most |
 | Time | `max_hours`, 12 at most, and then 60 minutes for the cleanup |
-| Budget | 25 USD for the run. This is an estimate, and never a measured cost. |
+| Cost | `limit` is 25 at most, in USD. The estimate must fit into it, and is never a measured cost. |
 
 No step has a target for its speed. The limits only end a step that hangs. `plan` shows them.
 
@@ -128,11 +128,11 @@ Only these files leave the containers. They are in `evidence`:
 
 ### 80 GB
 
-`"full_volume": true` permits exactly 80 GB on two volumes with 100 GB, only in DE. `max_hours` is 21 at most, and 2 hours for the cleanup come after it. So the run is shorter than the soak of 24 hours. The budget is 300 USD at most.
+`"full_volume": true` permits exactly 80 GB on two volumes with 100 GB, only in DE. `max_hours` is 21 at most, and 2 hours for the cleanup come after it. `limit` is 300 at most, in USD.
 
 | On each volume | Bytes at most | From |
 |---|---|---|
-| Free, when empty | 92.0 GB | A live look at an empty volume: 92,779,204,608 bytes. The driver calculates with less. |
+| Free, when empty | 92.0 GB | An empty volume on the platform had 92.8 GB. The driver calculates with less. |
 | Source | 87.7 GB | Data and 1%, 512 change files, `pg_wal`, and the floor |
 | Copy | 90.2 GB | Data and 1%, all change files after the backup, `pg_wal`, and the floor |
 | Floor | 6.0 GB | The image can give up changes below 4.3 GB. The rest is a reserve for the time between two looks. |
@@ -186,11 +186,11 @@ Three steps can be too long for one connection: `after-backup.sql`, and both res
 
 ## Live checks
 
-All of them passed with the CLI 0.22.0, with small apps without storage and one empty zone. Everything is deleted.
+All of them passed with the CLI 0.22.0, with small apps without storage, and one empty zone.
 
 | Subject | Result |
 |---|---|
-| Image | The CLI can deploy the private image. |
+| Image | The CLI can deploy an image from a private package. |
 | Length | A command with 2400 bytes arrives complete. The CLI 0.25.1 permits [only 1024](../../platform/README.md#bunny-cli). |
 | Job | `silent` ran 330 seconds without a connection. New commands saw its end, and read `silent=done`. |
 | Second start | The container refused it. |

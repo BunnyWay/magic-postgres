@@ -9,7 +9,7 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-**State: all cases passed on Magic Containers**, from the canary `e8159a0` to the candidate `f9a7b161…` and back. This is evidence for this pair only. A new digest needs its own runs.
+**State: all cases passed on Magic Containers**, with two earlier builds of the image. This is evidence for this pair only. A new digest needs its own runs.
 
 ## What it proves
 
@@ -28,7 +28,7 @@ All cases except `plain` also prove this with the first image, after the update,
 - A new backup is complete.
 - The status shows `Protected`, no late change files, and no gap.
 
-It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It records each downtime, and has no limit for it. It never restores: after a restore, `e8159a0` refuses the volume with `MP409`.
+It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It records each downtime, and has no limit for it. It never restores: after a restore, an older image can refuse the volume with `MP409`.
 
 ### After a crash
 
@@ -48,9 +48,13 @@ The app in the same pod keeps its own list of the rows that Postgres confirmed. 
 
 ## Run
 
-**Do a `persistence` run of [reliability](../reliability/README.md) with the target first.** `e8159a0` has its run, `7e956715`.
+The [command for all live tests](../README.md#live-tests-of-a-release) does all cases, with everything that they need:
 
-Start this in the root of the repository. Set `target` and the name of its persistence run.
+```sh
+/tmp/live run "${options[@]}" -only update,long-outage,crash-restart
+```
+
+To start the tool yourself, **first do a `persistence` run of [reliability](../reliability/README.md) with each of the two images.** Then start this in the root of the repository:
 
 ```sh
 up=$HOME/.local/state/magic-postgres-update    # not in a repository, and not below a .env
@@ -58,19 +62,23 @@ mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 
-initial=ghcr.io/bunnyway/magic-postgres-candidate:canary-e8159a0-51665737636@sha256:21dd4f0cb9e0898df1d581646bfd10bd584c9658c3b557fdaf7d6ac5b08f3254
+initial=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 target=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-runs=$HOME/.local/state/magic-postgres-reliability/runs
 
 # The answer to a reader without a login. It must be 401 or 403.
 code=$(curl -q -sS -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:bunnyway/magic-postgres-candidate:pull")
+```
 
-jq -n --arg initial "$initial" --arg target "$target" --argjson code "$code" --arg now "$(date -u +%FT%TZ)" \
-  --arg one "$runs/7e956715/evidence/summary.json" --arg two "$runs/RUN/evidence/summary.json" '
-  {profile: "default", registry: "1249", minutes: 60, allowance_usd: 2, rollback: $initial,
-   initial: {image: $initial, manifest: "", anonymous_status: $code, checked_at: $now, canary: $one},
-   target: {image: $target, manifest: "", anonymous_status: $code, checked_at: $now, canary: $two}}' >"$up/spec.json"
+Write the specification `$up/spec.json`. The part `update` of [`start.sh`](../live/start.sh) has the `jq` command with all fields. Use these values:
 
+| Field | Value |
+|---|---|
+| `profile`, `registry` | The profile of the CLI, and `REGISTRY_ID`. The `persistence` runs must have the same ones. |
+| `minutes`, `allowance_usd` | 60 and 2 |
+| `rollback` | `$initial` again |
+| `initial`, `target` | For each image: its name, `$code`, the present time, and the path of `evidence/summary.json` from its `persistence` run |
+
+```sh
 "$up/update" plan -spec "$up/spec.json"             # starts nothing
 "$up/update" plan -case backups -spec "$up/spec.json"
 
@@ -115,7 +123,7 @@ The plan and the result have the complete list for the case. The most important 
 
 ## Facts of the platform
 
-Points 1 to 4 are from two runs of `plain` and of `backups`, December 25, 2026. Point 5 is from two runs of `outage` and of `crash`, December 26, 2026. All are from `e8159a0` to the candidate `f9a7b161…`, and back in all cases except `outage`:
+Points 1 to 4 are from two runs of `plain` and of `backups`. Point 5 is from two runs of `outage` and of `crash`. All used the same two earlier builds:
 
 1. **The new pod starts before the old one stops, but its containers do not.** While the old pod has the volume, the platform cannot create them: `Failed to create container config`. It tries again after the old pod stopped. So the image never saw a second container, and `MP208` did not appear.
 2. **A second deployment with a different image** in `bunny.jsonc` changes only this image, also with two containers. It keeps the volume and all secrets, also without `.env`.
@@ -128,7 +136,7 @@ Points 1 to 4 are from two runs of `plain` and of `backups`, December 25, 2026. 
 
    Most of the time in `backups` is the wait until the platform tries again.
 4. **A line of the log** is `{"timestamp", "message": {"log", "stream", "time"}, "labels": {"pod", "container", "source", "region"}}`. It appears up to 3 seconds after `time`. `System` in `source` is a message of the platform.
-5. **Crash and outage.** The platform started the ended container again on the same volume, in the same pod. A deployment also replaced a container with a frozen main program. No confirmed row of the app was lost in eight crashes. The first run of each case compared only the number and the last row, and the second one compared all rows. After each long outage, S3 had all 6 change files.
+5. **Crash and outage.** The platform started the ended container again on the same volume, in the same pod. A deployment also replaced a container with a frozen main program. No confirmed row of the app was lost in eight crashes. One run of each case compared all rows, and the other one only the number and the last row. After each long outage, S3 had all 6 change files.
 
 ## Tests
 
