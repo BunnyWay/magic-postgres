@@ -168,15 +168,12 @@ func TestRealImage(t *testing.T) {
 				t.Fatalf("%s %v", s.Result, err)
 			}
 			for _, step := range s.Passed {
-				if n := step.Facts["log_"+starts]; n != "" && n != "1" {
-					t.Errorf("the log has %s starts before the clean stop", n)
-				}
 				if n, ok := step.Facts["last_s3_bytes"]; ok != (step.Facts["samples"] != "") || n == "0" {
 					t.Errorf("the size of S3 is %q", n)
 				}
 				t.Logf("%5.1fs %s %v", step.Seconds, step.Name, step.Facts)
 			}
-			for _, name := range []string{eventsFile, samplesFile} {
+			for _, name := range []string{eventsFile, samplesFile, archiveFile, logFile} {
 				if text, err := os.ReadFile(filepath.Join(d.dir, name)); err == nil {
 					t.Logf("%s\n%s", name, text)
 				}

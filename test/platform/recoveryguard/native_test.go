@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -215,6 +216,10 @@ func TestNativeFaults(t *testing.T) {
 			f := newNativeFake(broken)
 			f.fault = broken // The other fake knows some of them.
 			n := native(f)
+			if slices.Contains([]string{"never", "other refusal", "both refusals", "blind control", "search without effect", "other form", "log fails",
+				"no app", "other image", "attached", "no backup"}, broken) {
+				n.Time.Ready = short
+			}
 			s, err := n.Run(t.Context(), root(t), config())
 			if err == nil || s.Result != "fail" || s.Refusal != "not-proven" || s.Database != "not-proven" ||
 				!strings.Contains(err.Error(), want) || strings.Contains(err.Error(), hunter) {
@@ -255,6 +260,7 @@ func TestNativeCleanup(t *testing.T) {
 		f := newNativeFake("")
 		f.fault = fault
 		n := native(f)
+		n.Time.Gone = short / 5 // It ends three times.
 		s, err := n.Run(t.Context(), root(t), config())
 		if err == nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), "recoveryguard cleanup -dir") {
 			t.Errorf("%s: %s %v", fault, s.Cleanup, err)

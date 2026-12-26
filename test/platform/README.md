@@ -30,7 +30,7 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 | Subject | Value |
 |---|---|
 | Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
-| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 15 minutes more. |
+| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. |
 | Cost | `plan` shows it. It is an allowance, and never a measured cost. |
 | Limit | 1000 USD for one round. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
@@ -60,10 +60,10 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 
 ### By hand
 
-The table shows the exact steps of each open run by hand. Save the result with its files:
+Today, no run is by hand. If you add one, the table shows its exact steps. Save the result with its files:
 
 ```sh
-/tmp/live record "${options[@]}" -only soak/samples -result pass \
+/tmp/live record "${options[@]}" -only TEST/RUN -result pass \
   -evidence FILE -gone FILE
 ```
 

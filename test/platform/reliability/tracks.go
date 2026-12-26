@@ -33,7 +33,7 @@ func notProven(t Track) []string {
 		return append(list, "A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own app.",
 			"A restore of the data from the outage.", "The webhook, and a volume that becomes full.")
 	case Soak:
-		return append(list[:3:3], "The clean stop: the result has the count of MP215 in the log, but the count does not decide.",
+		return append(list[:3:3], "A growth that needs more than one day to show.",
 			"A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own app.",
 			"A restore of the data.", "The load of a customer. The writes are small, and come from one connection.",
 			"An event that the receiver got directly before its own restart: its list is in its memory.")
@@ -109,6 +109,7 @@ func (d *Driver) long(ctx context.Context, limit time.Duration, container, label
 	args := append(d.head(container), framed(script))
 	reply, err := d.call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
 	if err != nil {
+		d.strange()
 		return "", fmt.Errorf("%s: %w", label, err)
 	}
 	_, text, ok := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), begin+"\n")
@@ -117,12 +118,26 @@ func (d *Driver) long(ctx context.Context, limit time.Duration, container, label
 	last := strings.LastIndex(text, "\n") + 1
 	code := ended.FindStringSubmatch(text[last:])
 	if !ok || code == nil || code[1] == "0" && reply.Code != 0 {
+		d.strange()
 		return all, platform.Plain(label + ": the command did not end normally")
 	}
 	if code[1] != "0" {
 		return all, platform.Plain(label + ": the command failed with the code " + code[1])
 	}
 	return text[:last], nil
+}
+
+func (d *Driver) strange() {
+	if d.odd != nil {
+		d.odd.Add(1)
+	}
+}
+
+// strangeness adds the number to the facts of a step.
+func (d *Driver) strangeness(facts map[string]string) {
+	if d.odd != nil {
+		facts["commands_not_normal"] = strconv.FormatInt(d.odd.Load(), 10)
+	}
 }
 
 // ask wants only NAME=VALUE lines.

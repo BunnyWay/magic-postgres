@@ -111,9 +111,9 @@ func (d *Driver) says(ctx context.Context, r *Resource, code string) (int, error
 	if err != nil {
 		return 0, err
 	}
-	n, _, err := countLines(reply.Out, code, from, until)
+	list, _, err := findLines(reply.Out, code, from, until)
 	if err != nil || reply.Code != 0 {
 		return 0, platform.Plain("log " + code + ": the answer does not have the known form")
 	}
-	return n, nil
+	return len(list), nil
 }

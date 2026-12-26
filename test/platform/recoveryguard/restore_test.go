@@ -392,9 +392,6 @@ func restore(f *restoreFake, group string) *Restore {
 	d := driver(f.fake)
 	d.S3 = &http.Client{Transport: roundTrip(f.zone)}
 	f.interrupted = group == groupInterrupted && f.broken != "too fast"
-	if group == groupLoad {
-		d.Time.Ready = 5 * time.Second // The writer works beside the driver, also on a slow host.
-	}
 	return &Restore{Driver: d, Group: group, Files: 250}
 }
 
@@ -457,6 +454,9 @@ func TestRestoreFaults(t *testing.T) {
 			t.Parallel()
 			f := newRestoreFake(broken)
 			r := restore(f, x[0])
+			if slices.Contains([]string{"setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart"}, broken) {
+				r.Time.Ready = short
+			}
 			s, err := r.Run(t.Context(), root(t), config())
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x[1]) || strings.Contains(err.Error(), hunter) {
 				t.Fatalf("%s %v", s.Result, err)

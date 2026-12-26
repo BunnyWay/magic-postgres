@@ -1,5 +1,5 @@
 {"name": "soak", "gate": 6, "about": "24 hours of load with webhooks", "runs": [
-  {"name": "24h", "cases": ["MC-SOAK"], "minutes": 1470, "usd": 5,
+  {"name": "24h", "cases": ["MC-SOAK", "MC-SOAK/samples"], "minutes": 1470, "usd": 5,
    "command": "{bin}/reliability run -track soak {common} -load-minutes 1440 -minutes 1620 -root {runs} {program} -cleanup-minutes 120",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",
@@ -7,13 +7,11 @@
    "values": [
      {"name": "orders_confirmed", "path": "passed_steps.*.facts.orders_confirmed"},
      {"name": "orders_missing", "path": "passed_steps.*.facts.orders_missing", "max": 0},
-     {"name": "log_ERROR", "path": "passed_steps.*.facts.log_ERROR"},
-     {"name": "starts", "path": "passed_steps.*.facts.log_MP201"},
-     {"name": "programs_MB", "path": "passed_steps.*.facts.last_memory_programs_bytes", "factor": 1e-6}]},
-  {"name": "samples", "cases": ["MC-SOAK/samples"], "minutes": 15, "usd": 0, "needs": ["soak/24h"],
-   "by_hand": [
-     "Read samples.jsonl, events.jsonl and problems in the evidence folder of soak/24h.",
-     "Good: one start (log_MP201) before the planned stop, no log_ERROR without a reason, and no samples_not_complete without a reason.",
-     "Good: memory_programs_bytes and the sizes do not grow without an end, and no change file waits for a long time outside of the planned outage."],
-   "missing": "An accepted limit for the growth of the memory and for errors in the log. Today a person decides."}
+     {"name": "starts_before_stop", "path": "passed_steps.*.facts.starts_before_stop", "max": 1},
+     {"name": "archive_delay_s", "path": "passed_steps.*.facts.archive_longest_seconds", "max": 60},
+     {"name": "memory_growth_MB", "path": "passed_steps.*.facts.memory_growth_bytes", "factor": 1e-6, "max": 1},
+     {"name": "files_growth", "path": "passed_steps.*.facts.volume_files_growth", "max": 10},
+     {"name": "FATAL_in_a_start", "path": "passed_steps.*.facts.log_FATAL_in_a_start"},
+     {"name": "commands_not_normal", "path": "passed_steps.*.facts.commands_not_normal"},
+     {"name": "programs_MB", "path": "passed_steps.*.facts.last_memory_programs_bytes", "factor": 1e-6}]}
 ]}

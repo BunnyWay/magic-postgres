@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -31,6 +32,8 @@ const (
 	ordersFile  = evidenceDir + "/orders.jsonl"
 	samplesFile = evidenceDir + "/samples.jsonl"
 	eventsFile  = evidenceDir + "/events.jsonl"
+	archiveFile = evidenceDir + "/archive.jsonl"
+	logFile     = evidenceDir + "/log.jsonl"
 	// orderPause gives a little less than 5 orders each second.
 	orderPause = 200 * time.Millisecond
 )
@@ -46,8 +49,8 @@ type pace struct {
 
 var normalPace = pace{minute: time.Minute, batch: 2 * time.Minute, sample: 10 * time.Minute, event: time.Hour, settle: time.Minute}
 
-// words are the texts that the run counts in the log.
-var words = []string{"WARNING", "ERROR", "HINT", "MP201", "MP215"}
+// words are the texts that the run looks for in the log.
+var words = []string{"WARNING", "ERROR", "FATAL", "PANIC", "REFUSED", "HINT", "MP201", "MP215"}
 
 const (
 	starts    = "MP201"
@@ -55,7 +58,7 @@ const (
 	logLimit  = 1000 // the most lines of one answer
 )
 
-// Sample is one look at the database. It has no line of the log.
+// Sample is one look at the database. The lines of the log are in a different file.
 type Sample struct {
 	At time.Time `json:"at"`
 	// Status is the output of the command "status".
@@ -72,9 +75,9 @@ type Sample struct {
 type soaking struct {
 	*Driver
 	name, port string // S3
-	events     []Event
-	samples    []Sample
 	counts     map[string]*count
+	// soaked is what the end of the run judges.
+	soaked
 	// phase is the state of the real event, and known is the number of events before it.
 	phase phase
 	known int
@@ -111,7 +114,8 @@ func (d *Driver) soak(ctx context.Context) error {
 	if d.pace == (pace{}) {
 		d.pace = normalPace
 	}
-	s := &soaking{Driver: d, counts: map[string]*count{}}
+	d.odd = &atomic.Int64{}
+	s := &soaking{Driver: d, counts: map[string]*count{}, soaked: soaked{full: d.book.Config.Load >= fullLoad}}
 	for _, w := range words {
 		s.counts[w] = &count{}
 	}
@@ -163,6 +167,7 @@ func (d *Driver) soak(ctx context.Context) error {
 		part{"Write orders, and take samples", func() (map[string]string, error) { return s.load(ctx) }},
 		part{"Compare all confirmed orders", func() (map[string]string, error) { return s.compare(ctx, layout) }},
 		part{"Clean stop: no instance, and the same volume is free", func() (map[string]string, error) {
+			s.stopAsked = time.Now().UTC()
 			err := d.stopApp(ctx)
 			if err == nil {
 				s.wait(ctx, d.pace.settle)
@@ -181,18 +186,54 @@ func (d *Driver) soak(ctx context.Context) error {
 			}
 			return s.compare(ctx, layout)
 		}},
+		part{"Judge the log, the samples, and the webhook", func() (map[string]string, error) {
+			unread := s.rest(ctx)
+			facts, err := s.judge()
+			if unread != nil {
+				err = unread // The other problems can come from the missing lines.
+			}
+			for w, c := range s.counts {
+				facts["log_"+w] = c.String()
+			}
+			d.strangeness(facts)
+			facts["outage_began"], facts["stop_began"] = s.s3Closed.Format(time.RFC3339), s.stopAsked.Format(time.RFC3339)
+			return facts, err
+		}},
 	)
+}
+
+// rest reads the last events and the rest of the log. Without them, nothing is proven.
+func (s *soaking) rest(ctx context.Context) error {
+	s.wait(ctx, s.pace.settle)
+	until := time.Now()
+	return s.until(ctx, s.Time.Ready, "complete log and list of events", func() (bool, error) {
+		if err := s.collect(ctx); err != nil {
+			_, again := s.hooked(ctx) // The receiver can have a new pod.
+			return false, errors.Join(err, again)
+		}
+		for _, w := range words {
+			if _, err := s.lines(ctx, w, until); err != nil {
+				return false, err
+			}
+			if s.counts[w].more {
+				return false, stop("the log has too many lines with " + w)
+			}
+		}
+		return true, nil
+	})
 }
 
 // The writes ------------------------------------------------------------------
 
 const (
 	identityScript = query + `"select 'system_id=' || system_identifier from pg_control_system()"`
-	sampleScript   = query + `"select 'waiting=' || count(*) from pg_ls_archive_statusdir() where name like '%.ready'" ` +
-		`-c "select 'oldest_waiting_seconds=' || greatest(coalesce(extract(epoch from now() - min(modification)), 0), 0)::bigint from pg_ls_archive_statusdir() where name like '%.ready'" ` +
+	archiveScript  = query + `"select 'waiting=' || count(*) from pg_ls_archive_statusdir() where name like '%.ready'" ` +
+		`-c "select 'oldest_waiting_seconds=' || greatest(coalesce(extract(epoch from now() - min(modification)), 0), 0)::bigint from pg_ls_archive_statusdir() where name like '%.ready'"`
+	sampleScript = archiveScript + ` ` +
 		`-c "select 'database_bytes=' || sum(pg_database_size(oid)) from pg_database" ` +
 		`-c "select 'postgres_started=' || extract(epoch from pg_postmaster_start_time())::bigint"; ` +
 		`read -r used size < <(df -B1 --output=used,size /var/lib/postgresql | tail -n 1); echo volume_used_bytes=$used; echo volume_size_bytes=$size; ` +
+		`echo volume_files=$(find /var/lib/postgresql -xdev -type f 2>/dev/null | wc -l); ` +
 		`c=/sys/fs/cgroup; m=$c/memory.current; [ -r $m ] || m=$c/memory/memory.usage_in_bytes; echo memory_bytes=$(cat $m 2>/dev/null || echo unknown); ` +
 		`[ -r $c/memory.stat ] || c=$c/memory; a=$(awk '$1 == "anon" || $1 == "total_rss" { print $2; exit }' $c/memory.stat 2>/dev/null || true); ` +
 		// gVisor has no memory.stat, but its meminfo is only about the container.
@@ -258,7 +299,7 @@ func (s *soaking) load(ctx context.Context) (facts map[string]string, err error)
 		beside.Go(func() {
 			confirmed, broken = record.Write(count, func(first, last int64) map[int64]bool { return s.batch(ctx, first, last) })
 		})
-		lost = s.collect(ctx)
+		lost = errors.Join(s.collect(ctx), s.look(ctx))
 		if !time.Now().Before(next) {
 			for !next.After(time.Now()) { // After a long pause, one sample is enough.
 				next = next.Add(s.pace.sample)
@@ -385,6 +426,7 @@ func (s *soaking) testWebhook(ctx context.Context) (map[string]string, error) {
 			return false, err
 		}
 		known := len(s.events)
+		s.tests++
 		if _, err := s.inside(ctx, database, "test webhook", "magic-postgres test webhook"); err != nil {
 			return false, err
 		}
@@ -417,6 +459,9 @@ func (s *soaking) outageStep(ctx context.Context) {
 		if report(err); err != nil || got["s3"] == "closed" {
 			return
 		}
+		if s.s3Closed.IsZero() {
+			s.s3Closed = time.Now().UTC()
+		}
 		// A restart of the container opens S3 again, so this can happen two times.
 		if _, err := s.ask(ctx, database, "close S3", closeScript(s.name)); err != nil {
 			report(err)
@@ -438,6 +483,20 @@ func (s *soaking) openS3(ctx context.Context) bool {
 }
 
 // The samples -----------------------------------------------------------------
+
+// look saves the state of the archive, more often than a sample. Only a broken disk is an
+// error.
+func (s *soaking) look(ctx context.Context) error {
+	x := Sample{At: time.Now().UTC()}
+	got, err := s.ask(ctx, database, "archive", archiveScript)
+	if err != nil {
+		s.Log("# " + err.Error())
+		x.Problems = []string{err.Error()}
+	}
+	x.Facts = got
+	s.looks = append(s.looks, x)
+	return s.append(archiveFile, x)
+}
 
 // sample saves what it can read. Only a broken disk is an error.
 func (s *soaking) sample(ctx context.Context) error {
@@ -462,6 +521,9 @@ func (s *soaking) sample(ctx context.Context) error {
 	maps.Copy(x.Facts, got)
 	for _, w := range words {
 		n, err := s.lines(ctx, w, x.At.Add(-s.pace.settle))
+		if f, ok := errors.AsType[fatal](err); ok {
+			return f
+		}
 		if !problem(err) {
 			x.Lines[w] = n
 		}
@@ -474,8 +536,8 @@ var logPath = regexp.MustCompile(`^/mc/apps/[A-Za-z0-9_-]+/logs\?search=[A-Z0-9]
 
 const logTime = "2006-01-02T15:04:05.000Z"
 
-// lines counts the lines of the log with the word until this moment. The next call for
-// the word begins there. After an error, it begins at the old place.
+// lines saves and counts the lines of the log with the word until this moment. The next
+// call for the word begins there. After an error, it begins at the old place.
 func (s *soaking) lines(ctx context.Context, word string, until time.Time) (string, error) {
 	c := s.counts[word]
 	from := c.until
@@ -493,9 +555,19 @@ func (s *soaking) lines(ctx context.Context, word string, until time.Time) (stri
 	if err != nil {
 		return "", err
 	}
-	n, full, err := countLines(reply.Out, word, from, until)
+	list, full, err := findLines(reply.Out, word, from, until)
 	if err != nil || reply.Code != 0 {
 		return "", platform.Plain("log " + word + ": the answer does not have the known form")
+	}
+	n := len(list)
+	for _, l := range list {
+		if strings.HasPrefix(word, "MP") {
+			l.Text = "" // Nobody needs it.
+		}
+		if err := s.append(logFile, l); err != nil {
+			return "", err
+		}
+		s.soaked.lines = append(s.soaked.lines, l)
 	}
 	c.lines, c.more, c.late, c.until = c.lines+n, c.more || full, false, until
 	return (&count{lines: n, more: full, until: until}).String(), nil
@@ -511,10 +583,10 @@ func has(line, word string) bool {
 	return strings.Contains(line, word) && !strings.HasPrefix(line, "[magic] {")
 }
 
-// countLines knows two forms of "message": the object is from a real answer, and the text
+// findLines knows two forms of "message": the object is from a real answer, and the text
 // from the description of the API. The time in the object can be some seconds before
-// "timestamp", and from and to are about "timestamp". It keeps no text.
-func countLines(answer []byte, word string, from, until time.Time) (n int, full bool, err error) {
+// "timestamp", and from and to are about "timestamp".
+func findLines(answer []byte, word string, from, until time.Time) (list []Line, full bool, err error) {
 	unknown := platform.Plain("the log does not have the known form")
 	var page struct {
 		Items *[]struct {
@@ -523,7 +595,7 @@ func countLines(answer []byte, word string, from, until time.Time) (n int, full 
 		} `json:"items"`
 	}
 	if json.Unmarshal(answer, &page) != nil || page.Items == nil {
-		return 0, false, unknown
+		return nil, false, unknown
 	}
 	for _, x := range *page.Items {
 		var real struct {
@@ -536,18 +608,18 @@ func countLines(answer []byte, word string, from, until time.Time) (n int, full 
 			err = json.Unmarshal(x.Message, &real)
 		}
 		if err != nil || *text == "" || x.Timestamp.IsZero() {
-			return 0, false, unknown
+			return nil, false, unknown
 		}
 		if x.Timestamp.Before(from) || !x.Timestamp.Before(until) {
 			continue
 		}
 		for line := range strings.Lines(*text) {
 			if has(line, word) {
-				n++
+				list = append(list, Line{x.Timestamp.UTC(), word, strings.TrimSpace(line)})
 			}
 		}
 	}
-	return n, len(*page.Items) >= logLimit, nil
+	return list, len(*page.Items) >= logLimit, nil
 }
 
 // totals is the short form of all samples for the summary.

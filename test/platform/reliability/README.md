@@ -10,7 +10,7 @@ Four small, isolated tests, and one soak of up to 24 hours. Each run creates its
 | `s3-outage` | Closes the name of S3 in the container of its own app. Writes continue, the status shows it, and all change files arrive later. | App, zone |
 | `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the pod are refused. No endpoint. | App with two containers |
 | `no-volume` | Starts two apps with `BACKUPS=off`. Both logs show the start, `MP201`. Only the app without a volume warns with `MP206`. The app with a volume shows no `MP223`. | Two apps, one volume |
-| `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. | App with 10 GB, zone, receiver with a public address |
+| `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. The end judges the log, the samples, and the webhook. | App with 10 GB, zone, receiver with a public address |
 
 ## Run
 
@@ -63,10 +63,42 @@ It can need 29 hours: 24 for the load, 3 for the start, the end, and slow answer
 | File in `evidence` | Content |
 |---|---|
 | `orders.jsonl` | Each order before it goes out, and its answer |
-| `samples.jsonl` | Each 10 minutes: status, waiting changes, sizes of the volume and S3, memory, start times, and line counts of the log |
+| `samples.jsonl` | Each 10 minutes: status, waiting changes, sizes of the volume and S3, number of files on the volume, memory, start times, and line counts of the log |
+| `archive.jsonl` | For each batch of orders: how many change files wait, and the age of the oldest one |
+| `log.jsonl` | Each line of the log with a warning, an error, or a hint. For a start and a clean stop, only the code and the time |
 | `events.jsonl` | Each call of the webhook: name, code, ID, times, and the complete body. A second call with the same ID is a new line. A secret in a body stops the run |
 
-The samples do not decide about pass or fail. **A person must read them**, for example `log_ERROR`, `log_MP201` (starts), and the memory. `memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer, or its last answer was not good. `s3_bytes` is the sum of all files of the backups at that moment. While S3 is closed, it is in `problems`.
+**The end of the run judges these files. No person must read them.** The result is in the last step of `summary.json`. If the run fails, its counts are in `failed_step`. The run fails if one of these points is not true:
+
+| Subject | Rule |
+|---|---|
+| Start | Exactly one `MP201` before the planned stop, and one after it. The start time of Postgres is the same in all samples |
+| Clean stop | Exactly one `MP215`, after the planned stop began |
+| Log | No `ERROR`, `PANIC`, `REFUSED`, or `HINT`. No other `WARNING` or `FATAL` than the ones below. The log is complete |
+| Archive | Outside of the planned outage, no change file waits longer than 60 seconds. No 30 minutes without a look |
+| Memory | `memory_programs_bytes` grows by 1 MB at most in the last 2 hours |
+| Files on the volume | 10 more at most, in the last 20 hours |
+| Webhook | `webhook_test`, `changes_wait`, and `changes_arrive` arrive, and no other event. A second call with the same ID is permitted. If the run repeats its test, `webhook_test` can have more IDs |
+
+These lines of the log have a known reason. The result has their numbers:
+
+| Line | Accepted only |
+|---|---|
+| `FATAL:  the database system is starting up` | From 10 seconds before `MP201` to 5 seconds after it. A connection arrives while Postgres starts |
+| `FATAL:  terminating background worker "pg_cron launcher" …` | In the planned stop. Postgres writes it at each clean stop |
+| `WARNING MP311`, and `WARNING:  archiving write-ahead log file … failed too many times` | In the planned outage |
+
+**Why 1 MB in the last 2 hours.** In the soak of 24 hours, the memory grew by 8 to 10 MB in each 2 hours, until hour 20. This is the speed of the database, and it stopped when the shared buffers of 128 MB were probably full. After that, it changed by less than 0.1 MB. So 1 MB is far above the noise, and far below the normal growth. The rule compares the median of the last hour with the median of the hour that ended 2 hours before. So a short peak does not count.
+
+- A growth below 0.5 MB in an hour stays invisible.
+- The buffers must be full 3 hours before the end. If `shared_buffers` becomes larger, they are not full in time, and the run fails. Then select a new rule. Do not make the limit wider.
+- Only a load of 24 hours judges the memory and the files. The live list requires these values, so a shorter load does not pass there.
+
+The look at the archive comes each 2 minutes, and each sample counts too. Between two looks, the image itself warns with `MP311` after about one minute, and this line fails the run.
+
+`commands_not_normal` is the number of console commands without a normal end. It does not decide, because the cause can be the connection. The check for lost orders stays strict.
+
+`memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer, or its last answer was not good. At the end, the run reads the missing lines again, and fails without them. `s3_bytes` is the sum of all files of the backups at that moment. While S3 is closed, it is in `problems`.
 
 Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size` from the old image.
 
@@ -76,7 +108,8 @@ Values of the 24 hours with the candidate `sha256:f9a7b161…`:
 - `memory_programs_bytes` grew from 92 to 187 MB in 20 hours, and then stayed there for 4 hours. It grew at the speed of the database, so the cause is probably the cache of Postgres (`shared_buffers`).
 - The database grew from 58 to 170 MB, and the used space of the volume from 101 to 206 MB.
 - Outside of the planned outage, the oldest waiting change file was 1 second old.
-- The log had 1 start, 1 clean stop, 0 errors, 2 warnings from the planned outage, and 0 hints.
+- The log had 1 start before the planned stop, 1 clean stop, 0 errors, 2 warnings from the planned outage, and 0 hints. The stop wrote 1 `FATAL` line, and the start after it wrote 2.
+- That run did not have the check at its end. `TestJudge` uses its samples.
 
 ## Rules
 
@@ -93,7 +126,7 @@ Values of the 24 hours with the candidate `sha256:f9a7b161…`:
 | Refusal with an empty volume and a backup (`MP420`) | Not in these tracks. [recoveryguard](../recoveryguard/README.md) has it. |
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
-| Clean stop (`MP215`) | `soak` counts it in the log, but the count does not decide |
+| Clean stop (`MP215`) | `soak` requires it in the log |
 | Sudden loss | Not in these tracks. [update](../update/README.md) and [rpo](../rpo/README.md) have it |
 | A real outage of Bunny Storage | Not tested |
 

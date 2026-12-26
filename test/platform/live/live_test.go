@@ -29,7 +29,7 @@ func TestList(t *testing.T) {
 	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/80gb",
-		"retention/plain", "retention/passphrase", "retention/default-days", "soak/24h", "soak/samples",
+		"retention/plain", "retention/passphrase", "retention/default-days", "soak/24h",
 		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "tls/outside", "update/plain", "update/backups", "long-outage/update-and-crash", "crash-restart/update-and-rollback"} {
 		if !known[key] {
 			t.Errorf("%s is not in the list", key)
@@ -65,14 +65,11 @@ func TestList(t *testing.T) {
 	}
 }
 
-// TestComplete does the complete list with stand-ins, and the results by hand.
+// TestComplete does the complete list with stand-ins. No run is by hand.
 func TestComplete(t *testing.T) {
 	r := newRig(t)
 	report := r.start(t.Context())
-	r.want(report, "open", map[string]string{"load/load-and-replay": passed, "quick-start/readme": passed, "soak/samples": "missing"})
-	if text := report.Text(); !strings.Contains(text, "**soak/samples: missing.**") || !strings.Contains(text, "Missing for a command: ") {
-		t.Errorf("the table does not name the tests by hand:\n%s", text)
-	}
+	r.want(report, passed, nil)
 	calls := r.calls()
 	open := 0
 	for _, call := range calls {
@@ -100,8 +97,6 @@ func TestComplete(t *testing.T) {
 			t.Errorf("no run of the list gives testdata/%s", e.Name())
 		}
 	}
-
-	r.byHand()
 	report = r.start(t.Context())
 	r.want(report, passed, nil)
 	if calls := r.calls(); calls[0] != "" {
@@ -128,7 +123,6 @@ func TestComplete(t *testing.T) {
 
 func TestFailedTest(t *testing.T) {
 	r := newRig(t)
-	r.byHand()
 	r.Only = []string{"basic", "update"}
 	r.mode("basic-guard", "fail")
 	r.mode("update-persistence", "fail")
@@ -392,11 +386,14 @@ func TestCost(t *testing.T) {
 
 func TestRecord(t *testing.T) {
 	r := newRig(t)
-	runs, proof := must(List()), filepath.Join(r.home, "proof")
-	put(proof, "proof")
-	const run = "soak/samples"
+	const run = "hand/one" // The list has no run by hand now.
 	limit := 60.0
-	runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == run })].Values = []Value{{Name: "a", Max: &limit}, {Name: "b", Max: &limit}}
+	runs := append(must(List()), &Run{Key: run, Gate: 3, Name: "one", Minutes: 1, ByHand: []string{"step"}, Missing: "a tool", Values: []Value{{Name: "a", Max: &limit}, {Name: "b", Max: &limit}}})
+	proof := filepath.Join(r.home, "proof")
+	put(proof, "proof")
+	if text := must(r.Table(runs)).Text(); !strings.Contains(text, "**"+run+": missing.**") || !strings.Contains(text, "Missing for a command: a tool") {
+		t.Errorf("the table does not name the run by hand:\n%s", text)
+	}
 	values := []Measured{{"a", 60}, {"b", 0}}
 	for problem, err := range map[string]error{
 		"not a run by hand": r.Record(runs, "basic/sidecar", passed, nil, proof, proof),
