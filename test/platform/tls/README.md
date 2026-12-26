@@ -153,7 +153,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 
 ## Certificate of an authority
 
-**State: one complete run passed on Magic Containers for the old image `e8159a0`** (run `d6813aad`, DE, CLI 0.22.0, December 25, 2026). A new digest needs its own run.
+**State: complete runs passed on Magic Containers** (DE, CLI 0.22.0, December 25, 2026): `c0d9e540` for the candidate `sha256:f9a7b161…`, and `d6813aad` for the old image `e8159a0`. In both, the first request got the certificate, after 53 and 52 seconds. A new digest needs its own run.
 
 `tls acme` is a separate case. The image gets a certificate for the Anycast address from the **staging** directory of Let's Encrypt. One app gets the public ports 80 and 5432 for the time of the run.
 
@@ -206,7 +206,7 @@ The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json
 - **A renewal is not proven.** The image renews after half of the life, so after 80 hours. No setting makes this shorter.
 - **After a failure**, do not start a new run at once. Read the reason first.
 
-| Earlier run | Result |
+| Earlier run, old image | Result |
 |---|---|
 | `1d91d8b5` | The first request failed with `it cannot connect to port 80 of the app`: the address did not lead to the new pod yet. The second request, 17 minutes later, worked. The process was paused during the wait, so the run has no pass. In two later runs, the first request worked. |
 | `48a2a90a` | All steps passed until the restart. Then the volume was not attached exactly one time for 10 minutes, and **nobody knows why**. Three later restarts worked in less than 40 seconds. The log of the run now shows the state of the volume. |

@@ -4,12 +4,12 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 
 | Run | State |
 |---|---|
-| [Refusal](#refusal) | Passed on Magic Containers, run `f76d9640` |
+| [Refusal](#refusal) | Passed on Magic Containers with the candidate `10e3089` (`f9a7b1613b1c`), runs `d3c357a0` (source) and `124f79ae` (second app) |
 | [Restore with an approval](#restore-with-an-approval) | Passed on Magic Containers with the private candidate `10e3089` (`f9a7b1613b1c`), runs `f146be32`, `80a273dc`, and `ca1c6354` |
 
 ## Refusal
 
-**State: passed on Magic Containers in DE with real Bunny Storage and private canary `e8159a0`.** The source backed up and stopped. Normal platform startup of the second app on a new volume logged `MP401` without any initialization, readiness, or restore marker in the bounded sample. Run `f76d9640`, `evidence/nativestart.json`; both apps, their volumes, and the test zone were verified removed.
+**State: passed on Magic Containers in DE with real Bunny Storage and the candidate.** The source made a backup, and stopped. The platform started the second app on a new volume. Its log had `MP420`, and no sign of a new database, a start, or a restore in 6 looks. Both apps, their volumes, and the zone were verified removed. The old image `e8159a0` passed before with `MP401`, run `f76d9640`.
 
 ### Steps
 
@@ -17,7 +17,7 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 2. The log of the source must show `MP202` and `MP201`. This proves that the search finds a creation and a start.
 3. The source stops. 3 looks prove it.
 4. The second app starts with a new volume and the settings of the source. It has no `command`, no endpoint, and no approval.
-5. The log of exactly this app must show `MP401`, or `MP420` in an image that can restore. It must not show `MP202`, `MP201`, or `MP406`. 6 looks one after the other must agree.
+5. The log of exactly this app must show `MP420`, or `MP401` with the old image. It must not show `MP202`, `MP201`, or `MP406`. 6 looks one after the other must agree.
 6. The cleanup removes both apps with their volumes, and then the zone. It proves each absence.
 
 Each wait has 10 minutes at most. The run saves no line of a log.
@@ -29,7 +29,7 @@ Start it in the root of the repository:
 ```sh
 up=$HOME/.local/state/magic-postgres-reliability
 go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
-image=ghcr.io/bunnyway/magic-postgres-candidate:canary-e8159a0-51665737636@sha256:21dd4f0cb9e0898df1d581646bfd10bd584c9658c3b557fdaf7d6ac5b08f3254
+image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 
 "$up/nativestart" plan -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 340    # starts nothing
 
@@ -73,7 +73,7 @@ The run does the steps of [docs/restore.md](../../../docs/restore.md) with encry
 
 ### Run the restore cases
 
-Use an image that can restore. The canary `e8159a0` cannot. Start this in the root of the repository:
+Use an image that can restore. The old image `e8159a0` cannot. Start this in the root of the repository:
 
 ```sh
 up=$HOME/.local/state/magic-postgres-reliability
@@ -106,11 +106,13 @@ options=(-profile default -registry 1249 -image "$image" -allowance-usd 2 -outsi
 - A used approval on a new volume of the **same** app. `TestApproval` in `test/image` has this case.
 - Automatic takeover, fencing, or large data
 
-## Unknown on the platform
+## What the interrupted restore needs from the platform
 
-1. **Lines of an earlier container.** The interrupted restore needs the `MP406` of both containers. If the platform loses the first one, the run fails.
-2. **How late a line is.** If `MP406` arrives very late, the restore can end before the stop.
-3. **The upload of many change files.** Nobody measured 900 files. A batch of 100 has 2 minutes.
+One run, `ca1c6354`, had all three. A different answer fails the run:
+
+1. **Lines of an earlier container.** The log must have the `MP406` of both containers.
+2. **`MP406` in time.** If it arrives very late, the restore can end before the stop.
+3. **The upload of 900 change files.** A batch of 100 has 2 minutes.
 
 ## Tests
 

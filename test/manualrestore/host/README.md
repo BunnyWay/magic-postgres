@@ -2,7 +2,7 @@
 
 It does the steps of [the drill](../README.md) from the computer of the operator: it creates one storage zone and two private apps, runs the drill inside them, and removes everything.
 
-**State: the small drill passed with bunny.net on 2026-12-25**, with `pitr`, `latest`, and the cleanup, on the image of `e8159a0`. The [large run](#large-run) passed there on the same day with 10 GB. **A run with 80 GB is [ready, but refused](#80-gb).**
+**State: the small drill passed with bunny.net on 2026-12-25**, with `pitr`, `latest`, and the cleanup, on the image of `e8159a0`. The [large run](#large-run) passed there on the same day with 10 GB: `e8159a0` in DE, and the candidate `sha256:f9a7b161…` in AMS. **A run with 80 GB with the old image started on the same day, and has [no result yet](#80-gb).**
 
 ```sh
 go run ./test/manualrestore/host/cmd/drill rehearse -dir /tmp/drill-rehearsal
@@ -126,7 +126,7 @@ Only these files leave the containers. They are in `evidence`:
 
 ### 80 GB
 
-**State: the empty preflight passed on the platform. The complete run never ran. It starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
+**State: the empty preflight passed on the platform. The complete run with the old image started on 25 December 2026, and has no result yet. It starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
 
 `scale-80gb.json` is complete, except `signed_off`: write who accepts the 38 hours and the cost, and when. Add the cost of later runs to `spent`.
 

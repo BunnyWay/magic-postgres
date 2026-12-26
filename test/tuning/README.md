@@ -190,7 +190,7 @@ The rows "Almost full volume" are a separate step: the test filled the volume an
 
 ### What this does not show
 
-- It is the image `e8159a0` with `POSTGRES_CONFIG`, and not an image that selects the limit itself.
+- It is the image `e8159a0` with `POSTGRES_CONFIG`. An image that selects the limit itself had [one run](#one-run-of-the-candidate-25-december-2026).
 - One region, one day, one load, and at most two apps at the same time. Some apps shared a computer.
 - The kill ends only Postgres. A lost computer or volume is a different test.
 - The start after a kill was probably not with a cold cache: the replay needed less than 1 second for up to 206 MB. On a different computer, it can be slower.
@@ -259,3 +259,13 @@ Not compared, because they do not fit the cause: `wal_buffers`, `io_method`, and
 - The settings that show the times of the I/O were on, and the recorder asked Postgres 5 times each second.
 
 The driver `driver.py`, the records and the analysis are in the `evidence` folders of the two runs, in `~/.local/state/magic-postgres-tuning/runs`.
+
+## One run of the candidate, 25 December 2026
+
+Image `sha256:f9a7b161…` with its default settings, gVisor, region SE, a 20 GB volume, and backups on. Run `35176a5b`, with 900,000 rows, and then 50 updates each second.
+
+- **Longest wait of an update:** 10.0 seconds directly after the load, and 8.4 seconds in the next 30 minutes. The 8.4 seconds came during an automatic `ANALYZE`, 14 minutes after the load. **They are above the documented 4 seconds.**
+- **Archive:** a change file waited 13.4 seconds at most. No slow write waited for the archive.
+- **Replay:** 3,034 change files needed 633 seconds, 0.21 seconds each on average. 68 of 3,033 intervals were above the limit of 0.5 seconds, and the longest was 15.5 seconds. The cause is not known.
+
+This is one database on one day. It has no comparison with a different limit, and no crash.

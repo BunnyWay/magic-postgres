@@ -125,7 +125,7 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP419` | REFUSED | The settings have an approval, but the place in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
 | `MP420` | REFUSED | The volume is empty, and a restore needs the approval of an operator. | Attach the volume with the data. If it is lost, follow `MP416`. |
 
-The private test image (`e8159a0`) cannot restore, and does not have `MP416` to `MP420`. It shows `MP401` for an empty volume with a backup.
+The old test image (`e8159a0`) cannot restore, and does not have `MP416` to `MP420`. It shows `MP401` for an empty volume with a backup.
 
 `MP301`, `MP320`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now.
 

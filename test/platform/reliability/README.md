@@ -2,7 +2,7 @@
 
 Three small, isolated tests, and one soak of up to 24 hours. Each run creates its own private app, and removes it.
 
-**State: the first three tracks passed on Magic Containers for the `e8159a0` private canary.** See [release gates and evidence](../../../docs/release-gates.md#evidence-ledger) for the run IDs, results, and limits. A new digest still needs its own checks. **The track `soak` passed a rehearsal with 60 minutes of load for the same canary. The run of 24 hours with the candidate is still open.**
+**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed a rehearsal with 60 minutes of load for the old image. The run of 24 hours with the candidate is still open.**
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -19,7 +19,7 @@ Start it in the root of the repository:
 up=$HOME/.local/state/magic-postgres-reliability    # not in a repository, and not below a .env
 mkdir -p -m 700 "$up/runs"
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
-image=ghcr.io/bunnyway/magic-postgres-candidate:canary-e8159a0-51665737636@sha256:21dd4f0cb9e0898df1d581646bfd10bd584c9658c3b557fdaf7d6ac5b08f3254
+image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 track=persistence    # or s3-outage, or sidecar
 
 "$up/reliability" plan -track $track -profile default -registry 1249 -image $image -allowance-usd 2 -outside-usd 60
@@ -37,7 +37,7 @@ track=persistence    # or s3-outage, or sidecar
 - `-cleanup-minutes` changes the limit of the cleanup, also for `cleanup`.
 - The result is `evidence/summary.json` in the folder of the run.
 
-**Run `persistence` first.** It answers two of the unknown facts below.
+**Run `persistence` first.** The tests of [update](../update/README.md) and [tls](../tls/README.md) need its result.
 
 ### Soak of 24 hours
 
@@ -83,15 +83,15 @@ Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirm
 | Subject | State |
 |---|---|
 | Refusal of a second start (`MP208`) | `persistence` sees it, but only in the same container |
-| Refusal with an empty volume and a backup (`MP401`) | Only in local tests: `test/image` |
+| Refusal with an empty volume and a backup (`MP420`) | Not in these tracks. [recoveryguard](../recoveryguard/README.md) has it. |
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
 | Clean stop (`MP215`) | `soak` counts it in the log, but the count does not decide |
 | Sudden loss, and a real outage of Bunny Storage | Not tested |
 
-## Unknown on the platform
+## What the tracks need from the platform
 
-A different answer fails the run, and then the cleanup starts:
+The runs of the candidate had all four. A different answer fails the run, and then the cleanup starts:
 
 1. **Start of a stopped app.** The run deploys again in the same folder. First, the CLI must have saved the ID of the app there. Without it, the run ends with `BLOCKED`. If a second app appears, the cleanup removes both.
 2. **Restart.** The run sends SIGTERM to process 1 of its container. The platform must start the container again.

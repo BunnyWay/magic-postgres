@@ -146,7 +146,7 @@ The most important parts:
 
 1. **Answers:** the answers of the changes have no parser. A deletion only starts with its answer, so `Absent` must prove the end.
 2. **Complete lists:** find out if a list has pages. Without this, no cleanup has a proof.
-3. **`bunny.jsonc`:** the CLI accepts the templates in a dry run, but nobody deployed them. The canary used a smaller file. The live wiring must run `config` and `templates/check.sh` before `begin`.
+3. **`bunny.jsonc`:** the first two templates work on the platform, but this tool did not deploy them. The canary used a smaller file. The live wiring must run `config` and `templates/check.sh` before `begin`.
 4. **Name of the volume:** the platform keeps `postgres-data`, but the plan of a run expects the name of the app with `-data`. So a real volume counts as not planned.
 5. **Cost:** nothing, for a run with `allocated`. For a bill, implement `Meter`, because the CLI has no command for it.
 6. **Cases:** implement `Checker`.
