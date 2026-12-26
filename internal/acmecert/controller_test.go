@@ -14,6 +14,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
+	"github.com/mholt/acmez/v3/acme"
 )
 
 const day = 24 * time.Hour
@@ -456,6 +457,57 @@ func TestLater(t *testing.T) {
 				if wait := all[1].Sub(all[0]); wait < c.from || wait > c.to {
 					t.Errorf("the pause is %v", wait)
 				}
+			})
+		})
+	}
+}
+
+// noRoute is the error of the bridge if the authority cannot connect.
+func noRoute() error {
+	return (&wire{}).explain(acme.Problem{Type: acme.ProblemTypeConnection, Status: 400})
+}
+
+// TestNoRoute shows that only the first pause can be short, and only if the
+// authority could not connect.
+func TestNoRoute(t *testing.T) {
+	refused := func(kind string) func() error {
+		return func() error { return (&wire{}).explain(acme.Problem{Type: kind, Status: 400}) }
+	}
+	for name, c := range map[string]struct {
+		first func() error
+		short bool
+	}{
+		"no route":     {noRoute, true},
+		"other server": {refused(acme.ProblemTypeIncorrectResponse), false},
+		"no address":   {refused(acme.ProblemTypeDNS), false},
+		"limit":        {refused(acme.ProblemTypeRateLimited), false},
+		"down":         {func() error { return errors.New("down") }, false},
+		"no route, and a longer pause": {func() error {
+			return (&wire{wait: time.Hour}).explain(acme.Problem{Type: acme.ProblemTypeConnection})
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(t *testing.T, a *app) {
+				a.authority.fail = c.first
+				a.start()
+				a.sleep(time.Minute)
+				a.authority.set(func() { a.authority.fail = noRoute })
+				a.sleep(day)
+				all := a.authority.requests()
+				for i := range all[1:] {
+					wait := all[i+1].Sub(all[i])
+					if i == 0 && c.short {
+						if wait < time.Minute || wait > 2*time.Minute {
+							t.Errorf("the first pause is %v", wait)
+						}
+					} else if wait < firstRetry {
+						t.Errorf("pause %d is %v", i+1, wait)
+					}
+				}
+				if len(all) < 4 {
+					t.Errorf("%d requests in one day", len(all))
+				}
+				a.paced(5, time.Hour)
 			})
 		})
 	}

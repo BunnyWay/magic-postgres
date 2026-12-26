@@ -1,6 +1,7 @@
 package acmecert
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"os"
@@ -53,6 +54,46 @@ func TestRestartsKeepThePause(t *testing.T) {
 			t.Error("there is no certificate at the end")
 		}
 	})
+}
+
+// TestRestartsKeepTheLimit has a container that starts again each minute, while
+// the authority cannot connect. A crash during a request counts too.
+func TestRestartsKeepTheLimit(t *testing.T) {
+	for name, crash := range map[string]func(request int) bool{
+		"no crash":     func(int) bool { return false },
+		"all crash":    func(int) bool { return true },
+		"first crash":  func(request int) bool { return request == 1 },
+		"second crash": func(request int) bool { return request == 2 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bubble(t, func(t *testing.T, a *app) {
+				a.withPlan()
+				a.authority.instead = func(ctx context.Context, _ Order, _ *Challenge) ([]byte, error) {
+					if crash(a.asked()) {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return nil, noRoute()
+				}
+				a.start()
+				for range 4 * 60 {
+					a.sleep(time.Minute)
+					a.restart()
+				}
+				all := a.authority.requests()
+				if len(all) < 4 {
+					t.Fatalf("%d requests in 4 hours", len(all))
+				}
+				if short := all[1].Sub(all[0]) < firstRetry; short == crash(1) {
+					t.Errorf("the first pause is %v", all[1].Sub(all[0]))
+				}
+				if wait := all[2].Sub(all[1]); wait < firstRetry {
+					t.Errorf("the second pause is %v", wait)
+				}
+				a.paced(5, time.Hour)
+			})
+		})
+	}
 }
 
 // TestCrashInARequest shows that the pause begins before the request, because

@@ -581,7 +581,39 @@ func TestWrongAnswerOnPort(t *testing.T) {
 	if err != nil && !strings.Contains(err.Error(), "port 80") {
 		t.Errorf("got %v", err)
 	}
+	if unreachable(err) {
+		t.Error("the authority could connect")
+	}
 	quiet(t, err)
+	if n := p.count("/order-plz"); n != 1 {
+		t.Errorf("%d orders for one try", n)
+	}
+}
+
+// TestNoWayToPort has an authority that cannot connect. The pace needs exactly
+// this reason.
+func TestNoWayToPort(t *testing.T) {
+	t.Parallel()
+	p := newPebble(t, anyPort, 0)
+	// The port stays taken, so that no other test can answer on it.
+	go func(l net.Listener) {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}(p.door)
+	var err error
+	p.door, err = net.Listen("tcp", anyPort)
+	check(t, err)
+	defer p.door.Close()
+	_, err = direct(t, t.Context(), p, nil)
+	if !unreachable(err) {
+		t.Errorf("got %v", err)
+	}
+	// Each order is one failed check for the limit of the authority.
 	if n := p.count("/order-plz"); n != 1 {
 		t.Errorf("%d orders for one try", n)
 	}

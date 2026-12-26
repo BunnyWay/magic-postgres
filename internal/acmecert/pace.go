@@ -4,6 +4,9 @@ import (
 	"errors"
 	"math/rand/v2"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
+	"github.com/mholt/acmez/v3/acme"
 )
 
 // The limits of Let's Encrypt are the reason for these values: 5 failed checks
@@ -17,6 +20,9 @@ const (
 	// The pause doubles from the first to the longest.
 	firstRetry   = 15 * time.Minute
 	longestRetry = 6 * time.Hour
+	// routeRetry replaces only the first pause, and only if the authority cannot
+	// connect: the platform can send traffic to a new pod some seconds too late.
+	routeRetry = 90 * time.Second
 	// spentRetry is the pause after a certificate that nobody can use.
 	spentRetry = 34 * time.Hour
 	// longestLater limits what an authority can ask for.
@@ -82,6 +88,11 @@ func (p *pace) bad(err error, spent bool) {
 	if p.failures < 10 {
 		wait = min(firstRetry<<p.failures, longestRetry)
 	}
+	// The count continues, so the next pause is the second one, and a restart
+	// does not permit another short one.
+	if p.failures == 0 && unreachable(err) {
+		wait = routeRetry
+	}
 	p.failures++
 	if spent {
 		wait = spentRetry
@@ -91,6 +102,12 @@ func (p *pace) bad(err error, spent bool) {
 		wait = max(wait, min(later.After, longestLater))
 	}
 	p.next = wall().Add(wait + p.spread(wait/4))
+}
+
+// unreachable tells that the authority could not connect to port 80.
+func unreachable(err error) bool {
+	var p *tlsconfig.Problem
+	return errors.As(err, &p) && p.Reason == tlsconfig.ReasonAuthority && p.Detail == details[acme.ProblemTypeConnection]
 }
 
 func (p *pace) due() bool { return !wall().Before(p.next) }

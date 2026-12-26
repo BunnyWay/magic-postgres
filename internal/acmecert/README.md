@@ -22,7 +22,8 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 | Event | Next request |
 |---|---|
 | Good certificate | At `RenewAt`, plus a random part: a tenth of the time that is left, 12 hours at most |
-| Failure | 15 minutes, then double, up to 6 hours |
+| First failure, because the authority cannot connect to port 80 | 90 seconds. The next failure counts as the second one: 30 minutes |
+| Any other failure | 15 minutes, then double, up to 6 hours |
 | Certificate that nobody can use | 34 hours |
 | `Later` from the authority | Its time, up to 48 hours |
 
