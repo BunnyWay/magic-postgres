@@ -17,11 +17,10 @@ func filled(t *testing.T, path string, r *rig, name string) string {
 		t.Fatal(err)
 	}
 	spec := r.run().Spec
-	_, digest, _ := strings.Cut(spec.Image, "@sha256:")
 	return strings.NewReplacer(
 		"REPLACE_APP_NAME", name, "REPLACE_REGION", spec.Region,
-		"REPLACE_TAG", "19.0-v2.rc1", "REPLACE_DIGEST", digest,
-		"REPLACE_GHCR_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
+		"bunnyway/magic-postgres:19.0-v1", spec.Image,
+		"REPLACE_DOCKERHUB_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
 		"REPLACE_S3_ENDPOINT", "https://s3.example.com",
 		"REPLACE_STORAGE_ZONE", r.run().ID+"-backup", `"REPLACE_SIZE_GB"`, "5",
 		"REPLACE_ALLOWED_IPS", "192.0.2.1", "REPLACE_APP_IMAGE", "ghcr.io/example/app",

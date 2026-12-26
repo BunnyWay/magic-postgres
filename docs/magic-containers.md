@@ -2,7 +2,7 @@
 
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
 
-The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven). Use no customer data.
+The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven). This is an alpha: use no data that you cannot lose.
 
 | Template | Use it for | Public endpoint |
 |---|---|---|
@@ -16,28 +16,20 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
-- **A verified image.** It has one base OS, and only the last stable major version of PostgreSQL. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](maintainers/versioning.md). There is no release yet, only candidates, for example `19.0-v1.rc1`. Use the digest from the summary of "Verify", see [Publish images](maintainers/publishing.md).
-- **Pull access,** see the next section.
+- **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. The steps for the first two templates passed on Magic Containers with this version.
 - **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
-- **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. Published versions before 0.24.0 can miss `apps console`. The tests on Magic Containers used an older build, with the name `apps exec` for this command. With 0.25.1, only the dry run of the templates passed.
-- **Approval for the cost** of the app, the volume, and the storage.
 
-### Pull access
+The app, the volume, and the storage cost money.
 
-The token stays in your bunny.net account, and never in a file.
+### The tags of the image
 
-1. On GitHub, give a user the role "Read" on the package.
-2. With this user, make a classic token with only `read:packages` and `read:org`. If the organization has single sign-on, authorize the token.
-3. Add the registry. The CLI asks for the token. Do not use `--password`, because the shell keeps it in its history.
+The templates use `bunnyway/magic-postgres:19.0-v1` from Docker Hub. It is public, and needs no login.
 
-   ```sh
-   bunny apps registries add --name ghcr-magic-postgres --server ghcr.io --username YOUR_USER
-   bunny apps registries list
-   ```
-
-4. Write the ID from the list into `REPLACE_GHCR_REGISTRY_ID`. For the sidecar, do the same for the registry of your app.
-
-Never make the package public to correct a failed pull.
+| Tag | Meaning |
+|---|---|
+| `19.0-v1` | PostgreSQL 19.0, and the first version of the image. This tag never moves. The next version has a new number. |
+| `19.0-v2.rc1` | A build only for tests. Do not use it for your data. |
+| `19` | The newest version with PostgreSQL 19. This tag moves, so `check.sh` refuses it. |
 
 ### Storage zone
 
@@ -104,15 +96,14 @@ Choose your own name. `bunny storage regions` lists the regions. The key can rea
 |---|---|
 | `REPLACE_APP_NAME` | Your choice |
 | `REPLACE_REGION` | An ID from `bunny apps regions list`, for example `DE` |
-| `REPLACE_TAG`, `REPLACE_DIGEST` | The [verified image](#before-you-start). The digest is the part after `sha256:`. |
-| `REPLACE_GHCR_REGISTRY_ID` | [Pull access](#pull-access) |
+| `REPLACE_DOCKERHUB_REGISTRY_ID` | The ID of `DockerHub Public` in `bunny apps registries list`. Each account has this registry. |
 | `REPLACE_S3_ENDPOINT` | `Endpoint` of the [storage zone](#storage-zone) |
 | `REPLACE_STORAGE_ZONE` | `Access Key ID`. This is the name of the zone. |
 | `REPLACE_S3_SECRET_KEY` | `Secret Access Key` |
 | `REPLACE_SIZE_GB` | A number from 1 to 100, without quotes |
 | `REPLACE_POSTGRES_PASSWORD`, `REPLACE_BACKUP_PASSPHRASE`, `REPLACE_APP_PASSWORD` | Make each one with `openssl rand -hex 24` |
-| `REPLACE_APP_IMAGE`, `REPLACE_APP_TAG`, `REPLACE_APP_DIGEST` | Your app. `docker buildx imagetools inspect IMAGE:TAG` shows the digest. |
-| `REPLACE_APP_REGISTRY_ID` | The registry of your app in `bunny apps registries list`. For a public image, use the ID of `DockerHub Public` or `GitHub Public`. |
+| `REPLACE_APP_IMAGE`, `REPLACE_APP_TAG`, `REPLACE_APP_DIGEST` | Your app. `docker buildx imagetools inspect IMAGE:TAG` shows the digest. Write only the part after `sha256:`. |
+| `REPLACE_APP_REGISTRY_ID` | The registry of your app in `bunny apps registries list`. For a public image, use the ID of `DockerHub Public` or `GitHub Public`. For a private image, [add the registry](https://bunny.net/docs/magic-containers/image-registries#private-registries) first. |
 
 ## Connect your app (sidecar)
 
@@ -131,7 +122,7 @@ create database app owner app;
 
 Enter the password from `SECRET_DATABASE_URL`. `\password` keeps it out of the log. Your app must also not write `DATABASE_URL` to its log.
 
-If your app stops because it cannot connect, the platform starts it again. In a test, this took up to one minute, also after each change of a setting. An app that tries again itself is faster.
+If your app stops because it cannot connect, the platform starts it again. In tests, this took up to two minutes, also after a change of a setting. An app that tries again itself is faster.
 
 Your app has no public endpoint. To add one, use the port of your app, and **never 5432**:
 
@@ -187,9 +178,11 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 Each change below starts a new container, and the database is not available during this time. In tests on the platform, this was 3 to 5 seconds without backups, and 34 to 36 seconds with backups and an app in the same pod. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
 
+For about 30 seconds, the old and the new pod exist. `apps console` then ends with `Pass --pod: there's more than one to choose from`, or asks for a pod. Wait, and try again.
+
 ### The image
 
-These steps passed on Magic Containers, from the private test image `e8159a0` to a newer one and back. One test had no backups. The other one had backups and an app in the same pod.
+These steps passed on Magic Containers, from an earlier build to a newer one and back. One test had no backups. The other one had backups and an app in the same pod.
 
 1. Look at the status. With backups, it must show `Protected`:
 
@@ -197,8 +190,10 @@ These steps passed on Magic Containers, from the private test image `e8159a0` to
    bunny apps console --container db -- magic-postgres status
    ```
 
-2. **Write down the complete old name of the image,** with its tag and digest. You need it for the way back.
+2. **Write down the complete old name of the image,** with its tag. You need it for the way back.
 3. In `bunny.jsonc`, change only `image` of the container `db`. You do not need `.env`.
+
+   **Is the new image in a different registry,** for example Docker Hub and not GHCR? Then also write the ID of the new registry into `.bunny/app.json`, at `containers.db.registry`. For an existing app, the CLI ignores `registry` in `bunny.jsonc`. The deploy then reports success, but the new pod never starts.
 4. Check the file, and deploy:
 
    ```sh
@@ -216,9 +211,9 @@ These steps passed on Magic Containers, from the private test image `e8159a0` to
 
 **During the change,** the platform starts the new pod before the old one stops. The new containers cannot start until the old pod gives the volume back. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
 
-**The way back:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6. It keeps all data, also the rows from the newer image. Two limits:
+**The way back:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6, also with the old registry. It keeps all data, also the rows from the newer image. Two limits:
 
-- **After a restore, there is no way back to `e8159a0`.** After a restore with `RESTORE_APPROVAL`, this old image refuses the volume with `MP409`. The data stays on the volume, and the newer image still opens it. Only local tests showed this.
+- **After a restore, an older image can refuse the volume with `MP409`.** In a local test, an earlier build did this after a restore with `RESTORE_APPROVAL`. Nobody can then connect. The data stays on the volume, and the newer image still opens it.
 - Do not run `ALTER EXTENSION … UPDATE` before you are sure. An older image cannot undo it.
 
 ### The volume
@@ -233,7 +228,7 @@ A deploy does not add a volume to an existing app, and does not move one to a di
 
 **With `MP206`, the change deletes the database,** because its data is only in the container. Copy the data with `pg_dump` first.
 
-The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. We did not test them with this image. Correct `bunny.jsonc` too, for a new app.
+The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. Nobody tested them with this image. Correct `bunny.jsonc` too, for a new app.
 
 ### A setting that is not a secret
 
@@ -320,40 +315,37 @@ The templates have `BACKUPS=on`, so the database does not start without S3. To s
 
 - **You do not choose a name for the backups.** The image uses the ID of the app. Only [special cases](backup-identity.md#when-you-need-backup_name) need `BACKUP_NAME`, for example a new app for the same database.
 - **A volume is on one computer.** If its disk fails, the platform gives you an empty volume. The image then finds the backup, and refuses to start with `MP420`. It does not create an empty database.
-- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, the largest restore had 490 MB of data.
-- **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. See [Old backups](backups.md#old-backups).
+- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, restores with up to 490 MB of data passed.
+- **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, an earlier build stopped after the first one. The correction has no run there yet, so watch the size of the storage zone. See [Old backups](backups.md#old-backups).
 
 More: [Backups](backups.md).
 
 ## Parts that are off
 
-| Part | Today | Gate |
+| Part | Today | Reason |
 |---|---|---|
-| Automatic restore | Each restore needs an approval. | The proof of a single instance. See [Restore](restore.md#limits). |
+| Automatic restore | Each restore needs an approval. | Nothing proves that only one instance runs. See [Restore](restore.md#limits). |
 | Proof of a single instance | A lock finds a second container only on the same volume. Run only one app for each backup ID. | S3 has no safe lock. |
 
 ## What is not proven
 
-These parts passed on Magic Containers with the candidate image `f9a7b1613b1c`: the steps for the first two templates, changed settings with `env set` and `env push`, the private pull, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), and [an update and the way back](#the-image). See the [test evidence](maintainers/release-gates.md#evidence-ledger).
+These parts passed on Magic Containers, with builds from before `19.0-v1`: the steps for the first two templates, changed settings with `env set` and `env push`, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), and [an update and the way back](#the-image). See [What works](what-works.md).
 
 Postgres also stopped cleanly under load: in 3.3 and 5.4 seconds, with 50 updates each second. The platform gives 30 seconds.
 
-Each point below still needs a test there with your approval:
+Each point below has no proof there yet:
 
+- The pull of `bunnyway/magic-postgres` from Docker Hub. A different public image from there worked.
 - The template with a public endpoint, and the command that adds an endpoint for your app.
 - The automatic certificate from the production directory of Let's Encrypt, its renewal, and a domain name.
 - The steps in the dashboard to [move or add a volume](#the-volume).
-- A deploy, `apps console`, and `apps env push` with the Bunny CLI 0.25.1. The tests used [an older build](#before-you-start).
-- The steps to add a registry. The tests used one that existed.
-- The image restores more than 490 MB after an approval.
-- The image itself deletes old backups on Bunny Storage. See [What is tested](backups.md#what-is-tested). Above 100 GB of backups, it deletes nothing.
+- The image restores a large database after an approval.
+- The image deletes all old backups on Bunny Storage. In a test, an earlier build deleted the first old full backup, and then no more (`MP318`). Above 100 GB of backups, it deletes nothing.
 - The lock of the volume stops a second container. The test had two starts in one container. During an update, the platform itself did not start the second container.
-- An update during a load, a backup, or an outage of S3. It passed only local tests.
+- An update during a load, or during a backup.
 - Postgres stops cleanly in 30 seconds during a large load. The file has no field for this time.
 - A chain of several certificates arrives unchanged.
 
-The old test image `e8159a0` is older than this guide. It cannot restore, and refuses an empty volume with `MP401`. It never deletes backups, and its status has no backup ID.
-
-**Before you write data, make sure that the app has a volume:** `bunny apps volumes list`. Without a volume, a new container loses all data. The log then shows the warning `MP206`, but the database starts. The old test image never shows this warning on Magic Containers.
+**Before you write data, make sure that the app has a volume:** `bunny apps volumes list`. Without a volume, a new container loses all data. The log then shows the warning `MP206`, but the database starts.
 
 **The templates have no health check.** Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database that repairs itself or waits for S3.

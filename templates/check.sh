@@ -23,8 +23,12 @@ done
 [ -z "$(find "$secrets" ! -perm 600)" ] || wrong ".env must have mode 600."
 
 # Only a digest is fixed. The tag is necessary too, because the CLI sends one.
-if printf '%s\n' "$text" | grep '"image"' | grep -Eqv '"[^"@]+/[^"@/]+:[^"@:/]+@sha256:[0-9a-f]{64}"'; then
-	wrong 'Each "image" needs the form NAME:TAG@sha256:DIGEST.'
+# A version of Magic Postgres never moves, so it needs no digest. The tag "19" moves.
+# One image on each line, also if the file has both on one line.
+if printf '%s\n' "$text" | tr '\n' ' ' | grep -Eo '"image"[[:space:]]*:[[:space:]]*"[^"]*"' |
+	grep -Ev '"(docker\.io/)?bunnyway/magic-postgres:[0-9]+\.[0-9]+-v[0-9]+(\.rc[0-9]+)?"' |
+	grep -Eqv '"[^"@]+/[^"@/]+:[^"@:/]+@sha256:[0-9a-f]{64}"'; then
+	wrong 'Each "image" needs the form NAME:TAG@sha256:DIGEST. Only bunnyway/magic-postgres with a version such as 19.0-v1 needs no digest.'
 fi
 
 # The names that .env gives to the CLI. The CLI drops a value without a closing

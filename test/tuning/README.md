@@ -250,7 +250,7 @@ Two more databases had `autovacuum_vacuum_cost_delay = 20ms` directly after the 
 
 Not compared, because they do not fit the cause: `wal_buffers`, `io_method`, and the number of upload processes. They do not change when the kernel writes the data files.
 
-**Decision:** this release accepts the stalls as a [documented limit](../../docs/support.md#operation). The image does not call fsync itself, because this can hide a disk error from Postgres. It is on the list for the next release.
+**Decision:** this release accepts the stalls as a [documented limit](../../docs/what-works.md#operation). The image does not call fsync itself, because this can hide a disk error from Postgres. It is on the list for the next release.
 
 ### What this does not show
 

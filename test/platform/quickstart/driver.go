@@ -563,7 +563,7 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 	}
 	password, admin := r.secret(), r.secret()
 	maps.Copy(values, map[string]string{"REPLACE_APP_NAME": resource, "REPLACE_REGION": r.Region, "REPLACE_SIZE_GB": "1",
-		"REPLACE_GHCR_REGISTRY_ID": r.Registry, "REPLACE_POSTGRES_PASSWORD": admin, "REPLACE_BACKUP_PASSPHRASE": r.secret(), "REPLACE_APP_PASSWORD": password,
+		"REPLACE_DOCKERHUB_REGISTRY_ID": r.Registry, "REPLACE_POSTGRES_PASSWORD": admin, "REPLACE_BACKUP_PASSPHRASE": r.secret(), "REPLACE_APP_PASSWORD": password,
 		"REPLACE_APP_IMAGE": appImage, "REPLACE_APP_TAG": appTag, "REPLACE_APP_DIGEST": appDigest, "REPLACE_APP_REGISTRY_ID": r.PublicRegistry})
 	url, err := p.quickStart(ctx, name, resource, values)
 	if err != nil {
