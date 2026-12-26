@@ -46,7 +46,11 @@ type fakeApp struct {
 }
 
 func (a *fakeApp) say(text string) {
-	a.log = append(a.log, object{"time": time.Now().UTC(), "stream": "stdout", "log": "[magic] " + text + ": " + hunter})
+	a.write("[magic] " + text + ": " + hunter)
+}
+
+func (a *fakeApp) write(line string) {
+	a.log = append(a.log, object{"time": time.Now().UTC(), "stream": "stdout", "log": line})
 }
 
 type fakeContainer struct {
@@ -269,6 +273,7 @@ func (f *fake) deploy(dir string) (string, int) {
 			if strings.Contains(string(id), `"`+a.id+`"`) {
 				a.stopped = false
 				a.starts++
+				a.write("2026-12-25 10:00:00.000 UTC [7] FATAL:  the database system is starting up")
 				a.say("INFO MP201")
 				if f.fault == "new volume" {
 					a.volume += "x"
@@ -422,7 +427,9 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 			f.event("webhook_test", "MP701")
 		}
 	case is(sampleScript):
-		out = "waiting=1\noldest_waiting_seconds=7\nmemory_bytes=1000\n"
+		out = fmt.Sprintf("waiting=1\noldest_waiting_seconds=7\nmemory_bytes=1000\npostgres_started=%d\n", 1000+a.starts)
+	case is(archiveScript): // Also a part of sampleScript.
+		out = "waiting=0\noldest_waiting_seconds=0\n"
 	case is(storedScript):
 		out = "s3_bytes=4096\ns3_files=3\n"
 	case m != nil:
@@ -451,7 +458,12 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		}
 	case is("hosts=closed"):
 		a.closed, a.looks = f.fault != "hosts", 0
-		a.say("WARNING MP311")
+		a.write("[magic] WARNING MP311: Some changes wait too long for S3.")
+		if f.fault == "error in the log" {
+			a.write("2026-12-25 10:00:00.000 UTC [7] ERROR:  simulated")
+		} else if f.fault == "secret in the log" {
+			a.write("ERROR " + a.secrets["SECRET_S3_SECRET_KEY"])
+		}
 		out = "hosts=closed\n"
 	case is("hosts=normal"):
 		if a.closed && f.fault != "no arrival" {

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
@@ -37,10 +38,13 @@ type Driver struct {
 	secrets []string
 	closed  bool
 	steps   []Step
+	failed  *Step
 	pace    pace
+	// odd counts the commands in a container that had no normal end. Only the soak has it.
+	odd *atomic.Int64
 }
 
-// Step is one part of a test that passed.
+// Step is one part of a test.
 type Step struct {
 	Name    string            `json:"name"`
 	Ended   time.Time         `json:"ended_at"`
@@ -56,8 +60,10 @@ type Summary struct {
 	Takeover string `json:"automatic_takeover"`
 	Fencing  string `json:"fencing"`
 	// Refusal is the only refusal that a run on the platform sees.
-	Refusal   string    `json:"product_refusal"`
-	Passed    []Step    `json:"passed_steps"`
+	Refusal string `json:"product_refusal"`
+	Passed  []Step `json:"passed_steps"`
+	// Failed is the step that ended the test. Its facts can be incomplete.
+	Failed    *Step     `json:"failed_step,omitzero"`
 	NotProven []string  `json:"not_proven"`
 	Cleanup   string    `json:"cleanup"`
 	Problems  string    `json:"problems,omitempty"`
@@ -93,6 +99,7 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 		// Also after a panic.
 		left := d.cleanup(ctx)
 		s.Cleanup, s.Result, s.Ended, s.Passed = "complete", "pass", time.Now().UTC(), d.steps
+		s.Failed = d.failed
 		if left != nil {
 			s.Cleanup = "incomplete"
 		}
@@ -146,6 +153,11 @@ func (d *Driver) step(name string, do func() (map[string]string, error)) error {
 	begin := time.Now()
 	facts, err := do()
 	if err != nil {
+		if facts == nil {
+			facts = map[string]string{}
+		}
+		d.strangeness(facts)
+		d.failed = &Step{name, time.Now().UTC(), time.Since(begin).Seconds(), facts}
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	d.steps = append(d.steps, Step{name, time.Now().UTC(), time.Since(begin).Seconds(), facts})

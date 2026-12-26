@@ -298,25 +298,6 @@ func (r *rig) calls() []string {
 	return strings.Split(strings.TrimSpace(string(text)), "\n")
 }
 
-// byHand records good results for all runs without a command.
-func (r *rig) byHand() {
-	r.Helper()
-	proof := filepath.Join(r.home, "proof")
-	put(proof, "proof")
-	for _, run := range must(List()) {
-		if len(run.ByHand) == 0 {
-			continue
-		}
-		var values []Measured
-		for _, v := range run.Values {
-			values = append(values, Measured{v.Name, 0})
-		}
-		if err := r.Record(must(List()), run.Key, passed, values, proof, proof); err != nil {
-			r.Fatal(err)
-		}
-	}
-}
-
 func (r *rig) want(report Report, verdict string, results map[string]string) {
 	r.Helper()
 	if got := report.Verdict(); got != verdict {

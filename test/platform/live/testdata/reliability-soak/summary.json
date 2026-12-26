@@ -69,6 +69,31 @@
     "orders_missing": "0",
     "orders_unknown": "0"
    }
+  },
+  {
+   "name": "Judge the log, the samples, and the webhook",
+   "seconds": 71.4,
+   "facts": {
+    "archive_longest_seconds": "1",
+    "archive_longest_seconds_in_the_outage": "119",
+    "archive_looks": "691",
+    "commands_not_normal": "4",
+    "log_ERROR": "0",
+    "log_FATAL": "3",
+    "log_FATAL_in_a_start": "2",
+    "log_FATAL_in_the_stop": "1",
+    "log_HINT": "0",
+    "log_MP201": "2",
+    "log_MP215": "1",
+    "log_WARNING": "2",
+    "log_WARNING_in_the_outage": "2",
+    "memory_growth_bytes": "-32768",
+    "starts_after_stop": "1",
+    "starts_before_stop": "1",
+    "volume_files_growth": "0",
+    "webhooks": "3",
+    "webhooks_again": "0"
+   }
   }
  ]
 }

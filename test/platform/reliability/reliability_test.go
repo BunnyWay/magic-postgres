@@ -38,13 +38,17 @@ func root(t *testing.T) string {
 	return dir
 }
 
+// driver has limits that only stop a test that hangs. A test that waits for the end of a
+// limit uses short for exactly this one.
 func driver(f *fake) *Driver {
 	fast := host.Normal
-	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
+	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 2*time.Minute, 2*time.Minute
 	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: host.Recorded, Log: func(string) {},
 		// A batch has 3 orders, and the stand-in needs some milliseconds for it.
-		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 15 * time.Second, settle: time.Millisecond}}
+		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 2 * time.Minute, settle: time.Millisecond}}
 }
+
+const short = 2 * time.Second
 
 // safe proves that no secret left the private folder, and that no command changed a
 // foreign resource.
@@ -127,6 +131,8 @@ func TestFaults(t *testing.T) {
 		{Soak, "secret in an event", "has a secret"},
 		{Soak, "no arrival", "changes_arrive"},
 		{Soak, "lost order", "ORDERS ARE LOST"},
+		{Soak, "error in the log", "1 lines with ERROR without a known reason"},
+		{Soak, "secret in the log", "a secret must not be in the evidence"},
 		{NoVolume, "no warning", "does not show MP206"},
 		{NoVolume, "no start", "does not show MP201"},
 		{NoVolume, "warning with a volume", "the app with a volume shows MP206"},
@@ -137,6 +143,12 @@ func TestFaults(t *testing.T) {
 			f := newFake()
 			f.fault = x.fault
 			d := driver(f)
+			switch x.fault { // Only the end of the limit proves these.
+			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start":
+				d.Time.Ready = short
+			case "no arrival":
+				d.pace.event = 5 * time.Second
+			}
 			s, err := d.Run(t.Context(), root(t), config(x.track))
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || strings.Contains(err.Error(), hunter) {
 				t.Fatalf("%s %v", s.Result, err)
@@ -154,6 +166,7 @@ func TestNotProvenCleanup(t *testing.T) {
 			f := newFake()
 			f.fault = fault
 			d := driver(f)
+			d.Time.Gone = short
 			s, err := d.Run(t.Context(), root(t), config(track))
 			if err == nil || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), "NOT REMOVED") {
 				t.Fatalf("%s %v", s.Cleanup, err)

@@ -32,9 +32,13 @@ func root(t *testing.T) string {
 	return dir
 }
 
+// short is only for a test that waits for the end of a limit. All other limits only stop a
+// test that hangs.
+const short = 5 * time.Second
+
 func driver(f *fake) *Driver {
 	fast := host.Normal
-	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
+	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 2*time.Minute, 2*time.Minute
 	return &Driver{CLI: f, Class: "simulated", Time: fast, Log: func(string) {}}
 }
 
@@ -121,6 +125,9 @@ func TestFaults(t *testing.T) {
 			f := newFake()
 			f.fault = fault
 			d := driver(f)
+			if slices.Contains([]string{"no backup", "attached", "noisy S3"}, fault) {
+				d.Time.Ready = short
+			}
 			s, err := d.Run(t.Context(), root(t), config())
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), hunter) {
 				t.Fatalf("%s %v", s.Result, err)
@@ -135,6 +142,7 @@ func TestNotProvenCleanup(t *testing.T) {
 		f := newFake()
 		f.fault = fault
 		d := driver(f)
+		d.Time.Gone = short / 5 // It ends three times.
 		s, err := d.Run(t.Context(), root(t), config())
 		if err == nil || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), "recoveryguard cleanup -dir") {
 			t.Errorf("%s: %s %v", fault, s.Cleanup, err)
