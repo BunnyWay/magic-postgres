@@ -119,7 +119,7 @@ func safe(t *testing.T, f *fake, d *Driver) {
 			t.Error("a secret or an address of a client is in a command or in the folder")
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^apps (undeploy|delete|exec|endpoints add|endpoints remove).*foreign.*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^apps (undeploy|delete|console|endpoints add|endpoints remove).*foreign.*$`).FindString(all); m != "" {
 		t.Errorf("a foreign app is in %q", m)
 	}
 }
@@ -160,7 +160,7 @@ func TestPass(t *testing.T) {
 	place := func(part string) int {
 		return slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, part) })
 	}
-	order := []int{place("apps deploy"), place("apps exec"), place("apps endpoints add"), place("apps endpoints remove"), place("apps undeploy"), place("apps delete")}
+	order := []int{place("apps deploy"), place("apps console"), place("apps endpoints add"), place("apps endpoints remove"), place("apps undeploy"), place("apps delete")}
 	if !slices.IsSorted(order) || order[0] < 0 {
 		t.Errorf("order %v", order)
 	}
@@ -396,7 +396,7 @@ func TestLostAnswers(t *testing.T) {
 
 // TestStop ends the run at different moments. The cleanup must always finish.
 func TestStop(t *testing.T) {
-	for _, at := range []string{"apps deploy", "apps exec", "endpoints add", "/logs?"} {
+	for _, at := range []string{"apps deploy", "apps console", "endpoints add", "/logs?"} {
 		t.Run(at, func(t *testing.T) {
 			f := newFake()
 			ctx, cancel := context.WithCancel(t.Context())

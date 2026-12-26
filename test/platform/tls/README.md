@@ -53,7 +53,7 @@ One disposable app gets a public Anycast address for a short time. The run prove
 
 `plan` and `run` refuse without the first four:
 
-1. **Help of the CLI 0.22.0** for `apps endpoints add` and `apps endpoints remove`, in two files. The run compares its options with them.
+1. **Help of the CLI 0.25.1** for `apps endpoints add` and `apps endpoints remove`, in two files. The run compares its options with them.
 2. **Public IPv4 address of the first computer.** It must stay the same during the run, and no other person should share it.
 3. **Result of a passed `persistence` run** with the same image, registry, and profile. See [reliability](../reliability/README.md).
 4. **Your decision to open the port:** `"publish": "anycast"`.
@@ -71,7 +71,7 @@ The [command for all live tests](../README.md#live-tests-of-a-release) also does
 
 [`start.sh`](../live/start.sh) does these steps:
 
-1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds `tls` from the source, because a line of `apps exec` has 4096 characters at most. This takes about 4 minutes, before the port opens.
+1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds `tls` from the source, in more than 300 parts, because a command of `apps console` has 1024 bytes at most. This takes 5 to 10 minutes, before the port opens.
 2. It writes the specification, and starts `tls run`. The port is open for about 30 seconds.
 3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a password, a key, or the address of a client.
 4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.

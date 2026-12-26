@@ -2,11 +2,17 @@ package host
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,9 +41,69 @@ type Process struct {
 
 const maxOutput = 8 << 20
 
-// Run gives only three variables to the program, so it sees no API key of the
-// caller. It drops stderr.
+// Run starts one command. If the CLI refuses its script as too long, the script goes to
+// the container in parts first. The script starts only if all parts arrived.
 func (p Process) Run(ctx context.Context, dir string, args []string) (Reply, error) {
+	parts, last := split(args)
+	quiet := p
+	quiet.Out = nil
+	for _, part := range parts {
+		// A session can close too early. A part can arrive two times without harm.
+		for try := 1; ; try++ {
+			reply, err := quiet.start(ctx, dir, part)
+			if err == nil && reply.Code == 0 {
+				break
+			}
+			if ctx.Err() != nil {
+				return Reply{}, ctx.Err()
+			}
+			if try == 3 {
+				return Reply{}, platform.Plain("the script did not arrive in the container, so it did not start")
+			}
+		}
+	}
+	return p.start(ctx, dir, last)
+}
+
+const (
+	// maxLine is the limit of the CLI 0.25.1 for a command in a container, in bytes.
+	maxLine = 1024
+	partLen = 750
+)
+
+// split returns the commands for a script that the CLI refuses: one above maxLine, or one
+// with a control character. The last command starts exactly this script, or nothing.
+func split(args []string) (parts [][]string, last []string) {
+	i := slices.Index(args, "--") + 1
+	if i == 0 || !slices.Equal(args[:2], []string{"apps", "console"}) || len(args) != i+3 || !slices.Equal(args[i:i+2], []string{"bash", "-c"}) {
+		return nil, args
+	}
+	control := func(r rune) bool { return r < 32 || r == 127 }
+	if typed(args[i:]) <= maxLine && !strings.ContainsFunc(args[i+2], control) {
+		return nil, args
+	}
+	command := func(script string) []string { return append(slices.Clone(args[:i+2]), script) }
+	script := strings.TrimRight(args[i+2], "\n") // Like $(...) in the last command.
+	folder := "/tmp/.console-" + randomHex(8)
+	for part := range slices.Chunk([]byte(packed([]byte(script))), partLen) {
+		parts = append(parts, command(fmt.Sprintf("umask 077; mkdir -p %[1]s; printf %%s %[2]s >%[1]s/%03[3]d", folder, part, len(parts))))
+	}
+	return parts, command(fmt.Sprintf(`s=$(cat %[1]s/* | base64 -d | gzip -d); rm -r %[1]s; [ "$(printf %%s "$s" | sha256sum)" = "%[2]x  -" ] || exit 97; exec bash -c "$s"`,
+		folder, sha256.Sum256([]byte(script))))
+}
+
+// packed is for "base64 -d | gzip -d".
+func packed(content []byte) string {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	z.Write(content) // A buffer has no errors.
+	z.Close()
+	return base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+// start gives only three variables to the program, so it sees no API key of the
+// caller. It drops stderr.
+func (p Process) start(ctx context.Context, dir string, args []string) (Reply, error) {
 	if !filepath.IsAbs(p.Program) || !filepath.IsAbs(p.Home) || !filepath.IsAbs(dir) {
 		return Reply{}, platform.Plain("the program and its folders need absolute paths")
 	}

@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -21,8 +20,9 @@ const (
 	// Inside is the folder of the drill in both containers.
 	Inside = "/tmp/drill"
 	begin  = "@drill begin"
-	// piece is the longest part of a file in one command: see maxTyped.
-	piece = 2000
+	// piece is the longest part of a file in one command. With more, Process needs several
+	// commands for it: see maxLine.
+	piece = 650
 )
 
 var (
@@ -62,7 +62,7 @@ func (d *Driver) inside(ctx context.Context, r *Resource, limit time.Duration, l
 
 // exec returns the command for a script, and its form for the log.
 func (d *Driver) exec(r *Resource, label, script string) (args []string, shown string) {
-	args = []string{"apps", "exec", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", d.Config.Profile, "--"}
+	args = []string{"apps", "console", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", d.Config.Profile, "--"}
 	shown = strings.Join(args, " ") + " bash -c <" + label + ">"
 	return append(args, "bash", "-c", framed(script)), shown
 }
@@ -92,7 +92,7 @@ func (d *Driver) put(ctx context.Context, r *Resource, name string, content []by
 }
 
 func (d *Driver) putOnce(ctx context.Context, r *Resource, name string, content []byte) error {
-	text := base64.StdEncoding.EncodeToString(content)
+	text := packed(content)
 	parts := slices.Collect(slices.Chunk([]byte(text), piece))
 	for i, part := range parts {
 		to := ">>"

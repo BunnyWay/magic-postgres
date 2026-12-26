@@ -9,7 +9,7 @@ import (
 
 // HelpVersion is the version of the Bunny CLI in testdata/help. A test compares
 // each command with this help. To record it again, use testdata/record-help.sh.
-const HelpVersion = "0.22.0"
+const HelpVersion = "0.25.1"
 
 // Op is one command of the Bunny CLI. No other command exists for a run.
 type Op string
@@ -27,9 +27,8 @@ const (
 	DeleteZone   Op = "storage zones delete"
 )
 
-// These two only read, and are only for Compare and Absent. Nobody recorded their
-// help, so they are not in Ops, and no run uses them. Their arguments are from the
-// source of the CLI.
+// These two only read, and are only for Compare and Absent. They are not in Ops, and
+// no run uses them.
 const (
 	ListEndpoints Op = "apps endpoints list"
 	// GetApp is one request for the exact app. ShowApp makes two, so its error does
@@ -62,7 +61,6 @@ var Gaps = []Gap{
 	{[]Op{ShowApp}, "The answer: the fields for the runtime, and for the CPU and memory limits."},
 	{[]Op{ListEndpoints}, "The form of an endpoint. Only the empty list was seen, so a public app is refused."},
 	{[]Op{GetApp}, "The answer: the raw text for an app, and for a missing one. The canary recorded only the status 404. The form is from the source of the CLI and the description of the API."},
-	{[]Op{ListEndpoints, GetApp}, "The help. The arguments are from the source of the CLI. Run testdata/record-help.sh."},
 	{[]Op{UndeployApp}, "The answer: a success has id and undeployed, but the stop comes later. Unknown is how long it takes, and the error for an unknown app."},
 	{[]Op{RemoveVolume}, "The answer: ID of the volume, if it is already gone, and the error for a volume that is in use or unknown."},
 	{[]Op{DeleteApp}, "The answer: a success has id and deleted, but the deletion comes later. Unknown is how long it takes, and the error for an unknown app."},

@@ -267,7 +267,7 @@ func TestRefuses(t *testing.T) {
 		want string
 	}{
 		"other version":     {answers{Version: "0.23.0 linux-x64\n", Out: apps}, "version"},
-		"longer version":    {answers{Version: "0.22.01 linux-x64\n", Out: apps}, "version"},
+		"longer version":    {answers{Version: "0.25.11 linux-x64\n", Out: apps}, "version"},
 		"notice, version":   {answers{Version: notice + version, Out: apps}, "version"},
 		"exit code":         {answers{Out: apps, Err: hunter, Code: 7}, "code 7"},
 		"notice in stdout":  {answers{Out: notice + apps}, "JSON"},

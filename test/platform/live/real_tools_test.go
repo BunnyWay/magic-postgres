@@ -10,7 +10,8 @@ import (
 
 // TestRealTools gives each command of the list to the real tool. A tool first checks its
 // options and its specification, and then asks the CLI for its version. This CLI then stops
-// the tool. Only retention is not here: it first wants the image.
+// the tool. It answers start.sh, which asks with timeout before it starts the tool. Only
+// retention is not here: it first wants the image.
 func TestRealTools(t *testing.T) {
 	if testing.Short() {
 		t.Skip("it builds all tools")
@@ -23,7 +24,8 @@ func TestRealTools(t *testing.T) {
 	r.Bin = must(build(t.Context(), r.home, r.Repo, strings.Repeat("1", 40)))
 	r.CLI = filepath.Join(r.home, "stop-cli")
 	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/sh
-case "$*" in --version*) kill -KILL $PPID ;; *) exec "$STANDIN/path/bunny" "$@" ;; esac
+[ "$*" != --version ] || [ "$(cat /proc/$PPID/comm)" = timeout ] || kill -KILL $PPID
+exec "$STANDIN/path/bunny" "$@"
 `), 0o700))
 	r.ReadmeCLI = r.CLI
 	r.Only = nil

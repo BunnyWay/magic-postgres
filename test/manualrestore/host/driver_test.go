@@ -153,7 +153,7 @@ func TestOrder(t *testing.T) {
 		"apps undeploy --id SIM2 --force" + tail, "apps delete --id SIM2 --force" + tail,
 		"storage zones delete 5001 --force" + tail,
 	}
-	step := regexp.MustCompile(`^apps exec --id (\w+) .*(-f /tmp/drill/|magic-postgres |bash /tmp/drill/job\.sh )(seed\.sql|backup now|start [\w-]+)`)
+	step := regexp.MustCompile(`^apps console --id (\w+) .*(-f /tmp/drill/|magic-postgres |bash /tmp/drill/job\.sh )(seed\.sql|backup now|start [\w-]+)`)
 	var got []string
 	looks, between := 0, map[string]int{}
 	for _, call := range p.Calls() {
@@ -236,11 +236,11 @@ func TestFailures(t *testing.T) {
 		"password without an answer": {set: always(fake.Faults{Lose: once("storage zones credentials")}), reason: "the code 1", never: "apps deploy"},
 		"address of a pull zone":     {set: always(fake.Faults{MoreEnv: "FAKE_CDN_URL=https://x.b-cdn.net"}), reason: "known form", never: "apps deploy"},
 		"same password":              {set: always(fake.Faults{SameKey: true}), reason: "not different", never: "apps deploy"},
-		"source without answer":      {set: always(fake.Faults{Lose: once("apps deploy"), Late: 4}), reason: "the code 1", never: "apps exec"},
-		"no source":                  {set: always(fake.Faults{Drop: once("apps deploy")}), reason: "the code 1", never: "apps exec", short: true},
+		"source without answer":      {set: always(fake.Faults{Lose: once("apps deploy"), Late: 4}), reason: "the code 1", never: "apps console"},
+		"no source":                  {set: always(fake.Faults{Drop: once("apps deploy")}), reason: "the code 1", never: "apps console", short: true},
 		"destination without answer": {set: second(fake.Faults{Lose: once("apps deploy"), Late: 4}), reason: "the code 1", never: "job.sh start pitr"},
-		"public endpoint":            {set: always(fake.Faults{Public: true}), reason: "no endpoint", never: "apps exec"},
-		"other image":                {set: always(fake.Faults{OtherImage: true}), reason: "this digest", never: "apps exec", short: true},
+		"public endpoint":            {set: always(fake.Faults{Public: true}), reason: "no endpoint", never: "apps console"},
+		"other image":                {set: always(fake.Faults{OtherImage: true}), reason: "this digest", never: "apps console", short: true},
 		"source stays attached":      {set: always(fake.Faults{Attached: true}), reason: "still attached", never: "SIM3", short: true},
 		"instance still runs":        {set: always(fake.Faults{Running: true}), reason: "can still run", never: "SIM3", short: true},
 		"failed restore":             {set: always(fake.Faults{Recover: map[string]string{"pitr": "result=fail\nreason=the volume is too small\n"}}), reason: "pitr: the job pitr failed with the code 1: the volume is too small", never: "job.sh start latest"},

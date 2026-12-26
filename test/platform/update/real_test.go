@@ -48,7 +48,7 @@ func localImages(t *testing.T) (initial, target string) {
 	return initial, target
 }
 
-// inContainer runs a script like `apps exec`, with a terminal.
+// inContainer runs a script like `apps console`, with a terminal.
 func inContainer(c *docker.Container, script string) (string, int) {
 	cmd := exec.Command("docker", "exec", "-t", c.ID, "bash", "-c", script)
 	out, _ := cmd.CombinedOutput()

@@ -114,7 +114,7 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 			f.asked += "1"
 		}
 		return reply(hunter)
-	case is("apps exec"):
+	case is("apps console"):
 		script, out := args[len(args)-1], ""
 		if m := regexp.MustCompile(`GET /([0-9a-f]+) .*\\r\\n\\r\\n([0-9a-f]+)\\n`).FindStringSubmatch(script); m != nil {
 			f.listens = m[2]

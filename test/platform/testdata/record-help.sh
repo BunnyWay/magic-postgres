@@ -17,7 +17,7 @@ while read -r -a command; do
   call "${command[@]}" --help >"$out/$name.txt"
 done <<'L'
 apps list
-apps exec
+apps console
 apps show
 apps deploy
 apps undeploy

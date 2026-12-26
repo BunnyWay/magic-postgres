@@ -55,7 +55,7 @@ func safe(t *testing.T, f *fake, d *Driver) {
 			t.Error("a secret is in a command or in the folder")
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|exec|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign resource is in %q", m)
 	}
 }

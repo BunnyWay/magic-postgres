@@ -35,7 +35,7 @@ type Config struct {
 	// Options permits runs that need an explicit option.
 	Options         []string
 	CLI, Home, Repo string
-	// ReadmeCLI is only for the runs with the commands of the README, which name a newer version.
+	// ReadmeCLI is only for the runs with the commands of the README. It can be the same file as CLI.
 	ReadmeCLI string
 	Out       io.Writer `json:"-"`
 	// Bin has the tools. Without it, Run builds them.

@@ -26,7 +26,7 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 
 **`run` costs money, and opens public ports for a short time.** The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
 
-**Two versions of the CLI are necessary.** `-cli` is 0.22.0, for all tools with `apps exec`. The default is `bunny` in the `PATH`. `-readme-cli` is only for the runs with the commands of the README. Without it, these runs do not start, and the verdict stays `open`.
+**All runs need the CLI 0.25.1.** `-cli` is for the tools. The default is `bunny` in the `PATH`. `-readme-cli` is for the runs with the commands of the README, and can be the same file. Without it, these runs do not start, and the verdict stays `open`.
 
 | Subject | Value |
 |---|---|
@@ -102,6 +102,25 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 | [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |
 
 All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live, and for which digest.
+
+## Bunny CLI
+
+The tools accept only the CLI 0.25.1. `HelpVersion` in `command.go` has the version, and a test compares it with the README of the repository. All commands in a container use `apps console`.
+
+Checked in region DE, with one small app:
+
+| Subject | `apps console` of 0.25.1 | Difference from 0.22.0 with `apps exec` |
+|---|---|---|
+| Length | **1024 bytes at most,** with about 87 bytes for `bash -c`, the quotes, and the marks of the CLI. A longer command ends at once with the code 1. | The limit was 4096. The CLI waited for minutes. |
+| Line break | A command with a control character ends at once with the code 1 | Not known |
+| Exit code | The one of the command: 1, 7, 127 for an unknown program, 137 after SIGKILL | None known |
+| Output | Complete, with the marks of the tools. The errors of the command are in it too. One line can have 60,000 characters. | None known |
+| Fast output | **Can be cut above about 300 kB.** This happened in 5 of 6 tries with 0.5 to 1.3 MB. The code is then 1, and the marks are missing. 2 MB in 23 seconds arrived complete. | Not known |
+| Terminal | The command has a terminal, also if the computer has none. So `psql` without `-P pager=off` waits for a key. After 123 seconds the session ends with the code 1. | None |
+| Input | None | None |
+| Answers | Deploy, list, show, undeploy, delete, and the 404 of a deleted app have the known form | None |
+
+**A long script goes in parts.** `Process` in [`host/cli.go`](../manualrestore/host/cli.go) packs it, writes the parts into a folder in `/tmp` of the container, compares the sum, and starts it. The log and the rules of a tool see only the complete script. Each part needs 1 to 4 seconds.
 
 # The tool `platform`
 
@@ -231,7 +250,7 @@ The package `bunny` can read one exact app from the real CLI. **No command uses 
 
 These gaps are only in the tool `platform`. The live tools do not have them.
 
-The commands come from the help of the Bunny CLI 0.22.0, in `testdata/help`. A test compares each option. For `api` and `apps endpoints list`, the help is missing. The help does not say how the CLI answers. So no command counts as ready. The complete list is in `Gaps` in `command.go`.
+The commands come from the help of the Bunny CLI 0.25.1, in `testdata/help`. A test compares each option. The help does not say how the CLI answers. So no command counts as ready. The complete list is in `Gaps` in `command.go`.
 
 The most important parts:
 

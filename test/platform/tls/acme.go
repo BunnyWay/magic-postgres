@@ -246,7 +246,7 @@ func (d *Driver) settled(ctx context.Context, system string) (map[string]string,
 	})
 }
 
-// sendRoots writes one root for each command, because a line has 4096 characters at most.
+// sendRoots writes one root for each command, because a command must stay short.
 func (d *Driver) sendRoots(ctx context.Context) error {
 	n := 0
 	for b, rest := pem.Decode(d.roots); b != nil; b, rest = pem.Decode(rest) {

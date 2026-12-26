@@ -108,7 +108,7 @@ From rehearsals on the platform, December 25, 2026, with the old image `e8159a0`
 | `StorageUsed`, `FilesStored` | Both exist, but both were still 0 after one hour with a backup and changes. The run asks pgBackRest in the container for `s3_bytes` and `s3_files` |
 | `from`, `to` in the request for the log | Both work, and select by `timestamp` |
 | Form of the log | `message` is an object with `log`, `stream` and `time`. `time` can be some seconds before `timestamp` |
-| Longest command of `apps exec` | Below 4096 characters. The platform does not start a longer one, and the CLI waits for minutes. The tool sends its SQL with `gzip`, and refuses above 3900 |
+| Longest script | The tool sends its SQL with `gzip`, and refuses above 3900 characters. For the limit of the CLI, see [Bunny CLI](../README.md#bunny-cli) |
 | Memory in gVisor | No `memory.stat`. `memory_programs_bytes` is `AnonPages` of `/proc/meminfo`, which is only about the container |
 | Start of the container in gVisor | The time of `/proc/1` is the time of the first look. The run uses `/proc/1/stat` |
 | Cleanup after SIGKILL | Removed both apps, the volume, and the zone. The folder with the secrets also went away |

@@ -1,0 +1,26 @@
+bunny api <method> [path]
+
+Make a raw API request to bunny.net.
+
+Positionals:
+  method  HTTP method (GET, POST, PUT, PATCH, DELETE)        [string] [required]
+  path    API endpoint path (e.g. /pullzone)                            [string]
+
+Options:
+  -b, --body  JSON request body                                         [string]
+
+Global Options:
+  -p, --profile  Configuration profile to use      [string] [default: "default"]
+  -o, --output   Output format
+        [string] [choices: "text", "json", "table", "csv", "markdown"] [default:
+                                                                         "text"]
+      --api-key  API key (takes priority over profile and environment)  [string]
+  -v, --verbose  Enable verbose output                [boolean] [default: false]
+      --help     Show help                                             [boolean]
+      --version  Show version number                                   [boolean]
+
+Examples:
+  bunny api GET /pullzone                   List pull zones
+  bunny api GET /database/v2/databases      List databases
+  bunny api POST /database/v2/databases     Create with JSON body
+  --body '{"name":"test"}'

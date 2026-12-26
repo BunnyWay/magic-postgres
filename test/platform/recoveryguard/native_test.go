@@ -181,7 +181,7 @@ func TestNative(t *testing.T) {
 		// The source stops before the second app exists. No command starts anything there.
 		all := strings.Join(f.calls, "\n")
 		if strings.Count(all, "apps deploy") != 2 || strings.Index(all, "apps undeploy") > strings.LastIndex(all, "apps deploy") ||
-			f.command || strings.Contains(all, "apps exec --id "+back.Second.App.ID) {
+			f.command || strings.Contains(all, "apps console --id "+back.Second.App.ID) {
 			t.Error("wrong order, a command, or a wrong start")
 		}
 	}

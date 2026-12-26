@@ -71,7 +71,7 @@ If a restore fails, `evidence/MODE-failure.json` has the reason before step 8 st
 
 `NOT REMOVED` in the error names each resource that a person must look at.
 
-The destination gets the read-only password and the passphrase as secrets of the app, so its own database can read them. Nobody knows if `apps exec` can receive a file without a secret in the command.
+The destination gets the read-only password and the passphrase as secrets of the app, so its own database can read them. A command of `apps console` gets no input, so it cannot receive a secret in this way.
 
 ## Large run
 
@@ -227,7 +227,7 @@ All of them passed with the CLI 0.22.0, with small apps without storage and one 
 | Subject | Result |
 |---|---|
 | Image | The CLI can deploy the private image. |
-| Length | A command with 2400 bytes arrives complete. |
+| Length | A command with 2400 bytes arrives complete. The CLI 0.25.1 permits [only 1024](../../platform/README.md#bunny-cli). |
 | Job | `silent` ran 330 seconds without a connection. New commands saw its end, and read `silent=done`. |
 | Second start | The container refused it. |
 | Stop of a job | `silent` ran, and then got a stop: `state=ended`, `end=stopped`, `code=143`, `bytes=0` |

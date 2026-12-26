@@ -146,7 +146,7 @@ func framed(script string) string {
 }
 
 func (d *Driver) head(u *unit) []string {
-	return []string{"apps", "exec", "--id", u.book.App.ID, "--pod", u.book.App.Pod, "--container", database, "--profile", d.config.Profile, "--", "bash", "-c"}
+	return []string{"apps", "console", "--id", u.book.App.ID, "--pod", u.book.App.Pod, "--container", database, "--profile", d.config.Profile, "--", "bash", "-c"}
 }
 
 // inside runs a fixed script, and returns its output. The marks prove that the output

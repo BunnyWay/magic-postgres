@@ -77,3 +77,58 @@ func dead(pid int) bool {
 	text, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	return err == nil && strings.Contains(string(text), ") Z ")
 }
+
+// TestLongScript uses a stand-in with the rules of the CLI 0.25.1: 1024 bytes for a
+// command with its marks, and no control character. A real bash runs the commands.
+func TestLongScript(t *testing.T) {
+	dir := t.TempDir()
+	bunny := filepath.Join(dir, "bunny")
+	if err := os.WriteFile(bunny, []byte(`#!/bin/bash
+while [ "$1" != -- ]; do shift; done; shift
+[ $(($(printf ' %q' "$@" | wc -c) + 76)) -le 1024 ] && [[ "$3" != *[[:cntrl:]]* ]] || { echo refused; exit 1; }
+echo . >>"$HOME/calls"; n=$(wc -l <"$HOME/calls")
+[ ! -e "$HOME/fail-$n" ] || exit 1
+[ ! -e "$HOME/lose-$n" ] || exit 0
+exec "${@//\/tmp\//$HOME/}"
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string, marks ...string) (Reply, error, int) {
+		files, _ := filepath.Glob(filepath.Join(dir, "*-*"))
+		for _, f := range append(files, filepath.Join(dir, "calls")) {
+			os.Remove(f)
+		}
+		for _, mark := range marks {
+			os.WriteFile(filepath.Join(dir, mark), nil, 0o600)
+		}
+		r, err := Process{Program: bunny, Home: dir}.Run(t.Context(), dir, []string{"apps", "console", "--id", "a", "--", "bash", "-c", script})
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		return r, err, len(calls) / 2
+	}
+	noise := strings.Builder{} // It must not become short with gzip.
+	for i := range 60 {
+		noise.WriteString(randomHex(16) + strconv.Itoa(i))
+	}
+	long := "x='" + noise.String() + "'\nprintf '%s|%s' \"${#x}\" 'a\"b$HOME'; exit 7"
+	want := strconv.Itoa(noise.Len()) + `|a"b$HOME`
+
+	r, err, calls := run(long)
+	if err != nil || r.Code != 7 || string(r.Out) != want || calls < 3 {
+		t.Errorf("%q, %d, %v, %d calls", r.Out, r.Code, err, calls)
+	}
+	if r, err, calls := run("echo short"); err != nil || string(r.Out) != "short\n" || calls != 1 {
+		t.Errorf("a short script: %q, %v, %d calls", r.Out, err, calls)
+	}
+	if r, err, _ := run("echo a\necho b\n"); err != nil || string(r.Out) != "a\nb\n" {
+		t.Errorf("two lines: %q, %v", r.Out, err)
+	}
+	if r, err, _ := run(long, "fail-1", "fail-2"); err != nil || string(r.Out) != want {
+		t.Errorf("a part needs three tries: %q, %v", r.Out, err)
+	}
+	if r, err, calls := run(long, "fail-2", "fail-3", "fail-4"); err == nil || len(r.Out) > 0 || calls != 4 {
+		t.Errorf("a part never arrives: %q, %v, %d calls", r.Out, err, calls)
+	}
+	if r, err, _ := run(long, "lose-1"); err != nil || r.Code == 0 || r.Code == 7 || len(r.Out) > 0 {
+		t.Errorf("a part is lost: %q, %d, %v", r.Out, r.Code, err)
+	}
+}

@@ -28,7 +28,7 @@ import (
 type Config struct {
 	// Dir is the folder of this run. It must not exist, and must not be in a repository.
 	Dir, Repo string
-	// CLI is only for this script. The other live tests can use a different version.
+	// CLI must have the version that the README names.
 	CLI, Home, Profile string
 	// Image is the private candidate, or the public image on Docker Hub.
 	Image string

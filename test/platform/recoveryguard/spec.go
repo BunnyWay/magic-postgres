@@ -59,7 +59,7 @@ var idle = []string{"tini", "--", "sleep", "3600"}
 
 // NotProven is in each plan and each result.
 var NotProven = []string{
-	"The refusal in the own start of the platform. The run starts the unchanged program with the settings of the app, but through apps exec.",
+	"The refusal in the own start of the platform. The run starts the unchanged program with the settings of the app, but through apps console.",
 	"A restore, with or without an approval.",
 	"Automatic takeover and fencing. The stopped source is only a condition of this run.",
 	"A volume that became empty, or that a person attached again. The volume of the guard app is new.",

@@ -2,6 +2,10 @@ bunny storage zones list
 
 List all storage zones.
 
+Options:
+      --ftp   Only zones with FTP access enabled (--no-ftp: disabled)  [boolean]
+      --sftp  Only zones with SFTP access enabled (--no-sftp: disabled)[boolean]
+
 Global Options:
   -p, --profile  Configuration profile to use      [string] [default: "default"]
   -o, --output   Output format
@@ -15,3 +19,4 @@ Global Options:
 Examples:
   bunny storage zones list                List all storage zones
   bunny storage zones list --output json  JSON output
+  bunny storage zones list --ftp          Only zones with FTP access enabled

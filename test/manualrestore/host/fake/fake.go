@@ -7,6 +7,10 @@
 package fake
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -22,6 +26,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -185,8 +190,10 @@ type Platform struct {
 	deleted []*App
 	zones   []*zone
 	calls   []string
-	number  int
-	listen  net.Listener
+	// parts has the parts of the long scripts, for each folder.
+	parts  map[string][]string
+	number int
+	listen net.Listener
 }
 
 type request struct {
@@ -209,7 +216,7 @@ func Start() (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Platform{Dir: dir, Endpoint: "de-s3.storage.bunnycdn.com", Shape: Shape, Class: Class,
+	p := &Platform{Dir: dir, parts: map[string][]string{}, Endpoint: "de-s3.storage.bunnycdn.com", Shape: Shape, Class: Class,
 		apps: []*App{{ID: "foreign1", Name: "production-app"}}, zones: []*zone{{id: "11", name: "production-zone"}}}
 	self, err := os.Executable()
 	if err == nil {
@@ -283,6 +290,11 @@ func (p *Platform) serve(c net.Conn) {
 	if json.UnmarshalRead(c, &q) != nil {
 		return
 	}
+	early := p.console(q.Args)
+	if early != nil {
+		json.MarshalWrite(c, *early)
+		return
+	}
 	call := strings.Join(q.Args, " ")
 	p.mu.Lock()
 	hook := p.Hook
@@ -292,6 +304,57 @@ func (p *Platform) serve(c net.Conn) {
 	}
 	r := p.run(q, call, terminal{c})
 	json.MarshalWrite(c, r)
+}
+
+var (
+	safeWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
+	partForm = regexp.MustCompile(`; printf %s (\S+) >(/tmp/\S+)/(\d+)$`)
+	lastForm = regexp.MustCompile(`^s=\$\(cat (/tmp/\S+)/\*.*"([0-9a-f]{64})  -"`)
+)
+
+// console has the rules of the CLI 0.25.1 for a command in a container. It keeps the
+// parts of a long script, and puts the complete script into args for the last command.
+// So Calls, Hook, and Faults see only complete scripts.
+func (p *Platform) console(args []string) *response {
+	i := slices.Index(args, "--")
+	if i < 0 || args[1] != "console" {
+		return nil
+	}
+	line := 76 // What the CLI adds.
+	for _, w := range args[i+1:] {
+		if strings.ContainsFunc(w, unicode.IsControl) {
+			return &response{Err: "The command contains a newline or another control character.", Code: 1}
+		}
+		if line += 1 + len(w); !safeWord.MatchString(w) {
+			line += 2 + 3*strings.Count(w, "'")
+		}
+	}
+	if line > 1024 {
+		return &response{Err: "The command is too long", Code: 1}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	script := &args[len(args)-1]
+	if m := partForm.FindStringSubmatch(*script); m != nil {
+		if n, _ := strconv.Atoi(m[3]); n == len(p.parts[m[2]]) {
+			p.parts[m[2]] = append(p.parts[m[2]], m[1])
+		}
+		return &response{}
+	}
+	if m := lastForm.FindStringSubmatch(*script); m != nil {
+		packed, _ := base64.StdEncoding.DecodeString(strings.Join(p.parts[m[1]], ""))
+		delete(p.parts, m[1])
+		z, err := gzip.NewReader(bytes.NewReader(packed))
+		if err != nil {
+			return &response{Code: 97}
+		}
+		text, _ := io.ReadAll(z)
+		if fmt.Sprintf("%x", sha256.Sum256(text)) != m[2] {
+			return &response{Code: 97}
+		}
+		*script = string(text)
+	}
+	return nil
 }
 
 // terminal sends a part of the output at once, and ends each line like a terminal.
@@ -356,7 +419,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 	}
 	has := func(words ...string) bool { return len(args) >= len(words) && slices.Equal(args[:len(words)], words) }
 	// The real login is out of reach, and the CLI finds no foreign settings.
-	if option("--profile") != Config.Profile || len(q.Env) != 3 || !has("apps", "exec") && option("--output") != "json" {
+	if option("--profile") != Config.Profile || len(q.Env) != 3 || !has("apps", "console") && option("--output") != "json" {
 		return broken, nil
 	}
 	app := func() *App {
@@ -507,7 +570,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 		p.apps = slices.DeleteFunc(p.apps, func(x *App) bool { return x == a })
 		p.deleted = append(p.deleted, a)
 		return answer(object{"id": a.ID, "deleted": true})
-	case has("apps", "exec"):
+	case has("apps", "console"):
 		i := slices.Index(args, "--")
 		if a.Stopped || i < 0 || option("--pod") != "pod-"+a.ID {
 			return broken, nil

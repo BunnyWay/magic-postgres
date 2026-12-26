@@ -60,7 +60,7 @@ image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 ## Facts from the platform
 
 - `command` in `bunny.jsonc` replaces the program of the image, so the container stays idle. `/proc/1/cmdline` in the guard app started with `tini -- sleep`. Without it, the run ends with `BLOCKED`.
-- This run starts the program through `apps exec`. The own start of the platform is in [NATIVE.md](NATIVE.md).
+- This run starts the program through `apps console`. The own start of the platform is in [NATIVE.md](NATIVE.md).
 
 ## Not proven by a pass
 

@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -11,11 +12,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
 )
 
@@ -167,11 +170,20 @@ func mode(key string) string {
 	return string(text)
 }
 
+// maxConsole is the longest script for "apps console". The CLI permits 1024 bytes, and
+// its own marks, the name of the shell, and the quotes need 90 of them at most.
+const maxConsole = 1024 - 90
+
 // bunny has only what start.sh needs for the second computer.
 func bunny(args []string) int {
 	home := os.Getenv("STANDIN")
 	app, inside := filepath.Join(home, "witness-app"), filepath.Join(home, "inside")
 	switch all := strings.Join(args, " "); {
+	case all == "--version":
+		fmt.Println(cmp.Or(mode("cli"), platform.HelpVersion) + " linux-x64\nA new version is available")
+		if strings.HasSuffix(mode("cli"), " broken") {
+			return 1
+		}
 	case strings.HasPrefix(all, "apps endpoints "):
 		fmt.Println("bunny apps endpoints " + args[2] + " --id --container --type --public-port --container-port --ssl anycast --force")
 	case strings.HasPrefix(all, "apps deploy "):
@@ -197,7 +209,11 @@ func bunny(args []string) int {
 			return 1
 		}
 		fmt.Println(`{"id": "w1"}`)
-	case strings.HasPrefix(all, "apps exec --id w1 --pod p1 "):
+	case strings.HasPrefix(all, "apps console --id w1 --pod p1 "):
+		if command := args[len(args)-1]; len(command)+3*strings.Count(command, "'") > maxConsole {
+			note("too long for the CLI: " + all)
+			return 1
+		}
 		must(0, os.MkdirAll(inside, 0o700))
 		command := args[len(args)-1]
 		if strings.Contains(command, "tls witness") {
@@ -250,9 +266,10 @@ func newRig(t *testing.T) *rig {
 	}
 	put(filepath.Join(home, "path", "x"), "")
 	must(0, os.Symlink(self, filepath.Join(home, "path", "curl")))
-	// The upload has more than 100 parts. This test program starts slowly with -race.
+	// The upload has more than 200 parts. This test program starts slowly with -race.
 	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/bash
-[[ "$*" != "apps exec --id w1 --pod p1 "*" printf "* ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/}"
+script="${!#}"
+[[ "$*" != "apps console --id w1 --pod p1 "*" printf "* || ${#script} -gt `+strconv.Itoa(maxConsole)+` ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/}"
 exec "$STANDIN/bin/bunny" "$@"
 `), 0o700))
 	must(0, os.CopyFS(filepath.Join(home, "testdata"), os.DirFS("testdata")))
