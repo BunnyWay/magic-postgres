@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,6 +154,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 	case is("api GET") && strings.Contains(args[2], "/logs?") && f.logs != nil:
 		_, word, _ := strings.Cut(args[2], "search=")
 		word, _, _ = strings.Cut(word, "&")
+		word, _ = url.PathUnescape(word)
 		found := []object{}
 		for line := range strings.Lines(f.logs(a)) {
 			if strings.Contains(line, word) {

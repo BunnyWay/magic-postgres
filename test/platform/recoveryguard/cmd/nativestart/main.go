@@ -30,8 +30,9 @@ nativestart run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
 nativestart restore-plan  (the options of plan) [-group G]
       Dry run of the restore cases.
 nativestart restore  (the options of run) [-group G] [-files 900]
-      Restores lost volumes with the approval from the log. The groups lost, copy, and
-      interrupted run at the same time, each one in its own folder below the root folder.
+      Restores lost volumes with the approval from the log. The groups lost, copy,
+      interrupted, and load run at the same time, each one in its own folder below the root
+      folder. The group load also restarts its source during writes.
       The allowance is for each group.
 nativestart cleanup -root FOLDER -cli /PATH/bunny -home /HOME
       Removes what all dead runs below the root folder left. It leaves a run that works.

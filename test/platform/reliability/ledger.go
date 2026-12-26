@@ -1,6 +1,7 @@
 // Package reliability runs small, isolated reliability tests on Magic Containers.
-// Each run creates one private app of its own, for S3 one zone, and for the soak one
-// receiver of the webhook, and removes them again. README.md has the commands, and what a result does not prove.
+// Each run creates one private app of its own, for S3 one zone, for the soak one receiver
+// of the webhook, and for no-volume one app without a volume, and removes them again.
+// README.md has the commands, and what a result does not prove.
 package reliability
 
 import (
@@ -29,10 +30,11 @@ const (
 	S3Outage    Track = "s3-outage"
 	Sidecar     Track = "sidecar"
 	Soak        Track = "soak"
+	NoVolume    Track = "no-volume"
 )
 
 // Tracks has all tests.
-var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak}
+var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak, NoVolume}
 
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
@@ -138,6 +140,8 @@ type Ledger struct {
 	Zone   *Resource `json:"zone,omitempty"`
 	// Hook is the app that receives the webhook. Only it has a public address.
 	Hook *Resource `json:"hook,omitempty"`
+	// Bare is the app without a volume.
+	Bare *Resource `json:"bare,omitempty"`
 	// StartAsked is the time of the second deployment. It must start the same app.
 	// If it creates a different one, that app has the same name, and goes to Extra.
 	StartAsked time.Time   `json:"start_asked,omitzero"`
@@ -156,6 +160,7 @@ const (
 	privateDir = "private"
 	appDir     = privateDir + "/app"
 	hookDir    = privateDir + "/hook"
+	bareDir    = privateDir + "/bare"
 	keyDir     = privateDir + "/key"
 )
 
@@ -168,6 +173,9 @@ func newLedger(c Config, run, class string) *Ledger {
 	if c.Track == Soak {
 		l.Hook = &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-hook", State: Planned}
 	}
+	if c.Track == NoVolume {
+		l.Bare = &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-bare", State: Planned}
+	}
 	return l
 }
 
@@ -176,6 +184,9 @@ func (l *Ledger) all() []*Resource {
 	list := append([]*Resource{l.App}, l.Extra...)
 	if l.Hook != nil {
 		list = append(list, l.Hook)
+	}
+	if l.Bare != nil {
+		list = append(list, l.Bare)
 	}
 	if l.Zone != nil {
 		list = append(list, l.Zone)
@@ -236,7 +247,7 @@ func loadLedger(dir string) (*Ledger, error) {
 	}
 	// The names come only from the run, so a changed file selects no other resource.
 	want := newLedger(l.Config, l.Run, l.Class)
-	if (want.Zone == nil) != (l.Zone == nil) || (want.Hook == nil) != (l.Hook == nil) || len(l.Extra) > 0 && l.StartAsked.IsZero() {
+	if (want.Zone == nil) != (l.Zone == nil) || (want.Hook == nil) != (l.Hook == nil) || (want.Bare == nil) != (l.Bare == nil) || len(l.Extra) > 0 && l.StartAsked.IsZero() {
 		return nil, damaged
 	}
 	for _, r := range l.all() {
@@ -249,6 +260,8 @@ func loadLedger(dir string) (*Ledger, error) {
 			name = want.Zone.Name
 		case l.Hook:
 			name = want.Hook.Name
+		case l.Bare:
+			name = want.Bare.Name
 		}
 		known := slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State)
 		if !known || r.Name != name || (r.Kind == platform.Zone) != (r == l.Zone) || r.ID != "" && !r.usableID(r.ID) ||
@@ -403,6 +416,13 @@ func Plan(c Config) (string, error) {
 			return "", err
 		}
 		text = append(append(text, "\n\nbunny.jsonc of the receiver:\n"...), hook...)
+	}
+	if l.Bare != nil {
+		bare, _, err := l.bareSettings()
+		if err != nil {
+			return "", err
+		}
+		text = append(append(text, "\n\nbunny.jsonc of the app without a volume:\n"...), bare...)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\nOwned by the run:\n")

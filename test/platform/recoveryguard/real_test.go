@@ -54,15 +54,27 @@ func newRealPlatform(t *testing.T, image string) *realPlatform {
 			o.Entrypoint, o.Args = a.db.Command[0], a.db.Command[1:]
 		}
 		f.containers[a.id] = append(f.containers[a.id], docker.Start(t, o))
-		// Like the platform, Docker starts a container again after its end.
-		if out, err := exec.Command("docker", "update", "--restart", "unless-stopped", last(a).ID).CombinedOutput(); err != nil {
-			t.Errorf("%s", out)
+		// Like the platform, Docker starts a container again after its end. Docker refuses
+		// the change at the moment when a container ends, so a second try is necessary.
+		for try := 1; ; try++ {
+			out, err := exec.Command("docker", "update", "--restart", "unless-stopped", last(a).ID).CombinedOutput()
+			if err == nil {
+				break
+			}
+			if try == 5 {
+				t.Errorf("%s", out)
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
 	}
 	f.stopped = func(a *fakeApp) { last(a).Stop() }
 	f.exec = func(a *fakeApp, script string) (string, int) {
 		cmd := exec.Command("docker", "exec", "-t", last(a).ID, "bash", "-c", script)
+		// Like on the platform, a restart can come while a script runs.
+		f.mu.Unlock()
 		out, _ := cmd.CombinedOutput()
+		f.mu.Lock()
 		if text := string(out); !strings.Contains(text, "@guard exit=0") {
 			t.Logf("%s", text)
 		}
@@ -108,7 +120,7 @@ func TestRealImage(t *testing.T) {
 	clean(t, f.fake, d)
 }
 
-// TestRealRestore does the five restore cases with the unchanged image. All groups run
+// TestRealRestore does the restore cases of all groups with the unchanged image. All groups run
 // at the same time, like on the platform.
 func TestRealRestore(t *testing.T) {
 	image := realImage(t)

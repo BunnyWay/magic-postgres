@@ -69,8 +69,8 @@ func TestList(t *testing.T) {
 func TestComplete(t *testing.T) {
 	r := newRig(t)
 	report := r.start(t.Context())
-	r.want(report, "open", map[string]string{"load/load-and-replay": "missing", "quick-start/readme": passed})
-	if text := report.Text(); !strings.Contains(text, "**load/load-and-replay: missing.**") || !strings.Contains(text, "Missing for a command: ") {
+	r.want(report, "open", map[string]string{"load/load-and-replay": passed, "quick-start/readme": passed, "soak/samples": "missing"})
+	if text := report.Text(); !strings.Contains(text, "**soak/samples: missing.**") || !strings.Contains(text, "Missing for a command: ") {
 		t.Errorf("the table does not name the tests by hand:\n%s", text)
 	}
 	calls := r.calls()
@@ -108,7 +108,7 @@ func TestComplete(t *testing.T) {
 		t.Errorf("a passed test ran again: %q", calls)
 	}
 	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-a123456789ab.md"))))
-	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "| yes, evidence |"} {
+	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "archive_delay_s 14.2", "| yes, evidence |"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the table does not have %q:\n%s", want, text)
 		}
@@ -399,11 +399,13 @@ func TestRecord(t *testing.T) {
 	r := newRig(t)
 	runs, proof := must(List()), filepath.Join(r.home, "proof")
 	put(proof, "proof")
-	const run = "load/load-and-replay"
-	values := []Measured{{"archive_delay_s", 60}, {"stop_s", 30}, {"missing_rows", 0}}
+	const run = "soak/samples"
+	limit := 60.0
+	runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == run })].Values = []Value{{Name: "a", Max: &limit}, {Name: "b", Max: &limit}}
+	values := []Measured{{"a", 60}, {"b", 0}}
 	for problem, err := range map[string]error{
 		"not a run by hand": r.Record(runs, "basic/sidecar", passed, nil, proof, proof),
-		"is missing":        r.Record(runs, run, passed, values[:2], proof, proof),
+		"is missing":        r.Record(runs, run, passed, values[:1], proof, proof),
 		"absolute paths":    r.Record(runs, run, passed, values, proof, ""),
 		"no value":          r.Record(runs, run, passed, []Measured{{"x", 1}}, proof, proof),
 	} {

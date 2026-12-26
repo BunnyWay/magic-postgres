@@ -335,7 +335,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 }
 
 func (d *Driver) logArgs(u *unit, word string) []string {
-	return append([]string{"api", "GET", "/mc/apps/" + u.book.App.ID + "/logs?search=" + word + "&limit=" + strconv.Itoa(logLimit)}, d.tail()...)
+	return append([]string{"api", "GET", "/mc/apps/" + u.book.App.ID + "/logs?search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(logLimit)}, d.tail()...)
 }
 
 // logs asks for the log of exactly this app. The answer can have secrets, so only codes

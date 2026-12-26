@@ -109,12 +109,11 @@ func (d *Driver) receive(ctx context.Context) (url string, err error) {
 	return "https://" + host + "/" + path, nil
 }
 
-// hooked proves the exact receiver: ID, name, digest, registry, no volume, one pod, and
-// one endpoint of the CDN. It returns the public name.
-func (d *Driver) hooked(ctx context.Context) (host string, err error) {
-	r, c := d.book.Hook, d.book.Config
+// bare proves an exact app with one container and without a volume: ID, name, digest,
+// registry, and one pod. It returns the pod.
+func (d *Driver) bare(ctx context.Context, r *Resource, container string) (pod string, err error) {
 	if there, err := d.find(ctx, r); err != nil || !there {
-		return "", errors.Join(err, platform.Plain("the receiver is not in the list"))
+		return "", errors.Join(err, platform.Plain(r.Name+" is not in the list"))
 	}
 	reply, err := d.read(ctx, platform.ShowApp, r)
 	if err != nil {
@@ -139,15 +138,25 @@ func (d *Driver) hooked(ctx context.Context) (host string, err error) {
 	if app.ID != r.ID || app.Name != r.Name {
 		return "", stop("the platform shows a different app")
 	}
-	_, digest, _ := strings.Cut(c.Image, "@")
+	_, digest, _ := strings.Cut(d.book.Config.Image, "@")
 	if app.Status != "active" || len(app.Instances) != 1 || !identity.MatchString(app.Instances[0].Pod) ||
-		len(app.Containers) != 1 || app.Containers[0].Name != receiver || app.Containers[0].Digest != digest || app.Containers[0].Registry != c.Registry {
-		return "", platform.Plain("the receiver does not run as planned")
+		len(app.Containers) != 1 || app.Containers[0].Name != container || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.book.Config.Registry {
+		return "", platform.Plain(r.Name + " does not run as planned")
 	}
-	if _, _, err := d.volumes(ctx, r); err != nil {
+	_, _, err = d.volumes(ctx, r)
+	return app.Instances[0].Pod, err
+}
+
+// hooked proves the exact receiver, with one endpoint of the CDN. It returns the public
+// name.
+func (d *Driver) hooked(ctx context.Context) (host string, err error) {
+	r := d.book.Hook
+	pod, err := d.bare(ctx, r, receiver)
+	if err != nil {
 		return "", err
 	}
-	if reply, err = d.read(ctx, platform.ListEndpoints, r); err != nil {
+	reply, err := d.read(ctx, platform.ListEndpoints, r)
+	if err != nil {
 		return "", err
 	}
 	var endpoints []struct {
@@ -161,7 +170,7 @@ func (d *Driver) hooked(ctx context.Context) (host string, err error) {
 	if !publicHost.MatchString(host) && (d.Class == ClassPlatform || !localHost.MatchString(host)) {
 		return "", platform.Plain("the public name of the receiver does not have the known form")
 	}
-	r.Pod = app.Instances[0].Pod
+	r.Pod = pod
 	return host, d.save()
 }
 

@@ -372,6 +372,8 @@ func (d *Driver) permitted(u *unit, dir string, args []string) bool {
 		return u == d.source
 	case a.State != reliability.Owned || a.ID == "":
 		return false
+	case u == d.source && !u.stopped && is(d.restartArgs(u)):
+		return true
 	case (u == d.source || u.approval != "") && !u.stopped && is(d.stopArgs(u)):
 		return true
 	case u != d.source && u.approval != "" && !u.stopped && (is(d.approveArgs(u)) || is(d.restartArgs(u)) ||
@@ -606,6 +608,9 @@ func (d *Driver) live(ctx context.Context, u *unit) error {
 		return err
 	}
 	r.Volume, r.Pod = found.Volume.ID, found.Pod
+	if u.found != nil {
+		u.found(*r)
+	}
 	return u.save()
 }
 

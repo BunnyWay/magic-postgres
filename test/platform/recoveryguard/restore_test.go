@@ -1,19 +1,26 @@
 package recoveryguard
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
 )
 
@@ -26,6 +33,19 @@ type disk struct {
 	log, approval, state, label, place string
 	open, held, begun                  bool
 	rows, starts, ticks                int
+	// orders are ranges, and wal is the last change file that a script ended.
+	orders [][2]int
+	wal    int
+	// ended are the orders in complete change files. S3 gets them with the next look.
+	ended [][2]int
+	// loaded is true after the first bulk rows, writing during a batch, and found after a
+	// look at the process of the writer.
+	loaded, writing, found bool
+}
+
+// started is the start time of the database.
+func (d *disk) started() time.Time {
+	return time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC).Add(time.Duration(d.starts) * 80 * time.Second)
 }
 
 // restoreFake restores in memory. The real image proves the same steps: see
@@ -37,18 +57,31 @@ type restoreFake struct {
 	interrupted bool
 	disks       map[string]*disk
 	// files and rows are what S3 has for each place.
-	files map[string]map[string]string
-	rows  map[string]int
-	last  int
+	files  map[string]map[string]string
+	rows   map[string]int
+	orders map[string][][2]int
+	last   int
+	// ended is true after a batch that ended too early. The restart waits for it, so the
+	// writer always ends first.
+	ended atomic.Bool
+	// quit ends a batch that waits for a restart.
+	quit func() bool
 	// source is the name of the first app.
 	source string
 }
 
 func newRestoreFake(broken string) *restoreFake {
-	f := &restoreFake{fake: newFake(), broken: broken, disks: map[string]*disk{}, files: map[string]map[string]string{}, rows: map[string]int{}}
+	f := &restoreFake{fake: newFake(), broken: broken, disks: map[string]*disk{}, files: map[string]map[string]string{}, rows: map[string]int{}, orders: map[string][][2]int{}, quit: func() bool { return false }}
 	f.started, f.stopped = f.start, func(*fakeApp) {}
 	f.logs = func(a *fakeApp) string { return f.disks[a.id].log }
 	f.exec = f.script
+	if broken == "writer ends before the restart" {
+		f.hook = func(call string) {
+			for i := 0; i < 5000 && strings.HasPrefix(call, "apps restart") && !f.ended.Load(); i++ {
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
 	return f
 }
 
@@ -80,6 +113,36 @@ func (f *restoreFake) start(a *fakeApp) {
 	approval := env[approvalName]
 	valid := approval != "" && (approval == d.approval || f.broken == "used approval works")
 	d.starts++
+	line := func(before time.Duration, pid int, text string) {
+		d.log += fmt.Sprintf("%s UTC [%d] LOG:  %s\n", d.started().Add(-before).Format("2006-01-02 15:04:05.000"), pid, text)
+	}
+	if n := len(d.orders) - 1; d.open && n >= 0 {
+		// Nobody confirmed the last ten orders, but a look saw them.
+		switch end := d.orders[n][1]; f.broken {
+		case "restart loses the newest order":
+			d.orders[n][1]--
+		case "restart loses an older order":
+			d.orders = append(d.orders[:n:n], [2]int{d.orders[n][0], end - 5}, [2]int{end - 3, end})
+		}
+	}
+	if d.open {
+		if f.broken != "no stop" {
+			line(10*time.Second, 30+d.starts-1, "received fast shutdown request")
+			for pid, cut := range map[int]bool{900: d.writing, 901: true} { // 901 is a different session.
+				if cut {
+					d.log += d.started().Add(-9*time.Second).Format("2006-01-02 15:04:05.000") + fmt.Sprintf(" UTC [%d] FATAL:  terminating connection due to administrator command\n", pid)
+				}
+			}
+			if f.broken != "stop without an end" {
+				line(6500*time.Millisecond, 30+d.starts-1, "database system is shut down")
+			}
+		}
+		// Each start stops a private server, also after a crash.
+		line(300*time.Millisecond, 20, "starting PostgreSQL 18.1 on x86_64")
+		line(200*time.Millisecond, 20, "received fast shutdown request")
+		line(100*time.Millisecond, 20, "database system is shut down")
+	}
+	line(0, 30+d.starts, "starting PostgreSQL 18.1 on x86_64")
 	if d.state = ""; approval != "" {
 		d.state = "in the settings, but without an effect. Remove RESTORE_APPROVAL."
 	}
@@ -98,6 +161,11 @@ func (f *restoreFake) start(a *fakeApp) {
 			return
 		}
 		say(message.Restored)
+		if d.orders = slices.Clone(f.orders[from]); f.broken == "lost order" {
+			d.orders[0][0]++
+		} else if f.broken == "lost unknown order" { // It is in the batch of the restart, and nobody confirmed it.
+			d.orders[len(d.orders)-2][1]--
+		}
 		d.open, d.rows, d.held, d.state = true, f.rows[from], env["RESTORE_FROM"] != "" && f.broken != "jobs of a copy", "used at this start. Remove it."
 		if env[momentName] != "" && f.broken != "later rows" {
 			d.rows = 2 * rowsEach
@@ -139,6 +207,9 @@ func (f *restoreFake) start(a *fakeApp) {
 
 func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
 	d := f.disks[a.id]
+	if strings.Contains(script, "@reliability begin") {
+		return f.load(d, script)
+	}
 	is := func(s string) bool { return strings.Contains(script, s) }
 	out := ""
 	switch {
@@ -157,7 +228,7 @@ func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
 		}
 		// The driver knows the sum of its rows.
 		out = fmt.Sprintf("build=b\nversion=180001\nsystem_id=%s\ncatalog=1\nstarted=%d\nrows=%d\nsum=%s\nindexes=9\nask_vector=500\nask_postgis=499-500-501\nask_trgm=%s\nask_hstore=500\n",
-			system, d.starts, d.rows, update.Sum(strings.Split(f.source, "-")[2], d.rows), "99-990-991-992-993-994-995-996-997-998-999")
+			system, d.started().UnixMicro(), d.rows, update.Sum(strings.Split(f.source, "-")[2], d.rows), "99-990-991-992-993-994-995-996-997-998-999")
 		for _, x := range []string{"amcheck", "vector", "postgis", "pg_trgm", "hstore"} {
 			out += "ext_" + x + "=1.0\n"
 		}
@@ -193,6 +264,109 @@ func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
 	return fmt.Sprintf("%s\n%s@guard exit=0\n", begin, out), 0
 }
 
+// load knows the scripts of the package reliability.
+func (f *restoreFake) load(d *disk, script string) (string, int) {
+	out, code := "", 0
+	is := func(s string) bool { return strings.Contains(script, s) }
+	if _, small, ok := strings.Cut(script, "; echo "); ok && is("| gzip -d |") {
+		small, _, _ = strings.Cut(small, " ")
+		b, _ := base64.StdEncoding.DecodeString(small)
+		z, err := gzip.NewReader(bytes.NewReader(b))
+		if err != nil {
+			return hunter, 1
+		}
+		b, _ = io.ReadAll(z)
+		script = string(b)
+	}
+	const head = "began=2026-12-25T10:00:00Z\nserver=1|7|x\nusage=1 2 3\n"
+	const tail = "ended=2026-12-25T10:00:00Z\ncomplete=yes\n"
+	chunks := ""
+	for n := range 4 {
+		chunks += fmt.Sprintf("chunk=%d 17000:1 300:1 16500:%d\n", n, n)
+	}
+	switch m := batched.FindStringSubmatch(script); {
+	case !d.open:
+		return hunter, 1
+	case m != nil:
+		first, _ := strconv.Atoi(m[1])
+		last, _ := strconv.Atoi(m[2])
+		end := last
+		if long := last-first+1 == restartOrders; long && f.broken != "restart is late" {
+			end = first + 99
+		}
+		d.orders = append(d.orders, [2]int{first, end})
+		confirmed := end
+		if starts := d.starts; end < last { // The restart cuts this batch, and the last answers are lost.
+			code, confirmed = 1, end-10
+			d.writing = f.broken != "writer ends at once"
+			for i := 0; i < 5000 && d.writing && d.starts == starts && !f.quit() && (f.broken != "writer ends before the restart" || !d.found); i++ {
+				f.mu.Unlock()
+				time.Sleep(time.Millisecond)
+				f.mu.Lock()
+			}
+			d.writing = false
+			f.ended.Store(true)
+		}
+		for n := first; n <= confirmed; n++ {
+			out += fmt.Sprintf("confirmed=%d\n", n)
+		}
+	case is("all_indexes"):
+		if f.broken == "lost bulk row" && d.state != "" {
+			chunks = strings.Replace(chunks, "17000:1", "16999:1", 1)
+		}
+		ranges := []string{}
+		for _, r := range d.orders {
+			ranges = append(ranges, fmt.Sprintf("%d-%d", r[0], r[1]))
+		}
+		out = head + chunks + "outside=0\nindexes=7 0\norders=" + strings.Join(ranges, " ") + "\nwrong=0 0\n" + tail
+	case is("prepare chunk_documents"):
+		out, d.loaded = head+"wal_written=1\n"+tail, true
+		if !is("drop schema") {
+			out = head + chunks + "wal_written=1\n" + tail
+		}
+	case is("'beside='"):
+		if out = "beside=200\n"; f.broken == "bulk rows stop the orders" {
+			out = "beside=0\n" // All orders came after the last bulk transaction.
+		}
+	case is("'writer='"):
+		if out = "writer=none\n"; d.writing {
+			out, d.found = "writer=900\n", true
+		}
+	case is("'uploaded='"):
+		// The clock goes on 80 seconds during the restart. No look sees a waiting file.
+		at, uploaded := d.started(), d.started().Add(-20*time.Second)
+		if d.starts == 1 && d.loaded && f.broken == "slow first rows" {
+			at, uploaded = at.Add(70*time.Second), at.Add(65*time.Second)
+		} else if d.starts > 1 && f.broken == "slow archive" {
+			uploaded = at.Add(-5 * time.Second)
+		} else if d.starts > 1 {
+			uploaded = at.Add(-70 * time.Second)
+		}
+		out = fmt.Sprintf("at=%d\noldest=none\nuploaded=%d\n", at.Unix(), uploaded.Unix())
+	case is("'switched='"):
+		d.wal, d.ended = d.wal+1, slices.Clone(d.orders)
+		out = fmt.Sprintf("wal=%024X\nswitched=true\n", d.wal)
+	case is("'archived='"):
+		out, f.orders[d.place] = fmt.Sprintf("archived=%024X\n", d.wal), d.ended
+	case is("'orders=' || count"):
+		_, text, _ := strings.Cut(script, "where n > ")
+		text, _, _ = strings.Cut(text, `"`)
+		last, _ := strconv.Atoi(text)
+		n, newest := 0, 0
+		for _, r := range d.orders {
+			if r[1] > last {
+				n, newest = n+r[1]-max(r[0], last+1)+1, r[1]
+			}
+		}
+		out = fmt.Sprintf("orders=%d\nnewest=%d\n", n, newest)
+	default:
+		return hunter, 1
+	}
+	return fmt.Sprintf("@reliability begin\n%s@reliability exit=%d\n", out, code), code
+}
+
+var batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) n order`)
+
 // zone answers the list of S3, one file on each page.
 func (f *restoreFake) zone(r *http.Request) (*http.Response, error) {
 	f.mu.Lock()
@@ -217,6 +391,9 @@ func restore(f *restoreFake, group string) *Restore {
 	d := driver(f.fake)
 	d.S3 = &http.Client{Transport: roundTrip(f.zone)}
 	f.interrupted = group == groupInterrupted && f.broken != "too fast"
+	if group == groupLoad {
+		d.Time.Ready = 5 * time.Second // The writer works beside the driver, also on a slow host.
+	}
 	return &Restore{Driver: d, Group: group, Files: 250}
 }
 
@@ -240,7 +417,7 @@ func TestRestore(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(d.source.dir, RestoreResultFile)); err != nil {
 			t.Error(err)
 		}
-		if s.Group != groupInterrupted && s.Times[map[string]string{groupLost: "lost_volume", groupCopy: "moment"}[s.Group]+"_deploy_to_first_query"] == "" {
+		if s.Group != groupInterrupted && s.Times[map[string]string{groupLost: "lost_volume", groupCopy: "moment", groupLoad: "lost_volume"}[s.Group]+"_deploy_to_first_query"] == "" {
 			t.Errorf("%s: %v", s.Group, s.Times)
 		}
 	}
@@ -250,19 +427,30 @@ func TestRestore(t *testing.T) {
 // nothing.
 func TestRestoreFaults(t *testing.T) {
 	for broken, x := range map[string][2]string{
-		"approval of another app": {groupLost, "a different app"},
-		"refusal writes":          {groupLost, "S3 CHANGED"},
-		"setting is lost":         {groupLost, "no first query"},
-		"lost row":                {groupLost, "ROWS ARE LOST"},
-		"status is silent":        {groupLost, "used the approval"},
-		"no new backup":           {groupLost, "no new full backup"},
-		"restores again":          {groupLost, "BEGAN A RESTORE"},
-		"used approval works":     {groupLost, "OPENED A DATABASE"},
-		"other database":          {groupCopy, "NOT THE DATABASE"},
-		"jobs of a copy":          {groupCopy, "jobs are not off"},
-		"original changes":        {groupCopy, "ORIGINAL CHANGED"},
-		"later rows":              {groupCopy, "ROWS ARE LOST"},
-		"too fast":                {groupInterrupted, "ended before the stop"},
+		"approval of another app":        {groupLost, "a different app"},
+		"refusal writes":                 {groupLost, "S3 CHANGED"},
+		"setting is lost":                {groupLost, "no first query"},
+		"lost row":                       {groupLost, "ROWS ARE LOST"},
+		"status is silent":               {groupLost, "used the approval"},
+		"no new backup":                  {groupLost, "no new full backup"},
+		"restores again":                 {groupLost, "BEGAN A RESTORE"},
+		"used approval works":            {groupLost, "OPENED A DATABASE"},
+		"other database":                 {groupCopy, "NOT THE DATABASE"},
+		"jobs of a copy":                 {groupCopy, "jobs are not off"},
+		"original changes":               {groupCopy, "ORIGINAL CHANGED"},
+		"later rows":                     {groupCopy, "ROWS ARE LOST"},
+		"too fast":                       {groupInterrupted, "ended before the stop"},
+		"lost order":                     {groupLoad, "ROWS ARE LOST"},
+		"lost unknown order":             {groupLoad, "ROWS ARE LOST: the source had"},
+		"lost bulk row":                  {groupLoad, "ROWS ARE LOST"},
+		"bulk rows stop the orders":      {groupLoad, "no order between the first and the last bulk transaction"},
+		"restart loses the newest order": {groupLoad, "ROWS ARE LOST: after the restart"},
+		"restart loses an older order":   {groupLoad, "ROWS ARE LOST: after the restart"},
+		"no stop":                        {groupLoad, "no clean stop in the log"},
+		"stop without an end":            {groupLoad, "no clean stop in the log"},
+		"writer ends at once":            {groupLoad, "the writer ended first"},
+		"writer ends before the restart": {groupLoad, "no clean stop in the log"},
+		"restart is late":                {groupLoad, "not during the writes"},
 	} {
 		t.Run(broken, func(t *testing.T) {
 			t.Parallel()
@@ -280,7 +468,7 @@ func TestRestoreFaults(t *testing.T) {
 // TestRestoreKilled leaves the folders of a run at each change, like SIGKILL. One command
 // removes everything.
 func TestRestoreKilled(t *testing.T) {
-	for _, group := range []string{groupLost, groupInterrupted} {
+	for _, group := range []string{groupLost, groupInterrupted, groupLoad} {
 		for at := 1; ; at++ {
 			f := newRestoreFake("")
 			r := restore(f, group)
@@ -331,21 +519,41 @@ func TestRestoreKilled(t *testing.T) {
 
 // TestRestoreInterrupted stops the run at some commands. The cleanup removes everything.
 func TestRestoreInterrupted(t *testing.T) {
-	for at := 5; at < 200; at += 13 {
-		f := newRestoreFake("")
-		r := restore(f, groupCopy)
-		ctx, cancel := context.WithCancel(t.Context())
-		n := 0
-		f.hook = func(string) {
-			if n++; n == at {
-				cancel()
+	for _, group := range []string{groupCopy, groupLoad} {
+		for at := 5; at < 200; at += 13 {
+			f := newRestoreFake("")
+			r := restore(f, group)
+			ctx, cancel := context.WithCancel(t.Context())
+			f.quit = func() bool { return ctx.Err() != nil }
+			var n atomic.Int64
+			f.hook = func(string) {
+				if n.Add(1) == int64(at) {
+					cancel()
+				}
 			}
+			if s, err := r.Run(ctx, root(t), config()); s.Cleanup != "complete" {
+				t.Errorf("%s %d: %v", group, at, err)
+			}
+			cancel()
+			clean(t, f.fake, r.Driver)
 		}
-		if s, err := r.Run(ctx, root(t), config()); s.Cleanup != "complete" {
-			t.Errorf("%d: %v", at, err)
+	}
+}
+
+// TestLoadTimes wants the stop of the server that had the writes, and an archive time that
+// includes the restart. No look sees a waiting file.
+func TestLoadTimes(t *testing.T) {
+	for broken, want := range map[string][2]string{"": {"0.0", "10.0"}, "slow archive": {"0.0", "75.0"}, "slow first rows": {"65.0", "10.0"}} {
+		f := newRestoreFake(broken)
+		s, err := restore(f, groupLoad).Run(t.Context(), root(t), config())
+		if err != nil {
+			t.Fatal(err)
 		}
-		cancel()
-		clean(t, f.fake, r.Driver)
+		i := slices.IndexFunc(s.Passed, func(s reliability.Step) bool { return strings.Contains(s.Name, "restart the source") })
+		first, restart := s.Passed[i-1].Facts, s.Passed[i].Facts
+		if got := [2]string{first["archive_seconds"], restart["archive_seconds"]}; got != want || restart["stop_seconds"] != "3.5" {
+			t.Errorf("%s: %v %v", broken, first, restart)
+		}
 	}
 }
 

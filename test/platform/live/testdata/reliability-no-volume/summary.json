@@ -1,0 +1,14 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "no-volume",
+ "ledger": {
+  "config": {
+   "track": "no-volume",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 1
+  }
+ }
+}

@@ -43,7 +43,7 @@ func driver(f *fake) *Driver {
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
 	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: host.Recorded, Log: func(string) {},
 		// A batch has 3 orders, and the stand-in needs some milliseconds for it.
-		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 3 * time.Second, settle: time.Millisecond}}
+		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 15 * time.Second, settle: time.Millisecond}}
 }
 
 // safe proves that no secret left the private folder, and that no command changed a
@@ -126,6 +126,10 @@ func TestFaults(t *testing.T) {
 		{Soak, "no webhook", "test of the webhook"},
 		{Soak, "no arrival", "changes_arrive"},
 		{Soak, "lost order", "ORDERS ARE LOST"},
+		{NoVolume, "no warning", "does not show MP206"},
+		{NoVolume, "no start", "does not show MP201"},
+		{NoVolume, "warning with a volume", "the app with a volume shows MP206"},
+		{NoVolume, "volume not clear", "the app with a volume shows MP223"},
 	} {
 		t.Run(x.fault, func(t *testing.T) {
 			t.Parallel()
@@ -218,6 +222,8 @@ func TestInterrupted(t *testing.T) {
 // TestKilled leaves a run in the middle, like SIGKILL, and uses only its folder.
 func TestKilled(t *testing.T) {
 	for at, track := range map[string]Track{"apps deploy": S3Outage, "apps undeploy": Persistence, "apps console": Sidecar,
+		// Both apps exist.
+		"api GET /mc/apps/SIM2/logs": NoVolume,
 		// The database of the soak, in the first sample.
 		"api GET /mc/apps/SIM3/logs": Soak} {
 		t.Run(at, func(t *testing.T) {
