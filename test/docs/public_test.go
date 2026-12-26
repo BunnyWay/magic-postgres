@@ -20,13 +20,7 @@ import (
 // other rules apply to these files too. Remove a kind together with its last text.
 var exceptions = map[string][]string{
 	"README.md":                                    {"commit", "date of a run", "link for maintainers", "old test image", "private image", "promise of support"},
-	"docs/backup-identity.md":                      {"commit", "date of a run", "old test image", "private image"},
-	"docs/backups.md":                              {"commit", "link for maintainers", "private image"},
 	"docs/magic-containers.md":                     {"commit", "link for maintainers", "old test image", "private image"},
-	"docs/messages.md":                             {"commit", "old test image"},
-	"docs/outside.md":                              {"private image"},
-	"docs/restore.md":                              {"commit", "date of a run", "private image"},
-	"docs/sort-order.md":                           {"promise of support"},
 	"docs/support.md":                              {"commit", "date of a run", "link for maintainers", "old test image", "private image", "promise of support"},
 	"internal/tuning/README.md":                    {"budget", "commit", "date of a run"},
 	"templates/sidecar/app.template.jsonc":         {"private image"},

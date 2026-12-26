@@ -1,6 +1,6 @@
 # Webhook
 
-The image sends its alerts to your address. **Nobody tested this on Magic Containers yet.**
+The image sends its alerts to your address. On Magic Containers, the events `webhook_test`, `changes_wait`, and `changes_arrive` arrived at a public address. **The other events are not tested there.**
 
 ## Set it up
 

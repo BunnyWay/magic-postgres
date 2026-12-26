@@ -2,7 +2,7 @@
 
 The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
 
-**Tested on Magic Containers with Bunny Storage,** with the candidate image `f9a7b1613b1c`: encrypted backups, and writes while the container could not reach the storage for a little more than 1 minute. All change files arrived later. See the [test evidence](maintainers/release-gates.md#evidence-ledger). A long outage, a full volume, and a gap passed only local tests with an S3 stand-in. For the deletion, see [What is tested](#what-is-tested).
+**Tested on Magic Containers with Bunny Storage:** encrypted backups, and writes while the container could not reach the storage for a little more than 1 minute. All change files arrived later. A long outage, a full volume, and a gap passed only local tests with an S3 stand-in. For the deletion, see [What is tested](#what-is-tested).
 
 **Changes reach S3 in some seconds.** In one run in SE, the longest delay was 13.4 seconds during a large load. In 30 minutes with 50 updates each second, it was 8.7 seconds.
 
@@ -94,11 +94,13 @@ You can never restore to a moment inside the gap.
 
 The image deletes backups that nobody needs for the last `BACKUP_DAYS`, 14 by default. No setting is necessary.
 
+**Known problem: on Bunny Storage, the image deletes only one old full backup.** Then it refuses each later deletion with `MP318` and `wants to delete something different`. The database and the new backups continue, but the storage and its cost grow. Watch the size of the storage zone.
+
 - **More than 14 days stay.** Each restore needs a full backup from before its moment, and there is one each week. So S3 has up to about 3 weeks. The two newest full backups always stay.
 - **The image looks after each backup and each start.** With the normal schedule, it finds an old full backup about one time each week.
 - **It first downloads all backups, and checks each file.** A download can have a cost. Then it deletes one full backup, with its small backups and changes, and looks at S3 again.
 - **During the check, no backup starts**, also not with `backup now`. The changes still go to S3. The check stops after 6 hours, or if changes are missing.
-- **The check can need 30 minutes.** It needed 28 minutes for 60,000 small change files. A database with constant writes makes so many in 3 weeks. We measured this one time in DE, without a load on a database. The old image has the same version of the backup tool, and did this check. Large files or a different region can need more time. The check uses about one CPU.
+- **The check can need 30 minutes.** It needed 28 minutes for 60,000 small change files. A database with constant writes makes so many in 3 weeks. We measured this one time on Magic Containers in DE, without a load on a database. Large files or a different region can need more time. The check uses about one CPU.
 - `MP317` names the deleted backups. After `MP319`, the image deletes nothing until its next start.
 - **Do not delete single files, and do not run `pgbackrest expire`.** You can lose the last good backup.
 
@@ -110,7 +112,7 @@ If one proof is missing, the image deletes nothing more, and the log shows `MP31
 |---|---|
 | More than 100 GB | **The image never deletes.** It does not check so much. `MP318` comes after each backup and each start. Watch the size of the storage zone. |
 | `did not confirm the backups that stay`, and then the cause | See the next table. The image tries again after the next backup. |
-| `wants to delete something different` | This can come after a deletion that did not end. The next backup corrects the list, and the image then tries again. Some old files can stay until it deletes the next full backup. |
+| `wants to delete something different` | After a deletion that did not end, the next backup corrects the list, and the image then tries again. Some old files can stay until it deletes the next full backup. **On Bunny Storage, this also comes after the first complete deletion, and it stays.** See the known problem in [Old backups](#old-backups). |
 | A gap, or a damaged backup | Old backups stay until a good full backup without a gap after it is older than `BACKUP_DAYS`. |
 | A long time without a backup | The same. The image cannot be sure that its clock is correct. |
 
@@ -138,9 +140,9 @@ After a restore from these backups, the database has a new timeline. **All backu
 |---|---|
 | Local, with the S3 stand-in | The normal image with the default settings deletes old backups. The first and the last moment of the 14 days can be restored. The same after the container dies during a deletion, and after the next deletion. The deletion after one restore, and after two. |
 | Bunny Storage, one run with a passphrase and one without | **The code of the deletion ran on a local computer, and not in the image.** 13 backups from 34 invented days, and 14 days stay. The files that must stay did not change, also after two interruptions. Three moments could be restored after each step. After the early interruption, the next deletion refused with `MP318`. |
-| Magic Containers | The image started with the deletion on. It deleted nothing there. |
+| Magic Containers with Bunny Storage, two runs | **Failed.** The image deleted the first old full backup, and then refused with `MP318`. 8 of 24 old files stayed. The files that must stay did not change. |
 
-Not tested: a deletion by the image itself on Bunny Storage, 14 real days, and two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
+Not tested: a restore after a deletion by the image itself on Bunny Storage, 14 real days, and two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
 
 ## The place in S3 is not clear (MP307)
 

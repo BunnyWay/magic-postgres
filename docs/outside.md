@@ -12,7 +12,7 @@ Each connection then needs three things:
 - TLS;
 - the password.
 
-**Proven from the internet:** one run on Magic Containers with the private candidate image, an Anycast address, and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list.
+**Tested from the internet:** one run on Magic Containers with an Anycast address and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list.
 
 The run had one region (DE), no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
 
@@ -36,7 +36,7 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
 
 `MP605` in the log shows how your client checks the server. `sslmode=require` encrypts, but does not check it.
 
-**No live proof yet.** The automatic flow, a renewal, and a domain name passed only local tests with a test authority. **No test got a certificate from the production directory of Let's Encrypt,** which the image uses. On Magic Containers, one run of an older image got a certificate for the public address from the test directory ("staging") of Let's Encrypt, with settings that do not exist any more.
+**The automatic flow has no live proof.** The flow without settings, and a domain name, passed only local tests with a test authority. **No test got a certificate from the production directory of Let's Encrypt,** which the image uses. On Magic Containers, an earlier version of the image, with other settings, got a certificate for the public address from the test directory ("staging") of Let's Encrypt. It also renewed certificates of a test authority there.
 
 ### What the certificate needs
 
@@ -82,7 +82,7 @@ The platform tells the address only when it creates the container. After a new a
 Each failed request gives `MP612`, also to the [webhook](webhook.md).
 
 - **The certificate is valid for about 6 days.** The image renews it after about half of this time.
-- **The first certificate can be late.** In the live test, it came after 53 seconds. But the address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after about 2 minutes. Only local tests have this short pause. After a second failure, the image waits 30 minutes or more.
+- **The first certificate can be late.** On Magic Containers, an earlier version of the image got one from staging after 53 seconds. But the address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after about 2 minutes. Only local tests have this short pause. After a second failure, the image waits 30 minutes or more.
 - After any other failure, the image waits 15 minutes, then longer, up to 6 hours. It waits up to 60 hours if the authority asks for it, or if nobody can use the certificate.
 - **Do not restart the container to get a certificate sooner.** The pause stays. Only a different address, domain, or authority has its own pause.
 
