@@ -17,6 +17,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
 const (
@@ -35,6 +36,11 @@ type fakeApp struct {
 	before                            string
 	app                               string // The image of the app in the same pod.
 	wal, asked                        int
+	pods                              int      // A restart of the container keeps the pod.
+	lines                             []object // The log.
+	crashed                           bool     // The main program is frozen, and Postgres is dead.
+	marked, closed                    bool     // The mark for an outage on the volume, and S3 in this container.
+	waits                             bool     // The image waits for S3 before it starts Postgres.
 }
 
 // fake is bunny.net in memory. It proves nothing about the platform.
@@ -52,8 +58,8 @@ type fake struct {
 	hook        func(string)
 	// The test with Docker replaces these. started gets the folder of the settings.
 	started func(dir string, a *fakeApp)
-	exec    func(script string) (string, int)
-	log     func() string
+	exec    func(container, script string) (string, int)
+	log     func() []string // The log of each pod.
 	// endpoint is the address of S3.
 	endpoint string
 }
@@ -89,7 +95,33 @@ func text(v any) (string, int) {
 	return string(b), 0
 }
 
-func (a *fakeApp) pod() string { return fmt.Sprintf("pod-%s-%d", a.id, a.starts) }
+func (a *fakeApp) pod() string { return fmt.Sprintf("pod-%s-%d", a.id, a.pods) }
+
+// line writes into the log, in the form of a real answer.
+func (a *fakeApp) line(pod int, text string) object {
+	when := fakeStart.Add(time.Duration(a.starts) * time.Minute)
+	return object{"timestamp": when.Add(12 * time.Second), "labels": object{"pod": fmt.Sprintf("pod-%s-%d", a.id, pod)},
+		"message": object{"log": text + "\r\n", "time": when.Add(11 * time.Second)}}
+}
+
+func (a *fakeApp) say(text string) { a.lines = append(a.lines, a.line(a.pods, text)) }
+
+// start is each start of the container, in a new pod or in the same one.
+func (f *fake) start(a *fakeApp) {
+	a.starts++
+	if a.crashed {
+		a.say("LOG:  database system was not properly shut down; automatic recovery in progress")
+	}
+	if a.starts > 1 && f.fault == "refused start" {
+		a.say("[magic] REFUSED MP208: A different container uses the volume.")
+	}
+	a.crashed, a.closed, a.waits = false, a.marked && !f.broken("open again"), a.marked
+	if !a.waits {
+		a.say("[magic] INFO MP201: The database accepts connections.")
+	} else if !f.broken("no wait") {
+		a.say("[magic] WARNING MP305: S3 does not answer.")
+	}
+}
 
 func (f *fake) answer(dir string, args []string, call string) (string, int) {
 	is := func(words string) bool { return strings.HasPrefix(call+" ", words+" ") }
@@ -179,7 +211,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			return hunter, 1
 		}
 		if f.exec != nil {
-			return f.exec(args[len(args)-1])
+			return f.exec(args[slices.Index(args, "--container")+1], args[len(args)-1])
 		}
 		out, code := f.inside(a, args[len(args)-1])
 		return strings.ReplaceAll(out, "\n", "\r\n"), code
@@ -213,7 +245,11 @@ func (f *fake) deploy(dir string) (string, int) {
 			return hunter, 0
 		}
 		a.before, a.image, a.old = a.image, db.Image, 2
-		a.starts++
+		if !a.crashed {
+			a.say("[magic] INFO MP215: The database stopped cleanly.")
+		}
+		a.pods++
+		f.start(a)
 		if f.broken("new volume") {
 			a.volume += "x"
 		}
@@ -229,8 +265,9 @@ func (f *fake) deploy(dir string) (string, int) {
 		return hunter, 0
 	}
 	f.number++
-	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, starts: 1, app: file.App.Containers[client].Image}
+	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, pods: 1, app: file.App.Containers[client].Image}
 	a.volume = "volume-" + a.id
+	f.start(a)
 	f.apps = append(f.apps, a)
 	if f.fault != "no link" {
 		os.WriteFile(link, []byte(`{"app":"`+a.id+`"}`), 0o600)
@@ -244,7 +281,7 @@ func (f *fake) deploy(dir string) (string, int) {
 // fakeStart is the time of the start number 0. Each next one is a minute later.
 var fakeStart = time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
-// logs answers with the form of a real answer, or with invented names for a real container.
+// logs answers with the form of a real answer.
 func (f *fake) logs(a *fakeApp, path string) (string, int) {
 	switch f.fault {
 	case "log form":
@@ -254,33 +291,19 @@ func (f *fake) logs(a *fakeApp, path string) (string, int) {
 	case "log silent":
 		return "[]", 0
 	}
-	line := func(text string) object { return object{"message": object{"text": text}} }
-	if f.log == nil {
-		// The form of a real answer. The first start is number 1.
-		at := func(n int, text string) object {
-			when := fakeStart.Add(time.Duration(n) * time.Minute)
-			return object{"timestamp": when.Add(12 * time.Second), "labels": object{"pod": fmt.Sprintf("pod-%s-%d", a.id, n)},
-				"message": object{"log": text + "\r\n", "time": when.Add(11 * time.Second)}}
-		}
-		list := []object{at(1, "password "+hunter)}
-		for n := 1; n <= a.starts; n++ {
-			if strings.Contains(path, "=MP201&") {
-				list = append(list, at(n, "[magic] INFO MP201: The database accepts connections."))
-			}
-			if strings.Contains(path, "=MP215&") && n < a.starts {
-				list = append(list, at(n, "[magic] INFO MP215: The database stopped cleanly."))
-			}
-			if strings.Contains(path, "=MP208&") && n > 1 && f.fault == "refused start" {
-				list = append(list, at(n, "[magic] REFUSED MP208: A different container uses the volume."))
+	list, all := []object{a.line(1, "password "+hunter)}, a.lines
+	if f.log != nil {
+		all = nil
+		for i, pod := range f.log() {
+			for l := range strings.Lines(pod) {
+				all = append(all, a.line(i+1, l))
 			}
 		}
-		return text(object{"items": list})
 	}
-	list := []object{line("password " + hunter)}
 	word, _, _ := strings.Cut(path[strings.Index(path, "=")+1:], "&")
-	for l := range strings.Lines(f.log()) {
-		if strings.Contains(l, word) {
-			list = append(list, line(l))
+	for _, l := range all {
+		if strings.Contains(l["message"].(object)["log"].(string), word) {
+			list = append(list, l)
 		}
 	}
 	return text(object{"items": list})
@@ -292,6 +315,22 @@ var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+
 func (f *fake) backups(a *fakeApp, script string) (string, int) {
 	out, stopped := "", f.broken("backups stop")
 	switch is := func(s string) bool { return strings.Contains(script, s) }; {
+	case is("test-s3-is-closed"):
+		a.marked = is("touch /")
+	case is("hosts=closed"), is("hosts=normal"):
+		a.closed = is("hosts=closed")
+		if a.waits && !a.closed {
+			a.waits = false
+			a.say("[magic] INFO MP201: The database accepts connections.")
+		}
+	case is("/dev/tcp/"):
+		out = map[bool]string{true: "s3=closed\n", false: "s3=open\n"}[a.closed]
+	case a.crashed, a.waits:
+		return hunter, 1
+	case is("repo-ls"):
+		out = "expected=3\nin_s3=" + map[bool]string{true: "2\n", false: "3\n"}[f.broken("file missing")]
+	case is("pg_current_wal_insert_lsn"):
+		out = fmt.Sprintf("wal=%024X\n", a.wal)
 	case is("pg_switch_wal"):
 		a.wal++
 		out = fmt.Sprintf("wal=%024X\nswitched=true\n", a.wal)
@@ -314,7 +353,7 @@ func (f *fake) backups(a *fakeApp, script string) (string, int) {
 			out += "Your request  " + pick("backup fails", "failed at 2026-12-25T10:01:00Z. The log has the reason.",
 				fmt.Sprintf("done at 2026-12-25T10:01:00Z: 20261225-100000F_20261225-10%02d00I", name)) + "\n"
 		}
-		out += "Changes       0 files wait for S3\nGaps          " + pick("gap", "closed. You cannot restore a moment inside a gap.", "none") + "\n"
+		out += "Changes       " + map[bool]string{true: "5 files wait too long for S3", false: "0 files wait for S3"}[a.closed] + "\nGaps          " + pick("gap", "closed. You cannot restore a moment inside a gap.", "none") + "\n"
 	default:
 		return hunter, 1
 	}
@@ -327,6 +366,32 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 	}
 	out := ""
 	switch m := wrote.FindStringSubmatch(script); {
+	case strings.Contains(script, "kill -STOP"):
+		a.crashed = !f.broken("no crash")
+		out = "killed=yes\n"
+	case strings.Contains(script, rpo.EndScript):
+		out = "cluster=in_production\nsupervisor=" + map[bool]string{true: "T\nalive=0\n", false: "S\nalive=9\n"}[a.crashed]
+	case strings.Contains(script, rpo.RestartScript):
+		if f.broken("no new start") {
+			a.crashed = false
+			break
+		}
+		if f.start(a); f.broken("lost in the crash") {
+			a.rows--
+		}
+	case strings.Contains(script, "/tmp/confirmed"):
+		out = "confirmed=7\nlast=1766743200000000\nsum=" + contentOf("7 rows") + "\n"
+	case a.crashed, a.waits:
+		return fmt.Sprintf("%s\n%s\n@update exit=1\n", begin, hunter), 1
+	case strings.Contains(script, "'kept='"):
+		kept, rows := 7, "7 rows"
+		if f.broken("lost confirmed row") {
+			kept, rows = 6, "6 rows"
+		}
+		if f.broken("other row for a lost one") {
+			rows = "6 rows and a different one"
+		}
+		out = fmt.Sprintf("kept=%d\nsum=%s\n", kept, contentOf(rows))
 	case strings.Contains(script, ExtensionScript):
 		out = "installed=5\n"
 	case m != nil:

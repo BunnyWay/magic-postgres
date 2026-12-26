@@ -104,8 +104,7 @@ update)
     {profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial,
      initial: {image: $initial, manifest: "", anonymous_status: $code, checked_at: $now, canary: $one},
      target: {image: $target, manifest: "", anonymous_status: $code, checked_at: $now, canary: $two}}' >"$spec"
-  options=(); [ "$case" = plain ] || options=(-backups)
-  exec "$bin/update" run "${options[@]}" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
+  exec "$bin/update" run -case "$case" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
   ;;
 drill)
   jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" '

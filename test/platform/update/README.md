@@ -6,8 +6,10 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 |---|---|
 | `plain` | Only the database, without backups |
 | `backups` | The normal setup: encrypted backups in an own zone, and an app in the same pod |
+| `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
+| `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-**State: both cases passed on Magic Containers**, from the canary `e8159a0` to the candidate `f9a7b161…` and back. This is evidence for this pair only. A new digest needs its own runs.
+**State: all cases passed on Magic Containers**, from the canary `e8159a0` to the candidate `f9a7b161…` and back. This is evidence for this pair only. A new digest needs its own runs.
 
 ## What it proves
 
@@ -19,7 +21,7 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 | Each time | All rows, also those from the target. Five extensions with their versions, and known answers from four of them. All B-tree indexes. |
 | End | The app, the volume, and the zone are gone, with the cleanup of [reliability](../reliability/README.md) |
 
-The case `backups` also proves this with the first image, after the update, and after the rollback:
+All cases except `plain` also prove this with the first image, after the update, and after the rollback:
 
 - The app in the same pod writes rows with the password.
 - A new change file is in S3: Postgres names it as archived.
@@ -27,6 +29,22 @@ The case `backups` also proves this with the first image, after the update, and 
 - The status shows `Protected`, no late change files, and no gap.
 
 It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It records each downtime, and has no limit for it. It never restores: after a restore, `e8159a0` refuses the volume with `MP409`.
+
+### After a crash
+
+The crash is the one of [rpo](../rpo/README.md): it freezes the main program, and ends all processes of Postgres with SIGKILL. Then one of these starts the database again on the same volume:
+
+- a new image, for the update and for the rollback;
+- the platform, after the end of the frozen program. It starts the same container again.
+
+The app in the same pod keeps its own list of the rows that Postgres confirmed. After the start, the database must have exactly these rows, up to the last confirmed one. A row whose answer was lost in the crash is later, so it cannot replace a lost one.
+
+### During an outage of S3
+
+- The run closes the name of S3 only in the container of its database. A mark on the volume keeps S3 closed after a restart and after an update.
+- During the outage, the app writes. The long outage ends after at least 5 change files wait too long.
+- **The image waits for S3 at each start.** So the database is not available after the update or the crash until S3 answers. The run proves the wait with `MP305`, and then opens S3.
+- After it, S3 has each change file from the begin of the outage. The run counts them in S3 itself. The status shows no gap.
 
 ## Run
 
@@ -36,7 +54,7 @@ Start this in the root of the repository. Set `target` and the name of its persi
 
 ```sh
 up=$HOME/.local/state/magic-postgres-update    # not in a repository, and not below a .env
-mkdir -p -m 700 "$up" "$up/plain" "$up/backups"
+mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 
@@ -54,13 +72,15 @@ jq -n --arg initial "$initial" --arg target "$target" --argjson code "$code" --a
    target: {image: $target, manifest: "", anonymous_status: $code, checked_at: $now, canary: $two}}' >"$up/spec.json"
 
 "$up/update" plan -spec "$up/spec.json"             # starts nothing
-"$up/update" plan -backups -spec "$up/spec.json"
+"$up/update" plan -case backups -spec "$up/spec.json"
 
-# These create resources that cost money. Start them at the same time.
+# These create resources that cost money. They can run at the same time.
 "$up/update" run -spec "$up/spec.json" -root "$up/plain" -cli "$(command -v bunny)" -home "$HOME"
-"$up/update" run -backups -spec "$up/spec.json" -root "$up/backups" -cli "$(command -v bunny)" -home "$HOME"
+for case in backups outage crash; do
+  "$up/update" run -case "$case" -spec "$up/spec.json" -root "$up/$case" -cli "$(command -v bunny)" -home "$HOME"
+done
 
-# Only if a run died, or its cleanup is incomplete. It also removes the zone. CASE is plain or backups.
+# Only if a run died, or its cleanup is incomplete. It also removes the zone. CASE is the name of the case.
 "$up/reliability" cleanup -dir "$up/CASE/RUN" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
@@ -76,7 +96,7 @@ jq -n --arg initial "$initial" --arg target "$target" --argjson code "$code" --a
 - `command_seconds`: the command.
 - `proven_seconds`: from the command to all proofs. A look happens each `poll_seconds`.
 - `start_seconds`: from the start of the container to `MP201` in the log, with an error of one second.
-- `downtime_seconds`, only with `backups`: from the last row of the app in the same pod to its first row after the change. The app opens a new connection each half a second. Its own start counts too, because the platform replaces the complete pod. For `plain`, use the time from `MP215` to the next `MP201` in `log_events`.
+- `downtime_seconds`, not for `plain`: from the last row of the app in the same pod to its first row after the change. The app opens a new connection each half a second. Its own start counts too, because the platform replaces the complete pod. For `plain`, use the time from `MP215` to the next `MP201` in `log_events`.
 
 ## Counts from the log
 
@@ -86,15 +106,16 @@ The run asks only for the log of its own app. It keeps the number and the times 
 
 ## Not proven by a pass
 
-The plan and the result have the complete list for the case. For `backups`, the most important points are:
+The plan and the result have the complete list for the case. The most important points are:
 
 - A restore from these backups, and a rollback after a restore
 - Load, and the real app of a customer. A loop in the first image stands in for it.
-- An update during a backup or an outage of S3, or after a crash. Only [local tests](../../image/update_test.go) have them.
+- An update during a backup. Only [local tests](../../image/update_test.go) have it.
+- A real outage of Bunny Storage, or a crash of the computer.
 
 ## Facts of the platform
 
-From two runs of each case, December 25, 2026, from `e8159a0` to the candidate `f9a7b161…` and back:
+Points 1 to 4 are from two runs of `plain` and of `backups`, December 25, 2026. Point 5 is from two runs of `outage` and of `crash`, December 26, 2026. All are from `e8159a0` to the candidate `f9a7b161…`, and back in all cases except `outage`:
 
 1. **The new pod starts before the old one stops, but its containers do not.** While the old pod has the volume, the platform cannot create them: `Failed to create container config`. It tries again after the old pod stopped. So the image never saw a second container, and `MP208` did not appear.
 2. **A second deployment with a different image** in `bunny.jsonc` changes only this image, also with two containers. It keeps the volume and all secrets, also without `.env`.
@@ -107,13 +128,14 @@ From two runs of each case, December 25, 2026, from `e8159a0` to the candidate `
 
    Most of the time in `backups` is the wait until the platform tries again.
 4. **A line of the log** is `{"timestamp", "message": {"log", "stream", "time"}, "labels": {"pod", "container", "source", "region"}}`. It appears up to 3 seconds after `time`. `System` in `source` is a message of the platform.
+5. **Crash and outage.** The platform started the ended container again on the same volume, in the same pod. A deployment also replaced a container with a frozen main program. No confirmed row of the app was lost in eight crashes. The first run of each case compared only the number and the last row, and the second one compared all rows. After each long outage, S3 had all 6 change files.
 
 ## Tests
 
 ```sh
 go test -short -race ./test/platform/update/...    # 1 minute, no Docker, no network
 
-# With Docker, 2 minutes: both cases with two images, a lost row, a stop of the backups,
+# With Docker, 5 minutes: all cases with two images, a lost row, a stop of the backups,
 # and damage that the facts must find.
 # It pulls neither image. Without the variable, it builds the project.
 # Without a second name, the target is the first image with a changed program.

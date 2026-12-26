@@ -295,7 +295,7 @@ const (
 // closeScript leads the name of S3 to nowhere, only in this container. It also hides
 // an older line for the name.
 func closeScript(host string) string {
-	return fmt.Sprintf(`{ echo '127.0.0.1 %[1]s # %[2]s'; echo '::1 %[1]s # %[2]s'; sed '/ *%[1]s/s/^/#%[2]s# /' /etc/hosts; } >/tmp/hosts; cat /tmp/hosts >/etc/hosts; echo hosts=closed`, host, mark)
+	return fmt.Sprintf(`{ echo '127.0.0.1 %[1]s # %[2]s'; echo '::1 %[1]s # %[2]s'; sed '/^#/!{/ *%[1]s/s/^/#%[2]s# /}' /etc/hosts; } >/tmp/hosts; cat /tmp/hosts >/etc/hosts; echo hosts=closed`, host, mark)
 }
 
 func reachScript(host, port string) string {
@@ -326,19 +326,11 @@ func (d *Driver) status(ctx context.Context, what string, done func(string) (boo
 }
 
 func (d *Driver) outage(ctx context.Context) error {
-	var endpoint, key, name, port, wal string
+	var endpoint, key, wal string
 	facts := func(k, v string) map[string]string { return map[string]string{k: v} }
-	reach := func(want string) error {
-		got, err := d.ask(ctx, database, "reach S3", reachScript(name, port))
-		if err == nil && got["s3"] != want {
-			err = stop("S3 is " + got["s3"] + " in the container, and not " + want)
-		}
-		return err
-	}
 	return d.parts(
 		part{"Create one zone without a pull zone", func() (_ map[string]string, err error) {
 			endpoint, key, err = d.zone(ctx)
-			name, port = address(endpoint)
 			return facts("zone", d.book.Zone.ID), err
 		}},
 		part{"Deploy one private app with backups", func() (map[string]string, error) {
@@ -354,13 +346,7 @@ func (d *Driver) outage(ctx context.Context) error {
 		}},
 		part{"Write rows", func() (map[string]string, error) { return d.write(ctx, 1, rowsEach) }},
 		part{"Close S3 in the container", func() (map[string]string, error) {
-			if err := reach("open"); err != nil {
-				return nil, err
-			}
-			if _, err := d.ask(ctx, database, "close S3", closeScript(name)); err != nil {
-				return nil, err
-			}
-			return facts("s3", "closed"), reach("closed")
+			return facts("s3", "closed"), d.closeS3(ctx, endpoint)
 		}},
 		part{"Write rows during the outage", func() (map[string]string, error) {
 			got, err := d.write(ctx, rowsEach+1, 2*rowsEach)
@@ -384,15 +370,12 @@ func (d *Driver) outage(ctx context.Context) error {
 			}
 			got, err := d.write(ctx, 2*rowsEach+1, 3*rowsEach)
 			if err == nil {
-				got["files_wait"], err = files, reach("closed")
+				got["files_wait"], err = files, d.reach(ctx, endpoint, "closed")
 			}
 			return got, err
 		}},
 		part{"Open S3. All change files arrive, without a gap", func() (map[string]string, error) {
-			if _, err := d.ask(ctx, database, "open S3", openScript); err != nil {
-				return nil, err
-			}
-			if err := reach("open"); err != nil {
+			if err := d.openS3(ctx, endpoint); err != nil {
 				return nil, err
 			}
 			archived, err := d.arrives(ctx, wal)
@@ -410,6 +393,42 @@ func (d *Driver) outage(ctx context.Context) error {
 			return d.check(ctx, 3*rowsEach)
 		}},
 	)
+}
+
+// repeat tries a script again that can run more than one time, because a session of the console
+// can close too early.
+func (d *Driver) repeat(ctx context.Context, label, script string) (got map[string]string, err error) {
+	return got, d.until(ctx, d.Time.Ready, "answer: "+label, func() (bool, error) {
+		got, err = d.ask(ctx, database, label, script)
+		return true, err
+	})
+}
+
+func (d *Driver) reach(ctx context.Context, endpoint, want string) error {
+	name, port := address(endpoint)
+	got, err := d.repeat(ctx, "reach S3", reachScript(name, port))
+	if err == nil && got["s3"] != want {
+		err = stop("S3 is " + got["s3"] + " in the container, and not " + want)
+	}
+	return err
+}
+
+func (d *Driver) closeS3(ctx context.Context, endpoint string) error {
+	if err := d.reach(ctx, endpoint, "open"); err != nil {
+		return err
+	}
+	name, _ := address(endpoint)
+	if _, err := d.repeat(ctx, "close S3", closeScript(name)); err != nil {
+		return err
+	}
+	return d.reach(ctx, endpoint, "closed")
+}
+
+func (d *Driver) openS3(ctx context.Context, endpoint string) error {
+	if _, err := d.repeat(ctx, "open S3", openScript); err != nil {
+		return err
+	}
+	return d.reach(ctx, endpoint, "open")
 }
 
 // endFile ends the current change file, and returns its name.

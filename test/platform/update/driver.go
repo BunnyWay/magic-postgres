@@ -29,14 +29,21 @@ func (s Spec) notProven() []string {
 		"A clean stop. The counts from the log are only a hint.",
 		"Automatic takeover and fencing.",
 	}
-	if !s.Backups {
+	if !s.backups() {
 		return append(list, "Backups, load, public access, and a second container during the update.",
 			"The exact downtime. proven_seconds is only an upper limit.")
 	}
-	return append(list, "Load, and public access. The app in the same pod writes only two rows each second.",
+	list = append(list, "Load, and public access. The app in the same pod writes only two rows each second.",
 		"The app of a customer. A loop in the initial image stands in for it, and its own image never changes.",
-		"A restore from these backups, and a rollback after a restore.",
-		"An update during a backup, during an outage of S3, or after a crash.")
+		"A restore from these backups, and a rollback after a restore.", "An update during a backup.")
+	switch s.Case {
+	case Outages:
+		return append(list, "A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own database.",
+			"A crash of the computer, or a lost volume. The test ends all processes of Postgres with SIGKILL.", "A volume that becomes full.")
+	case Crashes:
+		return append(list, "An outage of S3.", "A crash of the computer, or a lost volume. The test ends all processes of Postgres with SIGKILL.")
+	}
+	return append(list, "An update during an outage of S3, or after a crash.")
 }
 
 // Driver does one run. All fields are necessary.
@@ -55,6 +62,7 @@ type Driver struct {
 	result  *Summary
 	// endpoint and key are for the zone of the run.
 	endpoint, key string
+	starts        int // How many times the database started until now.
 }
 
 // Change is one update or rollback.
@@ -86,6 +94,7 @@ type Summary struct {
 	Rollback  string              `json:"rollback"`
 	Passed    []reliability.Step  `json:"passed_steps"`
 	Changes   []Change            `json:"changes"`
+	Crashes   []Crash             `json:"crashes,omitempty"`
 	Logs      []LogCount          `json:"log_counts"`
 	Events    []Event             `json:"log_events"`
 	NotProven []string            `json:"not_proven"`
@@ -117,7 +126,10 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		return s, err
 	}
 	d.spec, d.result = spec, &s
-	s = Summary{Case: spec.name(), Class: d.Class, Initial: spec.Initial.Name, Target: spec.Target.Name, Rollback: spec.Rollback, NotProven: spec.notProven()}
+	s = Summary{Case: spec.Case, Class: d.Class, Initial: spec.Initial.Name, Target: spec.Target.Name, Rollback: spec.Rollback, NotProven: spec.notProven()}
+	if spec.Case == Outages {
+		s.Rollback = "" // It has none.
+	}
 	defer func() {
 		// Also after a panic.
 		unlock() // The cleanup takes this lock.
@@ -153,14 +165,25 @@ func (d *Driver) test(ctx context.Context) error {
 	if err := d.version(ctx); err != nil {
 		return err
 	}
-	var first, second, third Revision
+	var first, now Revision
 	var facts map[string]string
 	type step struct {
 		name string
 		do   func() error
 	}
+	// more proves that the database takes writes, and that it did not start again.
+	more := func(name string) step {
+		return step{"Write rows " + name, func() error {
+			next, err := d.write(ctx, now.Rows+1, now.Rows+rowsEach)
+			if err == nil && next.Started != now.Started {
+				err = stop("the database started again without a request")
+			}
+			now = next
+			return err
+		}}
+	}
 	// protected proves that the app writes, that the backups work, and that all rows stay.
-	protected := func(name string, rows int, now *Revision) step {
+	protected := func(name string) step {
 		return step{"Prove the app and the backups with the " + name, func() (err error) {
 			if err = d.alive(ctx); err != nil {
 				return err
@@ -168,59 +191,122 @@ func (d *Driver) test(ctx context.Context) error {
 			if facts, err = d.zoneDriver().Protected(ctx, d.dir, d.book); err != nil {
 				return err
 			}
-			after, err := d.look(ctx, rows)
+			after, err := d.lookAgain(ctx, now.Rows)
 			if err == nil && after.Started != now.Started {
 				err = stop("the database started again without a request")
 			}
 			return err
 		}}
 	}
-	steps := []step{
-		{"Deploy the initial image with an empty volume", func() error { return d.deploy(ctx) }},
-		{"Write rows, and use extensions", func() (err error) {
-			// Only the facts decide, so a lost answer does not repeat a change.
-			_, lost := d.ask(ctx, "extensions", ExtensionScript)
-			if first, err = d.write(ctx, 1, rowsEach); err != nil {
-				return errors.Join(lost, err)
-			}
-			d.logs(ctx, "initial", 1)
-			return nil
-		}},
-		{"Update to the target", func() (err error) {
-			second, err = d.change(ctx, "update", d.spec.Target, first, "")
-			d.logs(ctx, "update", 2)
-			return err
-		}},
-		{"Write rows with the target", func() (err error) {
-			second, err = d.write(ctx, rowsEach+1, 2*rowsEach)
-			return err
-		}},
-		{"Go back to the initial image", func() (err error) {
-			third, err = d.change(ctx, "rollback", d.spec.Initial, second, first.Build)
-			d.logs(ctx, "rollback", 3)
-			return err
-		}},
-		{"Write rows after the rollback", func() error {
-			last, err := d.write(ctx, 2*rowsEach+1, 3*rowsEach)
-			if err == nil && last.Started != third.Started {
-				err = stop("the database started again without a request")
-			}
-			return err
-		}},
+	change := func(name string, to Image, during func() error) (err error) {
+		build := ""
+		if name == "rollback" {
+			build = first.Build
+		}
+		if now, err = d.change(ctx, name, to, now, build, during); err == nil {
+			d.started(ctx, name)
+		}
+		return err
 	}
-	if d.spec.Backups {
-		steps = []step{
-			{"Create one zone without a pull zone", func() (err error) {
-				d.endpoint, d.key, err = d.zoneDriver().Zone(ctx, d.dir, d.book)
-				if err == nil {
-					d.secrets = append(d.secrets, d.key)
+	zone := step{"Create one zone without a pull zone", func() (err error) {
+		d.endpoint, d.key, err = d.zoneDriver().Zone(ctx, d.dir, d.book)
+		if err == nil {
+			d.secrets = append(d.secrets, d.key)
+		}
+		return err
+	}}
+	deploy := step{"Deploy the initial image with an empty volume", func() error { return d.deploy(ctx) }}
+	fill := step{"Write rows, and use extensions", func() (err error) {
+		// Only the facts decide, so a lost answer does not repeat a change.
+		_, lost := d.ask(ctx, "extensions", ExtensionScript)
+		if first, err = d.write(ctx, 1, rowsEach); err != nil {
+			return errors.Join(lost, err)
+		}
+		now = first
+		d.started(ctx, "initial")
+		return nil
+	}}
+	update := step{"Update to the target", func() error { return change("update", d.spec.Target, nil) }}
+	rollback := step{"Go back to the initial image", func() error { return change("rollback", d.spec.Initial, nil) }}
+
+	var outage *reliability.Outage
+	var last string // The last change file of the outage.
+	closeS3 := func(name string) step {
+		return step{"Close S3 for the " + name, func() (err error) {
+			outage, err = d.zoneDriver().NewOutage(ctx, d.dir, d.book, d.endpoint)
+			return err
+		}}
+	}
+	// waits proves that the new container has the outage too, and then ends it. The database
+	// starts only after that, so the number of its rows comes later.
+	waits := func(before int) error {
+		if err := d.until(ctx, d.Time.Ready, "MP305 from the new start", func() error { return d.waits(ctx, before) }); err != nil {
+			return err
+		}
+		return errors.Join(outage.Closed(ctx), outage.Open(ctx))
+	}
+	arrived := step{"All change files of the outage arrive", func() (err error) {
+		facts, err = outage.Arrived(ctx, last)
+		return err
+	}}
+
+	var steps []step
+	switch d.spec.Case {
+	case Plain:
+		steps = []step{deploy, fill, update, more("with the target"), rollback, more("after the rollback")}
+	case Backups:
+		steps = []step{zone, deploy, fill, protected("initial image"), update, more("with the target"), protected("target"),
+			rollback, more("after the rollback"), protected("initial image after the rollback")}
+	case Outages:
+		steps = []step{zone, deploy, fill, protected("initial image"),
+			closeS3("initial image"), more("during the outage"),
+			{"Update to the target during the outage", func() (err error) {
+				if last, err = outage.EndFile(ctx); err != nil {
+					return err
 				}
+				return change("update", d.spec.Target, func() error { return waits(0) })
+			}},
+			arrived, more("with the target"), protected("target"),
+			closeS3("target"), more("during the long outage"),
+			{"Wait until many change files wait for S3", func() error {
+				n, err := outage.Lasts(ctx, lateFiles)
+				facts = map[string]string{"files_wait": fmt.Sprint(n)}
+				return errors.Join(err, d.alive(ctx))
+			}},
+			more("late in the long outage"),
+			{"Crash during the long outage, and start on the same volume", func() (err error) {
+				if last, err = outage.EndFile(ctx); err != nil {
+					return err
+				}
+				if err = outage.Closed(ctx); err != nil {
+					return err
+				}
+				var before int
+				if err = d.until(ctx, d.Time.Ready, "answer of the log", func() (err error) {
+					before, err = d.waiting(ctx)
+					return err
+				}); err != nil {
+					return err
+				}
+				now, err = d.restart(ctx, "crash in the outage", now, func() error { return waits(before) })
 				return err
 			}},
-			steps[0], steps[1], protected("initial image", rowsEach, &first),
-			steps[2], steps[3], protected("target", 2*rowsEach, &second),
-			steps[4], steps[5], protected("initial image after the rollback", 3*rowsEach, &third),
-		}
+			arrived, more("after the crash"), protected("target after the crash")}
+	case Crashes:
+		steps = []step{zone, deploy, fill, protected("initial image"),
+			{"Crash, and update to the target", func() error {
+				return d.crashed(ctx, "crash before the update", &now, func() error { return change("update", d.spec.Target, nil) })
+			}},
+			more("with the target"), protected("target"),
+			{"Crash, and start on the same volume", func() (err error) {
+				now, err = d.restart(ctx, "crash of the target", now, nil)
+				return err
+			}},
+			more("after the crash"), protected("target after the crash"),
+			{"Crash, and go back to the initial image", func() error {
+				return d.crashed(ctx, "crash before the rollback", &now, func() error { return change("rollback", d.spec.Initial, nil) })
+			}},
+			more("after the rollback"), protected("initial image after the rollback")}
 	}
 	for _, step := range steps {
 		d.Log("# " + step.name)
@@ -234,14 +320,28 @@ func (d *Driver) test(ctx context.Context) error {
 	return nil
 }
 
+// started counts one more start of the database in the log.
+func (d *Driver) started(ctx context.Context, after string) {
+	d.starts++
+	d.logs(ctx, after, d.starts)
+}
+
 // write sends rows one time. After a lost answer, only the rows decide.
 func (d *Driver) write(ctx context.Context, from, to int) (Revision, error) {
 	_, lost := d.ask(ctx, "write", WriteScript(d.book.Run, from, to))
-	r, err := d.look(ctx, to)
+	r, err := d.lookAgain(ctx, to)
 	if err != nil {
 		return r, errors.Join(lost, err)
 	}
 	return r, nil
+}
+
+// lookAgain is a look at a database that runs. A session of the console can close too early.
+func (d *Driver) lookAgain(ctx context.Context, rows int) (r Revision, err error) {
+	return r, d.until(ctx, d.Time.Ready, "facts of the database", func() error {
+		r, err = d.look(ctx, rows)
+		return err
+	})
 }
 
 // The commands ----------------------------------------------------------------
@@ -266,12 +366,14 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	if a.State != reliability.Owned || a.ID == "" {
 		return false
 	}
-	if head := d.head(); a.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head) {
-		return true
+	for _, c := range d.spec.containers(d.image) {
+		if head := d.head(c.Name); a.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head) {
+			return true
+		}
 	}
 	return is("apps", "show", "--id", a.ID) || is("apps", "volumes", "list", "--id", a.ID) || is("apps", "endpoints", "list", "--id", a.ID) ||
 		is("api", "GET", "/mc/apps/"+a.ID) ||
-		slices.ContainsFunc(needles[:], func(n [2]string) bool { return slices.Equal(args, d.logArgs(n[0])) })
+		slices.ContainsFunc(append(needles[:], waitNeedle), func(n [2]string) bool { return slices.Equal(args, d.logArgs(n[0])) })
 }
 
 func (d *Driver) deployArgs() []string {
@@ -466,7 +568,7 @@ func (d *Driver) deploy(ctx context.Context) error {
 	password, passphrase := randomHex(24), randomHex(24)
 	d.secrets = append(d.secrets, password, passphrase)
 	env := secretPassword + "=" + password + "\n"
-	if d.spec.Backups {
+	if d.spec.backups() {
 		env += secretPassphrase + "=" + passphrase + "\n" + secretKey + "=" + d.key + "\n"
 	}
 	secrets := filepath.Join(d.dir, appDir, ".env")
@@ -504,8 +606,8 @@ func (d *Driver) ready(ctx context.Context) error {
 
 // change deploys a different image to the same app, and waits for the proof that it
 // runs with the same data on the same volume. build is the expected build, or empty
-// for one that is only different.
-func (d *Driver) change(ctx context.Context, name string, to Image, before Revision, build string) (Revision, error) {
+// for one that is only different. during can act between the command and the proof.
+func (d *Driver) change(ctx context.Context, name string, to Image, before Revision, build string, during func() error) (Revision, error) {
 	if err := d.live(ctx); err != nil {
 		return Revision{}, err
 	}
@@ -529,6 +631,11 @@ func (d *Driver) change(ctx context.Context, name string, to Image, before Revis
 	if err := d.save(); err != nil {
 		return Revision{}, err
 	}
+	if during != nil {
+		if err := during(); err != nil {
+			return Revision{}, err
+		}
+	}
 	err := d.until(ctx, d.Time.Ready, "proof of the new image", func() (err error) {
 		if err = d.live(ctx); err != nil {
 			return err
@@ -536,7 +643,7 @@ func (d *Driver) change(ctx context.Context, name string, to Image, before Revis
 		if c.After, err = d.look(ctx, before.Rows); err != nil {
 			return err
 		}
-		if err = follows(before, c.After, build); err == nil && d.spec.Backups {
+		if err = follows(before, c.After, build); err == nil && d.spec.backups() {
 			c.Downtime, err = d.downtime(ctx, before, c.After)
 		}
 		return err
@@ -549,12 +656,14 @@ func (d *Driver) change(ctx context.Context, name string, to Image, before Revis
 	return c.After, nil
 }
 
+var errOther = stop("this is a different database or a different volume")
+
 // follows compares two revisions. The old container can still answer for some time,
 // so an unchanged build is no fatal error.
 func follows(before, after Revision, build string) error {
 	switch {
 	case after.SystemID != before.SystemID || after.Volume != before.Volume:
-		return stop("this is a different database or a different volume")
+		return errOther
 	case after.major() != before.major() || after.Catalog != before.Catalog:
 		return stop("the major version or the catalog is different")
 	case !maps.Equal(after.Extensions, before.Extensions):

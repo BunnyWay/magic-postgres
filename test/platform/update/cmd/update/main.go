@@ -1,4 +1,4 @@
-// Command update tests one update and one rollback on Magic Containers. The guide is
+// Command update tests an update and a rollback on Magic Containers. The guide is
 // test/platform/update/README.md.
 package main
 
@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,11 +19,12 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
 )
 
-const usage = `update plan [-backups] -spec FILE
+const usage = `update plan [-case CASE] -spec FILE
       Checks the proofs of both images, and shows the plan. Starts nothing.
-update run  [-backups] -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
+update run  [-case CASE] -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one private app, updates it, goes back, and removes it.
-      With -backups, it also has a zone, and an app in the same pod.
+      CASE is plain, backups, outage, or crash. All except plain, the default, also have a
+      zone, and an app in the same pod. The outage does not go back.
 After a dead run, also for its zone: reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
 `
 
@@ -39,7 +41,7 @@ func run(args []string, out, problems io.Writer) int {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(problems)
 	file := flags.String("spec", "", "JSON file, see the README")
-	backups := flags.Bool("backups", false, "the case with backups in an own zone, and with an app in the same pod")
+	name := flags.String("case", update.Plain, "one of "+strings.Join(update.Cases, ", "))
 	var cli host.Process
 	var root string
 	if args[0] == "run" {
@@ -58,7 +60,7 @@ func run(args []string, out, problems io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	spec.Backups = *backups
+	spec.Case = *name
 	if args[0] == "plan" {
 		text, err := spec.Plan(time.Now())
 		if err != nil {
