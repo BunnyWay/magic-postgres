@@ -21,15 +21,12 @@ import (
 	"github.com/mholt/acmez/v3/acme"
 )
 
-// ACMEConfig describes the account at one authority. The zero value permits
-// nothing, and no value has a default authority.
+// ACMEConfig describes the account at one authority. The image always accepts
+// the terms of the authority. There is no default authority here.
 type ACMEConfig struct {
 	// Directory is the HTTPS address of the authority.
 	Directory string
-	// AcceptTerms tells that the customer accepts the terms of the authority.
-	// Never set it without a decision of the customer.
-	AcceptTerms bool
-	Account     *Account
+	Account   *Account
 	// Roots are for the connection to the authority, and not for its
 	// certificates. Nil means those of the system.
 	Roots *x509.CertPool
@@ -48,9 +45,6 @@ var _ Authority = (*ACME)(nil)
 
 // NewACME checks the configuration. It connects to nobody, and creates no key.
 func NewACME(c ACMEConfig) (*ACME, error) {
-	if !c.AcceptTerms {
-		return nil, problem(ReasonTerms, "", nil)
-	}
 	if c.Account == nil {
 		return nil, problem(tlsconfig.ReasonSetup, "", nil)
 	}
@@ -278,11 +272,11 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 // details explain the refusals that the customer can change.
 var details = map[string]string{
 	acme.ProblemTypeRateLimited:             "it got too many requests",
-	acme.ProblemTypeUserActionRequired:      "its terms are new, and somebody must accept them",
+	acme.ProblemTypeUserActionRequired:      "its terms are new, and it wants an answer to them",
 	acme.ProblemTypeExternalAccountRequired: "it needs an account that the image cannot create",
 	acme.ProblemTypeCAA:                     "a CAA record of the domain does not permit it",
 	acme.ProblemTypeDNS:                     "it cannot find the address of the domain",
-	acme.ProblemTypeConnection:              "it cannot connect to port 80 of the app",
+	acme.ProblemTypeConnection:              "it cannot connect to port 80 of the app. Public port 80 must lead to port 80 of this container",
 	acme.ProblemTypeIncorrectResponse:       "a different server answers on port 80 of the app",
 	acme.ProblemTypeRejectedIdentifier:      "it does not accept the name of the app",
 	acme.ProblemTypeUnsupportedIdentifier:   "it does not accept the name of the app",

@@ -1,6 +1,7 @@
 // Package acme is a stand-in for a public authority: Pebble, the test authority
-// of Let's Encrypt, in the test process. It checks names over HTTP, as a real
-// one does, but only on this computer.
+// of Let's Encrypt, in the test process. It checks each name over HTTP, as a real
+// one does, but always at the container of the test. So a name can be a public
+// address, and nobody connects to it.
 package acme
 
 import (
@@ -12,6 +13,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -19,6 +21,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -28,20 +32,12 @@ import (
 	"github.com/letsencrypt/pebble/v2/db"
 	"github.com/letsencrypt/pebble/v2/va"
 	"github.com/letsencrypt/pebble/v2/wfe"
-	"github.com/miekg/dns"
 )
 
-const (
-	// Host is the name of this computer in a container.
-	Host = "host.docker.internal"
+// Host is the name of this computer in a container.
+const Host = "host.docker.internal"
 
-	// Short is a profile with a life of ShortLife, and Long has 90 days.
-	Short     = "short"
-	Long      = "long"
-	ShortLife = 40 * time.Second
-)
-
-// Server is one authority. It knows only one domain.
+// Server is one authority. It knows each name.
 type Server struct {
 	// Directory is its address for a container.
 	Directory string
@@ -49,8 +45,7 @@ type Server struct {
 	// its certificates. Root has only the second one.
 	Trust, Root []byte
 
-	http   *http.Server
-	others []io.Closer
+	http *http.Server
 
 	mu     sync.Mutex
 	reach  func() (string, error)
@@ -58,41 +53,34 @@ type Server struct {
 	held   chan struct{}
 	calls  []string
 	checks int
+	// open has the checks that nobody asked for yet, by their path.
+	open map[string]challenge
 	// accounts has the address of the account in each answer.
 	accounts map[string]bool
 }
 
+type challenge struct{ name, token string }
+
 // Start opens the authority on a free port of all addresses, because a
-// container must connect. It checks "domain" at the address from "reach".
-func Start(domain string, reach func() (string, error)) (*Server, error) {
+// container must connect. Its certificates have this life. It checks all names at
+// the address from "reach".
+func Start(life time.Duration, reach func() (string, error)) (*Server, error) {
 	// Pebble has no other way for these. Without the first one, it refuses a
-	// random part of the good requests.
+	// random part of the good requests. With the second one, it leaves the checks
+	// to this package.
 	os.Setenv("PEBBLE_WFE_NONCEREJECT", "0")
-	os.Setenv("PEBBLE_VA_NOSLEEP", "1")
-	s := &Server{reach: reach, accounts: map[string]bool{}}
-	door, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	names, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
+	os.Setenv("PEBBLE_VA_ALWAYS_VALID", "1")
+	s := &Server{reach: reach, open: map[string]challenge{}, accounts: map[string]bool{}}
 	listener, err := net.Listen("tcp", ":0")
 	if err != nil {
 		return nil, err
 	}
-	s.others = []io.Closer{door, names}
-	go s.forward(door)
-	go func() { _ = (&dns.Server{Listener: names, Handler: resolver(domain)}).ActivateAndServe() }()
-
 	quiet := log.New(io.Discard, "", 0)
 	store := db.NewMemoryStore()
+	// The name is the one of Let's Encrypt.
 	authority := ca.New(quiet, store, "", "ecdsa", 0, 1, map[string]ca.Profile{
-		Short: {Description: "seconds", ValidityPeriod: uint64(ShortLife / time.Second)},
-		Long:  {Description: "90 days", ValidityPeriod: 90 * 24 * 3600}})
-	checks := va.New(quiet, door.Addr().(*net.TCPAddr).Port, 1, true, names.Addr().String(), store)
-	front := wfe.New(quiet, store, checks, authority, nil, true, false, 0, 0)
+		"shortlived": {Description: "of the test", ValidityPeriod: uint64(life / time.Second)}})
+	front := wfe.New(quiet, store, va.New(quiet, 0, 0, true, "", store), authority, nil, true, false, 0, 0)
 
 	pair, own, err := certificate()
 	if err != nil {
@@ -107,12 +95,7 @@ func Start(domain string, reach func() (string, error)) (*Server, error) {
 }
 
 // Close stops everything, and cuts all connections.
-func (s *Server) Close() {
-	s.http.Close()
-	for _, o := range s.others {
-		o.Close()
-	}
-}
+func (s *Server) Close() { s.http.Close() }
 
 // Down makes the authority refuse all requests.
 func (s *Server) Down(down bool) {
@@ -187,55 +170,76 @@ func (s *Server) wrap(real http.Handler) http.Handler {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
 		}
-		real.ServeHTTP(w, r)
-		if r.URL.Path == "/sign-me-up" {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.accounts[w.Header().Get("Location")] = true
+		if refusal := s.check(r.URL.Path); refusal != "" {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprintf(w, `{"type":"urn:ietf:params:acme:error:%s","status":403}`, refusal)
+			return
 		}
+		got := httptest.NewRecorder()
+		real.ServeHTTP(got, r)
+		s.learn(r.URL.Path, got)
+		for k, v := range got.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(got.Code)
+		w.Write(got.Body.Bytes())
 	})
 }
 
-// forward leads port 80 of the domain to the container of the test.
-func (s *Server) forward(door net.Listener) {
-	for {
-		in, err := door.Accept()
-		if err != nil {
-			return
+// learn reads the answers of Pebble.
+func (s *Server) learn(path string, got *httptest.ResponseRecorder) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path == "/sign-me-up" {
+		s.accounts[got.Header().Get("Location")] = true
+	}
+	var a struct {
+		Identifier struct{ Value string }
+		Challenges []struct{ Type, URL, Token string }
+	}
+	if !strings.HasPrefix(path, "/authZ/") || json.Unmarshal(got.Body.Bytes(), &a) != nil {
+		return
+	}
+	for _, c := range a.Challenges {
+		if u, err := url.Parse(c.URL); err == nil && c.Type == "http-01" {
+			s.open[u.Path] = challenge{a.Identifier.Value, c.Token}
 		}
-		s.mu.Lock()
-		s.checks++
-		s.mu.Unlock()
-		go func() {
-			defer in.Close()
-			address, err := s.reach()
-			if err != nil {
-				return
-			}
-			out, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(context.Background(), "tcp", address)
-			if err != nil {
-				return
-			}
-			defer out.Close()
-			go func() {
-				defer out.Close()
-				io.Copy(out, in)
-			}()
-			io.Copy(in, out)
-		}()
 	}
 }
 
-// resolver finds the domain on this computer, and nothing else.
-func resolver(domain string) dns.Handler {
-	return dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
-		m := new(dns.Msg)
-		m.SetReply(q)
-		if name := q.Question[0].Name; strings.EqualFold(name, domain+".") && q.Question[0].Qtype == dns.TypeA {
-			m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(127, 0, 0, 1)}}
-		}
-		_ = w.WriteMsg(m)
-	})
+// check looks at port 80 before Pebble hears that the answer is ready. It returns
+// the type of the problem, or nothing.
+func (s *Server) check(path string) (refusal string) {
+	s.mu.Lock()
+	c, asked := s.open[path]
+	if asked {
+		s.checks++
+	}
+	s.mu.Unlock()
+	if !asked {
+		return ""
+	}
+	address, err := s.reach()
+	if err != nil {
+		return "connection"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/.well-known/acme-challenge/"+c.token, nil)
+	if err != nil {
+		return "connection"
+	}
+	r.Host = c.name
+	answer, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(r)
+	if err != nil {
+		return "connection"
+	}
+	defer answer.Body.Close()
+	if text, _ := io.ReadAll(io.LimitReader(answer.Body, 1<<10)); answer.StatusCode != http.StatusOK || !strings.HasPrefix(string(text), c.token+".") {
+		return "unauthorized"
+	}
+	return ""
 }
 
 // certificate is for the server of the authority itself.

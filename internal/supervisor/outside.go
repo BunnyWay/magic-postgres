@@ -24,8 +24,8 @@ const (
 // outside decides if other computers can connect, and looks after the
 // certificate while the database runs.
 //
-// Only the setting for the allowed addresses opens the database. The image
-// never concludes from its own network that it has a public address.
+// Only the setting for the allowed addresses opens the database. The public
+// address from the platform is only for the certificate.
 type outside struct {
 	// rules are for the first connection.
 	rules string
@@ -33,7 +33,8 @@ type outside struct {
 	open     bool
 	networks tlsconfig.Networks
 	manager  *tlsconfig.Manager
-	// renewal is nil without an authority. If not, it looks after the certificate.
+	// renewal is nil without port 80 of a public address, or with a certificate of
+	// the customer. If not, it looks after the certificate.
 	renewal *renewal
 
 	// environ has the settings, if the certificate is from the customer.
@@ -52,60 +53,72 @@ func reason(err error) string { return "The reason: " + err.Error() + "." }
 // pod can connect.
 func (s *supervisor) secure(environ []string) {
 	s.outside = outside{rules: access.Pod}
-	supplied, asked := s.values.IsSet(settings.TLSCertificate), s.values.IsSet(settings.ACMEDirectory)
-	if !s.values.IsSet(settings.AllowedIPs) {
-		if supplied || asked {
-			s.say(message.CertificateUnused)
-		}
+	supplied, allowed := s.values.IsSet(settings.TLSCertificate), s.values.IsSet(settings.AllowedIPs)
+	switch {
+	case supplied && !allowed:
+		s.say(message.CertificateUnused)
+		return
+	case !supplied && !s.automatic(environ) && !allowed:
 		return
 	}
-	var err error
-	if asked {
-		err = s.automatic()
-	} else {
-		err = s.public(environ, supplied)
-	}
-	if err == nil {
+	err := s.public(environ, supplied, allowed)
+	switch {
+	case err == nil:
 		return
-	}
-	if supplied || asked {
+	case !allowed:
+		// The database works as without an endpoint.
+		s.outside.renewal = nil
+		s.say(message.CertificateImpossible, reason(err))
+		return
+	case supplied:
 		// The app must continue, also if it uses TLS. Postgres listens only on
 		// localhost now, so nobody outside gets this certificate.
 		if state, err := s.certificate(tlsconfig.Config{}); err == nil {
 			s.server.TLS = server.TLS{File: state.File}
 		}
 	}
+	s.outside.renewal = nil
 	s.say(message.OutsideClosed, reason(err))
 }
 
-// public prepares connections from outside.
-func (s *supervisor) public(environ []string, supplied bool) error {
+// public prepares the certificate, and connections from outside if the customer
+// allowed some.
+func (s *supervisor) public(environ []string, supplied, allowed bool) error {
 	o := &s.outside
-	var pair *tlsconfig.Material
+	var c tlsconfig.Config
 	if supplied {
 		var err error
 		certificate, key := s.values.Get(settings.TLSCertificate), s.values.Get(settings.TLSKey)
-		if pair, err = tlsconfig.Parse([]byte(certificate), []byte(key), time.Now()); err != nil {
+		if c.Provided, err = tlsconfig.Parse([]byte(certificate), []byte(key), time.Now()); err != nil {
 			return err
 		}
 		o.environ, o.used = environ, sum(certificate, key)
 	}
-	state, err := s.certificate(tlsconfig.Config{Provided: pair})
+	unkept := message.CertificateNotStored
+	if o.renewal != nil {
+		c.Names, c.Issuer, unkept = o.renewal.names, o.renewal.issuer, message.CertificateNotKept
+	}
+	state, err := s.certificate(c)
 	if err != nil {
 		return err
 	}
-	if o.networks, err = tlsconfig.ParseNetworks(s.values.Get(settings.AllowedIPs)); err != nil {
-		return err
+	if o.renewal != nil {
+		o.renewal.manager = o.manager
 	}
-	who, err := state.Open(o.networks)
-	if err != nil {
-		return err
+	if allowed {
+		if o.networks, err = tlsconfig.ParseNetworks(s.values.Get(settings.AllowedIPs)); err != nil {
+			return err
+		}
+		who, err := state.Open(o.networks)
+		if err != nil {
+			return err
+		}
+		o.rules, o.open = access.Outside(who), true
 	}
 	if state.Warning != nil {
-		s.say(message.CertificateNotStored, reason(state.Warning))
+		s.say(unkept, reason(state.Warning))
 	}
-	s.server.TLS = server.TLS{File: state.File, Public: true}
-	o.rules, o.open = access.Outside(who), true
+	s.server.TLS = server.TLS{File: state.File, Public: allowed}
 	return nil
 }
 
@@ -190,11 +203,11 @@ func (s *supervisor) prove(ctx context.Context, r *server.Running) error {
 
 // watch renews the certificate next to the database. The answer stops this.
 func (s *supervisor) watch(r *server.Running) (stop func()) {
-	if !s.server.TLS.Public {
-		return func() {}
-	}
 	if w := s.outside.renewal; w != nil {
 		return w.run(r)
+	}
+	if !s.server.TLS.Public {
+		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

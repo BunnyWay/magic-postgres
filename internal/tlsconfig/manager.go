@@ -22,7 +22,8 @@ type Config struct {
 	Store *Folder
 	// Active has the one file that Postgres reads. It is not on the volume.
 	Active *Folder
-	// Names are for our own certificate, and for the one of an authority.
+	// Names are for the certificate of an authority. Without an Issuer, they are
+	// for our own certificate.
 	Names Names
 	// Provided is the pair of the customer. If it exists, no other certificate
 	// is ever in use. It never goes to the volume.
@@ -364,11 +365,17 @@ func (m *Manager) accept(chain, private []byte, now time.Time) (*Material, error
 // own returns the self-signed certificate. It makes a new one if the old one is
 // missing, unsafe, near its end, or without one of the names.
 func (m *Manager) own(now time.Time) (found *Material, created bool, warning error) {
+	names := m.config.Names
+	if m.config.Issuer != nil {
+		// Our own one is only for the time before the first certificate. A new
+		// address must not break the clients that have a copy of it.
+		names = Names{}
+	}
 	old, warning := m.stored(&m.selfSigned)
-	if old != nil && old.Valid(now) == nil && old.covers(m.config.Names) && old.covers(inside) && now.Before(old.Ends().Add(-selfSignedRest)) {
+	if old != nil && old.Valid(now) == nil && old.covers(names) && old.covers(inside) && now.Before(old.Ends().Add(-selfSignedRest)) {
 		return old, false, warning
 	}
-	fresh, err := newSelfSigned(m.config.Names, now)
+	fresh, err := newSelfSigned(names, now)
 	if err != nil {
 		return nil, false, err
 	}

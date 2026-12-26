@@ -160,7 +160,7 @@ func resolver(t testing.TB) string {
 // bridge connects to the authority. It cannot connect to a different computer.
 func (p *pebble) bridge(t testing.TB, a *Account) *ACME {
 	t.Helper()
-	bridge, err := NewACME(ACMEConfig{Directory: p.directory, AcceptTerms: true, Account: a, Roots: p.roots()})
+	bridge, err := NewACME(ACMEConfig{Directory: p.directory, Account: a, Roots: p.roots()})
 	check(t, err)
 	bridge.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if to, err := netip.ParseAddrPort(address); err != nil || !to.Addr().IsLoopback() {
@@ -666,7 +666,7 @@ func TestKeyFirst(t *testing.T) {
 
 func TestNewACME(t *testing.T) {
 	a, _ := newAccount(t)
-	good := ACMEConfig{Directory: someDirectory, AcceptTerms: true, Account: a}
+	good := ACMEConfig{Directory: someDirectory, Account: a}
 	if _, err := NewACME(good); err != nil {
 		t.Error(err)
 	}
@@ -674,8 +674,7 @@ func TestNewACME(t *testing.T) {
 		edit func(*ACMEConfig)
 		want tlsconfig.Reason
 	}{
-		"nothing":     {func(c *ACMEConfig) { *c = ACMEConfig{} }, ReasonTerms},
-		"no terms":    {func(c *ACMEConfig) { c.AcceptTerms = false }, ReasonTerms},
+		"nothing":     {func(c *ACMEConfig) { *c = ACMEConfig{} }, tlsconfig.ReasonSetup},
 		"no account":  {func(c *ACMEConfig) { c.Account = nil }, tlsconfig.ReasonSetup},
 		"no address":  {func(c *ACMEConfig) { c.Directory = "" }, ReasonDirectory},
 		"plain HTTP":  {func(c *ACMEConfig) { c.Directory = "http://127.0.0.1/" + secret }, ReasonDirectory},

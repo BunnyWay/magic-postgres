@@ -102,10 +102,9 @@ func NewController(p Parts) (*Controller, error) {
 // Run works until the context ends. A request in progress does not delay the
 // end. Call it one time, after Postgres accepts connections.
 func (c *Controller) Run(ctx context.Context) {
+	c.pace.resume(c.parts.Plan)
 	if s := c.parts.Manager.State(); !s.Waiting && wall().Before(s.RenewAt) {
 		c.pace.good(s.RenewAt, s.Ends)
-	} else {
-		c.pace.resume(c.parts.Plan)
 	}
 	for {
 		c.settle(ctx)
@@ -138,6 +137,9 @@ func (c *Controller) refresh(ctx context.Context) {
 	s, changed, err := m.Refresh(a.in(ctx))
 	if ctx.Err() != nil {
 		return
+	}
+	if due {
+		c.pace.end(a.asked && !a.obtained)
 	}
 	spent := a.obtained
 	if changed {
@@ -181,19 +183,24 @@ func (c *Controller) refresh(ctx context.Context) {
 // reserve counts the next request as a failure before it begins, because
 // nobody can write anything after a crash.
 func (c *Controller) reserve() error {
+	c.pace.begin()
 	if c.parts.Plan == nil {
 		return nil
 	}
 	ahead := c.pace
 	ahead.bad(nil, false)
-	return c.parts.Plan.save(ahead.failures, ahead.next)
+	err := c.parts.Plan.save(planned{ahead.failures, ahead.next, ahead.checks})
+	if err != nil {
+		c.pace.end(false)
+	}
+	return err
 }
 
 func (c *Controller) failed(err error, spent bool) {
 	c.pace.bad(err, spent)
 	if c.parts.Plan != nil {
 		// After a problem here, the time from reserve stays.
-		_ = c.parts.Plan.save(c.pace.failures, c.pace.next)
+		_ = c.parts.Plan.save(planned{c.pace.failures, c.pace.next, c.pace.checks})
 	}
 	c.parts.Report(Event{Kind: Failed, State: c.parts.Manager.State(), Err: err, Next: c.pace.next})
 }
@@ -201,10 +208,13 @@ func (c *Controller) failed(err error, spent bool) {
 // finish ends the plan after a good certificate. If the volume does not have
 // the certificate, a restart loses it, and must not ask for another one soon.
 func (c *Controller) finish() {
+	c.pace.forget()
 	switch {
 	case c.parts.Plan == nil:
 	case c.unstored:
-		_ = c.parts.Plan.save(1, wall().Add(spentRetry))
+		_ = c.parts.Plan.save(planned{1, wall().Add(spentRetry), c.pace.checks})
+	case len(c.pace.checks) > 0:
+		_ = c.parts.Plan.save(planned{Checks: c.pace.checks})
 	default:
 		c.parts.Plan.clear()
 	}

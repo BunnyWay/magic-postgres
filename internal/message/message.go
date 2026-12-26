@@ -57,11 +57,11 @@ var (
 		Next: "Correct or remove the names above.",
 	})
 
-	SettingsNotReady = add(Message{
+	SettingsUnused = add(Message{
 		Code: "MP103", Level: Warning,
-		What: "This version of the image does not use some settings.",
-		Data: "The settings above have no effect.",
-		Next: "Do not rely on them.",
+		What: "Some settings have no effect, because the app has no Anycast address for Postgres.",
+		Data: "The image asks no authority for a certificate.",
+		Next: "Add an Anycast endpoint with the ports 5432 and 80 on Magic Containers, or remove the settings above.",
 	})
 	OfficialIgnored = add(Message{
 		Code: "MP104", Level: Warning,

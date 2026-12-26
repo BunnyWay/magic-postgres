@@ -153,9 +153,6 @@ func (s *supervisor) settings(environ, args []string) error {
 	if len(warnings) > 0 {
 		s.say(message.SettingUnknown, warnings...)
 	}
-	if names := s.values.NotReady(); len(names) > 0 {
-		s.say(message.SettingsNotReady, names...)
-	}
 	ignored := append(settings.Ignored(environ), server.Ignored(args)...)
 	if files, _ := os.ReadDir(scripts); len(files) > 0 {
 		ignored = append(ignored, "The files in "+scripts)

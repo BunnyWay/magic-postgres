@@ -117,6 +117,10 @@ type Container struct {
 func Start(t *testing.T, o Options) *Container {
 	t.Helper()
 	args := []string{"create", "--label", label, "--add-host", "host.docker.internal:host-gateway"}
+	// The image needs no setting to ask Let's Encrypt. No test can reach it.
+	for _, name := range []string{"acme-v02.api.letsencrypt.org", "acme-staging-v02.api.letsencrypt.org"} {
+		args = append(args, "--add-host", name+":127.0.0.1")
+	}
 	if o.Ports == nil {
 		o.Ports = []string{postgresPort}
 	}

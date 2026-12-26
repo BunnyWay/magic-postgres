@@ -551,7 +551,8 @@ func (d *Driver) exact(ctx context.Context) error {
 func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 	password = randomHex(24)
 	if d.ACME {
-		settings, err := d.spec.file(d.book.App.Name, bothPorts, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"})
+		settings, err := d.spec.file(d.book.App.Name, bothPorts, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off",
+			"ACME_DIRECTORY": noDirectory})
 		if err != nil {
 			return "", err
 		}

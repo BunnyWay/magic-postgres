@@ -41,9 +41,17 @@ for name in $(printf '%s\n' "$text" | grep -o '"SECRET_[A-Z0-9_]*"' | tr -d '"' 
 done
 
 if printf '%s\n' "$text" | grep -Eq '"container"[[:space:]]*:[[:space:]]*5432'; then
-	for name in ALLOWED_IPS TLS_CERTIFICATE TLS_KEY; do
-		printf '%s\n' "$text" | grep -Eq "\"$name\"[[:space:]]*:[[:space:]]*\"[^\"]" || wrong "The port of Postgres is public, so $name is necessary."
-	done
+	has() { printf '%s\n' "$text" | grep -Eq "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]"; }
+	has ALLOWED_IPS || wrong "The port of Postgres is public, so ALLOWED_IPS is necessary."
+	# One endpoint on each line, without spaces. The endpoint of Postgres must have the public ports 5432 and 80 itself.
+	if ! { has TLS_CERTIFICATE && has TLS_KEY; } &&
+		printf '%s\n' "$text" | tr -d '[:space:]' | sed -E 's/\{[^][{}]*"ports":\[[^]]*\][^][{}]*\}/\
+&\
+/g' | awk '/"container":5432[,}]/ && !(/^[{][^][{}]*"ports"/ && /"type":"anycast"/ &&
+			/[{]("public":5432,"container":5432|"container":5432,"public":5432),?[}]/ &&
+			/[{]("public":80,"container":80|"container":80,"public":80),?[}]/) { bad = 1 } END { exit !bad }'; then
+		wrong "The certificate needs the public ports 5432 and 80 in one Anycast endpoint, or TLS_CERTIFICATE and TLS_KEY."
+	fi
 fi
 if printf '%s\n' "$text" | grep '"ALLOWED_IPS"' | grep -Eq '/0+[^0-9]'; then
 	wrong "ALLOWED_IPS must not permit everybody."

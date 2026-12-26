@@ -35,7 +35,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | All extensions in [the list](extensions.md#list) | Local, also after a restore of the newest data. Candidate, after a restore, an update, and a rollback: only `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector`. |
 | Scheduled jobs run again after a restore, and stay off in a copy | Candidate, local |
 | [Access from outside](outside.md) with TLS, a password, and a list of IPv4 addresses | Candidate, local |
-| [Certificate from an authority](outside.md#certificate-from-an-authority) (ACME) | Local. Candidate: one certificate for an IPv4 address, from the test directory of Let's Encrypt. |
+| [Automatic certificate](outside.md#certificate) from Let's Encrypt for the public address, without a setting | Local, only with a test authority. **No live proof yet.** Candidate: one certificate from the test directory, with settings that do not exist any more. |
 | [Webhook](webhook.md) | Local |
 | Status command | Candidate, local |
 
@@ -83,7 +83,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Health checks of the platform. They can stop a long restore. | Use no health check. Use the webhook, and a query from your app. |
 | Connection pool in the image | Use the pool of your app. |
 | Webhook to a private address or with plain HTTP | Use a public address with HTTPS. |
-| Detection of the public address | Copy it from the platform into your connection text. |
+| The public address in the connection text of the log | Copy it from the platform. The image uses it only for the certificate. |
 | Protection of a public address from DDoS attacks. Anycast has none. | Use the sidecar, without a public endpoint. |
 | A volume directly at `PGDATA` | Attach it at `/var/lib/postgresql`. |
 | Release notes, a support period, and a private address for security reports | Nothing. There is no public release. |
@@ -118,7 +118,7 @@ These can work. Do not depend on them before your own test.
 | Copy of a database that works at the same time | The live test stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
-| Production certificate from an authority, its renewal, and a domain name | Use your own certificate. |
+| Automatic certificate from Let's Encrypt, its renewal, and a domain name | Only local tests with a test authority. No test got a certificate from the production directory. `sslmode=require` works also without a valid certificate. If your clients check the server, use your own certificate. |
 | Your own certificate with a chain of several certificates, and the template with a public endpoint | The live test had one certificate, and its own configuration. |
 | Update or rollback under load, or during a restore | Stop the writes. Wait until `magic-postgres status` shows no waiting changes and no running backup. |
 | Update or rollback on Magic Containers after a crash, during an S3 outage, or during a backup | Only local tests. Do the same. |

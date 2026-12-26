@@ -17,25 +17,6 @@ func Strip(environ []string) []string {
 	})
 }
 
-// notReady are settings that this version checks, but does not use. TLSDomain
-// works only with ACMEDirectory.
-var notReady = []string{
-	TLSDomain,
-}
-
-// NotReady lists the settings of the customer that have no effect yet.
-func (v Values) NotReady() (names []string) {
-	for _, name := range notReady {
-		if name == TLSDomain && v.IsSet(ACMEDirectory) {
-			continue
-		}
-		if v.IsSet(name) {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
 // official are options of the official image that this image does not follow.
 // Some of them open the database without a password.
 var official = []string{"POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_WALDIR"}

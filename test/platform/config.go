@@ -17,6 +17,7 @@ const (
 	volumeName    = "postgres-data"
 	volumeMount   = "/var/lib/postgresql"
 	postgresPort  = 5432
+	checkPort     = 80 // for the certificate
 )
 
 var guarded = regexp.MustCompile(`"app"\s*:\s*\{\s*"name"\s*:\s*"[^"]+"`)
@@ -164,11 +165,9 @@ func (r *Run) configProblems(name string, c config, placeholder bool) (problems 
 		return problems
 	}
 	open := len(db.Endpoints) == 1 && db.Endpoints[0].Type == "anycast" &&
-		slices.Equal(db.Endpoints[0].Ports, []configPort{{postgresPort, postgresPort}})
-	need(open, "%s: this template has exactly one public port, %d", container, postgresPort)
-	for _, key := range []string{"ALLOWED_IPS", "TLS_CERTIFICATE", "TLS_KEY"} {
-		need(db.Env[key] != "", "%s: the port is public, so %s is necessary", container, key)
-	}
+		slices.Equal(db.Endpoints[0].Ports, []configPort{{postgresPort, postgresPort}, {checkPort, checkPort}})
+	need(open, "%s: this template has exactly two public ports, %d and %d", container, postgresPort, checkPort)
+	need(db.Env["ALLOWED_IPS"] != "", "%s: the port is public, so ALLOWED_IPS is necessary", container)
 	need(!everybody.MatchString(db.Env["ALLOWED_IPS"]), "%s: ALLOWED_IPS must not permit everybody", container)
 	return problems
 }

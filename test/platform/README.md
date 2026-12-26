@@ -191,7 +191,7 @@ It replaces only prices, and never a size or a time limit. If you know some pric
 
 `status` shows the run at any time.
 
-`config` needs the zone of the run first, because `S3_BUCKET` must be this zone. It compares the name, the region, the image, one instance, the volume, and the public port. It refuses each field that the templates do not use. `sidecar` is for `sidecar/app.template.jsonc`, `standalone` for `standalone/external.template.jsonc`, and `scale` for `standalone/app.template.jsonc`.
+`config` needs the zone of the run first, because `S3_BUCKET` must be this zone. It compares the name, the region, the image, one instance, the volume, and the public ports. It refuses each field that the templates do not use. `sidecar` is for `sidecar/app.template.jsonc`, `standalone` for `standalone/external.template.jsonc`, and `scale` for `standalone/app.template.jsonc`.
 
 The files are in our own format, because the format of the CLI is unknown:
 

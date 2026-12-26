@@ -25,7 +25,7 @@ long=$(printf '%063d' 0)
 
 try "no file" 1 "does not exist"
 # The templates have no backup name, and pass both checks.
-for t in sidecar/app:sidecar/env standalone/app:standalone/env standalone/external:standalone/external.env; do
+for t in sidecar/app:sidecar/env standalone/app:standalone/env standalone/external:standalone/env; do
 	name=${t%%:*}
 	sed 's/REPLACE_APP_IMAGE/x1\/x1/; s/@sha256:REPLACE_[A-Z_]*/@sha256:0000000000000000000000000000000000000000000000000000000000000000/; s/REPLACE_[A-Z0-9_]*/x1/g' \
 		"$here/$name.template.jsonc" >"$dir/bunny.jsonc"
@@ -34,6 +34,31 @@ for t in sidecar/app:sidecar/env standalone/app:standalone/env standalone/extern
 	if grep -q BACKUP_NAME "$here/$name.template.jsonc"; then echo "FAIL $name has a BACKUP_NAME"; failed=1; fi
 	try "$name" 0 "$none"
 done
+
+# The endpoint of Postgres needs the public ports 5432 and 80 itself, or an own certificate. The last template is still there.
+cp "$dir/bunny.jsonc" "$dir/external"
+# ports NAME CODE ENDPOINTS [ENV]
+ports() {
+	sed "s|{ \"type\": \"anycast\".*|$3|; s|\"ALLOWED_IPS\"|${4:-}&|" "$dir/external" >"$dir/bunny.jsonc"
+	code=0
+	out=$(sh "$here/check.sh" "$dir" 2>&1) || code=$?
+	case "$code$out" in
+	0* | 1*"needs the public ports 5432 and 80"*) ;;
+	*) code="$code, $out" ;;
+	esac
+	if [ "$code" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: $code"; failed=1; fi
+}
+db='{ "public": 5432, "container": 5432 }'
+web='{ "public": 80, "container": 80 }'
+ports "no port 80" 1 "{ \"type\": \"anycast\", \"ports\": [$db] }"
+ports "port 80 of a CDN endpoint" 1 "{ \"type\": \"anycast\", \"ports\": [$db] }, { \"type\": \"cdn\", \"ports\": [$web] }"
+ports "port 80 of another Anycast endpoint" 1 "{ \"type\": \"anycast\", \"ports\": [$web] }, { \"type\": \"anycast\", \"ports\": [$db] }"
+ports "port 80 goes to 8080" 1 "{ \"type\": \"anycast\", \"ports\": [$db, { \"public\": 80, \"container\": 8080 }] }"
+ports "different public port" 1 "{ \"type\": \"anycast\", \"ports\": [{ \"public\": 6432, \"container\": 5432 }, $web] }"
+ports "public port 5432 goes to a different port" 1 "{ \"type\": \"anycast\", \"ports\": [{ \"public\": 6432, \"container\": 5432 }, { \"public\": 5432, \"container\": 6000 }, $web] }"
+ports "different public port, own certificate" 0 "{ \"type\": \"anycast\", \"ports\": [{ \"public\": 6432, \"container\": 5432 }] }" '"TLS_CERTIFICATE": "x", "TLS_KEY": "x", '
+ports "other order, more lines, and a CDN endpoint" 0 "{ \"type\": \"cdn\", \"ports\": [$web] }, {\n\"ports\": [\n{ \"container\": 80, \"public\": 80 },\n$db\n],\n\"type\": \"anycast\" }"
+ports "own certificate" 0 "{ \"type\": \"anycast\", \"ports\": [$db] }" '"TLS_CERTIFICATE": "x", "TLS_KEY": "x", '
 
 env '"BACKUPS":"on","BACKUP_NAME":"shop"';                        try "name of an existing database" 0 "$good"
 env "\"BACKUP_NAME\":\"$long\"";                                  try "63 characters" 0 "$good"

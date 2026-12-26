@@ -280,6 +280,19 @@ func TestOutsideNeedsTLSAndPassword(t *testing.T) {
 	d.Query("alter system reset all")
 
 	// The client follows the instructions in the log.
+	n.allowed.Put("/tmp/server.crt", loggedCertificate(log), "postgres")
+	n.allowed.Put("/tmp/wrong.crt", newAuthority(t).pem, "postgres")
+	out, err := from(n.allowed, d, n.Four(serverHost), Password, "sslmode=verify-ca&sslrootcert=/tmp/server.crt")
+	works(t, "with a copy of the certificate", out, err)
+	out, err = from(n.allowed, d, n.Four(serverHost), Password, "sslmode=verify-ca&sslrootcert=/tmp/wrong.crt")
+	fails(t, "with a copy of a different certificate", "certificate verify failed", out, err)
+
+	noKey(t, d)
+	StandardCheck(t, d, nil)
+}
+
+// loggedCertificate is the copy that MP605 gives to the customer.
+func loggedCertificate(log string) string {
 	var pem []string
 	for _, line := range strings.Split(log[strings.Index(log, "MP605"):], "\n") {
 		line = strings.TrimPrefix(line, "[magic] - ")
@@ -290,16 +303,7 @@ func TestOutsideNeedsTLSAndPassword(t *testing.T) {
 			break
 		}
 	}
-	own := strings.Join(pem, "\n") + "\n"
-	n.allowed.Put("/tmp/server.crt", own, "postgres")
-	n.allowed.Put("/tmp/wrong.crt", newAuthority(t).pem, "postgres")
-	out, err := from(n.allowed, d, n.Four(serverHost), Password, "sslmode=verify-ca&sslrootcert=/tmp/server.crt")
-	works(t, "with a copy of the certificate", out, err)
-	out, err = from(n.allowed, d, n.Four(serverHost), Password, "sslmode=verify-ca&sslrootcert=/tmp/wrong.crt")
-	fails(t, "with a copy of a different certificate", "certificate verify failed", out, err)
-
-	noKey(t, d)
-	StandardCheck(t, d, nil)
+	return strings.Join(pem, "\n") + "\n"
 }
 
 // TestOutsideNeedsTheList shows that a certificate alone opens nothing.

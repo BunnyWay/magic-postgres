@@ -290,11 +290,3 @@ func TestNoSocket(t *testing.T) {
 		t.Errorf("log:\n%s", log.String())
 	}
 }
-
-// TestWebhookSettingIsReady has no warning about a setting without an effect.
-func TestWebhookSettingIsReady(t *testing.T) {
-	v, problems, _ := settings.Load([]string{"WEBHOOK_URL=" + hookURL})
-	if len(problems) > 0 || len(v.NotReady()) > 0 {
-		t.Errorf("problems %v, not ready %v", problems, v.NotReady())
-	}
-}
