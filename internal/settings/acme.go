@@ -138,7 +138,7 @@ func publicIPs(v string) string {
 		}
 	}
 	if err != nil {
-		return "must be public IP addresses without a range, separated by commas"
+		return "must be public IPv4 addresses without a range, separated by commas"
 	}
 	return ""
 }

@@ -23,11 +23,11 @@ func mustNames(t *testing.T, domain string, all ...string) Names {
 }
 
 func TestNames(t *testing.T) {
-	n := mustNames(t, "DB.Example.com", "2606:4700::1", "9.9.9.9", "::ffff:9.9.9.9", "9.9.9.9")
+	n := mustNames(t, "DB.Example.com", "9.9.9.9", "8.8.8.8", "9.9.9.9")
 	if n.Domain() != "db.example.com" {
 		t.Errorf("the domain is %q", n.Domain())
 	}
-	if got := n.Addresses(); len(got) != 2 || got[0].String() != "9.9.9.9" || got[1].String() != "2606:4700::1" {
+	if got := n.Addresses(); len(got) != 2 || got[0].String() != "8.8.8.8" || got[1].String() != "9.9.9.9" {
 		t.Errorf("the addresses are %v", got)
 	}
 	if n := mustNames(t, ""); n.Domain() != "" || len(n.Addresses()) != 0 {
@@ -47,7 +47,7 @@ func TestNamesRefuse(t *testing.T) {
 		}
 	}
 	for _, a := range []netip.Addr{{}, netip.MustParseAddr("0.0.0.0"), netip.MustParseAddr("::"), netip.MustParseAddr("127.0.0.1"),
-		netip.MustParseAddr("::1"), netip.MustParseAddr("fe80::1"), netip.MustParseAddr("2001:db8::1%eth0"),
+		netip.MustParseAddr("::1"), netip.MustParseAddr("2606:4700::1"), netip.MustParseAddr("::ffff:9.9.9.9"),
 		netip.MustParseAddr("224.0.0.1"), netip.MustParseAddr("255.255.255.255")} {
 		if _, err := NewNames("", []netip.Addr{a}); reason(err) != ReasonNames {
 			t.Errorf("%v: %v", a, err)
@@ -63,17 +63,15 @@ func TestProvable(t *testing.T) {
 		want   Reason
 	}{
 		"IPv4":                    {mustNames(t, "", "9.9.9.9"), true, ""},
-		"IPv6":                    {mustNames(t, "", "2606:4700::1"), true, ""},
 		"domain":                  {mustNames(t, "db.example.com", "9.9.9.9"), true, ""},
 		"domain, address unknown": {mustNames(t, "db.example.com"), true, ""},
 		"port closed":             {mustNames(t, "", "9.9.9.9"), false, ReasonPort},
 		"domain, port closed":     {mustNames(t, "db.example.com"), false, ReasonPort},
 		"no name":                 {mustNames(t, ""), true, ReasonNoPublicName},
 		"private":                 {mustNames(t, "", "10.0.0.1"), true, ReasonNoPublicName},
-		"one of two is private":   {mustNames(t, "", "9.9.9.9", "fd00::1"), true, ReasonNoPublicName},
+		"one of two is private":   {mustNames(t, "", "9.9.9.9", "10.0.0.1"), true, ReasonNoPublicName},
 		"provider network":        {mustNames(t, "", "100.64.0.1"), true, ReasonNoPublicName},
 		"documentation":           {mustNames(t, "", "203.0.113.7"), true, ReasonNoPublicName},
-		"IPv6 documentation":      {mustNames(t, "", "2001:db8::1"), true, ReasonNoPublicName},
 		"reserved domain":         {mustNames(t, "db.internal"), true, ReasonNoPublicName},
 	} {
 		if got := reason(c.names.Provable(c.port80)); got != c.want {

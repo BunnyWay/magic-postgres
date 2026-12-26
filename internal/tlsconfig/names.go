@@ -17,7 +17,7 @@ type Names struct {
 // Domain is the domain of the customer in small letters, or empty.
 func (n Names) Domain() string { return n.domain }
 
-// Addresses are the public addresses of the app, in order.
+// Addresses are the public IPv4 addresses of the app, in order.
 func (n Names) Addresses() []netip.Addr { return slices.Clone(n.addresses) }
 
 var domainPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])\z`)
@@ -29,7 +29,7 @@ func NewNames(domain string, addresses []netip.Addr) (Names, error) {
 		return Names{}, problem(ReasonNames, "the domain must be one complete name, for example `db.example.com`")
 	}
 	for _, a := range addresses {
-		if a = a.Unmap(); !a.IsGlobalUnicast() || a.Zone() != "" {
+		if !a.Is4() || !a.IsGlobalUnicast() {
 			return Names{}, problem(ReasonNames, "an address of the app is not possible for a client outside")
 		}
 		n.addresses = append(n.addresses, a)
@@ -72,15 +72,12 @@ func (n Names) asked() Names {
 var reservedDomains = []string{".local", ".localhost", ".internal", ".test", ".example", ".invalid", ".onion", ".arpa"}
 
 // special are the networks of the IANA registries that no authority accepts.
-// For IPv6, everything outside 2000::/3 is special too.
 var special = prefixes("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
 	"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
-	"203.0.113.0/24", "224.0.0.0/3", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")
-
-var internet6 = netip.MustParsePrefix("2000::/3")
+	"203.0.113.0/24", "224.0.0.0/3")
 
 func public(a netip.Addr) bool {
-	return (a.Is4() || internet6.Contains(a)) && !slices.ContainsFunc(special, func(p netip.Prefix) bool { return p.Contains(a) })
+	return !slices.ContainsFunc(special, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 func prefixes(all ...string) (out []netip.Prefix) {

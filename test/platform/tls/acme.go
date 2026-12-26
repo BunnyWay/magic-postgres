@@ -56,7 +56,7 @@ var stagingRoots []byte
 var notProvenACME = []string{
 	"A renewal: the image renews after half of the 160 hours, and no setting makes this shorter.",
 	"The production directory, its terms, and its limits.",
-	"A domain in DNS, IPv6, and other regions.",
+	"A domain in DNS, and other regions.",
 	"The refusal of a second computer. The other case of this package proves it.",
 }
 

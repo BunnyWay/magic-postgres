@@ -46,12 +46,11 @@ func newInternet(t *testing.T) *internet {
 	return &internet{Network: n, t: t, allowed: n.Client(image, allowedHost), other: n.Client(image, otherHost), server: serverHost}
 }
 
-// list is the setting for the allowed client, in both families.
-func (n *internet) list() string { return n.Four(allowedHost) + ", " + n.Six(allowedHost) + "/128" }
+// list is the setting for the allowed client.
+func (n *internet) list() string { return n.Four(allowedHost) }
 
-func (n *internet) servers() map[string]string {
-	return map[string]string{"IPv4": n.Four(n.server), "IPv6": n.Six(n.server)}
-}
+// host is the address of the database.
+func (n *internet) host() string { return n.Four(n.server) }
 
 // from connects with the real client of Postgres. The answer has its error.
 func from(c *docker.Container, d *Database, host, password, options string) (string, error) {
@@ -88,11 +87,9 @@ const (
 // closed shows that no other computer reaches Postgres at all.
 func (n *internet) closed(d *Database) {
 	n.t.Helper()
-	for family, host := range n.servers() {
-		for _, mode := range []string{"sslmode=disable", "sslmode=require"} {
-			out, err := from(n.allowed, d, host, d.Password, mode)
-			fails(n.t, family+" "+mode, noListener, out, err)
-		}
+	for _, mode := range []string{"sslmode=disable", "sslmode=require"} {
+		out, err := from(n.allowed, d, n.host(), d.Password, mode)
+		fails(n.t, mode, noListener, out, err)
 	}
 	if got := d.Query("show listen_addresses"); got != "localhost" {
 		n.t.Errorf("Postgres listens on %q", got)
@@ -152,7 +149,7 @@ func (a *authority) sign(n *internet, begin, end time.Time) certificate {
 		a.t.Fatal(err)
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{Subject: pkix.Name{CommonName: "db"}, NotBefore: begin, NotAfter: end,
-		IPAddresses: []net.IP{net.ParseIP(n.Four(serverHost)), net.ParseIP(n.Six(serverHost))},
+		IPAddresses: []net.IP{net.ParseIP(n.Four(serverHost))},
 		KeyUsage:    x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, a.cert, key.Public(), a.key)
 	if err != nil {
 		a.t.Fatal(err)
@@ -218,7 +215,7 @@ func noKey(t *testing.T, d *Database, keys ...string) {
 }
 
 // TestOutsideNeedsTLSAndPassword opens the database for one computer. It tries
-// each way around TLS, the password, and the list, in both families.
+// each way around TLS, the password, and the list.
 func TestOutsideNeedsTLSAndPassword(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
@@ -239,19 +236,17 @@ func TestOutsideNeedsTLSAndPassword(t *testing.T) {
 
 	try := func(when string) {
 		t.Helper()
-		for family, host := range n.servers() {
-			out, err := from(n.allowed, d, host, Password, "sslmode=require")
-			works(t, when+family+" with TLS", out, err)
-			out, err = from(n.allowed, d, host, Password, "sslmode=disable")
-			fails(t, when+family+" without TLS", noTLS, out, err)
-			out, err = from(n.allowed, d, host, "wrong", "sslmode=require")
-			fails(t, when+family+" with a wrong password", badPassword, out, err)
-			out, err = from(n.allowed, d, host, "", "sslmode=require")
-			fails(t, when+family+" without a password", "no password supplied", out, err)
-			for _, mode := range []string{"sslmode=require", "sslmode=disable"} {
-				out, err = from(n.other, d, host, Password, mode)
-				fails(t, when+family+" from another computer, "+mode, noRule, out, err)
-			}
+		out, err := from(n.allowed, d, n.host(), Password, "sslmode=require")
+		works(t, when+"with TLS", out, err)
+		out, err = from(n.allowed, d, n.host(), Password, "sslmode=disable")
+		fails(t, when+"without TLS", noTLS, out, err)
+		out, err = from(n.allowed, d, n.host(), "wrong", "sslmode=require")
+		fails(t, when+"with a wrong password", badPassword, out, err)
+		out, err = from(n.allowed, d, n.host(), "", "sslmode=require")
+		fails(t, when+"without a password", "no password supplied", out, err)
+		for _, mode := range []string{"sslmode=require", "sslmode=disable"} {
+			out, err = from(n.other, d, n.host(), Password, mode)
+			fails(t, when+"from another computer, "+mode, noRule, out, err)
 		}
 		// Here, the other computer comes through a proxy, and looks like the pod.
 		if err := inPod(d, Password, "sslmode=require"); err != nil {
@@ -332,7 +327,7 @@ func TestSelfSignedCertificateStays(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
 	volume := docker.Volume(t)
-	open := with(normal, "ALLOWED_IPS", "0.0.0.0/0, ::/0")
+	open := with(normal, "ALLOWED_IPS", "0.0.0.0/0")
 	first := Start(t, Options{Volume: volume, Env: open})
 	print := loggedFingerprint(t, waitForLog(t, first, "INFO MP605"))
 	first.Kill()
@@ -436,10 +431,8 @@ func TestCertificateRotation(t *testing.T) {
 	contains(t, log, "- TLS: own authority", first.fingerprint())
 	verified := func(when string) {
 		t.Helper()
-		for family, host := range n.servers() {
-			out, err := from(n.allowed, d, host, Password, "sslmode=verify-full&sslrootcert=/tmp/ca.crt")
-			works(t, when+", "+family, out, err)
-		}
+		out, err := from(n.allowed, d, n.host(), Password, "sslmode=verify-full&sslrootcert=/tmp/ca.crt")
+		works(t, when, out, err)
 	}
 	put := func(c certificate) {
 		d.Put("/key.pem", c.key, "root")
@@ -470,10 +463,8 @@ func TestCertificateRotation(t *testing.T) {
 	put(short)
 	waitForLog(t, d, short.fingerprint())
 	contains(t, waitForLog(t, d, "WARNING MP606"), "the certificate is expired")
-	for family, host := range n.servers() {
-		out, err := from(n.allowed, d, host, Password, "sslmode=require")
-		fails(t, "after the end, "+family, noRule, out, err)
-	}
+	out, err := from(n.allowed, d, n.host(), Password, "sslmode=require")
+	fails(t, "after the end", noRule, out, err)
 	if err := inPod(d, Password, "sslmode=require"); err != nil {
 		t.Errorf("in the pod after the end: %v", err)
 	}

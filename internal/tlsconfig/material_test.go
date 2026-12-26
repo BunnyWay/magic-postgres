@@ -161,7 +161,7 @@ func TestKeyIsNotPrinted(t *testing.T) {
 }
 
 func TestSelfSigned(t *testing.T) {
-	names := mustNames(t, "db.example.com", "9.9.9.9", "2606:4700::1")
+	names := mustNames(t, "db.example.com", "9.9.9.9")
 	m, err := newSelfSigned(names, now)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestSelfSigned(t *testing.T) {
 	if got := strings.Join(c.DNSNames, " "); got != "db.example.com localhost" {
 		t.Errorf("the domains are %q", got)
 	}
-	if got := fmt.Sprint(c.IPAddresses); got != "[9.9.9.9 2606:4700::1 127.0.0.1 ::1]" {
+	if got := fmt.Sprint(c.IPAddresses); got != "[9.9.9.9 127.0.0.1 ::1]" {
 		t.Errorf("the addresses are %s", got)
 	}
 	// A client trusts it for this server, and not for other certificates.
@@ -282,7 +282,7 @@ func shake(t *testing.T, m *Material, client *tls.Config) error {
 
 // TestHandshake follows the instructions with a real client.
 func TestHandshake(t *testing.T) {
-	m, err := newSelfSigned(mustNames(t, "db.example.com", "9.9.9.9", "2606:4700::1"), now)
+	m, err := newSelfSigned(mustNames(t, "db.example.com", "9.9.9.9"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestHandshake(t *testing.T) {
 	if !copied.AppendCertsFromPEM(m.Certificate()) {
 		t.Fatal("the client cannot read the copy")
 	}
-	for _, host := range []string{"db.example.com", "9.9.9.9", "2606:4700::1", "localhost", "127.0.0.1"} {
+	for _, host := range []string{"db.example.com", "9.9.9.9", "localhost", "127.0.0.1"} {
 		if err := shake(t, m, &tls.Config{RootCAs: copied, ServerName: host}); err != nil {
 			t.Errorf("%s: %v", host, err)
 		}

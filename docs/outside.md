@@ -4,7 +4,7 @@ By default, only containers in the same app can connect.
 
 ## Open the database
 
-Set `ALLOWED_IPS` to the addresses of your clients, for example `203.0.113.7, 2001:db8::/32`. IPv4 and IPv6 are separate, so add both. `0.0.0.0/0, ::/0` is everybody.
+Set `ALLOWED_IPS` to the IPv4 addresses or ranges of your clients, for example `203.0.113.7, 198.51.100.0/24`. `0.0.0.0/0` is everybody.
 
 Each connection then needs three things:
 
@@ -12,10 +12,7 @@ Each connection then needs three things:
 - TLS;
 - the password.
 
-| From the internet | Proof |
-|---|---|
-| **IPv4** | One run on Magic Containers with the private candidate image, an Anycast address, and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list. |
-| **IPv6** | **Not tested on Magic Containers.** The platform gave only an IPv4 address. The list and TLS passed local tests with IPv6. |
+**Proven from the internet:** one run on Magic Containers with the private candidate image, an Anycast address, and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list.
 
 The run had one region (DE), no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
 
@@ -41,7 +38,7 @@ The image can get a certificate with ACME, and renew it without a stop of Postgr
 | State | What |
 |---|---|
 | **Proven** on Magic Containers, one run with the test directory ("staging") of Let's Encrypt | A certificate for the public IPv4 address. No access from outside before it. A login with `verify-full`. Port 80 is closed after the request. A restart keeps the certificate, without a new request. |
-| **Not proven** with a real authority | The production directory, a renewal, a domain name, and IPv6 |
+| **Not proven** with a real authority | The production directory, a renewal, and a domain name |
 
 It needs `ALLOWED_IPS`, a volume at `/var/lib/postgresql`, and all of these:
 

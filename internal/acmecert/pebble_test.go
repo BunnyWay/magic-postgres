@@ -269,7 +269,7 @@ func TestPebbleController(t *testing.T) {
 
 // addresses are public. The test puts them on the loopback interface of a
 // container without a network.
-var addresses = []string{"9.9.9.9", "2620:fe::fe"}
+var addresses = []string{"9.9.9.9", "8.8.8.8"}
 
 func onThisComputer(t testing.TB, address string) bool {
 	t.Helper()
@@ -289,9 +289,9 @@ func TestPebbleAddresses(t *testing.T) {
 			t.Skipf("%s is not an address of this computer. TestPebbleContainer runs this test.", a)
 		}
 	}
-	p := newPebble(t, "[::]:80", 0)
+	p := newPebble(t, "0.0.0.0:80", 0)
 	account, _ := newAccount(t)
-	for _, some := range [][]string{addresses[:1], addresses[1:], addresses} {
+	for _, some := range [][]string{addresses[:1], addresses} {
 		n := names(t, "", some...)
 		issue(t, p.issuer(t, n, p.bridge(t, account)), n)
 	}
@@ -308,9 +308,8 @@ func TestPebbleContainer(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	commands := "set -e; ip link set lo up; ip addr add 9.9.9.9/32 dev lo; ip -6 addr add 2620:fe::fe/128 dev lo; exec /test/acmecert.test -test.v -test.run '^TestPebbleAddresses$'"
+	commands := "set -e; ip link set lo up; ip addr add 9.9.9.9/32 dev lo; ip addr add 8.8.8.8/32 dev lo; exec /test/acmecert.test -test.v -test.run '^TestPebbleAddresses$'"
 	out, err := exec.Command("docker", "run", "--rm", "--label", "magic-postgres-test", "--network", "none", "--cap-add", "NET_ADMIN",
-		"--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "--sysctl", "net.ipv6.conf.lo.disable_ipv6=0",
 		"-v", folder+":/test:ro", "alpine:3", "sh", "-c", commands).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "--- PASS: TestPebbleAddresses") {
 		t.Fatalf("%v\n%s", err, out)

@@ -217,10 +217,10 @@ func TestZeroEndpoint(t *testing.T) {
 }
 
 func TestAnswers(t *testing.T) {
-	c := newChallenge(endpoint(t, names(t, "", "9.9.9.9", "2620:fe::fe")), (&doors{}).listen)
+	c := newChallenge(endpoint(t, names(t, "", "9.9.9.9", "8.8.8.8")), (&doors{}).listen)
 	defer c.close()
-	six := strings.Repeat("6", 43)
-	for name, token := range map[string]string{"9.9.9.9": token, "2620:fe::fe": six} {
+	second := strings.Repeat("6", 43)
+	for name, token := range map[string]string{"9.9.9.9": token, "8.8.8.8": second} {
 		if err := c.Present(t.Context(), name, token, token+"."+strings.Repeat("k", 43)); err != nil {
 			t.Fatal(err)
 		}
@@ -232,10 +232,9 @@ func TestAnswers(t *testing.T) {
 	}{
 		"good":             {"GET", "9.9.9.9", path + token, 200},
 		"good with port":   {"GET", "9.9.9.9:80", path + token, 200},
-		"good six":         {"GET", "[2620:fe::fe]", path + six, 200},
-		"good six, port":   {"GET", "[2620:fe:0::fe]:80", path + six, 200},
-		"token of another": {"GET", "9.9.9.9", path + six, 404},
-		"other host":       {"GET", "8.8.8.8", path + token, 404},
+		"second address":   {"GET", "8.8.8.8", path + second, 200},
+		"token of another": {"GET", "9.9.9.9", path + second, 404},
+		"other host":       {"GET", "1.1.1.1", path + token, 404},
 		"no host":          {"GET", "", path + token, 404},
 		"other token":      {"GET", "9.9.9.9", path + strings.Repeat("x", 43), 404},
 		"folder":           {"GET", "9.9.9.9", path, 404},

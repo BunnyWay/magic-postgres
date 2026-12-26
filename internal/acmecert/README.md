@@ -46,7 +46,7 @@ Each pause after a failure also gets a random part of up to a quarter. The `Plan
 | Test | Authority | Proves |
 |---|---|---|
 | `TestPebble…` | Pebble, in the test process | A real order with HTTP-01 and a profile |
-| `TestPebbleContainer` | The same, in a container without a network | The same for a public IPv4 and IPv6 address. Needs Docker. |
+| `TestPebbleContainer` | The same, in a container without a network | The same for one and for two public IPv4 addresses. Needs Docker. |
 | `TestRefusals`, `TestRetryAfter` | Pebble with changed answers | The rules above |
 | All others | A fake in memory | The guard and the controller, with the clock of `testing/synctest` |
 

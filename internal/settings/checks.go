@@ -137,7 +137,7 @@ func addresses(v string) string {
 	if err == nil {
 		return ""
 	}
-	wrong := "must be IP addresses or ranges, for example `203.0.113.7, 2001:db8::/32`"
+	wrong := "must be IPv4 addresses or ranges, for example `203.0.113.7, 198.51.100.0/24`"
 	if p, ok := errors.AsType[*tlsconfig.Problem](err); ok && p.Detail != "" {
 		wrong += ": " + p.Detail
 	}

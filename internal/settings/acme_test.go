@@ -19,7 +19,7 @@ func TestACME(t *testing.T) {
 		ips    int
 	}{
 		"domain":    {acmeEnv(TLSDomain + "=db.example.com"), "db.example.com", 0},
-		"addresses": {acmeEnv(ACMEPublicIPs+"=9.9.9.9, 2620:fe::fe", ACMEProfile+"=shortlived"), "", 2},
+		"addresses": {acmeEnv(ACMEPublicIPs+"=9.9.9.9, 8.8.8.8", ACMEProfile+"=shortlived"), "", 2},
 	} {
 		v, problems, warnings := Load(c.env)
 		if len(problems)+len(warnings)+len(v.NotReady()) > 0 {
@@ -89,7 +89,7 @@ func TestACMEValues(t *testing.T) {
 		ACMEListen:      {"80", ":80", "0.0.0.0", "0.0.0.0:0", "localhost:80", "[fe80::1%eth0]:80"},
 		ACMEDirectory:   {"http://a.example.com/", "a.example.com", "https://user:secret@a.example.com/", "https://a.example.com/?key=secret", "https:///x"},
 		ACMEAcceptTerms: {"no", "true", "YES", "on"},
-		ACMEPublicIPs:   {"10.0.0.1", "127.0.0.1", "203.0.113.7", "9.9.9.0/24", "9.9.9.9,", "fd00::1", "db.example.com"},
+		ACMEPublicIPs:   {"10.0.0.1", "127.0.0.1", "203.0.113.7", "9.9.9.0/24", "9.9.9.9,", "db.example.com"},
 		ACMEProfile:     {"a b", "a\nb", strings.Repeat("a", 65)},
 	} {
 		s, _ := find(name)
@@ -105,13 +105,25 @@ func TestACMEValues(t *testing.T) {
 	}
 	for name, values := range map[string][]string{
 		ACMEListen:    {"0.0.0.0:80", "[::]:80", "10.0.0.2:8080"},
-		ACMEPublicIPs: {"9.9.9.9", "9.9.9.9, 2620:fe::fe"},
+		ACMEPublicIPs: {"9.9.9.9", "9.9.9.9, 8.8.8.8"},
 		ACMEProfile:   {"shortlived"},
 	} {
 		s, _ := find(name)
 		for _, value := range values {
 			if wrong := s.check(value); wrong != "" {
 				t.Errorf("%s=%q is good, but %s", name, value, wrong)
+			}
+		}
+	}
+}
+
+// TestOnlyIPv4 shows that the refusal of IPv6 says what is correct.
+func TestOnlyIPv4(t *testing.T) {
+	for _, name := range []string{AllowedIPs, ACMEPublicIPs} {
+		s, _ := find(name)
+		for _, value := range []string{"2620:fe::fe", "::ffff:9.9.9.9", "9.9.9.9, 2620:fe::fe"} {
+			if wrong := s.check(value); !strings.Contains(wrong, "must be") || !strings.Contains(wrong, "IPv4 addresses") {
+				t.Errorf("%s=%q: %q", name, value, wrong)
 			}
 		}
 	}
