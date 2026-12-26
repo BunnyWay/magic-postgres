@@ -1,7 +1,6 @@
 package image
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,7 +20,9 @@ const (
 	// shows such a disk if there is no volume.
 	hostDisk = 200000
 
-	inEffect = "select concat_ws(' ', current_setting('max_wal_size'), current_setting('min_wal_size'), current_setting('checkpoint_warning'))"
+	inEffect = "select concat_ws(' ', current_setting('max_wal_size'), current_setting('min_wal_size'), current_setting('checkpoint_warning'), current_setting('wal_compression'), current_setting('checkpoint_timeout'))"
+	// others are the values of the image for the last three.
+	others = " 0 off 5min"
 	// byInitdb are the limits that initdb selects for change files of 1 MB.
 	byInitdb = "64MB 5MB"
 )
@@ -39,12 +40,12 @@ func TestLimitsOfNewDatabase(t *testing.T) {
 		system, want string // want is empty if the volume decides
 	}{
 		"large volume":    {megabytes: largeVolume},
-		"small volume":    {megabytes: smallVolume, want: byInitdb + " 0"},
-		"disk of a host":  {megabytes: hostDisk, want: byInitdb + " 0"},
-		"no volume":       {want: byInitdb + " 0"},
-		"POSTGRES_CONFIG": {megabytes: largeVolume, config: "max_wal_size = 512MB\ncheckpoint_warning = 7s", want: "512MB 5MB 7s"},
-		"command":         {megabytes: largeVolume, args: []string{"postgres", "-c", "min_wal_size=48MB", "--checkpoint-warning=8s"}, want: "64MB 48MB 8s"},
-		"ALTER SYSTEM":    {megabytes: largeVolume, system: "max_wal_size = '96MB'; alter system set min_wal_size = '6MB'; alter system set checkpoint_warning = '9s'", want: "96MB 6MB 9s"},
+		"small volume":    {megabytes: smallVolume, want: byInitdb + others},
+		"disk of a host":  {megabytes: hostDisk, want: byInitdb + others},
+		"no volume":       {want: byInitdb + others},
+		"POSTGRES_CONFIG": {megabytes: largeVolume, config: "max_wal_size = 512MB\ncheckpoint_warning = 7s\nwal_compression = zstd\ncheckpoint_timeout = 15min", want: "512MB 5MB 7s zstd 15min"},
+		"command":         {megabytes: largeVolume, args: []string{"postgres", "-c", "min_wal_size=48MB", "--checkpoint-warning=8s"}, want: "64MB 48MB 8s off 5min"},
+		"ALTER SYSTEM":    {megabytes: largeVolume, system: "max_wal_size = '96MB'; alter system set min_wal_size = '6MB'; alter system set checkpoint_warning = '9s'", want: "96MB 6MB 9s off 5min"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -69,7 +70,7 @@ func TestLimitsOfNewDatabase(t *testing.T) {
 				if len(fresh) != 2 {
 					t.Fatalf("no limits for %d bytes", size)
 				}
-				c.want = fmt.Sprintf("%s %s 0", fresh[0].Text(), fresh[1].Text())
+				c.want = fresh[0].Text() + " " + fresh[1].Text() + others
 			}
 			if got := d.Query(inEffect); got != c.want {
 				t.Errorf("got %s, want %s", got, c.want)
@@ -117,8 +118,8 @@ func TestLimitsStay(t *testing.T) {
 		if got := root(t, d, "sha256sum "+configFile); got != file {
 			t.Errorf("the file changed: %s, want %s", got, file)
 		}
-		if got := d.Query(inEffect); got != limits+" 0" {
-			t.Errorf("got %s, want %s and no advice", got, limits)
+		if got := d.Query(inEffect); got != limits+others {
+			t.Errorf("got %s, want %s", got, limits+others)
 		}
 	}
 	same(d, file, byInitdb)

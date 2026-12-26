@@ -1,6 +1,6 @@
 # Comparison of `max_wal_size`
 
-Gives the same load to disposable databases that differ only in the limit for the change files: 64 MB (the value of `initdb`), 256 MB, and 1 GB. It measures, and it changes no product part. The [result on Magic Containers](#result-on-magic-containers-25-december-2026) selected 128 MB. A later run compared [`wal_compression` and `checkpoint_timeout`](#wal_compression-and-checkpoint_timeout).
+Gives the same load to disposable databases that differ only in the limit for the change files: 64 MB (the value of `initdb`), 256 MB, and 1 GB. It measures, and it changes no product part. The [result on Magic Containers](#result-on-magic-containers) selected 128 MB. A later comparison kept the defaults of [`wal_compression` and `checkpoint_timeout`](#wal_compression-and-checkpoint_timeout).
 
 | Command | What it does |
 |---|---|
@@ -39,49 +39,16 @@ Postgres starts a checkpoint at `max_wal_size / 1.9`. It writes the hint if two 
 
 So 256 MB does not prevent the hint: a fast load still writes it. The image has `checkpoint_warning = 0`, so its log has no hint. This tool uses the official image, with 30 seconds.
 
-## Local result, 25 December 2026
+## Local result
 
-`postgres:19-trixie` (19.0, `sha256:a3b48114862b…`), `runc`, 1 CPU, 1 GB of memory, 10 MB/s for reads and writes, 3 rounds, 9 databases. No run lost a confirmed row or update. The raw numbers are in [testdata](testdata/local-2026-12-25.json).
-
-| Median (smallest to largest) | 64MB | 256MB | 1GB |
-|---|---|---|---|
-| Load: seconds | 399 (396 to 403) | 263 (259 to 264) | 210 (206 to 216) |
-| Load: change files, MB | 1621 (1619 to 1630) | 1048 (1026 to 1049) | 591 (586 to 622) |
-| Load: complete pages in them | 175858 (175449 to 177198) | 71503 (46042 to 71625) | 4143 (4103 to 4170) |
-| Load: requested checkpoints | 45 | 7 | 1 |
-| Load: most in `pg_wal`, MB | 76 (75 to 78) | 260 (260 to 263) | 586 (580 to 616) |
-| Updates: change files, MB | 87.7 (87.5 to 108) | 17.0 (16.9 to 50.5) | 59.9 (22.0 to 69.0) |
-| Updates: requested checkpoints | 2 (2 to 3) | 0 | 0 |
-| Updates: p50, ms | 2.6 (2.6 to 2.8) | 2.4 (2.3 to 2.4) | 2.6 (2.5 to 2.9) |
-| Updates: p95, ms | 353 (323 to 353) | 3.1 (3.1 to 1888) | 3804 (98.4 to 7065) |
-| Updates: p99, ms | 469 (404 to 555) | 1059 (961 to 2549) | 4619 (688 to 7569) |
-| Updates: longest, ms | 609 (605 to 734) | 1453 (1337 to 2947) | 5098 (928 to 7887) |
-| Timed checkpoints, load and updates | 0 | 0 | 0 |
-| Hints in the log | 47 (47 to 48) | 1 | 0 |
-| Kill: replayed, MB | 32.3 (30.5 to 64.2) | 126 (125 to 130) | 657 (651 to 660) |
-| Kill: replay, seconds | 5.5 (5.3 to 9.9) | 18.2 (17.9 to 18.4) | 107 (106 to 107) |
-| Kill: until the first query, seconds | 8.0 (8.0 to 15.1) | 30.1 (30.0 to 30.2) | 126 (125 to 126) |
-| Outage: change files, MB | 33.2 (33.1 to 33.4) | 26.3 (26.0 to 26.3) | 28.4 (28.4 to 28.5) |
-| Outage: most files that wait | 33 | 26 (26 to 27) | 29 |
-| Outage: most in `pg_wal`, MB | 64 | 256 | 658 (652 to 661) |
-| Outage: `pg_wal` after it, MB | 64 | 256 | 658 (652 to 661) |
-| Clean stop, seconds | 3.3 (3.2 to 3.4) | 5.3 (5.0 to 5.4) | 5.3 (5.3 to 5.5) |
-
-What this shows:
+`postgres:19-trixie` (19.0), `runc`, 1 CPU, 1 GB of memory, 10 MB/s for reads and writes, 3 rounds, 9 databases. No run lost a confirmed row or update. The numbers here are medians. The raw numbers are in [testdata](testdata/limits-local.json), and `compare summary` makes the complete table from them.
 
 - **64 MB costs the most writes.** The load wrote 1,621 MB of change files, and 1,048 MB with 256 MB. The difference is complete pages, which Postgres writes after each checkpoint. The load was a third faster with 256 MB.
 - **256 MB is not better everywhere.** The start after a kill took 30 seconds, and 8 with 64 MB. The p99 of the updates was higher: 1,059 ms, and 469 ms.
-- **1 GB is too much for a default now.** The start after a kill took 126 seconds. The replay read about 6 MB/s. The p99 was the highest, 4.6 seconds.
+- **1 GB is too much for a default.** The start after a kill took 126 seconds. The replay read about 6 MB/s. The p99 was the highest, 4.6 seconds.
 - **`pg_wal` keeps its size.** After the load, it stays near the limit. So the limit is space that the volume always needs.
 
-What this does not show:
-
-- It is `runc` on a fast local disk with a limit, and not gVisor on a volume of the platform.
-- The latency depends on where the 40 seconds of updates fall between two checkpoints. With 256 MB, no new checkpoint started in them. So do not use p95 and p99 to select a limit.
-- The outage was short: at most 33 files waited, and the guard of the image was not a part of it.
-- The archive command accepts each file at once. There was no backup, and no S3.
-- Each phase is shorter than `checkpoint_timeout`, so there was no timed checkpoint.
-- In round 3, the computer was busier during the end of 64 MB and all of 256 MB. `busy` in the report has the load.
+This is `runc` on a fast local disk with a limit, and not gVisor on a volume of the platform. There was no backup and no S3. The updates took only 40 seconds, so their p95 and p99 cannot select a limit.
 
 ## Evidence from the logs of an app
 
@@ -114,13 +81,11 @@ For the totals, use the database and not the log:
 select num_timed, num_requested, stats_reset from pg_stat_checkpointer;
 ```
 
-The database `y6wZtnUnXhlOpT3` had 326 requested and 0 timed checkpoints in one sample, and 20 hints in the newest 20 matches over about 3 minutes. That is about 6 or 7 each minute. This comes from the person who read it, and not from this tool.
-
-## Result on Magic Containers, 25 December 2026
+## Result on Magic Containers
 
 **Decision: `max_wal_size` is 128 MB for a new database on a volume of 4 GB or more.** 256 MB failed for the p95 and p99 of the updates.
 
-Image `e8159a0` (`sha256:21dd4f0cb9e0…`, Postgres 19.0), gVisor, region SE, a storage zone in SE with the HDD tier, and a new 10 GB volume for each of the 12 databases. The SSD tier exists only in DE. The container saw 8 CPUs and 32 GB of memory, and used 128 MB of `shared_buffers`. No run lost a confirmed row or update. The raw numbers are in [testdata](testdata/platform-2026-12-25.json).
+An earlier version of the image with Postgres 19.0, gVisor, region SE, a storage zone in SE with the HDD tier, and a new 10 GB volume for each of the 12 databases. The SSD tier exists only in DE. The container saw 8 CPUs and 32 GB of memory, and used 128 MB of `shared_buffers`. No run lost a confirmed row or update. The raw numbers of each round are in [testdata](testdata/limits-platform.json).
 
 Rounds 1 to 3 compared 64 MB and 256 MB. After 256 MB failed, rounds 4 to 6 compared 64 MB and 128 MB. The two apps of a round ran at about the same time.
 
@@ -157,23 +122,6 @@ Rounds 1 to 3 compared 64 MB and 256 MB. After 256 MB failed, rounds 4 to 6 comp
 
 The rows "Almost full volume" are a separate step: the test filled the volume and closed S3, until the image gave up changes. In the outage before it, no app gave up changes.
 
-### Each round
-
-| Limit | Round | Load: change files, MB | Load: requested checkpoints | Updates: requested checkpoints | p95, s | p99, s | Kill: start of Postgres to first query, s | Kill to first query, s | Clean stop, s | Longest wait for the archive, s | Outage: smallest free space, MB | Gap: waiting files, MB | Gap: after, s |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 64MB | 1 | 1119 | 23 | 12 | 4.1 | 6.1 | 6.6 | 32.6 | 5.4 | 8.7 | 8098 | 807 | 208 |
-| 64MB | 2 | 997 | 17 | 13 | 6.9 | 10.1 | 8.0 | 25.9 | 4.9 | 10.7 | 8101 | 806 | 211 |
-| 64MB | 3 | 1166 | 19 | 9 | 2.1 | 3.8 | 1.6 | 60.5 | 4.9 | 8.8 | 8100 | 807 | 208 |
-| 64MB | 4 | 991 | 16 | 12 | 5.7 | 9.2 | 1.7 | 34.7 | 4.9 | 9.2 | 8102 | 806 | 206 |
-| 64MB | 5 | 1087 | 18 | 10 | 2.9 | 6.8 | 8.1 | 39.6 | 5.0 | 10.6 | 8100 | 807 | 211 |
-| 64MB | 6 | 1108 | 18 | 12 | 5.7 | 10.2 | 8.9 | 21.1 | 5.5 | 9.5 | 8091 | 806 | 206 |
-| 128MB | 4 | 955 | 11 | 7 | 5.6 | 8.3 | 2.2 | 39.8 | 5.3 | 11.3 | 8113 | 807 | 199 |
-| 128MB | 5 | 976 | 13 | 7 | 6.4 | 9.1 | 1.8 | 63.5 | 6.1 | 13.5 | 8114 | 807 | 198 |
-| 128MB | 6 | 988 | 11 | 5 | 3.3 | 7.2 | 2.0 | 43.4 | 5.5 | 11.2 | 8122 | 807 | 204 |
-| 256MB | 1 | 878 | 6 | 3 | 12.9 | 17.6 | 2.5 | 50.5 | 6.0 | 21.3 | 8050 | 830 | 192 |
-| 256MB | 2 | 874 | 6 | 3 | 12.8 | 18.3 | 2.5 | 55.6 | 5.5 | 20.0 | 8051 | 826 | 192 |
-| 256MB | 3 | 835 | 5 | 3 | 16.2 | 23.4 | 2.7 | 42.0 | 5.5 | 23.4 | 8051 | 829 | 192 |
-
 ### The rule
 
 | Question | 128 MB | 256 MB |
@@ -186,20 +134,20 @@ The rows "Almost full volume" are a separate step: the test filled the volume an
 
 - **The platform needs most of the time after a kill.** It started the container again after 12 to 62 seconds. With this wait, one start with 64 MB and one with 128 MB took more than 60 seconds. The limit does not change this wait.
 - **Seconds until the gap are not the rule.** With a larger limit, the same test writes faster, so it fills the volume 2 to 19 seconds earlier than with 64 MB.
-- **During the blocked storage, 256 MB had the best p95 and p99.** The updates of the rule start directly after the load. The [cause of the long stalls](#cause-of-the-long-write-stalls-25-december-2026) is autovacuum after the load.
+- **During the blocked storage, 256 MB had the best p95 and p99.** The updates of the rule start directly after the load. The [cause of the long stalls](#cause-of-the-long-write-stalls) is autovacuum after the load.
 
 ### What this does not show
 
-- It is the image `e8159a0` with `POSTGRES_CONFIG`. An image that selects the limit itself had [one run](#one-run-of-the-candidate-25-december-2026).
+- `POSTGRES_CONFIG` set the limits. An image that selects the limit itself had [one run](#one-run-with-the-default-settings), and then the databases of [the next comparison](#wal_compression-and-checkpoint_timeout).
 - One region, one day, one load, and at most two apps at the same time. Some apps shared a computer.
 - The kill ends only Postgres. A lost computer or volume is a different test.
 - The start after a kill was probably not with a cold cache: the replay needed less than 1 second for up to 206 MB. On a different computer, it can be slower.
 
 ### Repeat it
 
-The driver is not in the repository. A copy is in the evidence of the runs `886f2000` and `c14bb5b0`, in `~/.local/state/magic-postgres-tuning/runs`. For each database:
+The driver is not in the repository. For each database:
 
-1. Set the limit in `POSTGRES_CONFIG`, and add `checkpoint_warning = 30s` for an image after `e8159a0`. Turn the backups on, with a separate name.
+1. Set the limit in `POSTGRES_CONFIG`, and add `checkpoint_warning = 30s`, because the image turns the hint off. Turn the backups on, with a separate name.
 2. Copy the static program `compare` through the zone into the container, and compare its checksum.
 3. `compare workload -updates 15000` gives the load, and then 5 minutes of updates.
 4. Kill Postgres during `compare workload -part 1`, when the changes after the last checkpoint reach 80% of the limit.
@@ -207,11 +155,11 @@ The driver is not in the repository. A copy is in the evidence of the runs `886f
 6. Send SIGTERM during `compare workload -part 3`.
 7. Fill the volume to 1 GB above the limit of the guard, close S3 again, and write until the journal has a gap.
 
-## Cause of the long write stalls, 25 December 2026
+## Cause of the long write stalls
 
 **The kernel writes the data files late and in large parts, and the commits wait behind them. No setting of Postgres prevents this in gVisor. So no default changed.**
 
-Image `e8159a0`, gVisor, region SE, new 10 GB volumes, `max_wal_size` 128 MB, 900,000 rows, then 15,000 updates at 50 each second. 12 databases, at most 4 at the same time. Runs `96376ce5` and `2fe8305a`.
+An earlier version of the image, gVisor, region SE, new 10 GB volumes, `max_wal_size` 128 MB, 900,000 rows, then 15,000 updates at 50 each second. 12 databases, at most 4 at the same time.
 
 | Median (smallest to largest) | Databases | p50, ms | p95, ms | p99, ms | Longest, ms |
 |---|---|---|---|---|---|
@@ -250,25 +198,23 @@ Two more databases had `autovacuum_vacuum_cost_delay = 20ms` directly after the 
 
 Not compared, because they do not fit the cause: `wal_buffers`, `io_method`, and the number of upload processes. They do not change when the kernel writes the data files.
 
-**Decision:** this release accepts the stalls as a [documented limit](../../docs/what-works.md#operation). The image does not call fsync itself, because this can hide a disk error from Postgres. It is on the list for the next release.
+**Decision:** the stalls stay, and the guide [describes them](../../docs/what-works.md#write-times). The image does not call fsync itself, because this can hide a disk error from Postgres.
 
 ### What this does not show
 
-- One region, one day, one load, and the old image. All databases of the second run were on one computer.
+- One region, one day, one load, and an earlier version of the image. Some databases were on the same computer.
 - The loop did not run during or directly after a load.
 - The settings that show the times of the I/O were on, and the recorder asked Postgres 5 times each second.
 
-The driver `driver.py`, the records and the analysis are in the `evidence` folders of the two runs, in `~/.local/state/magic-postgres-tuning/runs`.
+## One run with the default settings
 
-## One run of the candidate, 25 December 2026
+gVisor, region SE, a 20 GB volume, and backups on. One database had 900,000 rows, and then 50 updates each second.
 
-Image `sha256:f9a7b161…` with its default settings, gVisor, region SE, a 20 GB volume, and backups on. Run `35176a5b`, with 900,000 rows, and then 50 updates each second.
-
-- **Longest wait of an update:** 10.0 seconds directly after the load, and 8.4 seconds in the next 30 minutes. The 8.4 seconds came during an automatic `ANALYZE`, 14 minutes after the load. **They are above the documented 4 seconds.**
+- **Longest wait of an update:** 10.0 seconds directly after the load, and 8.4 seconds in the next 30 minutes. The 8.4 seconds came during an automatic `ANALYZE`, 14 minutes after the load.
 - **Archive:** a change file waited 13.4 seconds at most. No slow write waited for the archive.
-- **Replay:** 3,034 change files needed 633 seconds, 0.21 seconds each on average. 68 of 3,033 intervals were above the limit of 0.5 seconds, and the longest was 15.5 seconds. The cause is not known.
+- **Replay:** 3,034 change files needed 633 seconds, 0.21 seconds each on average. 68 of 3,033 intervals were longer than 0.5 seconds, and the longest was 15.5 seconds. The cause is not known.
 
-This is one database on one day. It has no comparison with a different limit, and no crash.
+This run has no comparison with a different limit, and no crash.
 
 ## `wal_compression` and `checkpoint_timeout`
 
@@ -276,12 +222,12 @@ This is one database on one day. It has no comparison with a different limit, an
 
 | Setting | Decision | Why |
 |---|---|---|
-| `wal_compression` | Keep `off` | In normal operation, p95 and p99 are shorter, but the longest wait is not. Directly after a load, p99 and the longest wait are longer, up to 17.1 seconds. This is above the [documented](../../docs/what-works.md#write-times) 16 seconds. |
+| `wal_compression` | Keep `off` | In normal operation, p95 and p99 are shorter, but the longest wait is not. Directly after a load, p99 and the longest wait are longer: up to 17.1 seconds, and 10.8 seconds with the defaults. |
 | `checkpoint_timeout` | Keep 5 minutes | No clear effect on the stalls. |
 
 The rule: a default changes only if the stalls are shorter by clearly more than the difference between two equal databases.
 
-The image is the one of the [run above](#one-run-of-the-candidate-25-december-2026), with gVisor, region SE, new 10 GB volumes, and backups on. There were two runs. In each run, each case had 3 new databases. One database of each case ran at the same time, and each round started with a different case. The raw numbers are in [testdata](testdata/settings.json).
+The image is the one of the [run above](#one-run-with-the-default-settings), with gVisor, region SE, new 10 GB volumes, and backups on. There were two runs. In each run, each case had 3 new databases. One database of each case ran at the same time, and each round started with a different case. The raw numbers are in [testdata](testdata/settings.json).
 
 | Run | Phase | What it does |
 |---|---|---|

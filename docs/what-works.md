@@ -99,16 +99,18 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 
 ### Write times
 
-A volume writes about 10 MB each second, so a write sometimes waits. One test ran in SE, with a load of 900,000 rows, and then 50 updates each second:
+A volume writes about 10 MB each second, so a write sometimes waits. A test ran in SE, with 3 new databases and the default settings. Each had a load of 900,000 rows, and then 50 updates each second. The table shows the highest value of the 3 databases:
 
-| Time | Longest wait |
-|---|---|
-| Directly after the load, 5 minutes | 10.0 seconds |
-| The next 30 minutes | 8.4 seconds, during an automatic `ANALYZE` 14 minutes after the load |
+| Time | 95% of the updates | 99% of the updates | Longest wait |
+|---|---|---|---|
+| Directly after the load, 5 minutes | Up to 6.1 seconds | Up to 8.9 seconds | 10.8 seconds |
+| Normal operation, 17 minutes, after `ANALYZE` | Up to 0.02 seconds | Up to 1.4 seconds | 3.1 seconds |
 
-In these 30 minutes, 95% of the updates needed less than 0.2 seconds, and 99% less than 2.6 seconds. No slow write waited for the backups.
+**These numbers are no upper limits.** In this test, each update waited less than 16 seconds directly after the load, and less than 4 seconds in normal operation. But one update in an earlier run waited 8.4 seconds in normal operation, during an automatic `ANALYZE` 14 minutes after the load. The tests did not measure other writes during a load.
 
-The documented limits are 4 seconds in normal operation, and 16 seconds during and directly after a large load. They come from tests of an earlier version. **The 8.4 seconds are above the first limit.**
+In normal operation in the earlier run, 95% of the updates needed less than 0.2 seconds, and 99% less than 2.6 seconds. No slow write waited for the backups.
+
+Load data outside of busy hours. In your app, set a timeout of 30 seconds or more for writes.
 
 ## Not tested
 
