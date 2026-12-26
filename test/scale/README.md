@@ -85,10 +85,7 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
 
 #### 80 GB on volumes of 100 GB
 
-A volume of the platform has 100 GB at most, and the usual rule wants 1.5 times the data. `full_volume` replaces this rule with a bound for each part, for exactly 80 GB and 100 GB:
-
-- `lifetime_hours` is `max_hours` and 2 hours or more for the cleanup, and 38 at most.
-- `signed_off` tells who accepts this lifetime and the cost, and when.
+A volume of the platform has 100 GB at most, and the usual rule wants 1.5 times the data. `"full_volume": true` replaces this rule with a bound for each part, for exactly 80 GB and 100 GB. `max_hours` is then 21 at most.
 
 **Only the [host driver](../manualrestore/host/README.md#80-gb) can do this run**, because it watches the free space. The commands of `scale` refuse it.
 
@@ -148,7 +145,7 @@ With all prices and no allowance, the cost is the worst case, and not the likely
 
 ### 3. Rules for the runner
 
-The [host driver](../manualrestore/host/README.md#large-run) does a run with up to 10 GB, and has a plan for 80 GB, but it does not measure the loss. `script.go` has the same steps as scripts for `psql`, because its apps have no address. A complete runner does not exist yet. It must do this:
+The [host driver](../manualrestore/host/README.md#large-run) does a run with up to 10 GB, or with 80 GB, but it does not measure the loss. `script.go` has the same steps as scripts for `psql`, because its apps have no address. They load and check the data in several connections. A complete runner does not exist yet. It must do this:
 
 - **Before each creation:** run `preflight`. Read the free volume size and the region on the same day. Exact prices are not necessary, see "Allowance".
 - **Cost:** the estimate must fit into `limit`. Never report an estimate as a measured cost.

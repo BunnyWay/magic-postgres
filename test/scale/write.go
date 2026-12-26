@@ -125,7 +125,7 @@ func write(ctx context.Context, dsn string, f *journalFile, after int64, o Write
 		return broken
 	}
 	if confirmed.Load() == 0 {
-		return errors.New("the database confirmed no order")
+		return ErrNoneConfirmed
 	}
 	return nil
 }
@@ -174,6 +174,9 @@ func (j Journal) compareAll(found map[int64]bool, wrong, accounts int, backup ti
 	return l
 }
 
+// ErrNoneConfirmed means that the database confirmed no order, so the writes prove nothing.
+var ErrNoneConfirmed = errors.New("the database confirmed no order")
+
 // WriteEach sends some orders one after the other, and records each one in the
 // journal, like Write. It is for a database that has no address: send writes the
 // order in a different way, and returns nil only after the answer of Postgres. An
@@ -200,7 +203,7 @@ func WriteEach(ctx context.Context, journal string, count int, send func(context
 		}
 	}
 	if err = errors.Join(err, f.Close(), ctx.Err()); err == nil && confirmed == 0 {
-		err = errors.New("the database confirmed no order")
+		err = ErrNoneConfirmed
 	}
 	return err
 }

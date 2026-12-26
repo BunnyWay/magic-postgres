@@ -2,7 +2,7 @@
 
 It does the steps of [the drill](../README.md) from the computer of the operator: it creates one storage zone and two private apps, runs the drill inside them, and removes everything.
 
-**State: the small drill passed with bunny.net on 2026-12-25**, with `pitr`, `latest`, and the cleanup, on the image of `e8159a0`. The [large run](#large-run) passed there on the same day with 10 GB: `e8159a0` in DE, and the candidate `sha256:f9a7b161…` in AMS. The run with [80 GB](#80-gb) passed on 2026-12-26, only with `e8159a0` in DE.
+**State: the small drill passed with bunny.net**, with `pitr`, `latest`, and the cleanup, on an older image. The [large run](#large-run) uses the image itself, and passed there with 2 GB. **Its run with [80 GB](#80-gb) is prepared, and nobody did it yet.** An older form of this tool restored 10 GB and 80 GB with `recover.sh`: see the release gates, `docs/maintainers/release-gates.md`.
 
 ```sh
 go run ./test/manualrestore/host/cmd/drill rehearse -dir /tmp/drill-rehearsal
@@ -34,7 +34,6 @@ go build -o "$up/drill" ./test/manualrestore/host/cmd/drill
 | `plan` | Shows the names, both `bunny.jsonc`, and the gaps. Starts nothing. |
 | `rehearse` | Does a complete run with a stand-in, and shows each command. The class is `simulated`. |
 | `run` | Does the drill and the cleanup. A line in `Blockers` prevents it. |
-| `preflight` | Only for [80 GB](#80-gb): reads the free space of one empty volume, and removes everything. |
 | `cleanup` | Removes what a dead run left. It creates nothing, and no blocker stops it. |
 
 ## Order
@@ -75,10 +74,10 @@ The destination gets the read-only password and the passphrase as secrets of the
 
 ## Large run
 
-The same drill with up to 10 GB of data from [the package scale](../../scale/README.md). A specification turns it on:
+It uses only the normal ways of the image: the schedule makes the backup, and the image restores itself after the approval. `recover.sh` has no part in it. The data comes from [the package scale](../../scale/README.md). A specification turns it on:
 
 ```sh
-cp test/manualrestore/host/scale-10gb.example.json "$up/spec.json"    # then fill it in
+cp test/manualrestore/host/scale.example.json "$up/spec.json"    # then fill it in
 "$up/drill" plan -spec "$up/spec.json" -profile default -registry 1249
 go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /tmp/large-rehearsal
 "$up/drill" run -dir "$run" -spec "$up/spec.json" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
@@ -86,27 +85,30 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 ```
 
 - Fill in the image and the allowance: see [Budget](../../scale/README.md#1-specification). The example is refused until then.
-- **Do a run with 75 MB first:** `"size": "75MB"`, `"source_volume": "2GB"`, `"restore_volume": "2GB"`, `"max_hours": 2`. It uses all new scripts on the platform.
 - `cleanup` is the same command as above, and needs no specification.
+- The [list of the live tests](../../platform/README.md) has this run with 2 GB, and then with 80 GB.
 
 | Limit | Value |
 |---|---|
-| Data | 10 GB |
+| Data | 75 MB to 10 GB, or [80 GB](#80-gb) |
 | Region | `region` is only for the apps. The zone is always in DE, because the SSD tier exists only there. |
 | Volumes | 2, with the same size: 3 times the data at least, and 40 GB at most |
 | Time | `max_hours`, 12 at most, and then 60 minutes for the cleanup |
 | Budget | 25 USD for the run. This is an estimate, and never a measured cost. |
-| Change files that wait | A fifth of the data. Then the load waits for S3. |
+
+No step has a target for its speed. The limits only end a step that hangs. `plan` shows them.
 
 ### Steps
 
-1. `seed.sql`, then the job `load` with 95% of the data, then the wait for its change files.
-2. The backup, `after-backup.sql`, and the job `tail` with the other 5%. So the replay has real work.
-3. Read all data of the source, and compare it with the manifest.
-4. Send 30 orders, one at a time. `journal.jsonl` on this computer has each order before it goes out, and then each answer.
-5. Stop the source. Restore `latest`. Read all data of the copy, all indexes, and all orders.
-
-There is no `pitr`: both copies do not fit on one volume.
+1. Deploy the source without backups. Load 95% of the data in 2 connections.
+2. Turn on the backups with `apps env push`. The platform starts the app again on the same volume, and the schedule makes the full backup.
+3. During the backup: load the other 5%, read and compare all data, and send an order at each look. `journal.jsonl` on this computer has each order before it goes out, and then each answer.
+4. After the backup: send orders, prove their upload, and send more orders.
+5. Lose the volume: delete the app, and prove that the app and its volume are gone.
+6. Deploy a new app with the `BACKUP_NAME` of the source. It must refuse with `MP420`, and its log must show the approval.
+7. Set `RESTORE_APPROVAL`. The image restores one time, and starts.
+8. Compare all rows, sums, and indexes with the manifest, and all orders with the journal.
+9. Wait for the next full backup of the new app.
 
 ### Result
 
@@ -118,80 +120,42 @@ Only these files leave the containers. They are in `evidence`:
 | `report.json` | The start, the end, and the source of each phase |
 | `manifest.json` | The sums of all chunks |
 | `journal.jsonl` | The orders |
-| `latest` | The evidence of `recover.sh` |
 
-- **Volume:** `most_used`, `most_wal`, and `least_free` come from a look each 2 seconds. A peak between two looks is not in them. If the container does not see the size of the volume, `not_proven` says so.
-- **Times:** `backup`, `transfer`, `replay`, and `ready_after_stop` are separate. `transfer` has an accuracy of 2 seconds. `ready_after_stop` contains the stop, the proofs, and the start of the new app.
+- **`orders_missing` must be 0.** It counts the orders that were confirmed before the last proven upload. `later_orders_missing` can be more, and is no error: see [the loss of writes](#the-loss-of-writes-is-not-measured).
+- **Volume:** a small program in each container looks each 2 seconds, also while no command reaches the container. A peak between two looks is not in `most_used` and `least_free`. **The run fails after more than 140 seconds without a look**, also if much space was free before and after. On the new volume, this time begins with the approval.
+- **Times:** `restore` is from the approval to the first query, and `ready_after_loss` from the command to delete the source. The image does not show the transfer and the replay separately.
 - **A changed or lost row, index, or confirmed order fails the run.**
 
 ### 80 GB
 
-**State: the empty preflight passed on the platform. The complete run passed on 26 December 2026, with the old image `e8159a0`: see `MC-RESTORE-80GB` in the release gates, `docs/maintainers/release-gates.md`. A run starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
-
-`scale-80gb.json` is complete, except `signed_off`: write who accepts the 38 hours and the cost, and when.
-
-```sh
-cp test/manualrestore/host/scale-80gb.json "$up/80gb.json"     # then a person signs it
-"$up/drill" plan -spec "$up/80gb.json" -profile default -registry 1249      # shows the numbers
-
-# Creates one zone and one empty app with 100 GB. Loads nothing.
-"$up/drill" preflight -dir "$run" -spec "$up/80gb.json" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249
-
-# The complete run. Use a new folder for -dir.
-"$up/drill" run -dir "$run" -spec "$up/80gb.json" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry 1249
-```
-
-`preflight` takes 30 minutes at most, and then 2 hours at most for the cleanup. It ends with `result=room-proven` and the real bytes, or fails if the volume is too small. `recover_wants` and `enough` show the most that `recover.sh` can want: this does not fail the preflight.
+`"full_volume": true` permits exactly 80 GB on two volumes with 100 GB, only in DE. `max_hours` is 21 at most, and 2 hours for the cleanup come after it. So the run is shorter than the soak of 24 hours. The budget is 300 USD at most.
 
 | On each volume | Bytes at most | From |
 |---|---|---|
-| Free, when empty | 92.0 GB | The live preflight measured 92,779,204,608 bytes. The driver calculates with less. |
+| Free, when empty | 92.0 GB | A live look at an empty volume: 92,779,204,608 bytes. The driver calculates with less. |
 | Source | 87.7 GB | Data and 1%, 512 change files, `pg_wal`, and the floor |
 | Copy | 90.2 GB | Data and 1%, all change files after the backup, `pg_wal`, and the floor |
-| `recover.sh` | 91.8 GB | The backup and 1%, the data and all change files after it, 1 GiB for `pg_wal`, and the floor |
-| Floor | 6.0 GB | The image can give up changes below 4.3 GB. The rest is for 140 seconds without a look. |
+| Floor | 6.0 GB | The image can give up changes below 4.3 GB. The rest is a reserve for the time between two looks. |
 
-- **Before the load, and before the copy:** the driver reads the free bytes. The source must also have enough for the copy.
-- **During each job:** `job.sh` looks each second, and ends the job below the floor. Then the cleanup starts. During the backup, the driver looks each 30 seconds.
-- **Change files:** 512 can wait, and not a fifth of the data. The image gives up changes only from 1024, so it keeps all of them. 40 chunks come after the backup, and not 5%.
+- **Before the load:** the source must have enough free bytes for the copy too, because both volumes have the same size.
+- **During each job:** `job.sh` looks each second, and ends the job below the floor. In all other waits, the driver reads the numbers of the small program. Then the cleanup starts.
+- **Change files:** 512 can wait, and not a fifth of the data. The image gives up changes only from 1024, so it keeps all of them. 40 chunks come after the start of the backup, and not 5%.
 - **Output:** the check has 221 kB. The driver reads it in parts of 250 lines, and compares the sum of all.
-- **No separate volume for change files:** they need 3.4 GB at most. The driver accepts only one volume, and `recover.sh` wants its space on the volume of the data.
 
-**The bounded copy** starts only if all of this is true:
+| Step | Expected | From |
+|---|---|---|
+| Load | 6.5 hours | The live run with 2 GB |
+| Backup, and the check of the source at the same time | 4.5 hours | An older run with 80 GB needed 2.1 and 2.2 hours, one after the other. |
+| Restore by the image | 2.5 hours | The copy in this older run |
+| Check of the copy | 2.3 hours | This older run |
+| Next full backup | 2.1 hours | This older run |
+| All, with the starts and the cleanup | 19 hours | Limit: 21 hours, and 2 for the cleanup |
 
-- The mode is `latest`, and `DRILL_BOUNDED` has the exact number of the driver.
-- The parent process is the job `latest` of `job.sh`, with its lock and a floor of 6 GB or more.
-- The volume has 95 to 100 GB, 1 GB at most is used, and there is no drill folder.
-- The backup has 75 to 79.5 GB.
-- The free bytes are above the 90.2 GB of the driver, and above the sum of `recover.sh`. This sum uses the real size of the backup and of the change files.
-
-Then `recover.sh` looks each second. It stops the transfer if the space for the replay is not free, and the replay below the floor. It also stops both if `job.sh` ends. The partial copy stays until the driver deletes the app.
-
-| Can it make a second copy? | Answer |
-|---|---|
-| Transfer | No. pgBackRest writes each file to its last place, in an empty folder. |
-| Change files | No. All of them can be there together, and the sum has them. |
-| Replay, and check of the copy | No. Postgres changes the same files. The queries read chunk by chunk. |
-| Checksums, and the end | No. The first only reads, and the second renames the folder. |
-| Mode `pitr` | Yes. So the bounded copy refuses it. |
-
-| Step | Expected from 10 GB | Measured | Limit |
-|---|---|---|---|
-| Load | 8.1 hours | 7.7 hours | 14 hours |
-| Backup | 1.8 hours | 2.1 hours | 4 hours |
-| Rest of the data | 10 minutes | 9 minutes | 1 hour |
-| Check of the source | 2.0 hours | 2.2 hours | 4 hours |
-| Restore, with its checksums | 3.9 hours | 4.5 hours | 10 hours |
-| Check of the copy | 2.0 hours | 2.3 hours | 4 hours |
-| All | 18 hours | 19.2 hours | 36 hours, and 2 for the cleanup |
-
-The budget is 300 USD at most for this run. The 270 USD are the allowance of the 10 GB run, multiplied with the GB hours. Nobody measured a cost.
+**The load writes few bytes, because a volume writes only about 10 MB each second.** It uses 2 connections, and `max_wal_size` is 1 GB until its end. It then writes 2.2 bytes for each byte of data. With the 128 MB of the image, one connection writes 2.8, and 8 connections write 6.4. A local container with 1.3 to 2 GB gave these numbers.
 
 ### The loss of writes is not measured
 
-`rpo` is always `not-measured`. The source stops cleanly and uploads everything, so this run proves only that a manual restore is correct. The [crash test](../../platform/rpo/README.md) measures the loss with a small database. It is a variant of this drill, in `loss.go`.
+`rpo` is always `not-measured`. The platform stops the source before it deletes it, so the last orders have time to arrive in S3. The [crash test](../../platform/rpo/README.md) measures the loss with a small database. It is a variant of this drill, in `loss.go`.
 
 ## Tests
 
@@ -200,7 +164,7 @@ go test -short ./test/manualrestore/host/...              # 25 seconds, no Docke
 go test -run RealImage -v ./test/manualrestore/host/      # 1 minute, plus the build of the image
 ```
 
-The first one stops a run at each different command, and kills the driver during creations and deletions. It also breaks each answer of a job, tests `job.sh` with the real bash, and uses the real `run` and `cleanup` with the stand-in. `TestRealImage` and `TestScaleRealImage` run the same scripts in the real image with the real `recover.sh` and the local S3 stand-in. The large one has 75 MB. **None of them is evidence for bunny.net, or for an automatic failover.**
+The first one stops a run at each different command, and kills the driver during creations and deletions. It also breaks each answer of a job, tests `job.sh` with the real bash, and uses the real `run` and `cleanup` with the stand-in. `TestRealImage` and `TestScaleRealImage` run the same scripts in the real image with the local S3 stand-in. The first one uses the real `recover.sh`. The second one has 75 MB, and the image restores itself. **None of them is evidence for bunny.net, or for an automatic failover.**
 
 ## Jobs
 

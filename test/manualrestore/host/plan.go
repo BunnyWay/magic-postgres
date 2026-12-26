@@ -175,6 +175,20 @@ func destinationEnv() map[string]string {
 	}
 }
 
+// loadEnv is for the load of the large run. With an S3 setting and without backups, the
+// image does not create a database.
+func loadEnv() map[string]string {
+	return map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
+}
+
+// copyEnv is for the new app that restores the backups of the source. Without BACKUP_NAME,
+// the ID of an app is the name of its backups.
+func copyEnv(endpoint, zone, source string) map[string]string {
+	env := sourceEnv(endpoint, zone)
+	env["BACKUP_NAME"] = source
+	return env
+}
+
 // Plan returns the dry run as text. It starts nothing, and writes nothing.
 func Plan(c Config) (string, error) {
 	if err := c.Check(); err != nil {
@@ -186,10 +200,14 @@ func Plan(c Config) (string, error) {
 	for _, r := range l.all() {
 		fmt.Fprintf(&b, "- %-4s %s\n", r.Kind, r.Name)
 	}
+	from, to := sourceEnv(s3Host, l.Zone.Name), destinationEnv()
+	if c.Scale != nil {
+		from, to = loadEnv(), copyEnv(s3Host, l.Zone.Name, "ID-OF-THE-SOURCE")
+	}
 	for _, f := range []struct {
 		name string
 		env  map[string]string
-	}{{l.Source.Name, sourceEnv(s3Host, l.Zone.Name)}, {l.Destination.Name, destinationEnv()}} {
+	}{{l.Source.Name, from}, {l.Destination.Name, to}} {
 		text, err := c.app(f.name, f.env)
 		if err != nil {
 			return "", err
@@ -198,9 +216,6 @@ func Plan(c Config) (string, error) {
 	}
 	if c.Scale != nil {
 		b.WriteString("\n" + c.scalePlan())
-	}
-	if c.full() {
-		b.WriteString("\n" + c.fullPlan())
 	}
 	if c.Loss != nil {
 		b.WriteString("\n" + c.lossPlan())
@@ -255,4 +270,6 @@ const (
 	// writeDir and readDir are the folders in privateDir for the two passwords.
 	writeDir, readDir = "write-key", "read-key"
 	settingsFile      = "bunny.jsonc"
+	// backupsDir has the file that turns on the backups of the large run.
+	backupsDir, backupsFile = "backups", "backups.env"
 )

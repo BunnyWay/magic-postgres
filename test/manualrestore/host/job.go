@@ -34,8 +34,8 @@ const (
 	largeMisses = 20
 	// maxJobOutput is the limit for the output of a job in one command.
 	maxJobOutput = 64 << 10
-	// maxFullOutput is for the run with 80 GB: 2388 chunks give 221 kB. The driver
-	// reads it in parts. One part is below the 28 kB that arrived in the 10 GB run.
+	// maxFullOutput is for 80 GB: 2388 chunks give 221 kB. The driver reads it in parts.
+	// One part is below the 28 kB that arrived in one command.
 	maxFullOutput = 512 << 10
 	partLines     = 250
 )
@@ -172,6 +172,10 @@ func (d *Driver) follow(ctx context.Context, r *Resource, name string) (s jobSta
 			return false, stop("the job " + name + " did not start, and it must not start again")
 		case "lost":
 			return false, stop("the job " + name + " has no record of its end")
+		case "running":
+			if d.large != nil {
+				return false, d.large.beat(ctx, r)
+			}
 		}
 		return s.state == "ended", nil
 	})

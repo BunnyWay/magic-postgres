@@ -97,6 +97,7 @@ func tool(name string, args []string) int {
 		image, _ = spec["image"].(string)
 	}
 	previous, _ := spec["rollback"].(string)
+	size, _ := spec["size"].(string)
 	if target, ok := spec["target"].(map[string]any); ok {
 		image, _ = target["image"].(string)
 	}
@@ -140,7 +141,7 @@ func tool(name string, args []string) int {
 	if mode(key) == "text" {
 		sum = strings.Repeat("0", 64)
 	}
-	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous, "README_SUM", sum).Replace(string(must(os.ReadFile(source))))
+	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous, "README_SUM", sum, "SIZE", strings.Replace(size, "GB", "000000000B", 1)).Replace(string(must(os.ReadFile(source))))
 	text = regexp.MustCompile(`\{(-[a-z-]+)\}`).ReplaceAllStringFunc(text, func(s string) string { return option(strings.Trim(s, "{}")) })
 	put(filepath.Join(dir, "evidence", filepath.Base(source)), text)
 	return 0

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
@@ -67,7 +68,7 @@ const (
 	// signal comes up to 23 seconds after the command.
 	DefaultFiles = 900
 
-	approvalName = "RESTORE_APPROVAL"
+	approvalName = host.ApprovalName
 	momentName   = "RESTORE_TO"
 
 	codeRestored = "MP407"
@@ -105,7 +106,6 @@ func filesScript(n int) string {
 var restoreSearches = []string{codeWrong, codeRestored, codeHeld, codeStopped, approvalName, "setting", wordStarts, wordAsked, wordEnded, wordCut}
 
 var (
-	granted      = regexp.MustCompile(`\[magic\] - The setting is ` + approvalName + `=([A-Za-z0-9][A-Za-z0-9_-]{0,62})/([A-Za-z0-9][A-Za-z0-9_-]{0,62})/([A-Z2-7]{26})(?:\s|\z)`)
 	requested    = regexp.MustCompile(`(?m)^Your request +done at \S+: ([0-9]{8}-[0-9]{6}F(?:_[0-9]{8}-[0-9]{6}[DI])?)$`)
 	fullBackup   = regexp.MustCompile(`(?m)^Last backup +([0-9]{8}-[0-9]{6}F)`)
 	approvalLine = regexp.MustCompile(`(?m)^Approval +(used at this start|in the settings, but without an effect)`)
@@ -446,7 +446,11 @@ func (r *Restore) offered(ctx context.Context, u *unit) (map[string]string, erro
 			if err != nil {
 				return err
 			}
-			if u.approval, err = approvalFrom(answer, u.book.App.ID, u.env["BACKUP_NAME"]); err != nil || u.approval != "" {
+			u.approval, err = host.LogApproval(answer, u.book.App.ID, u.env["BACKUP_NAME"])
+			if errors.Is(err, host.ErrOtherApproval) {
+				return stop(err.Error())
+			}
+			if err != nil || u.approval != "" {
 				return err
 			}
 		}
@@ -454,32 +458,6 @@ func (r *Restore) offered(ctx context.Context, u *unit) (map[string]string, erro
 	})
 	facts["approval"] = "for this app and this backup name"
 	return facts, err
-}
-
-// approvalFrom returns the only approval in an answer, or an empty text. It must be for
-// exactly this app and this backup name.
-func approvalFrom(answer []byte, app, place string) (string, error) {
-	list, err := items(answer)
-	if err != nil {
-		return "", err
-	}
-	found := ""
-	for _, item := range list {
-		var bad error
-		texts(item, func(s string) {
-			for _, m := range granted.FindAllStringSubmatch(s, -1) {
-				value := m[1] + "/" + m[2] + "/" + m[3]
-				if m[1] != app || m[2] != place || found != "" && found != value {
-					bad = stop("the log shows a second approval, or one for a different app or backup name")
-				}
-				found = value
-			}
-		})
-		if bad != nil {
-			return "", bad
-		}
-	}
-	return found, nil
 }
 
 // approve sets the approval, and waits for the database.

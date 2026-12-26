@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
 )
@@ -595,12 +596,12 @@ func TestRestoreCommands(t *testing.T) {
 	line := "[magic] - The setting is " + approvalName + "=SIM2/p/" + strings.Repeat("A", 26)
 	for text, want := range map[string]string{line: "SIM2/p/" + strings.Repeat("A", 26), strings.ToLower(line): "", line + "B": ""} {
 		answer, _ := json.Marshal(object{"items": []object{{"message": text}}})
-		if got, err := approvalFrom(answer, "SIM2", "p"); got != want || err != nil {
+		if got, err := host.LogApproval(answer, "SIM2", "p"); got != want || err != nil {
 			t.Errorf("%q %v", got, err)
 		}
 	}
 	answer, _ := json.Marshal(object{"items": []object{{"a": line}, {"a": strings.Replace(line, "AAA", "BBB", 1)}}})
-	if _, err := approvalFrom(answer, "SIM2", "p"); err == nil {
+	if _, err := host.LogApproval(answer, "SIM2", "p"); err == nil {
 		t.Error("two approvals")
 	}
 }

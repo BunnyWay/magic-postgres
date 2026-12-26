@@ -68,7 +68,7 @@ const (
 	maxLoad      = 24 * 60
 	maxSoak      = maxLoad + 4*60
 	maxAllowance = 5
-	// maxOpen is for one root folder. Four runs are permitted, and the 10 GB
+	// maxOpen is for one root folder. Four runs are permitted, and the large
 	// restore is the fourth one.
 	maxOpen = 3
 )

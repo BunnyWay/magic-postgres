@@ -11,7 +11,7 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 
-run='' server='' child=''
+run='' server=''
 fail() {
   printf 'result=fail\nreason=%s\n' "$1" >&2
   exit 1
@@ -19,7 +19,6 @@ fail() {
 cleanup() {
   local code=$?
   trap '' INT TERM HUP
-  if [[ -n $child ]] && kill -TERM "$child" 2>/dev/null; then wait "$child" || true; fi
   if [[ -n $server ]] && kill -QUIT "$server" 2>/dev/null; then wait "$server" || true; fi
   # The folder has the S3 key.
   [[ -z $run ]] || rm -rf -- "$run"
@@ -68,46 +67,6 @@ region=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]:-443}
 limit=${DRILL_LIMIT:-1800} patience=${DRILL_PATIENCE:-60} root=${DRILL_DIR:-/var/lib/postgresql/drill}
 [[ $limit =~ ^[1-9][0-9]{0,4}$ && $patience =~ ^[0-9]{1,4}$ ]] || fail 'DRILL_LIMIT and DRILL_PATIENCE are seconds'
 [[ $root =~ ^(/[A-Za-z0-9_-]+){2,}$ ]] || fail 'DRILL_DIR must be a full path'
-
-# The bounded copy ------------------------------------------------------------
-
-# Only the run with 80 GB on a volume of 100 GB uses this, with DRILL_BOUNDED. It has
-# fixed numbers instead of the factor 2, and it needs a living job.sh with a floor. The
-# restore writes each file to its last place, so there is one copy, and not two.
-# full.go compares these two lines with its own numbers.
-bound_floor=6000000000 bound_needs=90156495456 bound_tail=1353400000 bound_own=1073741824
-bound_least=75000000000 bound_most=79452660000 bound_volume=95000000000 bound_limit=100000000000 bound_used=1000000000
-bounded=${DRILL_BOUNDED:-} keeper=$PPID
-
-# guarded fails without job.sh as the parent, or below this number of free bytes.
-guarded() {
-  local text parent session free
-  read -r text <"/proc/$$/stat" || return 1
-  read -r _ parent _ session _ <<<"${text##*) }"
-  [[ $parent == "$keeper" && $session == "$keeper" ]] || return 1
-  free=$(df --output=avail -B1 -- "$root" | tail -n 1) || return 1
-  [[ $free =~ ^\ *[0-9]+$ ]] && ((free >= $1))
-}
-# keep proves that the parent is the job "latest" of job.sh, with its lock and floor.
-keep() {
-  local -a words=()
-  local lock floor
-  mapfile -d '' -t words <"/proc/$keeper/cmdline" || return 1
-  [[ ${words[1]:-} == */job.sh && ${words[2]:-} == run && ${words[3]:-} == latest ]] || return 1
-  lock=$(readlink -- "/proc/$keeper/fd/9") || return 1
-  [[ $lock == /*/latest/lock && -e ${lock%/*}/began ]] || return 1
-  ! flock -n "$lock" true || return 1
-  # job.sh looks at the volume of its own folder.
-  [[ $(stat -c %d -- "$lock") == "$(stat -c %d -- "$PGDATA")" ]] || return 1
-  floor=$(tr '\0' '\n' <"/proc/$keeper/environ" | sed -n 's/^DRILL_FLOOR=//p') || return 1
-  [[ $floor =~ ^[1-9][0-9]{0,14}$ ]] && ((floor >= bound_floor))
-}
-if [[ -n $bounded ]]; then
-  [[ $mode == latest ]] || fail 'the bounded copy is only for latest'
-  [[ $bounded == "$bound_needs" ]] || fail 'DRILL_BOUNDED is not the known number'
-  [[ ! -e $root && ! -L $root ]] || fail 'the bounded copy needs a volume without a drill folder'
-  keep 2>/dev/null || fail 'the bounded copy needs job.sh with its floor'
-fi
 
 # The manifest ----------------------------------------------------------------
 
@@ -253,49 +212,12 @@ said=$(backrest --stanza=main --repo1-path="/magic-postgres-drill-probe/${run##*
 # The copy --------------------------------------------------------------------
 
 free=$(df --output=avail -B1 "$data" | tail -n 1)
-if [[ -n $bounded ]]; then
-  lost='the bounded copy lost job.sh or its free space'
-  read -r volume used < <(df --output=size,used -B1 "$data" | tail -n 1)
-  ((volume >= bound_volume && volume <= bound_limit)) || fail 'the volume is not the one of the bounded copy'
-  ((used <= bound_used)) || fail 'the volume of the bounded copy is not empty'
-  [[ $(stat -c %d -- "$data") == "$(stat -c %d -- "$PGDATA")" ]] || fail 'the staging folder is on a different volume'
-  ((size >= bound_least && size <= bound_most)) || fail 'the backup does not have the size of the bounded copy'
-  # All change files from the start of the backup can be on the volume together.
-  segment=$( (as_postgres pg_controldata -D "$PGDATA") 2>>"$log" | sed -n 's/^Bytes per WAL segment: *//p')
-  [[ $segment =~ ^[1-9][0-9]{6,9}$ && $begin_file =~ ^$wal$ && ${begin_file:0:8} == "$timeline" ]] || fail 'the size of the change files is not known'
-  number() { echo $((16#${1:8:8} * (4294967296 / segment) + 16#${1:16:8})); }
-  changes=$((($(number "$newest") - $(number "$begin_file") + 1) * segment))
-  ((changes > 0)) || fail 'the size of the change files is not known'
-  # This must stay free until the replay. The 1% is for the file system.
-  reserve=$((bound_tail + changes + bound_own + bound_floor))
-  needs=$((size + size / 100 + reserve))
-  ((needs >= bound_needs)) || needs=$bound_needs
-  ((free >= needs)) || fail 'the volume is too small for the bounded copy'
-else
-  ((free > size * 2 + 268435456)) || fail 'the volume is too small'
-fi
+((free > size * 2 + 268435456)) || fail 'the volume is too small'
 target=()
 if [[ $mode == pitr ]]; then target=(--type=time "--target=${m[target]}" --target-action=promote); fi
 begin=$SECONDS
-restore=(--stanza=main --set="$label" --target-timeline=current --archive-mode=off "${target[@]}" restore)
-if [[ -n $bounded ]]; then
-  guarded "$needs" || fail "$lost"
-  # In the background, so this script can look each second and end it.
-  as_postgres timeout -k 10 "$limit" pgbackrest --config="$run/pgbackrest.conf" "${restore[@]}" >>"$log" 2>"$run/said" &
-  child=$!
-  while kill -0 "$child" 2>/dev/null; do
-    guarded "$reserve" || fail "$lost"
-    sleep 1
-  done
-  code=0
-  wait "$child" || code=$?
-  child=''
-  [[ $code == 0 ]] || { cat "$run/said" >>"$log"; fail 'the backup tool failed'; }
-  guarded "$reserve" || fail "$lost"
-else
-  backrest "${restore[@]}" >>"$log" 2>"$run/said" ||
-    { cat "$run/said" >>"$log"; fail 'the backup tool failed'; }
-fi
+backrest --stanza=main --set="$label" --target-timeline=current --archive-mode=off "${target[@]}" restore >>"$log" 2>"$run/said" ||
+  { cat "$run/said" >>"$log"; fail 'the backup tool failed'; }
 if [[ -s $run/said ]]; then cat "$run/said" >>"$log"; fail 'the backup tool gave a warning'; fi
 copied=$((SECONDS - begin))
 
@@ -303,8 +225,6 @@ control() { (as_postgres pg_controldata -D "$data") 2>>"$log" | sed -n "s/^$1: *
 [[ $(control 'Database system identifier') == "${m[system_id]}" ]] || fail 'the files are from a different database'
 [[ -f $data/recovery.signal && -f $data/backup_label && ! -e $data/standby.signal ]] || fail 'the files are not ready for a recovery'
 [[ -z $(ls -A "$data/pg_tblspc") ]] || fail 'the drill does not support tablespaces'
-
-[[ -z $bounded || $(control 'Bytes per WAL segment') == "$segment" ]] || fail 'the change files have a different size'
 
 # The replay ------------------------------------------------------------------
 
@@ -331,7 +251,6 @@ server=$!
 until [[ $(sql 'select pg_is_in_recovery()' 2>/dev/null) == f ]]; do
   kill -0 "$server" 2>/dev/null || { server=''; fail 'Postgres ended before the end of the replay'; }
   ((SECONDS - begin < limit)) || fail 'the replay takes too long'
-  [[ -z $bounded ]] || guarded "$bound_floor" || fail "$lost"
   sleep 0.2
 done
 replayed=$((SECONDS - begin))
@@ -425,12 +344,6 @@ if [[ -n ${SSL_CERT_FILE:-} ]]; then class=local-stand-in; fi
   echo clean_stop=yes
   echo checksums=good
   echo "backup_bytes=$size"
-  if [[ -n $bounded ]]; then
-    echo copy_rule=bounded
-    echo "copy_needs=$needs"
-    echo "copy_free=$free"
-    echo "change_bytes=$changes"
-  fi
   echo "copy_seconds=$copied"
   echo "replay_seconds=$replayed"
 } >"$partial/evidence"

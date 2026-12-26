@@ -3,12 +3,14 @@ package host
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -81,6 +83,11 @@ func (c Config) lossFiles(source bool) (map[string][]byte, error) {
 	return files, errors.Join(err, err2)
 }
 
+// copyFile checks the copy of recover.sh.
+//
+//go:embed copy.sh
+var copyFile []byte
+
 // loss is the state of a crash test.
 type loss struct {
 	d        *Driver
@@ -130,7 +137,7 @@ func (l *loss) load(ctx context.Context, r *Resource) error {
 		return err
 	}
 	l.d.say("Load the data")
-	s, _, _, err := l.d.scan(ctx, r, loadJob)
+	s, _, err := l.d.scan(ctx, r, loadJob)
 	if err != nil {
 		return err
 	}
@@ -139,6 +146,8 @@ func (l *loss) load(ctx context.Context, r *Resource) error {
 	}
 	return scale.WriteManifest(l.path(rpo.ManifestFile), l.manifest)
 }
+
+var backupDone = regexp.MustCompile(`(?m)^Your request +done at ([0-9TZ:-]{20}): `)
 
 func (l *loss) backup(status string) (err error) {
 	m := backupDone.FindStringSubmatch(status)
@@ -151,7 +160,7 @@ func (l *loss) backup(status string) (err error) {
 
 func (l *loss) source(ctx context.Context, r *Resource) error {
 	l.d.say("Check all data of the source")
-	_, text, _, err := l.d.scan(ctx, r, checkSourceJob)
+	_, text, err := l.d.scan(ctx, r, checkSourceJob)
 	if err != nil {
 		return err
 	}
@@ -348,7 +357,7 @@ func (l *loss) check(ctx context.Context, r *Resource, recovered string) error {
 		return err
 	}
 	l.d.say("Check all data of the copy")
-	_, text, _, err := l.d.scan(ctx, r, checkCopyJob)
+	_, text, err := l.d.scan(ctx, r, checkCopyJob)
 	if err != nil {
 		return err
 	}

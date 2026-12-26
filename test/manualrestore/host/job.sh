@@ -7,11 +7,8 @@
 #   job.sh output NAME                            shows its output, only after its end
 #   job.sh part NAME N                            shows 250 lines of it, N begins with 0
 #   job.sh stop NAME                              ends it, or prevents a later start
-#   job.sh peak watch                             shows the numbers of watch.sh until now
-#   job.sh room watch                             shows the free space, and starts nothing
 #
-# With DRILL_FLOOR, a job ends when the volume has fewer free bytes. recover.sh reads
-# DRILL_BOUNDED, and accepts it only from the job "latest" with a floor.
+# With DRILL_FLOOR, a job ends when the volume has fewer free bytes.
 #
 # The folder of a job is on the volume, and nothing removes it. So a second start
 # fails, also after a restart. The lock is free only when all processes of the job
@@ -27,22 +24,21 @@ fail() {
 }
 
 here=${0%/*} root=${DRILL_JOBS:-/var/lib/postgresql/drill-jobs}
-do=${1:-} name=${2:-} seconds=${3:-} job=$root/${2:-} floor=${DRILL_FLOOR:-0} most=50400
+do=${1:-} name=${2:-} seconds=${3:-} job=$root/${2:-} floor=${DRILL_FLOOR:-0}
 case $do:$name:$# in
   @(status|output|stop):@(after-backup|pitr|latest|silent):2 | @(start|run):@(after-backup|silent):3) ;;
   # Only for the large run.
-  @(status|output|stop):@(watch|load|archived|tail|check-source|check-copy):2 | @(peak|room):watch:2) ;;
-  part:@(tail|check-source|check-copy):3) [[ $seconds =~ ^[0-9]{1,2}$ ]] || fail 'the part is wrong' ;;
-  @(start|run):@(watch|load|archived|tail|check-source|check-copy):3) ;;
+  @(status|output|stop):@(load-parts|tail|check-parts|archived):2 | @(start|run):@(load-parts|tail|check-parts|archived):3) ;;
+  part:@(tail|check-parts):3) [[ $seconds =~ ^[0-9]{1,2}$ ]] || fail 'the part is wrong' ;;
+  # Only for the crash test.
+  @(status|output|stop):@(load|check-source|check-copy):2 | @(start|run):@(load|check-source|check-copy):3) ;;
   start:pitr:5 | run:pitr:5 | start:latest:5 | run:latest:5)
     [[ $4 =~ ^[a-z0-9]+-s3\.storage\.bunnycdn\.com(:[0-9]{1,5})?$ && $5 =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail 'the S3 values are wrong'
     ;;
   *) fail 'the command is not known' ;;
 esac
-[[ $name != watch ]] || most=136800
-[[ $do != start && $do != run || $seconds =~ ^[1-9][0-9]{0,5}$ && $seconds -le $most ]] || fail 'the time limit is wrong'
+[[ $do != start && $do != run || $seconds =~ ^[1-9][0-9]{0,5}$ && $seconds -le 50400 ]] || fail 'the time limit is wrong'
 [[ $floor =~ ^(0|[1-9][0-9]{0,14})$ ]] || fail 'the floor is wrong'
-[[ -z ${DRILL_BOUNDED:-} || $name == latest && $floor != 0 ]] || fail 'the bounded copy is only for latest with a floor'
 
 # signal sends a signal to all other processes of this session. It fails if there is
 # none. A process group is not enough: timeout makes its own.
@@ -111,16 +107,13 @@ case $do in
       load | archived | tail) command=(psql -X -U postgres -d postgres -f "$here/$name.sql") ;;
       check-source) command=(psql -X -U postgres -d postgres -f "$here/check.sql") ;;
       check-copy) command=(bash "$here/copy.sh") ;;
-      watch) command=(bash "$here/watch.sh" "$job") ;;
+      load-parts) command=(bash "$here/parts.sh" "$here/load.sql" 2) ;; # Two keep the volume busy.
+      check-parts) command=(bash "$here/parts.sh" "$here/check.sql" 8) ;;
       silent) command=(sh -c 'sleep 330; echo silent=done') ;; # Only for the check of the platform.
       *)
         # The driver proves the stop of the source directly before. recover.sh can
-        # use its limit two times, so SECONDS must be longer. For a large copy, one or
-        # two hours are left for the checksums and the lists.
-        limit=600
-        ((seconds < 7200)) || limit=$(((seconds - 3600) / 2))
-        ((seconds < 28800)) || limit=$(((seconds - 7200) / 2))
-        export DRILL_SOURCE_STOPPED=yes DRILL_S3_ENDPOINT=$4 DRILL_S3_BUCKET=$5 DRILL_BACKUP_NAME=drill DRILL_LIMIT=$limit
+        # use its limit two times, so SECONDS must be longer.
+        export DRILL_SOURCE_STOPPED=yes DRILL_S3_ENDPOINT=$4 DRILL_S3_BUCKET=$5 DRILL_BACKUP_NAME=drill DRILL_LIMIT=600
         command=(bash "$here/recover.sh" "$name" "$here/manifest")
         ;;
     esac
@@ -187,18 +180,6 @@ case $do in
   part)
     [[ -e $job/result ]] || fail 'the job has no result'
     sed -n "$((10#$seconds * 250 + 1)),$((10#$seconds * 250 + 250))p" -- "$job/out"
-    ;;
-
-  room)
-    df --output=size,used,avail -B1 -- "${root%/*}" | tail -n 1 | {
-      read -r size used free
-      printf 'volume_bytes=%s\nused_bytes=%s\nfree_bytes=%s\n' "$size" "$used" "$free"
-    }
-    ;;
-
-  peak)
-    [[ -e $job/peak ]] || fail 'there are no numbers'
-    cat -- "$job/peak"
     ;;
 
   stop)

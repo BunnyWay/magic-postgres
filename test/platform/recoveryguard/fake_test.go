@@ -161,7 +161,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 				found = append(found, object{"message": line, "secret": hunter})
 			}
 		}
-		return text(object{"items": found[:min(len(found), logLimit)]})
+		return text(object{"items": found[:min(len(found), host.LogLimit)]})
 	case is("apps env set"), is("apps env remove"), is("apps restart"):
 		// The platform gives the volume to a new container.
 		f.stopped(a)

@@ -28,7 +28,7 @@ func TestList(t *testing.T) {
 	// Without one of these, a release passes without its proof.
 	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
-		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/75mb", "restore-size/10gb",
+		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/default-days", "soak/24h", "soak/samples",
 		"staging-certificate/staging", "tls/outside", "update/plain", "update/backups", "long-outage/update-and-crash", "crash-restart/update-and-rollback"} {
 		if !known[key] {
@@ -89,7 +89,7 @@ func TestComplete(t *testing.T) {
 		}
 	}
 	for first, later := range map[string]string{"end update-persistence": "start update-plain", "end update-persistence-previous": "start update-backups",
-		"end restore-size-75mb": "start restore-size-10gb", "deploy witness": "delete witness"} {
+		"end restore-size-2gb": "start restore-size-80gb", "deploy witness": "delete witness"} {
 		if a, b := slices.Index(calls, first), slices.Index(calls, later); a < 0 || b < a {
 			t.Errorf("%q must come before %q: %q", first, later, calls)
 		}

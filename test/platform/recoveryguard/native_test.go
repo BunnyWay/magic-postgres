@@ -129,7 +129,7 @@ func (f *nativeFake) log(path string) (host.Reply, error) {
 		}
 	}
 	if native && f.broken == "search without effect" && len(items) == 0 {
-		for range logLimit {
+		for range host.LogLimit {
 			items = append(items, object{"message": "[magic] INFO MP215: x"})
 		}
 	}

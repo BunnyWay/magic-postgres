@@ -35,9 +35,6 @@ type Driver struct {
 	// RealClass.
 	Class     string
 	Simulated bool
-	// Probe is only for the run with 80 GB. It deploys the empty source, reads the free
-	// space of its volume, and removes everything.
-	Probe bool
 	// Log gets each step and each command, but never an output.
 	Log func(string)
 
@@ -102,12 +99,6 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 	if err != nil {
 		return s, err
 	}
-	if d.Probe && !d.Config.full() {
-		return s, platform.Plain("the preflight is only for a specification with full_volume")
-	}
-	if err := d.Config.Fits(drill.recover); err != nil && !d.Probe {
-		return s, err
-	}
 	if err := newFolder(d.Dir, d.Simulated); err != nil {
 		return s, err
 	}
@@ -128,13 +119,12 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		}
 		// The run takes hours, so it looks less often.
 		s.Scale, d.Time.Work, d.Time.Poll = &d.large.out, d.large.hours(), 3*d.Time.Poll
-		d.large.recover = drill.recover
-		if d.Config.full() {
-			// lifetime_hours has these 2 hours. A deletion can take longer than usual.
-			d.Time.Cleanup, d.Time.Gone = fullCleanup, 3*d.Time.Gone
+		if !d.Simulated {
+			s.Class = imageClass
 		}
-		if d.Probe {
-			d.Time.Work = probeLimit
+		if d.Config.full() {
+			// A deletion can take longer than usual.
+			d.Time.Cleanup, d.Time.Gone = fullCleanup, 3*d.Time.Gone
 		}
 	}
 	if d.Config.Loss != nil {
@@ -155,8 +145,6 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		}
 		if err = errors.Join(err, left); err != nil || len(s.Passed) != len(d.modes()) {
 			s.Result = "fail"
-		} else if d.Probe {
-			s.Result = "room-proven" // And no restore.
 		}
 		if err != nil {
 			s.Problems = err.Error()
@@ -175,10 +163,10 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 
 // modes are the restores of this run.
 func (d *Driver) modes() []string {
-	if d.Probe {
-		return nil
-	}
-	if d.Config.Scale != nil || d.Config.Loss != nil {
+	switch {
+	case d.Config.Scale != nil:
+		return []string{imageRestore}
+	case d.Config.Loss != nil:
 		return []string{"latest"}
 	}
 	return modes
@@ -218,6 +206,9 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 	if err := d.isolated(ctx, zone); err != nil {
 		return err
 	}
+	if d.large != nil {
+		return d.large.run(ctx, s)
+	}
 	d.say("Save the two passwords of the zone in separate private folders")
 	write, err := d.credentials(ctx, zone, writeDir)
 	if err != nil {
@@ -239,12 +230,6 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 	if err != nil {
 		return err
 	}
-	if d.Probe {
-		if err := d.begun(ctx, source); err != nil {
-			return err
-		}
-		return d.large.prove(ctx, source, true)
-	}
 	d.say("Write the test rows and make the backup")
 	manifest, err := d.fill(ctx, source, f)
 	if err != nil {
@@ -254,12 +239,6 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 		return err
 	}
 
-	if d.large != nil {
-		if err := d.large.last(ctx, source); err != nil {
-			return err
-		}
-	}
-	asked := time.Now()
 	if d.loss != nil {
 		if err := d.loss.crash(ctx, source); err != nil {
 			return err
@@ -268,7 +247,6 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 		return err
 	}
 	s.Stopped = now()
-	stopped := time.Now()
 
 	d.say("Deploy the destination, only with the read-only password")
 	password = randomHex(24)
@@ -281,9 +259,6 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 	if err := d.prepare(ctx, destination, f, manifest); err != nil {
 		return err
 	}
-	if d.large != nil {
-		d.large.out.Seconds.Stop, d.large.out.Seconds.Destination = stopped.Sub(asked).Seconds(), time.Since(stopped).Seconds()
-	}
 	for _, mode := range d.modes() {
 		d.say("Restore: " + mode)
 		if d.loss != nil { // The source does not exist now.
@@ -294,12 +269,6 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 		out, err := d.restore(ctx, destination, mode, read.endpoint, zone.Name, manifest)
 		if err != nil {
 			return fmt.Errorf("%s: %w", mode, err)
-		}
-		if d.large != nil {
-			d.say("Check all data of the copy")
-			if err := d.large.check(ctx, destination, out, asked); err != nil {
-				return fmt.Errorf("check of the copy: %w", err)
-			}
 		}
 		if d.loss != nil {
 			if err := d.loss.check(ctx, destination, out); err != nil {
@@ -496,10 +465,16 @@ func (d *Driver) create(ctx context.Context, r *Resource, dir string, args []str
 	if err := d.book.save(d.Dir); err != nil {
 		return err
 	}
-	if err := d.change(ctx, dir, args); err != nil {
-		return err
+	failed := d.change(ctx, dir, args)
+	// In the large run, the image refuses the empty volume, so the CLI can report an error.
+	if failed != nil && (d.large == nil || r != d.book.Destination) {
+		return failed
 	}
-	return d.until(ctx, d.Time.Ready, "sign of "+r.Name, func() (bool, error) { return d.find(ctx, r) })
+	err := d.until(ctx, d.Time.Ready, "sign of "+r.Name, func() (bool, error) { return d.find(ctx, r) })
+	if err != nil {
+		return errors.Join(err, failed)
+	}
+	return nil
 }
 
 // isolated proves the region of the zone, and that it has no pull zone.
@@ -596,9 +571,17 @@ func parseEnv(text string) (map[string]string, error) {
 	return values, nil
 }
 
-// deploy writes the settings and the secrets into a private folder, and starts the
-// CLI there. So no secret is an argument. Then it waits for exactly the wanted app.
+// deploy launches an app, and waits for exactly the wanted one.
 func (d *Driver) deploy(ctx context.Context, r *Resource, env, secrets map[string]string) error {
+	if err := d.launch(ctx, r, env, secrets); err != nil {
+		return err
+	}
+	return d.until(ctx, d.Time.Ready, "ready app "+r.Name, func() (bool, error) { return d.live(ctx, r) })
+}
+
+// launch writes the settings and the secrets into a private folder, and starts the CLI
+// there. So no secret is an argument.
+func (d *Driver) launch(ctx context.Context, r *Resource, env, secrets map[string]string) error {
 	dir := filepath.Join(privateDir, r.Dir)
 	path := filepath.Join(d.Dir, dir)
 	if err := os.Mkdir(path, 0o700); err != nil {
@@ -630,12 +613,7 @@ func (d *Driver) deploy(ctx context.Context, r *Resource, env, secrets map[strin
 		return platform.Plain("templates/check.sh refuses the settings")
 	}
 	args := []string{"apps", "deploy", "--container", container, "--profile", d.Config.Profile, "--output", "json"}
-	err = d.create(ctx, r, dir, args)
-	os.RemoveAll(path) // Before the long wait. The cleanup looks again.
-	if err != nil {
-		return err
-	}
-	return d.until(ctx, d.Time.Ready, "ready app "+r.Name, func() (bool, error) { return d.live(ctx, r) })
+	return d.create(ctx, r, dir, args)
 }
 
 // live proves the ID, the name, the digest, the registry, one pod, one attached

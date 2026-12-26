@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,33 +57,13 @@ func LoadScript(l Layout, first, last, waiting int) (string, error) {
 	if l.Version != LayoutVersion || first < 0 || last <= first || last > l.Chunks || waiting < 1 {
 		return "", errors.New("the script needs some of the chunks of the layout, and a limit for the change files")
 	}
-	layout, err := json.Marshal(l)
-	if err != nil {
-		return "", err
-	}
 	var b strings.Builder
 	b.WriteString(scriptHead + scriptWAL + scriptTime("began"))
 	if first == 0 {
-		// The two parts are one transaction, like in prepare.
-		fmt.Fprintf(&b, "begin;%s;\ninsert into magic_scale.layout values (%s::jsonb);\ncommit;\n", schema, quoted(string(layout)))
+		b.WriteString(scriptTables(l))
 	}
-	columns := []string{"'begin'"}
-	for _, t := range tables {
-		fmt.Fprintf(&b, "prepare chunk_%s (bytea, bigint, bigint, int, text) as %s;\n", t.name, t.insertChunk())
-		columns = append(columns, fmt.Sprintf(`format('execute chunk_%s (''\x%s'', %%s, %%s, %%s, ''%[1]s'')', chunk * %[3]d + 1, (chunk + 1) * %[3]d, chunk)`,
-			t.name, hex.EncodeToString([]byte(l.Seed)), t.rows))
-	}
-	columns = append(columns, "'commit'")
-	for _, t := range tables {
-		columns = append(columns, "'vacuum (freeze) magic_scale."+t.name+"'")
-	}
-	columns = append(columns, quoted(waitWaiting(waiting)))
-	// psql runs each column as its own command, and stops at the first error.
-	fmt.Fprintf(&b, "select %s\n  from generate_series(%d::bigint, %d) chunk order by chunk \\gexec\n", strings.Join(columns, ",\n  "), first, last-1)
-	for _, t := range tables {
-		fmt.Fprintf(&b, "vacuum (freeze, analyze) magic_scale.%s;\n", t.name)
-	}
-	b.WriteString(scriptTime("ended") + scriptWritten)
+	b.WriteString(scriptChunks(l, fmt.Sprintf("generate_series(%d::bigint, %d) chunk", first, last-1), "freeze", waitWaiting(waiting)))
+	b.WriteString(scriptVacuum + scriptTime("ended") + scriptWritten)
 	if last == l.Chunks {
 		var sums []string
 		for _, t := range tables {
@@ -95,6 +74,77 @@ func LoadScript(l Layout, first, last, waiting int) (string, error) {
 	b.WriteString("select 'complete', 'yes';\n")
 	return b.String(), nil
 }
+
+// inParts makes a script for a program that starts it several times: one time with only
+// first=on, then parts times at the same moment with only middle=on and a different part,
+// and then one time with only last=on. The variables are those of psql.
+func inParts(first, middle, last string) string {
+	return scriptHead + "\\if :first\n" + first + "\\endif\n\\if :middle\n" + middle + "\\endif\n\\if :last\n" + last + "\\endif\n"
+}
+
+// onePart selects the chunks of one part.
+const onePart = " where chunk % :parts = :part"
+
+// loadWAL is for the time of LoadParts. A volume writes about 10 MB each second, so the
+// written bytes decide the speed. With the 128 MB of the image, a checkpoint comes between
+// a chunk and its vacuum, and the vacuum then writes the pages into the change files again.
+const loadWAL = `alter system set max_wal_size = '1GB';
+alter system set min_wal_size = '1GB';
+select pg_reload_conf() \g /dev/null
+`
+
+const usualWAL = `alter system reset max_wal_size;
+alter system reset min_wal_size;
+select pg_reload_conf() \g /dev/null
+`
+
+// LoadParts makes the tables, and writes all chunks before last. See inParts. It is for a
+// database without an archive, so it does not wait for one. It prints only the times.
+func LoadParts(l Layout, last int) (string, error) {
+	if l.Version != LayoutVersion || last < 1 || last > l.Chunks {
+		return "", errors.New("the script needs some of the chunks of the layout")
+	}
+	// Only one vacuum of a table can run. The last one finds all that the others skip.
+	return inParts(scriptTime("began")+loadWAL+scriptTables(l),
+		scriptChunks(l, fmt.Sprintf("generate_series(0::bigint, %d) chunk", last-1)+onePart, "freeze, skip_locked"),
+		scriptVacuum+usualWAL+scriptTime("ended")+"select 'complete', 'yes';\n"), nil
+}
+
+// scriptTables makes the tables. The two parts are one transaction, like in prepare.
+func scriptTables(l Layout) string {
+	layout, _ := json.Marshal(l) // It has only text and numbers.
+	return fmt.Sprintf("begin;%s;\ninsert into magic_scale.layout values (%s::jsonb);\ncommit;\n", schema, quoted(string(layout)))
+}
+
+// scriptChunks writes each chunk in its own transaction, and then does the vacuum and the
+// other commands.
+func scriptChunks(l Layout, from, vacuum string, then ...string) string {
+	var b strings.Builder
+	columns := []string{"'begin'"}
+	for _, t := range tables {
+		fmt.Fprintf(&b, "prepare chunk_%s (bytea, bigint, bigint, int, text) as %s;\n", t.name, t.insertChunk())
+		columns = append(columns, fmt.Sprintf(`format('execute chunk_%s (''\x%s'', %%s, %%s, %%s, ''%[1]s'')', chunk * %[3]d + 1, (chunk + 1) * %[3]d, chunk)`,
+			t.name, hex.EncodeToString([]byte(l.Seed)), t.rows))
+	}
+	columns = append(columns, "'commit'")
+	for _, t := range tables {
+		columns = append(columns, "'vacuum ("+vacuum+") magic_scale."+t.name+"'")
+	}
+	for _, command := range then {
+		columns = append(columns, quoted(command))
+	}
+	// psql runs each column as its own command, and stops at the first error.
+	fmt.Fprintf(&b, "select %s\n  from %s order by chunk \\gexec\n", strings.Join(columns, ",\n  "), from)
+	return b.String()
+}
+
+// scriptVacuum is the end of each load.
+var scriptVacuum = func() (all string) {
+	for _, t := range tables {
+		all += "vacuum (freeze, analyze) magic_scale." + t.name + ";\n"
+	}
+	return all
+}()
 
 // scriptServer prints what describe and measure read.
 var scriptServer = "select 'server', concat_ws('|', timeline, id, version) from (" + serverQuery + ") s (version, id, timeline);\n" +
@@ -121,19 +171,30 @@ select 'complete', 'yes';
 // CheckScript reads all rows through the primary keys, checks all indexes, and
 // lists the orders. It changes nothing.
 func CheckScript(l Layout) (string, error) {
+	first, middle, last, err := checkSteps(l, "")
+	return scriptHead + first + middle + last, err
+}
+
+// CheckParts has the same queries, but reads the chunks in several parts. See inParts.
+// The lines of the chunks need a sort by their number.
+func CheckParts(l Layout) (string, error) {
+	first, middle, last, err := checkSteps(l, onePart)
+	return inParts(first, middle, last), err
+}
+
+func checkSteps(l Layout, which string) (first, middle, last string, _ error) {
 	if l.Version != LayoutVersion || l.Chunks < 1 {
-		return "", errors.New("the script needs a layout")
+		return "", "", "", errors.New("the script needs a layout")
 	}
-	var b strings.Builder
-	b.WriteString(scriptHead + scriptTime("began") + scriptServer + "set enable_seqscan = off;\n")
+	const keys = "set enable_seqscan = off;\n"
 	var sums, outside []string
 	for _, t := range tables {
 		sums = append(sums, fmt.Sprintf("(select concat_ws(':', %s) from magic_scale.%s t where id between chunk * %d + 1 and (chunk + 1) * %[3]d)", chunkDigest, t.name, t.rows))
 		outside = append(outside, fmt.Sprintf("(select count(*) from magic_scale.%s where id < 1 or id > %d)", t.name, int64(l.Chunks)*t.rows))
 	}
-	fmt.Fprintf(&b, "select 'chunk', concat_ws(' ', chunk, %s)\n  from generate_series(0::bigint, %d) chunk order by chunk;\n", strings.Join(sums, ",\n  "), l.Chunks-1)
-	fmt.Fprintf(&b, "select 'outside', %s;\n", strings.Join(outside, " + "))
-	b.WriteString(`reset enable_seqscan;
+	first = scriptTime("began") + scriptServer
+	middle = keys + fmt.Sprintf("select 'chunk', concat_ws(' ', chunk, %s)\n  from generate_series(0::bigint, %d) chunk%s order by chunk;\n", strings.Join(sums, ",\n  "), l.Chunks-1, which)
+	last = keys + fmt.Sprintf("select 'outside', %s;\n", strings.Join(outside, " + ")) + `reset enable_seqscan;
 begin;
 create extension if not exists amcheck;
 create temp view all_indexes as select indexrelid, indisprimary, indisvalid and indisready as good
@@ -144,8 +205,8 @@ rollback;
 select 'orders', coalesce(string_agg(concat_ws('-', first, nullif(last, first)), ' ' order by first), '') from (select min(n) as first, max(n) as last
   from (select n, n - row_number() over (order by n) as run from magic_scale.orders) o group by run) runs;
 select 'wrong', (select count(*) from magic_scale.orders where not ` + orderIsCorrect + `) || ' ' || (` + wrongAccounts + `);
-` + scriptTime("ended") + "select 'complete', 'yes';\n")
-	return b.String(), nil
+` + scriptTime("ended") + "select 'complete', 'yes';\n"
+	return first, middle, last, nil
 }
 
 // OrderScript writes one order. The variable n of psql has its number. The last line
@@ -341,28 +402,13 @@ func (s Scan) Orders(j Journal, backup time.Time) Loss {
 	return j.compareAll(s.orders, s.wrong[0], s.wrong[1], backup)
 }
 
-var acceptsWrites = regexp.MustCompile(`(?m)^(\S+ \S+) (?:UTC|GMT) .*LOG:  database system is ready to accept connections`)
-
-// PhasesFromCopy is PhasesFromLog for a restore that a person started, and not the
-// image. The log does not show the start of the copy, so copied is its measured
-// time. The copy ended directly before Postgres started. The phase "ready" starts at
-// the given moment.
-func PhasesFromCopy(log string, copied time.Duration, since time.Time) ([]Phase, error) {
-	first, _, _ := strings.Cut(log, " UTC ")
-	started, err := time.Parse("2006-01-02 15:04:05.999", first)
-	if err != nil {
-		return nil, errors.New("the log does not begin with a time in UTC")
-	}
-	list, err := PhasesFromLog(log, started)
-	if err != nil {
-		return nil, err
-	}
-	list[0].Start, list[0].Source = started.Add(-copied), "seconds of the copy, and log of Postgres"
-	for _, m := range acceptsWrites.FindAllStringSubmatch(log, -1) {
-		at, err := time.Parse("2006-01-02 15:04:05.999", m[1])
-		if err == nil && !at.Before(list[1].End) {
-			return slices.Concat(list, []Phase{{Name: PhaseReady, Start: since, End: at, Source: "log of Postgres"}}), nil
+// Lacks returns the orders that were confirmed before the moment, but are not in the output
+// of CheckScript.
+func (s Scan) Lacks(j Journal, until time.Time) (missing []int64) {
+	for _, o := range j.Orders {
+		if !o.Confirmed.IsZero() && o.Confirmed.Before(until) && !s.orders[o.N] {
+			missing = append(missing, o.N)
 		}
 	}
-	return nil, errors.New("the log has no moment when the copy accepted writes")
+	return missing
 }

@@ -173,20 +173,20 @@ func TestScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	who := []string{"-profile", fake.Config.Profile, "-registry", fake.Config.Registry}
-	if code, out := do(append([]string{"plan", "-spec", spec}, who...)...); code != 0 || !strings.Contains(out, "loss of writes: not measured") || !strings.Contains(out, "at most 1.00 USD (allowance)") {
+	if code, out := do(append([]string{"plan", "-spec", spec}, who...)...); code != 0 || !strings.Contains(out, "restore: by the image, with RESTORE_APPROVAL") || !strings.Contains(out, "at most 1.00 USD (allowance)") {
 		t.Errorf("%d\n%s", code, out)
 	}
 	if code, out := do(append([]string{"plan", "-spec", spec, "-gb", "3"}, who...)...); code != 1 || !strings.Contains(out, "do not use -image and -gb") {
 		t.Errorf("%d\n%s", code, out)
 	}
-	if code, out := do(append([]string{"plan", "-spec", "../../scale-10gb.example.json"}, who...)...); code != 1 || !strings.Contains(out, "image:") || !strings.Contains(out, "allowance") {
+	if code, out := do(append([]string{"plan", "-spec", "../../scale.example.json"}, who...)...); code != 1 || !strings.Contains(out, "image:") || !strings.Contains(out, "allowance") {
 		t.Errorf("the example: %d\n%s", code, out)
 	}
-	if code, out := do("rehearse", "-dir", dir+"-rehearsal", "-repo", "../../../../..", "-spec", spec); code != 0 || !strings.Contains(out, "SIMULATED result=pass modes=[latest] cleanup=complete") {
+	if code, out := do("rehearse", "-dir", dir+"-rehearsal", "-repo", "../../../../..", "-spec", spec); code != 0 || !strings.Contains(out, "SIMULATED result=pass modes=[restore-approval] cleanup=complete") {
 		t.Errorf("%d\n%s", code, out)
 	}
 	code, out := do(append(append([]string{"run", "-spec", spec, "-repo", "../../../../.."}, who...), program...)...)
-	if code != 0 || !strings.Contains(out, "modes=[latest] cleanup=complete\ndata=75.0 MB integrity=good rpo=not-measured\n") {
+	if code != 0 || !strings.Contains(out, "modes=[restore-approval] cleanup=complete\ndata=75.0 MB integrity=good rpo=not-measured\n") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	if left := p.Left(); !slices.Equal(left, foreign) {
@@ -194,33 +194,19 @@ func TestScale(t *testing.T) {
 	}
 }
 
-// TestFull uses the 80 GB specification of the repository. Without a signature, nothing
-// starts. The preflight works with the stand-in.
+// TestFull shows the plan of the run with 80 GB. It starts nothing.
 func TestFull(t *testing.T) {
-	p, dir, program := account(t)
-	who := []string{"-profile", fake.Config.Profile, "-registry", fake.Config.Registry, "-repo", "../../../../.."}
-	example := "../../scale-80gb.json"
-	if code, out := do(append([]string{"plan", "-spec", example}, who...)...); code != 1 || !strings.Contains(out, "signed_off") {
-		t.Errorf("without a signature: %d\n%s", code, out)
-	}
-	text, _ := os.ReadFile(example)
-	spec := filepath.Join(filepath.Dir(dir), "spec.json")
-	if err := os.WriteFile(spec, []byte(strings.Replace(string(text), `"signed_off": ""`, `"signed_off": "test"`, 1)), 0o600); err != nil {
+	s := fake.Full()
+	s.Budget.Limit, s.Budget.Allowance.USD = 270, 270
+	text, _ := json.Marshal(s)
+	spec := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(spec, text, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := do(append([]string{"plan", "-spec", spec}, who...)...); code != 0 || !strings.Contains(out, "copy: needs 90.2 GB at most") {
-		t.Errorf("plan: %d\n%s", code, out)
-	}
-	who = append(append(who, program...), "-spec", example)
-	if code, out := do(append([]string{"run"}, who...)...); code != 1 || !strings.Contains(out, "signed_off") || len(p.Calls()) > 0 {
-		t.Errorf("run without a signature: %d %q\n%s", code, p.Calls(), out)
-	}
-	who[len(who)-1] = spec
-	code, out := do(append([]string{"preflight"}, who...)...)
-	if code != 0 || !strings.Contains(out, "result=room-proven") || !strings.Contains(out, "recover_wants=91756328424 enough=true") {
-		t.Errorf("preflight: %d\n%s", code, out)
-	}
-	if left := p.Left(); !slices.Equal(left, foreign) {
-		t.Errorf("left: %q", left)
+	code, out := do("plan", "-spec", spec, "-profile", fake.Config.Profile, "-registry", fake.Config.Registry)
+	for _, want := range []string{"80.0 GB in 2388 chunks", "2 with 100 GB", "so 23 hours together", "at most 270.00 USD", "Below 6.0 GB, the run stops", `"BACKUPS": "off"`} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("%d: the plan does not have %q:\n%s", code, want, out)
+		}
 	}
 }
