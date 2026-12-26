@@ -133,6 +133,8 @@ func (d *Driver) test(ctx context.Context) error {
 		return d.outage(ctx)
 	case Soak:
 		return d.soak(ctx)
+	case NoVolume:
+		return d.noVolume(ctx)
 	default:
 		return d.sidecar(ctx)
 	}
@@ -190,8 +192,13 @@ func (d *Driver) permitted(dir string, args []string) bool {
 		head := d.head(container)
 		return dir == emptyDir && r.State == Owned && r.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head)
 	}
-	if l.Hook != nil && (l.Hook.State == Creating && is(hookDir, "apps deploy --container "+receiver) || inside(l.Hook, receiver) ||
-		l.App.State == Owned && len(args) > 2 && logPath.MatchString(args[2]) && strings.HasPrefix(args[2], "/mc/apps/"+l.App.ID+"/logs?") && is(emptyDir, "api GET", args[2])) {
+	log := func(r *Resource) bool {
+		return r.State == Owned && len(args) > 2 && logPath.MatchString(args[2]) && strings.HasPrefix(args[2], "/mc/apps/"+r.ID+"/logs?") && is(emptyDir, "api GET", args[2])
+	}
+	if l.Hook != nil && (l.Hook.State == Creating && is(hookDir, "apps deploy --container "+receiver) || inside(l.Hook, receiver) || log(l.App)) {
+		return true
+	}
+	if l.Bare != nil && (l.Bare.State == Creating && is(bareDir, "apps deploy --container "+database) || log(l.App) || log(l.Bare)) {
 		return true
 	}
 	return slices.ContainsFunc(l.Config.target(*l.App).Containers, func(c platform.TargetContainer) bool { return inside(l.App, c.Name) })
@@ -422,19 +429,19 @@ func (d *Driver) live(ctx context.Context) error {
 		return errors.Join(err, platform.Plain("the app is not in the list"))
 	}
 	var a platform.Answers
+	var err error
+	if a.Endpoints, err = d.noEndpoint(ctx, r); err != nil {
+		return err
+	}
 	for _, x := range []struct {
 		op   platform.Op
 		into *[]byte
-	}{{platform.ListEndpoints, &a.Endpoints}, {platform.ShowApp, &a.Show}, {platform.GetApp, &a.Get}} {
+	}{{platform.ShowApp, &a.Show}, {platform.GetApp, &a.Get}} {
 		reply, err := d.read(ctx, x.op, r)
 		if err != nil {
 			return err
 		}
 		*x.into = reply.Out
-	}
-	var endpoints []jsontext.Value
-	if json.Unmarshal(a.Endpoints, &endpoints) != nil || endpoints == nil || len(endpoints) > 0 {
-		return stop("there is no proof that the app has no endpoint")
 	}
 	list, text, err := d.volumes(ctx, r)
 	if err != nil {
@@ -454,6 +461,19 @@ func (d *Driver) live(ctx context.Context) error {
 	return d.save()
 }
 
+// noEndpoint proves that the app has no endpoint, and returns the answer.
+func (d *Driver) noEndpoint(ctx context.Context, r *Resource) ([]byte, error) {
+	reply, err := d.read(ctx, platform.ListEndpoints, r)
+	if err != nil {
+		return nil, err
+	}
+	var endpoints []jsontext.Value
+	if json.Unmarshal(reply.Out, &endpoints) != nil || endpoints == nil || len(endpoints) > 0 {
+		return nil, stop("there is no proof that the app has no endpoint")
+	}
+	return reply.Out, nil
+}
+
 type volume struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -469,7 +489,7 @@ func (d *Driver) volumes(ctx context.Context, r *Resource) (list []volume, text 
 		return nil, nil, platform.Plain("the list of the volumes does not have the known form")
 	}
 	for _, v := range list {
-		if r == d.book.Hook || !identity.MatchString(v.ID) || v.Name != volumeName || len(list) > 1 || r.Volume != "" && v.ID != r.Volume {
+		if r == d.book.Hook || r == d.book.Bare || !identity.MatchString(v.ID) || v.Name != volumeName || len(list) > 1 || r.Volume != "" && v.ID != r.Volume {
 			return nil, nil, stop(r.Name + ": the app has a volume that is not planned, so nothing is changed")
 		}
 	}

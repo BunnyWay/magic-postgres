@@ -296,10 +296,19 @@ func (f *fake) deploy(dir string) (string, int) {
 	}
 	f.number++
 	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, containers: file.App.Containers, secrets: map[string]string{}, starts: 1}
-	if _, ok := a.containers[receiver]; !ok {
+	if db, ok := a.containers[database]; ok && len(db.Volumes) > 0 {
 		a.volume = "volume-" + a.id
+		if f.fault == "warning with a volume" {
+			a.say("WARNING MP206")
+		} else if f.fault == "volume not clear" {
+			a.say("WARNING MP223")
+		}
+	} else if ok && f.fault != "no warning" {
+		a.say("WARNING MP206")
 	}
-	a.say("INFO MP201")
+	if a.volume != "" || f.fault != "no start" {
+		a.say("INFO MP201")
+	}
 	for line := range strings.Lines(string(env)) {
 		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
 		a.secrets[name] = value

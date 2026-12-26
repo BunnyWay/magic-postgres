@@ -31,7 +31,7 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 | Subject | Value |
 |---|---|
 | Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
-| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 1.5 hours more. |
+| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. The steps by hand need about 15 minutes more. |
 | Cost | `plan` shows it. It is an allowance, and never a measured cost. |
 | Limit | 1000 USD for one round. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
@@ -64,11 +64,11 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 The table shows the exact steps of each open run by hand. Save the result with its files:
 
 ```sh
-/tmp/live record "${options[@]}" -only load/load-and-replay -result pass \
-  -evidence FILE -gone FILE -value archive_delay_s=2 -value stop_s=5 -value missing_rows=0
+/tmp/live record "${options[@]}" -only soak/samples -result pass \
+  -evidence FILE -gone FILE
 ```
 
-`-gone` is the proof that all resources are gone. A value above its limit makes the result a failure.
+`-gone` is the proof that all resources are gone. If the run has values, add `-value NAME=NUMBER` for each one. A value above its limit makes the result a failure.
 
 The table also shows what a command for the run still needs.
 
@@ -91,9 +91,9 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 
 | Folder | Runs of the list |
 |---|---|
-| [reliability](reliability/README.md) | Restart, sidecar, outage of S3, and soak |
+| [reliability](reliability/README.md) | Restart, sidecar, outage of S3, missing volume, and soak |
 | [recoveryguard](recoveryguard/README.md) | Guard of an empty volume |
-| [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, and the restore by the image |
+| [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, the restore by the image, and the write load |
 | [update](update/README.md) | Update and rollback, also after a crash and during an outage of S3 |
 | [rpo](rpo/README.md) | Crash |
 | [tls](tls/README.md) | Access from outside, and the staging certificate |

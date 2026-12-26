@@ -103,6 +103,8 @@ type unit struct {
 	// stopped is the proof that no instance runs. approval is from the log of this app.
 	stopped  bool
 	approval string
+	// found gets the app after each good look at it. Nil is no function.
+	found func(reliability.Resource)
 }
 
 func (u *unit) save() error { return save(filepath.Join(u.dir, ledgerFile), u.book) }

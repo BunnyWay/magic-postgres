@@ -1,14 +1,15 @@
 # Reliability tests on Magic Containers
 
-Three small, isolated tests, and one soak of up to 24 hours. Each run creates its own private app, and removes it.
+Four small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
 
-**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed a rehearsal with 60 minutes of load for the old image. The run of 24 hours with the candidate is still open.**
+**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed a rehearsal with 60 minutes of load for the old image. The run of 24 hours with the candidate is still open.** The track `no-volume` passed only with local containers.
 
 | Track | What it does | Own resources |
 |---|---|---|
 | `persistence` | Rows stay after a restart, and after a planned stop and start, on the same volume. The image refuses a second start with `MP208`. | App |
 | `s3-outage` | Closes the name of S3 in the container of its own app. Writes continue, the status shows it, and all change files arrive later. | App, zone |
 | `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the pod are refused. No endpoint. | App with two containers |
+| `no-volume` | Starts two apps with `BACKUPS=off`. Both logs show the start, `MP201`. Only the app without a volume warns with `MP206`. The app with a volume shows no `MP223`. | Two apps, one volume |
 | `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. | App with 10 GB, zone, receiver with a public address |
 
 ## Run
@@ -20,7 +21,7 @@ up=$HOME/.local/state/magic-postgres-reliability    # not in a repository, and n
 mkdir -p -m 700 "$up/runs"
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-track=persistence    # or s3-outage, or sidecar
+track=persistence    # or s3-outage, sidecar, or no-volume
 
 "$up/reliability" plan -track $track -profile default -registry 1249 -image $image -allowance-usd 2
 

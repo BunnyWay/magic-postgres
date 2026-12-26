@@ -76,6 +76,7 @@ func TestRealImage(t *testing.T) {
 			var store *s3.Server
 			var public *docker.Network
 			var trust []byte
+			var bare *docker.Container // the app without a volume
 			containers := map[string]*docker.Container{}
 			docker1 := func(args ...string) string {
 				out, err := exec.Command("docker", args...).CombinedOutput()
@@ -96,6 +97,10 @@ func TestRealImage(t *testing.T) {
 				}
 			}
 			f.started = func(a *fakeApp) {
+				if len(a.containers[database].Volumes) == 0 && track == NoVolume {
+					bare = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env})
+					return
+				}
 				if hook, ok := a.containers[receiver]; ok {
 					public = docker.NewPublicNetwork(t)
 					containers[receiver] = docker.Start(t, docker.Options{Image: image, Env: hook.Env, Ports: []string{fmt.Sprint(hookPort)},
@@ -129,14 +134,22 @@ func TestRealImage(t *testing.T) {
 				}
 			}
 			f.stopped = func(a *fakeApp) {
+				if a.volume == "" && bare != nil {
+					bare.Stop()
+					return
+				}
 				for name := range a.containers {
 					if name != client { // It is in the network of the database.
 						containers[name].Stop()
 					}
 				}
 			}
-			f.log = func(*fakeApp) (list []object) {
-				for line := range strings.Lines(docker1("logs", "--timestamps", containers[database].ID)) {
+			f.log = func(a *fakeApp) (list []object) {
+				c := containers[database]
+				if a.volume == "" {
+					c = bare
+				}
+				for line := range strings.Lines(docker1("logs", "--timestamps", c.ID)) {
 					at, text, _ := strings.Cut(line, " ")
 					if moment, err := time.Parse(time.RFC3339, at); err == nil {
 						list = append(list, object{"time": moment, "stream": "stdout", "log": text})

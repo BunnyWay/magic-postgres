@@ -6,6 +6,7 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 |---|---|
 | [Refusal](#refusal) | Passed on Magic Containers with the candidate `10e3089` (`f9a7b1613b1c`), runs `d3c357a0` (source) and `124f79ae` (second app) |
 | [Restore with an approval](#restore-with-an-approval) | Passed on Magic Containers with the private candidate `10e3089` (`f9a7b1613b1c`), runs `f146be32`, `80a273dc`, and `ca1c6354` |
+| [Write load](#write-load) | Passed only with local containers |
 
 ## Refusal
 
@@ -52,13 +53,14 @@ image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 
 ## Restore with an approval
 
-The run does the steps of [docs/restore.md](../../../docs/restore.md) with encrypted backups. No app has a command, and the source has no `BACKUP_NAME`, so its app ID is the name. Three groups run at the same time, each one with its own zone:
+The run does the steps of [docs/restore.md](../../../docs/restore.md) with encrypted backups. No app has a command, and the source has no `BACKUP_NAME`, so its app ID is the name. Four groups run at the same time, each one with its own zone:
 
 | Group | Apps | Cases |
 |---|---|---|
 | `lost` | 3 | **Lost volume:** refusal, approval, restore, new full backup. **Same approval again:** a restart is a normal start, and a second empty volume refuses with `MP417`. |
 | `copy` | 3 | **Copy** into a new backup name: the files of the original do not change, and the jobs are off. **Moment:** only the rows before `RESTORE_TO` are there. |
 | `interrupted` | 2 | **Interrupted restore:** a stop after `MP406`, then the same approval on the same volume. |
+| `load` | 2 | **Write load:** writes, a restart during writes, and a restore. No confirmed row is missing. |
 
 ### Proofs
 
@@ -83,7 +85,7 @@ options=(-profile default -registry 1249 -image "$image" -allowance-usd 2)
 
 "$up/nativestart" restore-plan "${options[@]}"    # starts nothing
 
-# This creates resources that cost money: 3 zones and 8 apps.
+# This creates resources that cost money: 4 zones and 10 apps.
 "$up/nativestart" restore "${options[@]}" -minutes 45 -root "$up/restore" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. This removes what all dead runs below the folder left.
@@ -97,6 +99,31 @@ options=(-profile default -registry 1249 -image "$image" -allowance-usd 2)
 - Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`.
 - Exit code 0 is a pass of all selected groups, 1 a failure, and 2 a wrong option.
 - The result of a group is `evidence/restore.json` in the folder of its source.
+
+### Write load
+
+`-group load` runs only this group:
+
+1. Two sessions write at the same time: one writes orders, and one writes about 150 MB of bulk rows. The database must confirm one order or more between the first and the last bulk transaction. The transaction numbers show it.
+2. It restarts the source during a batch of orders. If the batch was complete, did not start, or ended before the restart, the run fails. It also fails if the numbers of the batch have a gap, or end before the newest order that a look saw.
+3. It writes more orders, waits until all changes are in S3, and compares all rows.
+4. It stops the source, restores the backup into the new volume of a second app, and compares all rows again.
+
+Each order is in `evidence/orders.jsonl` before it goes out. A confirmed order must be there after the restart and after the restore. An order without an answer is unknown. After the restore, the number of all orders must be the same as in the source.
+
+| Fact | Meaning | Limit in the [live list](../README.md) |
+|---|---|---|
+| `archive_seconds` | The longest time from a complete change file to its upload, for each of the three writes. It is an upper limit, and includes the restart. | 60 |
+| `stop_seconds` | From the stop request to the end of the server that had the writes, from its log. The private server of each start does not count. | 30 |
+| `orders_missing` | Confirmed orders that are not in the database | 0 |
+
+The tool only measures the two times. The live list compares them with the limits.
+
+**Not proven, on purpose:**
+
+- That an order commits while one bulk transaction is open
+- The length of a pause
+- The speed of the replay
 
 ### Not proven by a pass
 
@@ -115,8 +142,8 @@ One run, `ca1c6354`, had all three. A different answer fails the run:
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/recoveryguard/...    # 20 seconds, no Docker, no network
+go test -race -short ./test/platform/recoveryguard/...    # 40 seconds, no Docker, no network
 
-# With Docker, 2 minutes. Without the variable, it builds the project.
+# With Docker, 3 minutes. Without the variable, it builds the project.
 GUARD_TEST_IMAGE=IMAGE go test -count=1 -run TestRealRestore -v ./test/platform/recoveryguard/
 ```

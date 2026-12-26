@@ -42,13 +42,14 @@ const (
 	groupLost        = "lost"
 	groupCopy        = "copy"
 	groupInterrupted = "interrupted"
+	groupLoad        = "load"
 )
 
 // Groups has all groups with the number of their apps.
-var Groups = map[string]int{groupLost: 3, groupCopy: 3, groupInterrupted: 2}
+var Groups = map[string]int{groupLost: 3, groupCopy: 3, groupInterrupted: 2, groupLoad: 2}
 
 // GroupNames has the groups in a fixed order.
-var GroupNames = []string{groupLost, groupCopy, groupInterrupted}
+var GroupNames = []string{groupLost, groupCopy, groupInterrupted, groupLoad}
 
 func groupDirs(root string) (dirs []string) {
 	for _, name := range GroupNames {
@@ -99,9 +100,9 @@ func filesScript(n int) string {
 		` -c "select 'files=' || %[1]d"`, n)
 }
 
-// restoreSearches are more words that the restore cases can look for. The last one is
+// restoreSearches are more words that the restore cases can look for. "setting" is
 // for a search that does not know a word with a "_".
-var restoreSearches = []string{codeWrong, codeRestored, codeHeld, codeStopped, approvalName, "setting"}
+var restoreSearches = []string{codeWrong, codeRestored, codeHeld, codeStopped, approvalName, "setting", wordStarts, wordAsked, wordEnded, wordCut}
 
 var (
 	granted      = regexp.MustCompile(`\[magic\] - The setting is ` + approvalName + `=([A-Za-z0-9][A-Za-z0-9_-]{0,62})/([A-Za-z0-9][A-Za-z0-9_-]{0,62})/([A-Z2-7]{26})(?:\s|\z)`)
@@ -117,7 +118,7 @@ var RestoreNotProven = []string{
 	"A new volume in the same app. Each empty volume is in a new app, so the used approval is also from a different app. Only a local test has the same app: TestApproval in test/image.",
 	"Fencing. The run itself makes sure that only one volume restores.",
 	"The exact time to the first query. The number is an upper limit, because the run looks only each poll_seconds.",
-	"Large data. The database has some MB.",
+	"Large data. The database has some MB, and about 150 MB in the group load.",
 	"The steps in the dashboard. The run uses the CLI.",
 }
 
@@ -260,6 +261,24 @@ func (r *Restore) test(ctx context.Context) error {
 			part{"Interrupted restore: the same approval continues on the same volume", func() (map[string]string, error) {
 				return r.finish(ctx, u, rows, "on", 2)
 			}}, again("Interrupted restore", u))
+	case groupLoad:
+		load, orders := r.newLoad(), ""
+		compare := func(name string, u *unit) part {
+			return part{name, func() (map[string]string, error) {
+				facts, err := load.Compare(ctx, u.book)
+				if err == nil && u != r.source && facts["orders_in_database"] != orders {
+					err = stop("ROWS ARE LOST: the source had " + orders + " orders, and the restored database has " + facts["orders_in_database"])
+				}
+				orders = facts["orders_in_database"]
+				return facts, err
+			}}
+		}
+		parts = append(parts[:4:4], part{"Load: write orders and bulk rows in two sessions", func() (map[string]string, error) { return load.Write(ctx) }},
+			part{"Load: restart the source during the writes", func() (map[string]string, error) { return r.restartUnderLoad(ctx, load) }},
+			part{"Load: write more orders after the restart", func() (map[string]string, error) { return load.More(ctx) }},
+			compare("Load: compare all rows after the restart", r.source), parts[4],
+			refuse("Load", u, lost), approve("Load", u, rows, "on"),
+			compare("Load: compare all rows after the restore", u), again("Load", u))
 	}
 	for _, p := range parts {
 		if err := r.step(p.name, p.do); err != nil {

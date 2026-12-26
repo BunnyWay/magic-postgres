@@ -24,7 +24,7 @@ reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-
       Creates the resources of one test, and removes them.
 reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Removes what a dead run left. It creates nothing.
-T is persistence, s3-outage, sidecar, or soak. Only the soak needs -load-minutes.
+T is persistence, s3-outage, sidecar, soak, or no-volume. Only the soak needs -load-minutes.
 `
 
 func main() {
@@ -45,7 +45,7 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	var c reliability.Config
 	config := func() {
-		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, or soak")
+		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, soak, or no-volume")
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")

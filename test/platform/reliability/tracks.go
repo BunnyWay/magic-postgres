@@ -37,6 +37,8 @@ func notProven(t Track) []string {
 			"A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own app.",
 			"A restore of the data.", "The load of a customer. The writes are small, and come from one connection.",
 			"An event that the receiver got directly before its own restart: its list is in its memory.")
+	case NoVolume:
+		return append(list[:3:3], "The loss of the data without a volume. The test only looks for the warning.")
 	default:
 		return append(list, "The app of a customer. The same image stands in for it.", "Access from other apps, and TLS.")
 	}

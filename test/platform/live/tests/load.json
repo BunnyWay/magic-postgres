@@ -1,15 +1,11 @@
-{"name": "load", "gate": 4, "about": "Write load: archive delay, a clean stop, and all rows after the replay", "runs": [
-  {"name": "load-and-replay", "cases": ["MC-LOAD-REPLAY"], "minutes": 70, "usd": 10,
-   "by_hand": [
-     "Copy driver.py and analyze_replay.py from ~/.local/state/magic-postgres-tuning/runs/35176a5b/evidence. They are not in the repository.",
-     "At the top of driver.py, set DIGEST and IMAGE, and set OUTSIDE to 0. Then: CGO_ENABLED=0 go build -o ~/.local/state/magic-postgres-tuning/bin/replay/compare ./test/tuning/cmd/compare",
-     "Run: python3 -I driver.py run --pilot, and then python3 -I driver.py run. The load is 900,000 rows, and then 90,000 updates in 30 minutes.",
-     "Run: python3 -I analyze_replay.py RUN_FOLDER > RUN_FOLDER/evidence/analysis.txt",
-     "Give each value to the command record. It compares them with the limits.",
-     "For each ID in ledger.json, bunny api GET /mc/apps/ID must give 404. The lists of apps and zones must not have a name of the run. Save this as the proof of the cleanup."],
-   "missing": "The driver of 660 lines in the repository, with the image as an option and with tests. The comparison with the limits is already in the command record.",
+{"name": "load", "gate": 4, "about": "Write load: orders between the first and the last bulk transaction, archive delay, a clean stop, and all rows after a restart and a restore", "runs": [
+  {"name": "load-and-replay", "cases": ["MC-LOAD-REPLAY"], "minutes": 15, "usd": 2,
+   "command": "{bin}/nativestart restore -group load {common} -minutes 45 -root {runs} {program}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "load/*/evidence/restore.json",
+   "expect": {"result": "pass", "class": "platform", "group": "load", "image": "{image}", "cleanup": "complete"}, "gone": "cleanup",
    "values": [
-     {"name": "archive_delay_s", "max": 60},
-     {"name": "stop_s", "max": 30},
-     {"name": "missing_rows", "max": 0}]}
+     {"name": "archive_delay_s", "path": "passed_steps.*.facts.archive_seconds", "max": 60},
+     {"name": "stop_s", "path": "passed_steps.*.facts.stop_seconds", "max": 30},
+     {"name": "missing_rows", "path": "passed_steps.*.facts.orders_missing", "max": 0}]}
 ]}
