@@ -29,7 +29,7 @@ func TestList(t *testing.T) {
 	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/80gb",
-		"retention/plain", "retention/passphrase", "retention/default-days", "soak/24h",
+		"retention/plain", "retention/passphrase", "retention/image", "retention/default-days", "soak/24h",
 		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "tls/outside", "update/plain", "update/backups", "long-outage/update-and-crash", "crash-restart/update-and-rollback"} {
 		if !known[key] {
 			t.Errorf("%s is not in the list", key)
@@ -102,6 +102,14 @@ func TestComplete(t *testing.T) {
 	if calls := r.calls(); calls[0] != "" {
 		t.Errorf("a passed test ran again: %q", calls)
 	}
+	// The list now wants a proof that an old pass does not have.
+	old := must(filepath.Glob(filepath.Join(r.Root, "restore-interrupted", "*", "runs", "interrupted", "*", "evidence", "restore.json")))[0]
+	evidence := must(os.ReadFile(old))
+	must(0, os.WriteFile(old, []byte(strings.Replace(string(evidence), `"encrypted"`, `"other"`, 1)), 0o600))
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
+	must(0, os.Remove(old))
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
+	must(0, os.WriteFile(old, evidence, 0o600))
 	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-a123456789ab.md"))))
 	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "archive_delay_s 14.2", "| yes, evidence |"} {
 		if !strings.Contains(text, want) {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/docker"
 	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 )
@@ -95,7 +97,7 @@ func run(args []string, out, problems io.Writer) int {
 		if err := s.Load(); err != nil {
 			return fail(err)
 		}
-		if err := s.Remove(ctx); err != nil {
+		if err := errors.Join(docker.RemoveRun(s.Book.Name), s.Remove(ctx)); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(out, "cleanup=complete")

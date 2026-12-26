@@ -71,6 +71,9 @@ type Moment struct {
 	Rows   string `json:"rows"`
 }
 
+// MomentNames are the moments that must restore after a deletion.
+var MomentNames = []string{"oldest", "first kept", "newest"}
+
 // Object is one file. Its key starts below the root of the repository.
 type Object struct {
 	Key    string `json:"key"`

@@ -30,19 +30,25 @@ func closeScript(host string) string {
 	return fmt.Sprintf(`{ echo '127.0.0.1 %[1]s # %[2]s'; echo '::1 %[1]s # %[2]s'; sed '/ *%[1]s/s/^/#%[2]s# /' /etc/hosts; } >/tmp/hosts; cat /tmp/hosts >/etc/hosts; echo hosts=closed`, host, mark)
 }
 
+// toolConf writes the settings of the backup tool to $w/conf. The tool reads the password from
+// this file, and never from an argument.
+func toolConf(path string) string {
+	return `p=443; case $S3_ENDPOINT in *:*) p=${S3_ENDPOINT##*:};; esac; ` +
+		`printf '[global]\nrepo1-type=s3\nrepo1-path=` + path + `\nrepo1-s3-endpoint=%s\nrepo1-storage-port=%s\nrepo1-s3-region=%s\nrepo1-s3-bucket=%s\nrepo1-s3-key=%s\nrepo1-s3-key-secret=%s\nrepo1-s3-uri-style=path\nlock-path=%s\nlog-level-console=off\nlog-level-stderr=off\nlog-level-file=off\n' ` +
+		`"${S3_ENDPOINT%:*}" "$p" "${S3_ENDPOINT%%-*}" "$S3_BUCKET" "$S3_BUCKET" "$S3_SECRET_KEY" "$w" >"$w/conf"; `
+}
+
 // lookScript reads the volume, and the list of all files of all places in S3. It
 // changes nothing. The image can write only the ID of an approval to an empty volume,
 // so this file is not an entry. The sum has the name, the size, and the time of each
-// file. The tool reads the password from a file, and never from an argument.
+// file.
 func lookScript(place string) string {
 	return `umask 077; w=$(mktemp -d /run/guard-XXXXXX); trap 'rm -rf "$w"' EXIT; v=${PGDATA%/*}; ` +
 		`if grep -q ' ` + mount + ` ' /proc/self/mountinfo; then echo volume=attached; else echo volume=none; fi; ` +
 		`echo entries=$(find ` + mount + ` -mindepth 1 ! -path '` + mount + `/lost+found*' ! -path "$v" ! -path "$PGDATA.recovery.json" | wc -l); ` +
 		`if [ -e "$PGDATA/PG_VERSION" ]; then echo database=yes; else echo database=no; fi; ` +
 		`if [ -e "$PGDATA.recovery.json" ]; then echo ticket=yes; else echo ticket=no; fi; ` +
-		`p=443; case $S3_ENDPOINT in *:*) p=${S3_ENDPOINT##*:};; esac; ` +
-		`printf '[global]\nrepo1-type=s3\nrepo1-path=/magic-postgres\nrepo1-s3-endpoint=%s\nrepo1-storage-port=%s\nrepo1-s3-region=%s\nrepo1-s3-bucket=%s\nrepo1-s3-key=%s\nrepo1-s3-key-secret=%s\nrepo1-s3-uri-style=path\nlock-path=%s\nlog-level-console=off\nlog-level-stderr=off\nlog-level-file=off\n' ` +
-		`"${S3_ENDPOINT%:*}" "$p" "${S3_ENDPOINT%%-*}" "$S3_BUCKET" "$S3_BUCKET" "$S3_SECRET_KEY" "$w" >"$w/conf"; ` +
+		toolConf("/magic-postgres") +
 		`pgbackrest --config="$w/conf" --allow-root repo-ls --recurse --output=json >"$w/json"; ` +
 		`grep -oE '"[^"]+":\{[^}]*\}' "$w/json" | grep '"type":"file"' | sort >"$w/all" || true; grep '^"` + place + `/' "$w/all" >"$w/old" || true; ` +
 		`echo files=$(wc -l <"$w/all"); echo sum=$(sha256sum <"$w/all" | cut -c1-64); echo old_files=$(wc -l <"$w/old"); echo old_sum=$(sha256sum <"$w/old" | cut -c1-64); ` +

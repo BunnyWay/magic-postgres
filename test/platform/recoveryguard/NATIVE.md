@@ -4,13 +4,15 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 
 | Run | State |
 |---|---|
-| [Refusal](#refusal) | Passed on Magic Containers with the candidate `10e3089` (`f9a7b1613b1c`), runs `d3c357a0` (source) and `124f79ae` (second app) |
-| [Restore with an approval](#restore-with-an-approval) | Passed on Magic Containers with the private candidate `10e3089` (`f9a7b1613b1c`), runs `f146be32`, `80a273dc`, and `ca1c6354` |
+| [Refusal](#refusal) | Passed on Magic Containers |
+| [Restore with an approval](#restore-with-an-approval) | Passed on Magic Containers |
 | [Write load](#write-load) | Passed only with local containers |
+| Old volume, and backups without a passphrase | Passed on Magic Containers |
+| [Deletion of old backups](#deletion-of-old-backups) | **Failed** on Magic Containers with an earlier image: it deleted the first old full backup, and refused the second one with `MP318`. The image is corrected now. No live run has the correction yet. |
 
 ## Refusal
 
-**State: passed on Magic Containers in DE with real Bunny Storage and the candidate.** The source made a backup, and stopped. The platform started the second app on a new volume. Its log had `MP420`, and no sign of a new database, a start, or a restore in 6 looks. Both apps, their volumes, and the zone were verified removed. The old image `e8159a0` passed before with `MP401`, run `f76d9640`.
+**State: passed on Magic Containers in DE with real Bunny Storage and the candidate.** The source made a backup, and stopped. The platform started the second app on a new volume. Its log had `MP420`, and no sign of a new database, a start, or a restore in 6 looks. Both apps, their volumes, and the zone were verified removed.
 
 ### Steps
 
@@ -53,14 +55,17 @@ image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 
 ## Restore with an approval
 
-The run does the steps of [docs/restore.md](../../../docs/restore.md) with encrypted backups. No app has a command, and the source has no `BACKUP_NAME`, so its app ID is the name. Four groups run at the same time, each one with its own zone:
+The run does the steps of [docs/restore.md](../../../docs/restore.md). Only the app of the group `deletion` has a command. The source of the other groups has no `BACKUP_NAME`, so its app ID is the name. Five groups run at the same time, each one with its own zone:
 
 | Group | Apps | Cases |
 |---|---|---|
 | `lost` | 3 | **Lost volume:** refusal, approval, restore, new full backup. **Same approval again:** a restart is a normal start, and a second empty volume refuses with `MP417`. |
 | `copy` | 3 | **Copy** into a new backup name: the files of the original do not change, and the jobs are off. **Moment:** only the rows before `RESTORE_TO` are there. |
-| `interrupted` | 2 | **Interrupted restore:** a stop after `MP406`, then the same approval on the same volume. |
+| `interrupted` | 2 | **Interrupted restore:** a stop after `MP406`, then the same approval on the same volume. **Old volume:** the source starts again while the restore is open, and after it. **No passphrase:** a backup, and a restore from it. |
 | `load` | 2 | **Write load:** writes, a restart during writes, and a restore. No confirmed row is missing. |
+| `deletion` | 1 | **Old backups:** the normal program of the image deletes them. See [below](#deletion-of-old-backups). |
+
+`lost`, `copy`, and `load` have a passphrase. The other groups have none.
 
 ### Proofs
 
@@ -69,23 +74,25 @@ The run does the steps of [docs/restore.md](../../../docs/restore.md) with encry
 - **Approval:** the run reads only the setting from the log of the exact app. It must have the ID of this app and its backup name. The run sends it one time, with `apps env set`.
 - **The container has the setting:** `magic-postgres status` shows `Approval used at this start`. After a restart it shows `without an effect`.
 - **One restore:** the log has `MP407` one time. The interrupted restore has two or more `MP406`.
+- **Old volume:** the new log lines of the source have `MP409` with the correct reason: first the open restore, then the older volume. They never have `MP201`, `MP202`, or `MP406`. S3 does not change. Only one of the two apps runs at a time.
+- **Passphrase:** the first bytes of `backup.info` show if the backup is encrypted.
 - **S3:** the run lists the zone from this computer. It compares the name, size, time, and sum of each file.
 - **Times:** from the deploy, and from the approval, to the first query. The run looks each 5 seconds, so they are upper limits. The time from the deploy includes the looks before the approval.
 
 ### Run the restore cases
 
-Use an image that can restore. The old image `e8159a0` cannot. Start this in the root of the repository:
+Use an image that can restore. Start this in the root of the repository:
 
 ```sh
 up=$HOME/.local/state/magic-postgres-reliability
 go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
-mkdir -m 700 "$up/restore"    # only one time
+mkdir -m 700 "$up/restore"    # only one time. For the group deletion, it must be outside of a repository.
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 options=(-profile default -registry 1249 -image "$image" -allowance-usd 2)
 
 "$up/nativestart" restore-plan "${options[@]}"    # starts nothing
 
-# This creates resources that cost money: 4 zones and 10 apps.
+# This creates resources that cost money: 5 zones and 11 apps.
 "$up/nativestart" restore "${options[@]}" -minutes 45 -root "$up/restore" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. This removes what all dead runs below the folder left.
@@ -96,7 +103,7 @@ options=(-profile default -registry 1249 -image "$image" -allowance-usd 2)
 - `-allowance-usd` is for each group.
 - `-group lost` runs only one group. Two commands with different groups can run at the same time.
 - `-files 900` is the number of change files for the interrupted restore. It must be long enough for the stop, which comes up to 23 seconds after the command. If the restore ends before the stop, the run fails, and asks for more.
-- Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`.
+- Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`. Both also remove the local containers and volumes of the group `deletion`.
 - Exit code 0 is a pass of all selected groups, 1 a failure, and 2 a wrong option.
 - The result of a group is `evidence/restore.json` in the folder of its source.
 
@@ -128,12 +135,28 @@ The tool only measures the two times. The live list compares them with the limit
 ### Not proven by a pass
 
 - A sudden loss of the source: it stops cleanly
+- A clone of an old volume. The old volume is that of the source.
 - A used approval on a new volume of the **same** app. `TestApproval` in `test/image` has this case.
 - Automatic takeover, fencing, or large data
 
+## Deletion of old backups
+
+The backups must be older than 14 days, but no app is that old. So a local container makes them with a wrong clock, together with their database. After a restore, the image keeps all backups from before it. So the app gets the database itself, and not a restored one.
+
+1. `TestHistory` in [retention](../retention/README.md) makes 13 backups from 34 days, and packs the volume. This needs Docker.
+2. The run uploads the backups and the volume into a new zone.
+3. The app starts with a `command` that only waits for a database. The run gives it the volume, and the command becomes the normal program of the image.
+4. The log must show `MP201`, and one `MP317` for each old full backup. `MP318` fails the run, and its reason is in the result. `MP319` fails it too.
+5. The app stops. The run reads all files of the zone. Exactly the files that the guide names must be gone, and all others must have the same content. New files of the image are fine.
+6. `TestMoments` restores the oldest, the first kept, and the newest moment in local containers.
+
+`-repo` is this repository. The default is the current folder. The logs of the two tests are in `evidence`.
+
+Not proven: the age of the backups, a deletion after 14 real days, an interrupted deletion, and a restore by the image. The command [retention run](../retention/README.md) interrupts the deletion.
+
 ## What the interrupted restore needs from the platform
 
-One run, `ca1c6354`, had all three. A different answer fails the run:
+The live runs had all three. A different answer fails the run:
 
 1. **Lines of an earlier container.** The log must have the `MP406` of both containers.
 2. **`MP406` in time.** If it arrives very late, the restore can end before the stop.
@@ -142,7 +165,7 @@ One run, `ca1c6354`, had all three. A different answer fails the run:
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/recoveryguard/...    # 40 seconds, no Docker, no network
+go test -race -short ./test/platform/recoveryguard/...    # 1 minute, no Docker, no network
 
 # With Docker, 3 minutes. Without the variable, it builds the project.
 GUARD_TEST_IMAGE=IMAGE go test -count=1 -run TestRealRestore -v ./test/platform/recoveryguard/

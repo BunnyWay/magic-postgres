@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -91,7 +93,7 @@ func newRealPlatform(t *testing.T, image string) *realPlatform {
 
 func (f *realPlatform) driver() *Driver {
 	d := driver(f.fake)
-	d.Class = "local-image"
+	d.Class, d.RemoveDocker = "local-image", nil
 	d.Time.Poll, d.Time.Ready, d.Time.Gone = 500*time.Millisecond, 3*time.Minute, 20*time.Second
 	return d
 }
@@ -120,7 +122,7 @@ func TestRealImage(t *testing.T) {
 	clean(t, f.fake, d)
 }
 
-// TestRealRestore does the restore cases of all groups with the unchanged image. All groups run
+// TestRealRestore does all cases of "nativestart restore" with the unchanged image. All groups run
 // at the same time, like on the platform.
 func TestRealRestore(t *testing.T) {
 	image := realImage(t)
@@ -130,17 +132,19 @@ func TestRealRestore(t *testing.T) {
 	for _, group := range GroupNames {
 		f := newRealPlatform(t, image)
 		platforms[group], runs[group] = f, &Restore{Driver: f.driver(), Group: group, Files: 20}
-		zone := f.hook
+		zone, slow := f.hook, false
 		f.hook = func(call string) {
 			switch zone(call); {
 			case group != groupInterrupted:
 			case strings.HasPrefix(call, "apps env set"):
+				slow = true
 				// A few change files must take as long as the many ones of a live run.
 				f.store.SetFaults(s3.Fault{Delay: time.Second, Match: func(r *http.Request) bool {
 					return r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/0000000100000000/")
 				}})
-			case strings.HasPrefix(call, "apps restart"):
+			case slow && strings.HasPrefix(call, "apps undeploy"):
 				// The stop needs a moment, and the restore still reads slowly then.
+				slow = false
 				time.AfterFunc(5*time.Second, func() { f.store.SetFaults() })
 			}
 		}
@@ -153,6 +157,21 @@ func TestRealRestore(t *testing.T) {
 				}}
 			return local.RoundTrip(r)
 		})}
+	}
+	local := runs[groupDeletion]
+	local.Connect = func(zone, key string) (*retention.Zone, error) {
+		store := platforms[groupDeletion].store
+		return retention.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
+	}
+	local.Test = func(ctx context.Context, name string, env ...string) (string, error) {
+		store, dir := platforms[groupDeletion].store, filepath.Join(local.source.dir, historyDir)
+		if name == "TestMoments" {
+			if err := os.WriteFile(filepath.Join(dir, "ca.pem"), store.CA, 0o600); err != nil {
+				return "", err
+			}
+			env = append(env, fmt.Sprintf("RETENTION_LOCAL_PORT=%d", store.Port))
+		}
+		return retention.GoTest(ctx, "../../..", local.source.book.Run, "", nil, 1, 10*time.Minute, "./test/platform/retention", "^"+name+"$", append(env, "RETENTION_TEST_IMAGE="+image)...)
 	}
 	results, err := RunGroups(t.Context(), dir, c, GroupNames, func(group string) *Restore { return runs[group] })
 	for _, s := range results {

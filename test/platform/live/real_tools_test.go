@@ -11,7 +11,7 @@ import (
 // TestRealTools gives each command of the list to the real tool. A tool first checks its
 // options and its specification, and then asks the CLI for its version. This CLI then stops
 // the tool. It answers start.sh, which asks with timeout before it starts the tool. Only
-// retention is not here: it first wants the image.
+// the tool retention is not here: it first wants the image.
 func TestRealTools(t *testing.T) {
 	if testing.Short() {
 		t.Skip("it builds all tools")
@@ -29,7 +29,7 @@ exec "$STANDIN/path/bunny" "$@"
 `), 0o700))
 	r.Only = nil
 	for _, run := range runs {
-		if run.Command != "" && !strings.HasPrefix(run.Key, "retention/") {
+		if run.Command != "" && !strings.HasPrefix(run.Command, "{bin}/retention ") {
 			r.Only = append(r.Only, run.Key)
 		}
 	}

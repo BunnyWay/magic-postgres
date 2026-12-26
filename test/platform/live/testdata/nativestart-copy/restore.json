@@ -4,6 +4,7 @@
  "cleanup": "complete",
  "image": "IMAGE",
  "group": "copy",
+ "encrypted": "true",
  "times": {
   "copy_approval_to_first_query": "65.2",
   "copy_deploy_to_first_query": "104.4",

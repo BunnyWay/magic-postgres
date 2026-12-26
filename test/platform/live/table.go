@@ -101,7 +101,7 @@ func (c Config) Table(runs []*Run) (Report, error) {
 		case row.Last == nil && other && r.public():
 			row.Note = "the only results are for different images, or for a different text of the README"
 		case row.Last == nil && other:
-			row.Note = "the only results are for different images"
+			row.Note = "the only results are for different images, or do not have all proofs of this list"
 		}
 		report.Rows = append(report.Rows, row)
 	}

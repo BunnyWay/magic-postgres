@@ -100,6 +100,10 @@ type unit struct {
 	// env has the settings of the app that the other apps do not have. Nil is the backup
 	// name of the run, and no approval.
 	env map[string]string
+	// command replaces the program of the image. Nil is the program itself.
+	command []string
+	// was has how often each code was in the log of this app before its last start.
+	was map[string]int
 	// stopped is the proof that no instance runs. approval is from the log of this app.
 	stopped  bool
 	approval string
@@ -188,7 +192,10 @@ func (d *Driver) reserve(root string, c Config, apps int) error {
 		}
 		d.units = append(d.units, u)
 	}
-	d.source, d.guard = d.units[0], d.units[1]
+	d.source = d.units[0]
+	if apps > 1 {
+		d.guard = d.units[1]
+	}
 	return nil
 }
 
@@ -262,17 +269,18 @@ func randomHex(n int) string {
 var secretNames = []string{"SECRET_POSTGRES_PASSWORD", "SECRET_BACKUP_PASSPHRASE", "SECRET_S3_SECRET_KEY"}
 
 // settings returns bunny.jsonc. more has the settings that are not the same in all apps.
-// Only the guard app has a command. The name of the app comes first, because the guard
+// An empty value is no setting. The name of the app comes first, because the guard
 // of the test host reads it there.
-func (c Config) settings(app, endpoint, zone string, more map[string]string, guard bool) ([]byte, error) {
+func (c Config) settings(app, endpoint, zone string, more map[string]string, command []string) ([]byte, error) {
 	type object = map[string]any
 	env := map[string]string{"POSTGRES_PASSWORD": secretNames[0], "BACKUPS": "on", "BACKUP_PASSPHRASE": secretNames[1],
 		"S3_ENDPOINT": endpoint, "S3_BUCKET": zone, "S3_SECRET_KEY": secretNames[2]}
 	maps.Copy(env, more)
+	maps.DeleteFunc(env, func(_, value string) bool { return value == "" })
 	container := object{"image": c.Image, "registry": c.Registry, "endpoints": []string{}, "env": env,
 		"volumes": []object{{"name": volumeName, "mount": mount, "size": volumeGB}}}
-	if guard {
-		container["command"] = idle
+	if command != nil {
+		container["command"] = command
 	}
 	type body struct {
 		Name       string   `json:"name"`
@@ -296,7 +304,7 @@ func Plan(c Config) (string, error) {
 	}
 	part := c.parts(2)
 	source, guard := newUnit("", "RUN1", "", part[0]), newUnit("", "RUN2", "", part[1])
-	text, err := c.settings(guard.book.App.Name, s3Host, source.book.Zone.Name, named(placeName("RUN1")), true)
+	text, err := c.settings(guard.book.App.Name, s3Host, source.book.Zone.Name, named(placeName("RUN1")), idle)
 	if err != nil {
 		return "", err
 	}

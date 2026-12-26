@@ -67,3 +67,29 @@ func (d *Driver) list(ctx context.Context, prefix string) (map[string]string, er
 		q.Set("continuation-token", page.NextContinuationToken)
 	}
 }
+
+// first returns the first bytes of one file. It only reads.
+func (d *Driver) first(ctx context.Context, key string, size int) (string, error) {
+	client := d.S3
+	if client == nil {
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	ctx, cancel := context.WithTimeout(ctx, d.Time.Call)
+	defer cancel()
+	zone := d.source.book.Zone.Name
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+d.endpoint+"/"+zone+"/"+key, nil)
+	if err != nil {
+		return "", platform.Plain("S3: the address is not correct")
+	}
+	s3.Sign(r, nil, zone, d.key, strings.ToLower(region))
+	answer, err := client.Do(r)
+	if err != nil {
+		return "", platform.Plain("S3: no answer")
+	}
+	defer answer.Body.Close()
+	text := make([]byte, size)
+	if _, err := io.ReadFull(answer.Body, text); err != nil || answer.StatusCode != http.StatusOK {
+		return "", platform.Plain(fmt.Sprintf("S3: the file is not readable. The status is %d", answer.StatusCode))
+	}
+	return string(text), nil
+}

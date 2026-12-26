@@ -219,6 +219,17 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 }
 
 func (f *fake) deploy(dir string) (string, int) {
+	link := filepath.Join(dir, ".bunny", "app.json")
+	saved, _ := os.ReadFile(link)
+	for _, a := range f.apps {
+		if strings.Contains(string(saved), `"`+a.id+`"`) && f.fault != "second app" {
+			a.stopped = false
+			if f.started != nil {
+				f.started(a)
+			}
+			return hunter, 0
+		}
+	}
 	var file struct {
 		App struct {
 			Name       string
@@ -245,6 +256,8 @@ func (f *fake) deploy(dir string) (string, int) {
 		}
 	}
 	f.apps = append(f.apps, a)
+	os.Mkdir(filepath.Dir(link), 0o700)
+	os.WriteFile(link, []byte(`{"id": "`+a.id+`"}`), 0o600)
 	if a.db.Command == nil {
 		f.old = 9
 	} else if f.fault == "not empty" {

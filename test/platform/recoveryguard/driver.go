@@ -33,12 +33,17 @@ type Driver struct {
 
 	config Config
 	// units has all apps. The source is the first one, and guard is the second one.
-	units         []*unit
+	units []*unit
+	// RemoveDocker removes what a run left in Docker on this computer. Nil is the real one.
+	RemoveDocker func(run string) error
+
 	source, guard *unit
 	endpoint, key string
 	passphrase    string
-	secrets       []string
-	steps         []reliability.Step
+	// plain leaves the passphrase out, so the backups have no encryption.
+	plain   bool
+	secrets []string
+	steps   []reliability.Step
 }
 
 // Summary is the result of a run. It has no secret and no raw output.
@@ -206,7 +211,9 @@ func (d *Driver) zone(ctx context.Context) (map[string]string, error) {
 }
 
 func (d *Driver) fill(ctx context.Context) (map[string]string, error) {
-	d.passphrase = randomHex(24)
+	if !d.plain {
+		d.passphrase = randomHex(24)
+	}
 	if err := d.deploy(ctx, d.source); err != nil {
 		return nil, err
 	}
@@ -223,7 +230,7 @@ func (d *Driver) fill(ctx context.Context) (map[string]string, error) {
 // stopUnit proves several times that no instance of an app runs. This only keeps S3
 // quiet for the comparison. It is no proof for a takeover.
 func (d *Driver) stopUnit(ctx context.Context, u *unit) error {
-	if err := d.live(ctx, u); err != nil {
+	if _, err := d.exact(ctx, u); err != nil {
 		return err
 	}
 	if err := d.change(ctx, u, emptyDir, d.stopArgs(u)); err != nil {
@@ -247,6 +254,7 @@ func (d *Driver) stopUnit(ctx context.Context, u *unit) error {
 const notIdle = platform.Plain("BLOCKED if the command in bunny.jsonc does not replace the program of the image. See the README")
 
 func (d *Driver) idle(ctx context.Context) (look map[string]string, err error) {
+	d.guard.command = idle
 	if err := d.deploy(ctx, d.guard); err != nil {
 		return nil, errors.Join(err, notIdle)
 	}
@@ -343,10 +351,11 @@ func (d *Driver) forgetArgs(u *unit, name string) []string {
 }
 
 // free tells if an app can start: the source and each other app with the same place in
-// S3 must have the proof of a stop.
+// S3 must have the proof of a stop. Before a new start of the source, all others need it.
 func (d *Driver) free(u *unit) bool {
 	return !slices.ContainsFunc(d.units, func(o *unit) bool {
-		return o != u && !o.stopped && (o == d.source || o.book.App.State != reliability.Planned && o.env["BACKUP_NAME"] == u.env["BACKUP_NAME"])
+		return o != u && !o.stopped && (o == d.source ||
+			o.book.App.State != reliability.Planned && (u == d.source || o.env["BACKUP_NAME"] == u.env["BACKUP_NAME"]))
 	})
 }
 
@@ -358,7 +367,9 @@ func (d *Driver) permitted(u *unit, dir string, args []string) bool {
 	reads := func(words ...string) bool { return is(append(words, d.tail()...)) }
 	switch dir {
 	case appDir:
-		return is(d.deployArgs()) && a.State == reliability.Creating && (u == d.source && z.State == reliability.Owned || u != d.source && d.free(u))
+		first := a.State == reliability.Creating && (u != d.source || z.State == reliability.Owned)
+		again := a.State == reliability.Owned && u.stopped && !u.book.StartAsked.IsZero() && !u.book.Started
+		return is(d.deployArgs()) && (first || again) && d.free(u)
 	case keyDir:
 		return u == d.source && z.State == reliability.Owned && is(d.keyArgs())
 	case emptyDir:
@@ -538,7 +549,7 @@ func (d *Driver) create(ctx context.Context, u *unit, r *reliability.Resource, d
 
 // write saves the settings and the secrets in a private folder. The CLI starts there, so
 // no secret is an argument.
-func (d *Driver) write(u *unit, guard bool) error {
+func (d *Driver) write(u *unit) error {
 	path := filepath.Join(u.dir, appDir)
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return err
@@ -547,33 +558,70 @@ func (d *Driver) write(u *unit, guard bool) error {
 	if more == nil {
 		more = named(placeName(d.source.book.Run))
 	}
-	text, err := d.config.settings(u.book.App.Name, d.endpoint, d.source.book.Zone.Name, more, guard)
+	if d.plain {
+		more = maps.Clone(more)
+		more["BACKUP_PASSPHRASE"] = ""
+	}
+	text, err := d.config.settings(u.book.App.Name, d.endpoint, d.source.book.Zone.Name, more, u.command)
 	if err != nil {
 		return err
 	}
 	values := []string{randomHex(24), d.passphrase, d.key}
-	d.secrets = append(d.secrets, values...)
+	d.secrets = append(d.secrets, slices.DeleteFunc(slices.Clone(values), func(s string) bool { return s == "" })...)
 	if d.leaks(string(text)) {
 		return stop("a secret must not be in bunny.jsonc")
 	}
 	var env strings.Builder
 	for i, name := range secretNames {
+		if values[i] == "" {
+			continue
+		}
 		fmt.Fprintf(&env, "%s=%s\n", name, values[i])
 	}
 	return errors.Join(os.WriteFile(filepath.Join(path, "bunny.jsonc"), text, 0o600),
 		os.WriteFile(filepath.Join(path, ".env"), []byte(env.String()), 0o600))
 }
 
-// deploy starts the CLI in the private folder. Nobody deploys again, so the folder goes.
+// deploy starts the CLI in the private folder. The folder stays until the cleanup, because a
+// new start of the app needs the link that the CLI saves there.
 func (d *Driver) deploy(ctx context.Context, u *unit) error {
-	defer os.RemoveAll(filepath.Join(u.dir, appDir))
-	if err := d.write(u, u == d.guard); err != nil {
+	if err := d.write(u); err != nil {
 		return err
 	}
 	if err := d.create(ctx, u, u.book.App, appDir, d.deployArgs()); err != nil {
 		return err
 	}
 	return d.until(ctx, d.Time.Ready, "ready app", func() error { return d.live(ctx, u) })
+}
+
+// again starts a stopped app with the same volume and the same settings. Nobody repeats it: after
+// an error, the cleanup also looks for a second app.
+func (d *Driver) again(ctx context.Context, u *unit) error {
+	link, _ := os.ReadFile(filepath.Join(u.dir, appDir, ".bunny", "app.json"))
+	if !strings.Contains(string(link), `"`+u.book.App.ID+`"`) {
+		return stop("the CLI did not save the ID of the app in its folder, so a start could create a second app")
+	}
+	u.was = map[string]int{}
+	for _, word := range append([]string{codeOld}, signs...) {
+		if err := d.until(ctx, d.Time.Ready, "log before the start", func() error {
+			found, err := d.search(ctx, u, word)
+			u.was[word] = found[word]
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	u.book.StartAsked, u.book.Started = time.Now().UTC(), false
+	if err := u.save(); err != nil {
+		return err
+	}
+	err := d.change(ctx, u, appDir, d.deployArgs())
+	u.stopped = false
+	if err != nil {
+		return err
+	}
+	u.book.Started = true
+	return u.save()
 }
 
 // live proves the exact app: ID, name, digest, registry, one pod, one attached volume
@@ -750,7 +798,7 @@ func (d *Driver) credentials(ctx context.Context) error {
 // repeat it. The package reliability does the work.
 func (d *Driver) Cleanup(ctx context.Context, dir string) error {
 	cleaner := reliability.Driver{CLI: d.CLI, Class: d.Class, Time: d.Time, Shape: host.Recorded, Log: d.Log}
-	return cleaner.Cleanup(ctx, dir)
+	return errors.Join(d.removeLocal(dir), cleaner.Cleanup(ctx, dir))
 }
 
 // CleanupAll removes what all dead runs in root left, also in the folders of the groups.
@@ -762,7 +810,7 @@ func (d *Driver) CleanupAll(ctx context.Context, root string) error {
 		old, err := ledgers(dir)
 		problems = append(problems, err)
 		for path, l := range old {
-			if l.Closed {
+			if l.Closed && !usesDocker(path) {
 				continue
 			} else if l.Zone == nil {
 				apps = append(apps, path)
@@ -794,7 +842,7 @@ func (d *Driver) cleanup(ctx context.Context) (err error) {
 		if u.book.App.State == reliability.Planned && (u.book.Zone == nil || u.book.Zone.State == reliability.Planned) {
 			// Nothing started, so this needs no answer of the platform.
 			u.book.Closed = true
-			err = errors.Join(err, u.save())
+			err = errors.Join(err, u.save(), d.removeLocal(u.dir))
 			continue
 		}
 		// The cleanup of reliability asks for the version only one time.

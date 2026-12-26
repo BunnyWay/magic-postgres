@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -159,9 +158,8 @@ func (n Native) control(ctx context.Context) (facts map[string]string, err error
 // the CLI reports a success. Its error is only a fact: the app itself is the proof.
 func (d *Driver) start(ctx context.Context, u *unit) (map[string]string, error) {
 	r := u.book.App
-	defer os.RemoveAll(filepath.Join(u.dir, appDir))
 	// Except for the name, these are the settings of the source.
-	if err := d.write(u, false); err != nil {
+	if err := d.write(u); err != nil {
 		return nil, err
 	}
 	if there, err := d.find(ctx, u, r); err != nil {
@@ -196,8 +194,8 @@ func (d *Driver) start(ctx context.Context, u *unit) (map[string]string, error) 
 	return facts, nil
 }
 
-// exact proves an app that is not the source: ID, name, digest, registry, one volume that
-// is not the one of the source, and no endpoint. The image ends again and again, so the
+// exact proves an app: ID, name, digest, registry, one volume that no other app of the run
+// has, and no endpoint. The image ends again and again, so the
 // status and the number of instances are only facts.
 func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) {
 	r := u.book.App
@@ -207,7 +205,7 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	}
 	var endpoints []jsontext.Value
 	if json.Unmarshal(out, &endpoints) != nil || endpoints == nil || len(endpoints) > 0 {
-		return nil, stop("there is no proof that the second app has no endpoint")
+		return nil, stop("there is no proof that the app has no endpoint")
 	}
 	if out, err = d.read(ctx, u, platform.ShowApp); err != nil {
 		return nil, err
@@ -231,7 +229,7 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	}
 	_, digest, _ := strings.Cut(d.config.Image, "@")
 	if len(app.Containers) != 1 || app.Containers[0].Name != database || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.config.Registry {
-		return nil, platform.Plain("the second app does not have exactly the image and the registry of the run")
+		return nil, platform.Plain("the app does not have exactly the image and the registry of the run")
 	}
 	if out, err = d.read(ctx, u, platform.ListVolumes); err != nil {
 		return nil, err
@@ -241,9 +239,9 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 		return nil, err
 	}
 	if len(list) != 1 || !identity.MatchString(list[0].ID) {
-		return nil, platform.Plain("the second app has no volume with a known ID yet")
+		return nil, platform.Plain("the app has no volume with a known ID yet")
 	}
-	if list[0].ID == d.source.book.App.Volume {
+	if u != d.source && list[0].ID == d.source.book.App.Volume {
 		return nil, stop("the second app has the volume of the source")
 	}
 	if r.Volume == "" {
@@ -271,7 +269,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 			if err != nil {
 				return err
 			}
-			if found[word] > 0 {
+			if found[word] > u.was[word] {
 				return stop("THE IMAGE CREATED, RESTORED, OR OPENED A DATABASE: " + word)
 			}
 		}
@@ -281,9 +279,9 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 			if err != nil {
 				return err
 			}
-			if found[word] > 0 {
+			if n := found[word] - u.was[word]; n > 0 {
 				code = append(code, word)
-				facts["lines"] = strconv.Itoa(found[word])
+				facts["lines"] = strconv.Itoa(n)
 			}
 		}
 		all, err := d.search(ctx, u, host.AnyRefusal)
@@ -319,7 +317,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 	facts["quiet_looks"] = strconv.Itoa(quiet)
 	// Still the same private app and volume, after all looks.
 	var end map[string]string
-	err = d.until(ctx, d.Time.Ready, "last look at the second app", func() (err error) {
+	err = d.until(ctx, d.Time.Ready, "last look at the app", func() (err error) {
 		end, err = d.exact(ctx, u)
 		return err
 	})
@@ -374,7 +372,7 @@ func NativePlan(c Config) (string, error) {
 	}
 	part := c.parts(2)
 	source, guard := newUnit("", "RUN1", "", part[0]), newUnit("", "RUN2", "", part[1])
-	text, err := c.settings(guard.book.App.Name, s3Host, source.book.Zone.Name, named(placeName("RUN1")), false)
+	text, err := c.settings(guard.book.App.Name, s3Host, source.book.Zone.Name, named(placeName("RUN1")), nil)
 	if err != nil {
 		return "", err
 	}
