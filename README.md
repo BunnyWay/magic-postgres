@@ -44,7 +44,7 @@ You need:
 - a bunny.net account with Magic Containers, and approval for the cost of the app, the volume, and the storage;
 - Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`. The tests on Magic Containers used [an older build](docs/magic-containers.md#before-you-start);
 - a copy of this repository;
-- the tag and digest of the private candidate image, from its run of "Verify": see [Private release](docs/maintainers/private-release.md);
+- the tag and digest of the private candidate image, from its run of "Verify": see [Publish images](docs/maintainers/publishing.md);
 - [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
 - an [empty storage zone with S3](docs/magic-containers.md#storage-zone), only for this database.
 

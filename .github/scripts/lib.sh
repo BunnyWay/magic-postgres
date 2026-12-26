@@ -1,15 +1,16 @@
 # shellcheck shell=bash
-# Shared checks of the candidates and the release tags. The repository can be private
-# or public. The package must be private. No function changes a visibility.
+# Shared checks of the candidates and the releases. All images go to one public
+# repository on Docker Hub, so each push is public immediately.
 # Each unknown answer is a refusal.
 set -euo pipefail
 
-# The package stays private forever. A public release needs a different package,
-# because a visibility applies to all versions of a package.
-readonly PACKAGE=magic-postgres-candidate
 readonly REPOSITORY=BunnyWay/magic-postgres
-readonly OWNER=${REPOSITORY%%/*}
-readonly REMOTE=ghcr.io/${OWNER,,}/$PACKAGE
+readonly IMAGE=bunnyway/magic-postgres
+readonly REMOTE=docker.io/$IMAGE
+# The name of the built image on the computer of the job. It is no address in a registry.
+# shellcheck disable=SC2034 # The other scripts use it.
+readonly LOCAL=magic-postgres-build
+readonly HUB=https://hub.docker.com/v2
 readonly SUITE=factory/full-suite
 
 # The tags of docs/maintainers/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
@@ -32,26 +33,26 @@ need_commit() {
   need_format "${COMMIT:-}" '[0-9a-f]{40}' "The commit input"
 }
 
-need_run() {
+need_start() {
   [[ ${GITHUB_REPOSITORY:-} == "$REPOSITORY" ]] || refuse "This is a different repository."
   [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]] || refuse "Only a person can start this."
   [[ ${GITHUB_REF:-} == refs/heads/main ]] || refuse "Only main can start this."
+}
+
+need_run() {
+  need_start
   need_commit
 }
 
-need_switch() {
-  [[ ${PUBLISH_SWITCH:-} == enabled ]] || refuse "Publication is off. See docs/maintainers/private-release.md."
-}
-
-# The repository can be private or public. "Internal", or two fields that do not
-# agree, is not an answer that we know.
-need_known_repository() {
+# Only a release needs this. "Internal", or two fields that do not agree, is not an
+# answer that we know.
+need_public_repository() {
   local answer
   answer=$(gh api "repos/$REPOSITORY") || refuse "GitHub does not show the repository."
-  jq -se --arg name "$REPOSITORY" 'length == 1 and (.[0] | .full_name == $name
-      and ([.private, .visibility] | IN([true, "private"], [false, "public"])))' <<<"$answer" >/dev/null 2>&1 \
+  answer=$(jq -ser --arg name "$REPOSITORY" 'if length == 1 and (.[0] | .full_name == $name
+      and ([.private, .visibility] | IN([true, "private"], [false, "public"]))) then .[0].visibility else error("not clear") end' <<<"$answer" 2>/dev/null) \
     || refuse "The answer about the repository is not clear."
-  visibility=$(jq -r .visibility <<<"$answer")
+  [[ $answer == public ]] || refuse "The repository is not public. A release needs a public repository."
 }
 
 # Only GitHub can say what main is now: GITHUB_SHA is main at the start of the run.
@@ -101,104 +102,128 @@ need_full_suite() {
   [[ $answer == success ]] || refuse "The full suite is not green for this commit."
 }
 
-# A push can create a package, and nobody can prove its visibility before that.
-# So the package must exist.
-# GitHub shows the field "repository" to a person, but not to the token of a
-# workflow. Without the field, the link is not proven. Proven is: the token
-# of this private repository can read this private package of the owner.
-need_private_package() {
-  local answer field code
-  need_known_repository
-  # GitHub: if a public repository has access to a private package, its forks can have
-  # it too. So a public repository only builds, and never uses this package.
-  [[ $visibility == private ]] || refuse "A public repository cannot use the private package. See docs/maintainers/private-release.md."
-  answer=$(gh api "orgs/$OWNER/packages/container/$PACKAGE") \
-    || refuse "GitHub does not show the package. Do the bootstrap in docs/maintainers/private-release.md."
-  # It prints the name of the first wrong field, and never a value.
-  field=$(jq -ser --arg name "$PACKAGE" --arg repository "$REPOSITORY" --arg owner "$OWNER" '
-    if length == 1 and (.[0] | type == "object") then .[0] else error("not clear") end
-    | if .name != $name then "name"
-      elif .package_type != "container" then "package_type"
-      elif .visibility != "private" then "visibility"
-      elif .owner.login != $owner then "owner.login"
-      elif has("repository") | not then "none"
-      elif .repository.full_name != $repository then "repository.full_name"
-      elif .repository.private != true then "repository.private"
-      else "none" end' <<<"$answer" 2>/dev/null) \
-    || refuse "The answer about the package is not clear."
-  [[ $field == none ]] || refuse "This is not the private package of this repository. Wrong field: $field."
-  # The second source: the registry itself, without a login.
-  code=$(curl -q -sS --max-time 20 --retry 3 -o /dev/null -w '%{http_code}' \
-    "https://ghcr.io/token?service=ghcr.io&scope=repository:${REMOTE#ghcr.io/}:pull") \
-    || refuse "The registry does not answer."
-  [[ $code == 401 || $code == 403 ]] || refuse "The registry does not refuse an anonymous reader."
+# All tags on Docker Hub, as a list of {tag, digest}. It needs no login.
+# An empty list is an answer only if Docker Hub clearly counts zero tags.
+hub_tags() {
+  local page=1 answer state='{"tags":[],"more":true}'
+  while [[ $(jq .more <<<"$state") == true ]]; do
+    answer=$(curl -q -sS --fail --max-time 20 --retry 3 "$HUB/namespaces/${IMAGE%/*}/repositories/${IMAGE#*/}/tags?page_size=100&page=$page") \
+      || refuse "Docker Hub does not show the tags."
+    state=$(jq -cse --argjson before "$state" '
+      if length == 1 and (.[0] | type == "object" and has("next") and (.count | type == "number") and (.results | type == "array")
+          and all(.results[]; (.name | type == "string") and (.digest | type == "string" and test("\\Asha256:[0-9a-f]{64}\\z"))))
+        then .[0] else error("not clear") end
+      | ($before.tags + [.results[] | {tag: .name, digest}]) as $tags
+      | if ($tags | map(.tag) | length == (unique | length))
+          and (if .next == null then ($tags | length) == .count
+            else (.next | type == "string") and (.results | length > 0) and ($tags | length) < .count end)
+        then {tags: $tags, more: (.next != null)} else error("not clear") end' <<<"$answer" 2>/dev/null) \
+      || refuse "The list of the tags is not clear."
+    page=$((page + 1))
+  done
+  jq -c .tags <<<"$state"
 }
 
-# One JSON object for each version of the package.
-versions() {
-  gh api --paginate "orgs/$OWNER/packages/container/$PACKAGE/versions?per_page=100" \
-    --jq '.[] | {digest: .name, tags: .metadata.container.tags}'
+# The names of all tags in the registry, as a list. It needs no login. This is a second
+# source: the list of Docker Hub can miss a tag for a moment after a push. The registry
+# does not know a repository that never had an image.
+registry_tags() {
+  local token answer
+  token=$(curl -q -sS --fail --max-time 20 --retry 3 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$IMAGE:pull" \
+    | jq -er '.token | strings' 2>/dev/null) || refuse "The token service of Docker does not answer."
+  answer=$(printf 'Authorization: Bearer %s\n' "$token" \
+    | curl -q -sS --max-time 20 --retry 3 -H @- "https://registry-1.docker.io/v2/$IMAGE/tags/list") || refuse "The registry does not show its tags."
+  jq -cse --arg name "$IMAGE" 'if length == 1 and (.[0] | type == "object") then .[0] else error("not clear") end
+    | if .errors == null and .name == $name and (.tags | type == "array" and all(.[]; type == "string")) then .tags
+      elif has("tags") == false and (.errors | length == 1 and .[0].code == "NAME_UNKNOWN" and .[0].detail.name == $name) then []
+      else error("not clear") end' <<<"$answer" 2>/dev/null \
+    || refuse "The list of the registry is not clear."
 }
 
-# The tags in the package decide which tag is next. Other tags do not count. The
-# numbers do not depend on the version of PostgreSQL. A release needs the digest
-# of its last candidate.
+# The tags on Docker Hub decide which tag is next. Other tags do not count. The
+# numbers do not depend on the version of PostgreSQL. With an empty list, only the
+# first candidate of v1 is next. A release needs the digest of its last candidate. Its
+# tag can exist with the same digest: then an earlier run stopped before the end.
+# Both lists must have the same versions. If not, one of them is old, and the last
+# candidate or release can be missing. Only TAG can differ: the caller asks for it.
+# Limit: if both lists miss the same tag, they agree. A direct question needs the exact
+# tag, so it finds the next candidate only with the same version of PostgreSQL. A person
+# checks the rest: see "Old tag lists" in docs/maintainers/publishing.md.
 # Input: TAG, and DIGEST for a release.
 need_next_tag() {
-  local existing answer
-  existing=$(versions) || refuse "GitHub does not show the versions of the package."
-  # The package is never empty, so an empty list is not an answer.
-  answer=$(jq -ser --arg tag "$TAG" --arg digest "${DIGEST:-}" '
+  local existing names answer later
+  existing=$(hub_tags) || exit 1
+  names=$(registry_tags) || exit 1
+  answer=$(jq -er --arg tag "$TAG" --arg digest "${DIGEST:-}" --argjson names "$names" '
     def parts: capture("\\A[1-9][0-9]*\\.[0-9]+-v(?<release>[1-9][0-9]*)(\\.rc(?<candidate>[1-9][0-9]*))?\\z")
       | map_values(if . then tonumber else null end);
-    if length > 0 and all(.[]; (.digest | type == "string") and (.tags | type == "array" and all(.[]; type == "string")))
-      and (map(.digest) | length == (unique | length)) then . else error("not clear") end
-    | ($tag | parts) as $new
-    | [.[] | .digest as $digest | .tags[] | {tag: ., digest: $digest} + parts] as $known
-    | ([$known[] | select(.candidate == null) | .release] | max // 0) as $released
-    | ([$known[] | select(.release == $new.release and .candidate)] | max_by(.candidate)) as $last
-    | if any(.[]; .tags | index($tag)) then "taken"
+    def versions: map(select(. != $tag and test("\\A[1-9][0-9]*\\.[0-9]+-v[1-9][0-9]*(\\.rc[1-9][0-9]*)?\\z"))) | unique;
+    ($tag | parts) as $new
+    | [.[] | select(.tag != $tag) | . + (.tag | parts)] as $others
+    | ([$others[] | select(.candidate == null) | .release] | max // 0) as $released
+    | ([$others[] | select(.release == $new.release and .candidate)] | max_by(.candidate)) as $last
+    | if any(.[]; .tag == $tag and ($new.candidate or .digest != $digest)) then "taken"
+      elif (map(.tag) | versions) != ($names | versions) then "old"
       elif $new.release != $released + 1 then "number"
       elif $new.candidate then if $new.candidate == ($last.candidate // 0) + 1 then "next" else "number" end
-      elif $last and $last.digest == $digest and $last.tag == "\($tag).rc\($last.candidate)" then "next"
+      elif $last and $last.digest == $digest and $last.tag == "\($tag).rc\($last.candidate)" then "next before \($tag).rc\($last.candidate + 1)"
       else "candidate" end' <<<"$existing" 2>/dev/null) \
-    || refuse "The list of the versions is not clear."
+    || refuse "The list of the tags is not clear."
   case $answer in
     next) ;;
+    "next before "*) # If both lists are old, this finds the next candidate only with the same version of PostgreSQL.
+      later=$(registry_digest "${answer#next before }") || exit 1
+      [[ -z $later ]] || refuse "This is not the last candidate of the release."
+      ;;
+    old) refuse "Docker Hub and the registry do not show the same tags. Start the run again later." ;;
     taken) refuse "The tag exists already." ;;
     number) refuse "The number in the tag is not the next one." ;;
     *) refuse "This is not the last candidate of the release." ;;
   esac
 }
 
-# The list can be a moment behind a push, so the registry must also say that the
-# tag is free. It needs the login.
-need_free_tag() {
+# The digest of a tag in the registry, or nothing if the registry says that the tag is
+# free. The list of Docker Hub can be a moment behind a push, and the registry is not.
+registry_digest() { # tag
   local answer
-  if answer=$(docker buildx imagetools inspect "$REMOTE:$TAG" 2>&1); then refuse "The tag exists already."; fi
-  [[ $answer == *"$REMOTE:$TAG: not found" ]] || refuse "The registry does not say that the tag is free."
+  if answer=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$REMOTE:$1" 2>&1); then
+    need_format "$answer" 'sha256:[0-9a-f]{64}' "The digest in the registry"
+    echo "$answer"
+  else
+    [[ $answer == *"$REMOTE:$1: not found" ]] || refuse "The registry does not say that the tag is free."
+  fi
 }
 
-# All conditions of a release tag that can change after the image exists.
-# Input: COMMIT, DIGEST, TAG, PUBLISH_SWITCH, GH_TOKEN.
+need_free_tag() {
+  local answer
+  answer=$(registry_digest "$TAG") || exit 1
+  [[ -z $answer ]] || refuse "The tag exists already."
+}
+
+# All conditions of a release that can change after the image exists. It sets "fixed"
+# to the digest of the release tag, or to nothing if the tag is free.
+# Input: COMMIT, DIGEST, TAG, GH_TOKEN.
 need_release() {
   need_run
-  need_switch
   need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
   need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
-  need_private_package
+  need_public_repository
   need_next_tag
+  fixed=$(registry_digest "$TAG") || exit 1
+  [[ -z $fixed || $fixed == "$DIGEST" ]] || refuse "The tag exists already, with a different digest."
   need_main_history
   need_full_suite
 }
 
 # The login lives in a temporary folder, and only until the script ends.
+# Input: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
 login() {
+  [[ -n ${DOCKERHUB_USERNAME:-} && -n ${DOCKERHUB_TOKEN:-} ]] || refuse "The environment docker-hub gives no user name or no token."
   DOCKER_CONFIG=$(mktemp -d)
   export DOCKER_CONFIG
   trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-  docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN" >/dev/null 2>&1 \
-    || refuse "The registry refuses the login."
+  docker login --username "$DOCKERHUB_USERNAME" --password-stdin <<<"$DOCKERHUB_TOKEN" >/dev/null 2>&1 \
+    || refuse "Docker Hub refuses the login. A token of an organization needs the name of the organization as the user name."
 }
 
 need_image() { # image

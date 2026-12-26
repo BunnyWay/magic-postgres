@@ -1,6 +1,6 @@
 # Builds with the newest base image and packages, and runs all tests.
 # It is off until a person sets the variable. It cannot publish.
-# See docs/maintainers/private-release.md for the limits.
+# See docs/maintainers/publishing.md for the limits.
 name: Weekly check
 
 on:

@@ -1,7 +1,8 @@
-# Gives a tested digest its fixed release tag, in the private package. It builds
-# nothing. Only a person can start it, and it is off until a person sets the variable.
-# Read docs/maintainers/private-release.md first.
-name: Private release tag
+# Gives a tested digest on Docker Hub its fixed release tag, and then the moving tag of
+# the major version. It builds nothing. Only a person can start it, only from main, and
+# only after the repository is public.
+# Read docs/maintainers/publishing.md first.
+name: Release
 
 on:
   workflow_dispatch:
@@ -33,7 +34,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      packages: read # To download the image.
       statuses: read # To read the result of the full suite.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,19 +44,17 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           DIGEST: ${{ inputs.digest }}
           TAG: ${{ inputs.tag }}
-          PUBLISH_SWITCH: ${{ vars.PRIVATE_RELEASE_TAG }}
           GH_TOKEN: ${{ github.token }}
 
-  # The only job with the right to write. It does not run the image.
+  # The only job that can write. It does not run the image.
   tag:
     name: Tag
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    environment: private-release
+    environment: docker-hub
     permissions:
       contents: read
-      packages: write # To write the tag.
       statuses: read # To read the result of the full suite again.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,5 +65,24 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           DIGEST: ${{ inputs.digest }}
           TAG: ${{ inputs.tag }}
-          PUBLISH_SWITCH: ${{ vars.PRIVATE_RELEASE_TAG }}
           GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  # It has no login, so it sees what everybody sees.
+  verify:
+    name: Verify
+    needs: tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/release-verify.sh
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+          TAG: ${{ inputs.tag }}

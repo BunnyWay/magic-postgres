@@ -1,0 +1,30 @@
+# Shows if the token of Docker Hub can push to the repository, and gives a hint if it can
+# change the text of the page. It only reads. Only a person can start it, and only from main.
+# Read docs/maintainers/publishing.md first.
+name: Docker Hub check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docker-hub-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: docker-hub
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/hub-check.sh
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
