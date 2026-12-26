@@ -33,7 +33,6 @@ var exceptions = map[string][]string{
 	"test/platform/reliability/README.md":          {"commit", "date of a run", "digest", "internal ID", "private image"},
 	"test/platform/rpo/README.md":                  {"budget", "commit", "date of a run", "digest", "internal ID", "private image"},
 	"test/platform/testdata/answers/README.md":     {"date of a run", "old test image"},
-	"test/platform/tls/README.md":                  {"commit", "date of a run", "digest", "private image"},
 	"test/platform/update/README.md":               {"commit", "date of a run", "digest", "internal ID", "old test image", "private image"},
 	"test/scale/README.md":                         {"budget", "commit"},
 	"test/tuning/README.md":                        {"commit", "date of a run", "digest", "private image"},

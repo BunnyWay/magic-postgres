@@ -99,8 +99,8 @@ public() { # The specification has the address of this computer, so it does not 
   "$cli" apps endpoints add --help >"$folder/add.txt"
   "$cli" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
-    --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" '
-    {profile: $profile, registry: $registry, minutes: 45, allowance_usd: $usd, image: $image, canary: $canary,
+    --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" '
+    {profile: $profile, registry: $registry, minutes: 45, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
      allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}}' >"$spec"
 }
 
@@ -127,7 +127,7 @@ acme)
   trap 'stopped=1; [ -z "$tool" ] || kill -TERM "$tool" 2>/dev/null || true' TERM INT HUP
   trap 'rm -f "$spec"' EXIT
   public 0
-  "$bin/tls" acme -spec "$spec" -root "$runs" -cli "$cli" -home "$home" &
+  "$bin/tls" acme -case "$case" -spec "$spec" -root "$runs" -cli "$cli" -home "$home" &
   tool=$!
   wait_for
   ;;

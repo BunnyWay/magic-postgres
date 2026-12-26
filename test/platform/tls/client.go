@@ -153,12 +153,15 @@ func (p peer) knock(ctx context.Context, dial Dial, encrypted bool) (Outcome, ne
 
 // session is what the server says about our own connection.
 type session struct {
-	system, tls string
-	client      netip.Addr
+	system, tls, started string
+	client               netip.Addr
 }
 
+// startTime is the same for each connection, until Postgres starts again.
+const startTime = "extract(epoch from pg_postmaster_start_time())"
+
 const sessionQuery = "select (select system_identifier::text from pg_control_system()), s.ssl::text, coalesce(s.version, ''), " +
-	"coalesce(host(inet_client_addr()), '') from pg_stat_ssl s where s.pid = pg_backend_pid()"
+	"coalesce(host(inet_client_addr()), ''), " + startTime + "::text from pg_stat_ssl s where s.pid = pg_backend_pid()"
 
 // login sends the password only after the check of the certificate. The password is
 // also bound to this certificate, so no computer in the middle can use it. The error
@@ -195,7 +198,7 @@ func (p peer) login(ctx context.Context, dial Dial, password string) (s session,
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 	var encrypted, client string
-	if err := conn.QueryRow(ctx, sessionQuery).Scan(&s.system, &encrypted, &s.tls, &client); err != nil {
+	if err := conn.QueryRow(ctx, sessionQuery).Scan(&s.system, &encrypted, &s.tls, &client, &s.started); err != nil {
 		return s, Unknown, seen, platform.Plain("the login works, but a query does not")
 	}
 	if encrypted != "true" || s.system == "" {

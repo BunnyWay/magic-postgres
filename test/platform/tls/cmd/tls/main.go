@@ -22,9 +22,11 @@ const usage = `tls plan    -spec FILE
       Checks all inputs, and shows the plan. Starts nothing.
 tls run     -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one app, OPENS ITS PORT 5432 TO THE INTERNET, and removes both.
-tls acme    -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
-      Creates one app, OPENS ITS PORTS 80 AND 5432 TO THE INTERNET, ACCEPTS THE TERMS OF
-      LET'S ENCRYPT for its staging directory, orders one certificate, and removes all.
+tls acme    -case staging|domain|production|no-port-80 -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
+      Creates one app, OPENS ITS PORTS 80 AND 5432 TO THE INTERNET, and removes all. The
+      image orders one certificate, and ACCEPTS THE TERMS OF LET'S ENCRYPT. Only the case
+      production uses the production directory, and its specification needs the result of
+      a passed case staging. no-port-80 opens only 5432, and orders nothing.
 tls witness -request FILE -out FILE
       For the second computer: tries the public address without a password.
 tls cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
@@ -71,10 +73,13 @@ func run(args []string, out, problems io.Writer) int {
 	switch args[0] {
 	case "plan", "run", "acme":
 		file := flags.String("spec", "", "JSON file, see the README")
-		var root string
+		var root, flow string
 		if args[0] != "plan" {
 			program()
 			flags.StringVar(&root, "root", "", "folder for all runs, with an absolute path and the mode 700")
+		}
+		if args[0] == "acme" {
+			flags.StringVar(&flow, "case", "", "staging, domain, production, or no-port-80")
 		}
 		if !parsed() {
 			return 2
@@ -95,7 +100,9 @@ func run(args []string, out, problems io.Writer) int {
 			return fail(err)
 		}
 		d := driver()
-		d.ACME = args[0] == "acme"
+		if d.Case = tls.Case(flow); flow == "" && args[0] == "acme" {
+			return fail(fmt.Errorf("acme needs -case"))
+		}
 		s, err := d.Run(ctx, root, spec)
 		if err != nil {
 			return fail(err)

@@ -2,7 +2,10 @@
 
 One disposable app gets a public Anycast address for a short time. The run proves who can connect, and removes everything.
 
-**State: complete runs passed on Magic Containers** (DE, CLI 0.22.0, December 25, 2026, second computer in UK): two for the old image `e8159a0`, and `1470dd59` for the candidate `sha256:f9a7b161…`. A new digest needs its own run.
+The package has two commands:
+
+- `tls run` proves `ALLOWED_IPS` with an own certificate and a second computer. **It passed on Magic Containers with earlier images.** A new digest needs its own run.
+- `tls acme` proves the [automatic certificate](#automatic-certificate) in four cases. **State: tested with stand-ins only.**
 
 ## What it proves
 
@@ -84,49 +87,48 @@ After a dead run, or an incomplete cleanup, use the same command again. It clean
 
 If the run never read the public address, the cleanup stays incomplete, also without an app. Then look at the endpoints in the dashboard.
 
-## Certificate of an authority
+## Automatic certificate
 
-**State: complete runs passed on Magic Containers** (DE, CLI 0.22.0, December 25, 2026): `c0d9e540` for the candidate `sha256:f9a7b161…`, and `d6813aad` for the old image `e8159a0`. In both, the first request got the certificate, after 53 and 52 seconds. These images refused each client before the certificate. The run now wants the opposite, and uses the settings of a newer image, so it does not pass with them. A new digest needs its own run.
+`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. No second computer is necessary. Each case is one run of the list, with its own evidence:
 
-`tls acme` is a separate case. The image gets a certificate for the Anycast address from the **staging** directory of Let's Encrypt. One app gets the public ports 80 and 5432 for the time of the run.
+| Case | Settings for TLS | Proof |
+|---|---|---|
+| `staging` | `ACME_DIRECTORY`, and the staging roots | Before the certificate, a client logs in with the self-signed one. Then the one of the authority replaces it, and Postgres does not stop. A restart keeps it, and asks for nothing. |
+| `domain` | The same, and `TLS_DOMAIN` | The certificate for the domain arrives without `ALLOWED_IPS`, and port 5432 stays closed. After the list, a client gets this same certificate. |
+| `production` | None | The app of a customer gets a certificate from the production directory. The client uses the root certificates of its system. |
+| `no-port-80` | None, and only port 5432 | Postgres uses the self-signed certificate. The log says how to add port 80. The volume shows no request to an authority. |
 
-**The image accepts the terms of Let's Encrypt for staging.** It never contacts the production directory: until the proof of port 80, `ACME_DIRECTORY` leads to nobody.
+The first three cases also prove:
 
-| Step | Proof |
-|---|---|
-| Deploy | Exact app, image, and volume. Port 80 is closed, because the image cannot reach an authority yet. |
-| Port 80 | A random answer comes from this container. If not, the run stops before an order. Port 5432 does not answer. |
-| Settings | The computer on the list looks all the time. The server asks it for the password with the self-signed certificate, and then with the one of the authority. |
-| Login | `verify-full` with the staging roots, the exact certificate, and the password. The server sees exactly the address on the list. |
-| Check of the server | The client refuses a different authority and a different name |
-| Port 80 again | Closed, inside and outside |
-| Restart | The same certificate. The folder of the account did not change for one minute, so there was no request. |
-| End | The same as above: the endpoint goes first |
-
-No second computer is necessary. The run needs 6 minutes, or 25 if the first request of the image fails.
+- **The time to the first certificate:** more than 15 minutes is a failure. It is `first_certificate_seconds` in the result. It counts from the settings, and in `production` from the start of the deploy.
+- **The login:** `verify-full`, the exact certificate, and the password. The server sees exactly the address on the list.
+- **The check of the server:** the client refuses a different authority and a different name.
+- **Port 80:** closed after the request, inside and outside. With staging, also before it.
 
 ```sh
-/tmp/live run "${options[@]}" -only staging-certificate -accept-staging-terms
+/tmp/live run "${options[@]}" -only certificate
 ```
 
-The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image.
+`production` starts only after `staging` passed. The tool itself refuses without this proof: `staging` in the specification is `evidence/acme.json` of a passed case `staging` with the same image, registry, and profile. One certificate for each image is sufficient, so a passed case does not run again.
 
-- **The roots:** the image checks a new certificate with the authorities of the system, and staging is not one of them. The run writes the four staging roots to the volume, and `SSL_CERT_DIR` adds them. The [list of Let's Encrypt](https://letsencrypt.org/docs/staging-environment/) is the source of `staging/roots.pem`.
-- **The profile:** only `shortlived` permits an IP address. The certificate is valid for 160 hours.
-- **A renewal is not proven.** The image renews after half of the life, so after 80 hours. No setting makes this shorter.
-- **After a failure**, do not start a new run at once. Read the reason first.
+The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image. After an interruption, the tool removes the endpoint and the app. After a dead run, use the same command again.
 
-| Earlier run, old image | Result |
-|---|---|
-| `1d91d8b5` | The first request failed with `it cannot connect to port 80 of the app`: the address did not lead to the new pod yet. The second request, 17 minutes later, worked. The process was paused during the wait, so the run has no pass. In two later runs, the first request worked. |
-| `48a2a90a` | All steps passed until the restart. Then the volume was not attached exactly one time for 10 minutes, and **nobody knows why**. Three later restarts worked in less than 40 seconds. The log of the run now shows the state of the volume. |
+- **The image accepts the terms of Let's Encrypt.** Only `production` contacts the production directory.
+- **The start with staging:** `ACME_DIRECTORY` first leads to nobody. In this time, the run writes the staging roots to the volume, and a random answer proves the way from port 80 to this container. So `failed_requests` can have one reason from this time.
+- **The roots:** the image checks a new certificate with the authorities of the system, and staging is not one of them. `SSL_CERT_DIR` adds the four staging roots. The [list of Let's Encrypt](https://letsencrypt.org/docs/staging-environment/) is the source of `staging/roots.pem`.
+- **The domain** is from the public name service `sslip.io`: `192-0-2-1.sslip.io` leads to `192.0.2.1`. If this service has a problem, the case fails.
+- **Without a stop:** the start time of Postgres is before the time of the certificate file. In `staging`, it is also the same as at the login with the self-signed certificate.
+- **No request:** a request changes the time of the account folder. The run compares it after one minute, which is longer than the random delay of the image.
+- **After a failure**, do not start a new run at once. Read the reason first. The production directory gives 5 certificates for one address in 7 days, and different apps can get the same address.
+
+**Not proven:** a renewal. The image renews after half of the 160 hours, and no setting makes this shorter.
 
 ## Rules
 
-- The app starts private, and `tls acme` starts it without `ALLOWED_IPS`. The only command that opens a port has a fixed form, and starts one time.
-- The list has exactly one address, and never changes. A refused correct client ends the run.
-- The client has no weaker mode. Without the exact certificate, it sends no password.
-- The certificate is from an authority that exists only in the run, for one name with `.test`. Only `tls acme` contacts an authority.
+- The app of `tls run` starts private. The only command that opens its port has a fixed form, and starts one time. The app of `tls acme` has its endpoint from the start, because one command cannot add both ports.
+- The list has exactly one address, and never a different one. A refused correct client ends the run.
+- The client has no weaker mode. It sends the password only to a server with the exact certificate. Before the one of the authority, this is the self-signed one that the server shows.
+- The certificate of `tls run` is from an authority that exists only in the run, for one name with `.test`.
 - `permitted` in `driver.go` has every command. All others stop the run.
 - The endpoint goes first, then the app and the volume. If the first part fails, the deletion of the app follows anyway.
 - An app is gone only after the 404 of the API for its exact ID. A failed list proves nothing.
@@ -135,14 +137,14 @@ The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json
 
 ## Facts of the platform
 
-From the runs `ea555dac` and `7912b9e0` with the old image. The times are from `ea555dac`.
+From earlier runs. The times are examples, and not limits.
 
 | Question | Answer |
 |---|---|
 | Does a new endpoint start a new pod? | No. The pod was the same before and after. |
 | Does a certificate with many lines arrive unchanged? | Yes, the certificate and its key. A chain of several certificates is not tested. |
 | Does the server see the real address of a client? | Yes, for IPv4 |
-| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In the run `1470dd59`, the first login worked only at the third look, 20 seconds after the first one. |
+| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In a different run, the first login worked 20 seconds after the first look. |
 | How long does it need to close? | 3 to 4 seconds after the start of the removal |
 | Can one app have two Anycast endpoints? | No: `Only one Anycast endpoint is allowed per application.` One endpoint can have several ports, but only from `bunny.jsonc`. `apps endpoints add` knows one port. |
 | Does the address lead to a new pod at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |
@@ -151,14 +153,15 @@ Three different apps got the same address, one after the other. So an address do
 
 ## What a pass does not prove
 
-A production authority, a renewal, a domain in DNS, CDN endpoints, other regions, load, and attacks.
+A renewal, a domain of a customer, CDN endpoints, other regions, load, and attacks.
 
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/tls/...    # 15 seconds, no Docker, no network
+go test -race -short ./test/platform/tls/...    # less than a minute, no Docker, no network
 ```
 
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
 The stand-in for the list has the recorded form.
+`TestACME` does each case, and breaks one fact at a time. `TestACMEStop` interrupts each case.
 The test `old simulated form` keeps the form from before the preflight, and the run refuses it.

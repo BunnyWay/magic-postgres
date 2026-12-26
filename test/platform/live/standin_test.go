@@ -101,8 +101,8 @@ func tool(name string, args []string) int {
 	if target, ok := spec["target"].(map[string]any); ok {
 		image, _ = target["image"].(string)
 	}
-	for _, canary := range regexp.MustCompile(`"[^"]+/summary\.json"`).FindAllString(string(must(json.Marshal(spec))), -1) {
-		must(os.Stat(strings.Trim(canary, `"`))) // The proof of the persistence run.
+	for _, canary := range regexp.MustCompile(`"[^"]+/(summary|acme)\.json"`).FindAllString(string(must(json.Marshal(spec))), -1) {
+		must(os.Stat(strings.Trim(canary, `"`))) // The proof of an earlier run.
 	}
 
 	dir := option("-dir")
@@ -249,7 +249,7 @@ func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	r.Config = Config{Image: name("19.0-v2.rc1", "a"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
-		Root: filepath.Join(home, "root"), Profile: "test", Registry: "42", PublicRegistry: "7", Parallel: 4, Options: []string{"accept-staging-terms"},
+		Root: filepath.Join(home, "root"), Profile: "test", Registry: "42", PublicRegistry: "7", Parallel: 4,
 		CLI: filepath.Join(home, "path", "bunny"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())
 	commands := string(must(os.ReadFile("start.sh")))

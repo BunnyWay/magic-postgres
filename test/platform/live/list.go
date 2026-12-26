@@ -47,8 +47,6 @@ type Run struct {
 	USD     float64 `json:"usd"`
 	// Needs are runs that must pass first.
 	Needs []string `json:"needs,omitzero"`
-	// Option is the option of the command that permits this run.
-	Option string `json:"option,omitzero"`
 
 	// Command and Cleanup are split at spaces, and then get their values. No shell reads them.
 	Command string `json:"command,omitzero"`

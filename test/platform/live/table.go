@@ -62,7 +62,7 @@ func (r Report) Verdict() string {
 // open is the cost of the runs without a pass.
 func (r Report) open(chosen []*Run) (sum float64) {
 	for _, row := range r.Rows {
-		if row.result() != passed && slices.Contains(chosen, row.Run) && (row.Run.Option == "" || slices.Contains(r.Config.Options, row.Run.Option)) {
+		if row.result() != passed && slices.Contains(chosen, row.Run) {
 			sum += row.Run.USD
 		}
 	}
@@ -100,8 +100,6 @@ func (c Config) Table(runs []*Run) (Report, error) {
 			row.Note = unreadable.Error()
 		case row.Last == nil && other && r.public():
 			row.Note = "the only results are for different images, or for a different text of the README"
-		case row.Last == nil && r.Option != "":
-			row.Note = "needs the option -" + r.Option
 		case row.Last == nil && other:
 			row.Note = "the only results are for different images"
 		}
@@ -186,9 +184,6 @@ func (c Config) Plan(runs []*Run) (string, error) {
 		how, state := "command", row.result()
 		if len(r.ByHand) > 0 {
 			how = "by hand"
-		}
-		if r.Option != "" {
-			how += ", only with -" + r.Option
 		}
 		begin := 0
 		for _, key := range r.Needs {

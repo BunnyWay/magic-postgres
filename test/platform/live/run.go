@@ -31,9 +31,7 @@ type Config struct {
 	Profile, Registry, PublicRegistry string
 	Parallel                          int
 	// Only has names of tests or runs. Empty means all.
-	Only []string
-	// Options permits runs that need an explicit option.
-	Options         []string
+	Only            []string
 	CLI, Home, Repo string
 	Out             io.Writer `json:"-"`
 	// Bin has the tools. Without it, Run builds them.
@@ -359,9 +357,6 @@ func (s *session) all(ctx context.Context, chosen []*Run) {
 			}
 			if ctx.Err() != nil {
 				return drop("the command stops")
-			}
-			if r.Option != "" && !slices.Contains(s.Options, r.Option) {
-				return drop("it needs the option -" + r.Option)
 			}
 			wait := false
 			for _, key := range r.Needs {

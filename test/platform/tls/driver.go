@@ -26,8 +26,9 @@ type Driver struct {
 	Class string
 	Time  host.Timing
 	Dial  Dial
-	// ACME selects the case of the public authority, in acme.go.
-	ACME bool
+	// Case selects a flow of the automatic certificate, in acme.go. Empty is the test of
+	// ALLOWED_IPS with an own certificate.
+	Case Case
 	// Log gets each step and each command, but never an output or a secret.
 	Log func(string)
 
@@ -42,10 +43,12 @@ type Driver struct {
 	// endpoint that the cleanup can remove now.
 	ending    bool
 	removable string
-	// planned has the other commands that the case of the authority can use now.
+	// planned has the other commands that a flow of the certificate can use now.
 	planned [][]string
-	// roots are the authorities of the test environment. Only a test replaces them.
+	// roots replaces the authorities that a client trusts. Only a test sets it.
 	roots []byte
+	// name is the domain of the app. Without it, a client checks the address.
+	name string
 	// traced is the last state of the app in the log.
 	traced string
 	// oneMinute is shorter in a test.
@@ -64,6 +67,7 @@ const (
 type Summary struct {
 	Result string             `json:"result"`
 	Class  string             `json:"class"`
+	Case   Case               `json:"case,omitzero"`
 	Image  string             `json:"image"`
 	Passed []reliability.Step `json:"passed_steps"`
 	// Denial is the refusal of a second computer by ALLOWED_IPS, and SourceIP is if the
@@ -107,6 +111,14 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	if err := spec.Check(d.Class); err != nil {
 		return s, err
 	}
+	if d.Case != "" && notProvenACME[d.Case] == nil {
+		return s, platform.Plain("the case must be staging, domain, production, or no-port-80")
+	}
+	if d.Case == Production {
+		if err := spec.staged(d.Class); err != nil {
+			return s, err
+		}
+	}
 	if d.dir, d.book, d.state, err = reserve(root, spec, d.Class); err != nil {
 		return s, err
 	}
@@ -117,16 +129,16 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	}
 	d.spec, d.result = spec, &s
 	file, test := ResultFile, d.test
-	if d.ACME {
+	if d.Case != "" {
 		file, test = ACMEResultFile, d.testACME
 		d.state.ACME = true
 		if err := d.saveState(); err != nil {
 			return s, err
 		}
 	}
-	s = Summary{Class: d.Class, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
-	if d.ACME {
-		s.Denial, s.NotProven = "not-tested", notProvenACME
+	s = Summary{Class: d.Class, Case: d.Case, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
+	if d.Case != "" {
+		s.Denial, s.NotProven = "not-tested", notProvenACME[d.Case]
 	}
 	defer func() {
 		// Also after a panic.
@@ -136,7 +148,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			s.Cleanup = "incomplete"
 		}
 		s.Result = Partial
-		if s.Denial == "proven" || d.ACME {
+		if s.Denial == "proven" || d.Case != "" {
 			s.Result = Pass
 		}
 		if err = errors.Join(err, left); err != nil {
@@ -550,9 +562,8 @@ func (d *Driver) exact(ctx context.Context) error {
 // an argument.
 func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 	password = randomHex(24)
-	if d.ACME {
-		settings, err := d.spec.file(d.book.App.Name, bothPorts, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off",
-			"ACME_DIRECTORY": noDirectory})
+	if d.Case != "" {
+		settings, err := d.spec.file(d.book.App.Name, d.Case.endpoint(), d.settings())
 		if err != nil {
 			return "", err
 		}
@@ -600,7 +611,7 @@ func (d *Driver) start(ctx context.Context, settings []byte, env string) error {
 	if err != nil {
 		return err
 	}
-	if d.ACME {
+	if d.Case != "" {
 		return d.until(ctx, d.Time.Ready, "live app", func() error { return d.same(ctx) })
 	}
 	return d.until(ctx, d.Time.Ready, "live private app", func() error { return d.live(ctx, false) })

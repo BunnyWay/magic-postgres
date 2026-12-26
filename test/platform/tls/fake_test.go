@@ -44,6 +44,11 @@ type fakeApp struct {
 	allow                             string
 	endpoints                         []string
 	pod                               int
+	// started is the start of Postgres.
+	started string
+	// env has the settings, and ports is how the list writes those of the file.
+	env   map[string]string
+	ports string
 }
 
 // fake is bunny.net and Postgres in memory. Its TLS and its login are real, but it
@@ -63,6 +68,8 @@ type fake struct {
 	passwords, logins int
 	// open is the last app that was public.
 	open *fakeApp
+	// production permits an app that asks the production directory of Let's Encrypt.
+	production bool
 }
 
 func newFake() *fake {
@@ -258,7 +265,9 @@ func (f *fake) deploy(dir string) (string, int) {
 			Containers map[string]struct {
 				Image, Registry string
 				Env             map[string]string
-				Endpoints       []any
+				Endpoints       []struct {
+					Ports []struct{ Public, Container int }
+				}
 			}
 		}
 	}
@@ -269,12 +278,18 @@ func (f *fake) deploy(dir string) (string, int) {
 		return hunter, 1
 	}
 	db := file.App.Containers[database]
-	if len(db.Endpoints) > 0 && db.Env["ACME_DIRECTORY"] != noDirectory {
+	var ports []string
+	for _, e := range db.Endpoints {
+		for _, p := range e.Ports {
+			ports = append(ports, fmt.Sprintf("%d\u2192%d", p.Public, p.Container))
+		}
+	}
+	if len(ports) > 1 && db.Env["ACME_DIRECTORY"] != noDirectory && !f.production {
 		// The image would ask the production directory of Let's Encrypt.
 		return hunter, 1
 	}
 	f.number++
-	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry,
+	a := &fakeApp{env: db.Env, ports: strings.Join(ports, ", "), id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry,
 		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}}
 	a.volume = "volume-" + a.id
 	for n := range db.Endpoints {
@@ -343,7 +358,10 @@ func (f *fake) dial(source string) Dial {
 		if err != nil {
 			return nil, err
 		}
-		go f.serve(server, f.open, source)
+		// A copy, because the certificate and the list can change during the connection.
+		now := *f.open
+		now.secrets = maps.Clone(now.secrets)
+		go f.serve(server, &now, source)
 		return client, nil
 	}
 }
@@ -441,11 +459,11 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 			id = "7"
 		}
 		var fields []pgproto3.FieldDescription
-		for _, n := range []string{"a", "b", "c", "d"} {
+		for _, n := range []string{"a", "b", "c", "d", "e"} {
 			fields = append(fields, pgproto3.FieldDescription{Name: []byte(n), DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1})
 		}
 		send(&pgproto3.RowDescription{Fields: fields},
-			&pgproto3.DataRow{Values: [][]byte{[]byte(id), []byte("true"), []byte(tls.VersionName(state.Version)), []byte(source)}},
+			&pgproto3.DataRow{Values: [][]byte{[]byte(id), []byte("true"), []byte(tls.VersionName(state.Version)), []byte(source), []byte(a.started)}},
 			&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")}, &pgproto3.ReadyForQuery{TxStatus: 'I'})
 	}
 }

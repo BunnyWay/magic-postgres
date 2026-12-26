@@ -30,7 +30,7 @@ func TestList(t *testing.T) {
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/default-days", "soak/24h", "soak/samples",
-		"staging-certificate/staging", "tls/outside", "update/plain", "update/backups", "long-outage/update-and-crash", "crash-restart/update-and-rollback"} {
+		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "tls/outside", "update/plain", "update/backups", "long-outage/update-and-crash", "crash-restart/update-and-rollback"} {
 		if !known[key] {
 			t.Errorf("%s is not in the list", key)
 		}
@@ -89,7 +89,7 @@ func TestComplete(t *testing.T) {
 		}
 	}
 	for first, later := range map[string]string{"end update-persistence": "start update-plain", "end update-persistence-previous": "start update-backups",
-		"end restore-size-2gb": "start restore-size-80gb", "deploy witness": "delete witness"} {
+		"end restore-size-2gb": "start restore-size-80gb", "end certificate-staging": "start certificate-production", "deploy witness": "delete witness"} {
 		if a, b := slices.Index(calls, first), slices.Index(calls, later); a < 0 || b < a {
 			t.Errorf("%q must come before %q: %q", first, later, calls)
 		}
@@ -171,13 +171,6 @@ func TestOtherCLI(t *testing.T) {
 // TestMissingTest leaves out one test each time.
 func TestMissingTest(t *testing.T) {
 	r := newRig(t)
-	r.Options = nil
-	r.Only = []string{"staging-certificate"}
-	report := r.start(t.Context())
-	r.want(report, "open", map[string]string{"staging-certificate/staging": "missing", "update/persistence": passed})
-	if !strings.Contains(report.Text(), "needs the option -accept-staging-terms") {
-		t.Errorf("the table does not name the option:\n%s", report.Text())
-	}
 	all := Report{}
 	for _, run := range must(List()) {
 		all.Rows = append(all.Rows, Row{Run: run, Last: &Attempt{Result: passed}})
@@ -278,14 +271,15 @@ func TestChangedReadme(t *testing.T) {
 // TestInterruption stops the command, and then continues.
 func TestInterruption(t *testing.T) {
 	r := newRig(t)
-	r.Only = []string{"basic/sidecar", "basic/guard", "tls"}
+	r.Only = []string{"basic/sidecar", "basic/guard", "tls", "certificate/staging"}
 	r.mode("basic-guard", "wait")
 	r.mode("tls-outside", "wait")
+	r.mode("certificate-staging", "wait")
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
-		for range 6000 { // Until both runs wait, and the third one is at its end.
+		for range 6000 { // Until three runs wait, and the other one is at its end.
 			text, _ := os.ReadFile(filepath.Join(r.home, "calls"))
-			if s := string(text); strings.Contains(s, "start basic-guard") && strings.Contains(s, "start tls-outside") && strings.Contains(s, "end basic-sidecar") {
+			if s := string(text); strings.Contains(s, "start basic-guard") && strings.Contains(s, "start tls-outside") && strings.Contains(s, "start certificate-staging") && strings.Contains(s, "end basic-sidecar") {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -294,9 +288,9 @@ func TestInterruption(t *testing.T) {
 		cancel()
 	}()
 	report := r.start(ctx)
-	r.want(report, "open", map[string]string{"basic/sidecar": passed, "basic/guard": interrupted, "tls/outside": interrupted})
+	r.want(report, "open", map[string]string{"basic/sidecar": passed, "basic/guard": interrupted, "tls/outside": interrupted, "certificate/staging": interrupted})
 	calls := r.calls()
-	for _, want := range []string{"stopped basic-guard", "cleanup basic-guard", "stopped tls-outside", "cleanup tls-outside", "delete witness"} {
+	for _, want := range []string{"stopped basic-guard", "cleanup basic-guard", "stopped tls-outside", "cleanup tls-outside", "delete witness", "stopped certificate-staging", "cleanup certificate-staging"} {
 		if !slices.Contains(calls, want) {
 			t.Errorf("%q is missing in %q", want, calls)
 		}
@@ -307,7 +301,8 @@ func TestInterruption(t *testing.T) {
 
 	r.mode("basic-guard", "")
 	r.mode("tls-outside", "")
-	r.want(r.start(t.Context()), "open", map[string]string{"basic/sidecar": passed, "basic/guard": passed, "tls/outside": passed})
+	r.mode("certificate-staging", "")
+	r.want(r.start(t.Context()), "open", map[string]string{"basic/sidecar": passed, "basic/guard": passed, "tls/outside": passed, "certificate/staging": passed})
 	if calls := r.calls(); slices.Contains(calls, "start basic-sidecar") || slices.Contains(calls, "start update-persistence") {
 		t.Errorf("a passed test ran again: %q", calls)
 	}

@@ -18,7 +18,7 @@ func TestRealTools(t *testing.T) {
 	}
 	r := newRig(t)
 	runs := must(List())
-	r.Only = []string{"update/persistence", "update/persistence-previous", "restore-size/2gb"}
+	r.Only = []string{"update/persistence", "update/persistence-previous", "restore-size/2gb", "certificate/staging"}
 	r.start(t.Context())
 
 	r.Bin = must(build(t.Context(), r.home, r.Repo, strings.Repeat("1", 40)))

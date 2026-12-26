@@ -52,6 +52,9 @@ type Spec struct {
 	Allowance float64 `json:"allowance_usd"`
 	// Canary is evidence/summary.json of a passed persistence run with this image.
 	Canary string `json:"canary"`
+	// Staging is evidence/acme.json of a passed case staging with this image. Only the case
+	// production needs it.
+	Staging string `json:"staging,omitzero"`
 	// Allow is the public IPv4 address of this computer. It is the complete list, and
 	// nothing changes it during the run.
 	Allow string `json:"allow"`
@@ -179,6 +182,28 @@ func (s Spec) canary(class string) error {
 		return platform.Plain("canary: the persistence run has no complete cleanup")
 	case l.Config.Image != s.Image || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
 		return platform.Plain("canary: the persistence run had a different image, registry, or profile")
+	}
+	return nil
+}
+
+// staged accepts only a passed case staging with exactly this image and this registry. The
+// limits of the production directory are strict, so a problem must show before it.
+func (s Spec) staged(class string) error {
+	var c Summary
+	text, err := readFile(s.Staging)
+	if err != nil || json.Unmarshal(text, &c, json.RejectUnknownMembers(true)) != nil || c.Ledger == nil || c.Ledger.App == nil {
+		return platform.Plain("staging: the case production needs the result of the case staging")
+	}
+	l := c.Ledger
+	switch {
+	case c.Class != class || l.Class != class:
+		return platform.Plain("staging: a simulation and a real run must stay apart")
+	case c.Case != Staging || c.Result != Pass || c.Problems != "":
+		return platform.Plain("staging: the case staging did not pass")
+	case c.Cleanup != "complete" || !l.Closed || l.App.State != reliability.Gone:
+		return platform.Plain("staging: the case staging has no complete cleanup")
+	case c.Image != s.Image || l.Config.Image != s.Image || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
+		return platform.Plain("staging: the case staging had a different image, registry, or profile")
 	}
 	return nil
 }

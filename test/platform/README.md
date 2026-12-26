@@ -19,11 +19,11 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
   -public-registry ID)                                                         # from the same list: DockerHub Public
 
 /tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
-/tmp/live run "${options[@]}" -accept-staging-terms
+/tmp/live run "${options[@]}"
 /tmp/live table "${options[@]}"    # shows the results. Starts nothing.
 ```
 
-**`run` costs money, and opens public ports for a short time.** The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
+**`run` costs money, and opens public ports for a short time.** It gets certificates from Let's Encrypt, and accepts the terms. The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
 
 **All runs need the CLI 0.25.1.** `-cli` selects it for all of them. The default is `bunny` in the `PATH`.
 
@@ -54,9 +54,9 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 - **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
 - **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works.
 
-### Staging certificate
+### Certificates
 
-`staging-certificate` runs only with `-accept-staging-terms`. This accepts the terms of Let's Encrypt for staging. Without the option, the verdict stays `open`. No option permits production.
+`certificate` has four runs: `staging`, `domain`, `production`, and `no-port-80`. No extra option is necessary. `production` starts only after `staging` passed. See [tls](tls/README.md#automatic-certificate).
 
 ### By hand
 
@@ -82,7 +82,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 - A run has a command, or steps by hand and the reason in `missing`. A command also needs a cleanup, and evidence with the digest.
 - `expect` must also show that the tool did the correct case, for example its `track`.
 - `needs` has the runs that must pass first. All others can run at the same time.
-- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, and 60 seconds for the archive.
+- **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, 60 seconds for the archive, and 900 seconds for the first certificate.
 - Make a run as short as its check permits.
 - Write no profile, no ID, and no other data of an account. `{common}` and `{start}` have the options of the command.
 
@@ -95,7 +95,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 | [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, the restore by the image, and the write load |
 | [update](update/README.md) | Update and rollback, also after a crash and during an outage of S3 |
 | [rpo](rpo/README.md) | Crash |
-| [tls](tls/README.md) | Access from outside, and the staging certificate |
+| [tls](tls/README.md) | Access from outside, and the automatic certificate |
 | [retention](retention/README.md) | Deletion of old backups |
 | [quickstart](quickstart/README.md) | Quick start from the text of the README, and the default days of the backups |
 | [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |

@@ -49,7 +49,20 @@ func spec(t *testing.T) Spec {
 	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 30, Allowance: 2,
 		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32),
 		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)}}
-	return proven(t, s, canary(s, simulated))
+	return staged(t, proven(t, s, canary(s, simulated)), func(*Summary) {})
+}
+
+// staged adds a passed case staging, with one change.
+func staged(t *testing.T, s Spec, change func(*Summary)) Spec {
+	t.Helper()
+	c := Summary{Result: Pass, Class: simulated, Case: Staging, Image: s.Image, Cleanup: "complete", Ledger: canary(s, simulated).Ledger}
+	change(&c)
+	text, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Staging = write(t, string(text))
+	return s
 }
 
 func proven(t *testing.T, s Spec, c reliability.Summary) Spec {
