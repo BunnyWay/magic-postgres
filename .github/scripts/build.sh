@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the candidate from the source of COMMIT. It runs no tests: the full
 # suite ran on this commit before. It needs no token, and it never pushes.
-# Input: COMMIT, SOURCE (a checkout of COMMIT). With ARCHIVE, it writes the image to
-# this file, and TAG must agree with the image.
+# Input: COMMIT, SOURCE (a checkout of COMMIT). With TAG, the image is for publish.sh
+# in the same job, and the tag must agree with it.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_commit
@@ -31,13 +31,8 @@ labeled=$(build --label "org.opencontainers.image.revision=$COMMIT" \
 facts=$(image_facts "$candidate") || exit 1
 echo "$facts"
 
-if [[ -n ${ARCHIVE:-} ]]; then
+if [[ -n ${TAG:-} ]]; then
   need_version "$facts"
-  docker save --output "$ARCHIVE" "$candidate"
-  sum=$(sha256sum "$ARCHIVE")
   id=$(docker image inspect --format '{{.Id}}' "$candidate")
-  {
-    echo "archive-sha256=${sum%% *}"
-    echo "image-id=$id"
-  } >>"$GITHUB_OUTPUT"
+  echo "image-id=$id" >>"$GITHUB_OUTPUT"
 fi

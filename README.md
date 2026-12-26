@@ -27,7 +27,7 @@ Tested only in part:
 - **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the same code passed, but it ran on a local computer. Above 100 GB of backups, it does not work, and the storage grows.
 - **Automatic certificate.** It passed with the test directory of Let's Encrypt. No test has a renewal.
 
-[What is supported](docs/support.md) has the proof and the limits of each part. The [test evidence](docs/release-gates.md#evidence-ledger) has the runs.
+[What is supported](docs/support.md) has the proof and the limits of each part. The [test evidence](docs/maintainers/release-gates.md#evidence-ledger) has the runs.
 
 ## Sidecar or standalone?
 
@@ -44,7 +44,7 @@ You need:
 - a bunny.net account with Magic Containers, and approval for the cost of the app, the volume, and the storage;
 - Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`. The tests on Magic Containers used [an older build](docs/magic-containers.md#before-you-start);
 - a copy of this repository;
-- the tag and digest of the private candidate image, from its run of "Verify": see [Private release](docs/private-release.md);
+- the tag and digest of the private candidate image, from its run of "Verify": see [Private release](docs/maintainers/private-release.md);
 - [pull access](docs/magic-containers.md#pull-access) to this image, and to the image of your app;
 - an [empty storage zone with S3](docs/magic-containers.md#storage-zone), only for this database.
 
@@ -141,7 +141,7 @@ Enter the password of `app` from your password manager. Do not give your app the
 - **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. There is no failover.
 - **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Three crash tests lost up to [25 seconds of writes](docs/restore.md#what-you-can-lose). During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
 - **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
-- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](docs/versioning.md).
+- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](docs/maintainers/versioning.md).
 - **The container must start as root.** Postgres itself does not run as root.
 - **The volume belongs at `/var/lib/postgresql`.** If it is directly at `PGDATA`, each new container makes a new full backup.
 
@@ -210,7 +210,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
 | `AUTO_RESTORE` | `on` | Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`. |
 | `RESTORE_FROM` | Own backup | The backup ID of the database to copy. |
-| `RESTORE_TO` | Newest data | The moment to restore, for example `2026-12-24T10:00:00Z`. |
+| `RESTORE_TO` | Newest data | The moment to restore, for example `2025-01-31T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
 | `ALLOWED_IPS` | Nobody | IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody. |
 | `TLS_DOMAIN` | None | The domain name for the TLS certificate. |

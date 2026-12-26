@@ -1,6 +1,6 @@
 # Gives a tested digest its fixed release tag, in the private package. It builds
 # nothing. Only a person can start it, and it is off until a person sets the variable.
-# Read docs/private-release.md first.
+# Read docs/maintainers/private-release.md first.
 name: Private release tag
 
 on:

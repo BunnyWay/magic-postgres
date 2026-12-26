@@ -92,7 +92,7 @@ What Bunny does differently from the stand-in:
 {
   "fixture": "/NEW/FOLDER",
   "zone": "mpg-ret-abcdefghijkl",
-  "inventory": {"at": "2026-12-25T12:00:00Z", "zones": ["NAMES", "OF", "ALL", "ZONES"]}
+  "inventory": {"at": "2025-01-31T12:00:00Z", "zones": ["NAMES", "OF", "ALL", "ZONES"]}
 }
 ```
 

@@ -1,5 +1,11 @@
 # Contributing
 
+This project is an experiment in the alpha phase. Issues and pull requests are welcome, but nobody promises an answer.
+
+**You need no bunny.net account.** All tests of the commands below run on your computer, with stand-ins for the storage and the webhook.
+
+For an issue, write the `MP` code, the lines with `[magic]` from the log, and the output of `magic-postgres status`. Remove passwords, keys, and addresses first.
+
 You need Docker. For the tests and the generator, you also need Go. `go.mod` has the version.
 
 ## Commands
@@ -103,8 +109,24 @@ Never remove an extension inside a major version. Existing databases can need it
 
 - End each new image test with `StandardCheck`. It names the parts that the image does not have yet.
 - Do not repeat a failed test until it passes. An unstable test is a bug.
-- `BUNNY_S3_ENDPOINT`, `BUNNY_S3_ZONE`, and `BUNNY_S3_KEY` send the S3 behaviour tests to a real zone. The tests write to it, and it can cost money. Use only a test zone.
+- Optional: `BUNNY_S3_ENDPOINT`, `BUNNY_S3_ZONE`, and `BUNNY_S3_KEY` send the S3 behaviour tests to a real zone. The tests write to it, and it can cost money. Use only a test zone.
+- `test/platform` has tests for Magic Containers. They need an account, and cost money. A pull request does not need them.
+- `test/docs` checks the links, and refuses texts that do not belong in the README, the guides, the templates, and the messages: for example commits, digests, and dates of test runs.
 
 ## Commits
 
 Write the design decision and the rejected options in the commit message. Plans stay in the local folder `plans`, which git ignores.
+
+## Pull requests
+
+1. Make a fork, and a branch in it.
+2. Run `make test-fast`, and the tests that your change can affect. `make test` runs all tests, and needs much time.
+3. Say in the pull request what you changed, why, and what you tested.
+
+The checks on GitHub can be off, or wait for an approval. They get no secrets, and can only read the code.
+
+Your contribution gets the [MIT license](LICENSE) of this project.
+
+## For maintainers
+
+These steps need rights in this repository: [images and release tags](docs/maintainers/private-release.md), [release gates](docs/maintainers/release-gates.md), and [versions](docs/maintainers/versioning.md).

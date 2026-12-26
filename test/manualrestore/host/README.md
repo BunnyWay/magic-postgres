@@ -126,7 +126,7 @@ Only these files leave the containers. They are in `evidence`:
 
 ### 80 GB
 
-**State: the empty preflight passed on the platform. The complete run passed on 26 December 2026, with the old image `e8159a0`: see `MC-RESTORE-80GB` in the [release gates](../../../docs/release-gates.md). A run starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
+**State: the empty preflight passed on the platform. The complete run passed on 26 December 2026, with the old image `e8159a0`: see `MC-RESTORE-80GB` in the release gates, `docs/maintainers/release-gates.md`. A run starts only with a signature.** The usual rule of `recover.sh` wants 2 times the backup and 256 MiB as free space. It is unchanged. Only this run uses the bounded copy instead.
 
 `scale-80gb.json` is complete, except `signed_off`: write who accepts the 38 hours and the cost, and when.
 

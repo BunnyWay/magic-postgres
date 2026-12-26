@@ -26,7 +26,7 @@ const usage = `usage:
   tuning render  [-memory 1GB] [-cpu 1] [-volume 20GB] [-segment 1MB]
   tuning capture [-memory 1GB] [-cpu 1] [-volume 20GB]
 
-render shows the settings for a budget. capture connects with TUNING_DSN, and
+render shows the settings for an amount of memory and CPU. capture connects with TUNING_DSN, and
 writes the settings in effect as JSON.`
 
 // dsn is the variable with the connection text. An option is visible to all

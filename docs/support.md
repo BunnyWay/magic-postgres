@@ -8,7 +8,7 @@ This page is for the private candidate image `f9a7b1613b1c`, from commit `10e308
 | **Local** | Tests with the real image, on a local computer with an S3 stand-in |
 | **Old image** | A run on Magic Containers with the image `e8159a0`. It proves nothing about a newer image. |
 
-Most cases ran one to four times. The numbers are measurements, and no guarantee. The [test evidence](release-gates.md#evidence-ledger) has the runs.
+Most cases ran one to four times. The numbers are measurements, and no guarantee. The [test evidence](maintainers/release-gates.md#evidence-ledger) has the runs.
 
 ## Supported
 

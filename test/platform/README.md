@@ -170,12 +170,12 @@ It replaces only prices, and never a size or a time limit. If you know some pric
 The files are in our own format, because the format of the CLI is unknown:
 
 ```json
-{"kind": "volume", "app": "APP_ID", "at": "2026-12-24T10:00:00Z", "complete": true, "source": "dashboard",
+{"kind": "volume", "app": "APP_ID", "at": "2025-01-31T10:00:00Z", "complete": true, "source": "dashboard",
  "resources": [{"id": "VOLUME_ID", "name": "NAME"}]}
 ```
 
 ```json
-{"app": "APP_ID", "at": "2026-12-24T10:00:00Z", "source": "dashboard", "image": "", "region": "", "runtime": "", "cpu": "", "memory": "", "volume": ""}
+{"app": "APP_ID", "at": "2025-01-31T10:00:00Z", "source": "dashboard", "image": "", "region": "", "runtime": "", "cpu": "", "memory": "", "volume": ""}
 ```
 
 - `kind` is `app`, `zone`, or `volume`. Only `volume` has `app`.

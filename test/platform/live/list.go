@@ -27,7 +27,7 @@ var files embed.FS
 // Test is one line of the list of a release.
 type Test struct {
 	Name  string `json:"name"`
-	Gate  int    `json:"gate"` // The number in docs/release-gates.md.
+	Gate  int    `json:"gate"` // The number in docs/maintainers/release-gates.md.
 	About string `json:"about"`
 	Runs  []*Run `json:"runs"`
 }

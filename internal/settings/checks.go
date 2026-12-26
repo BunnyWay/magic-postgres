@@ -116,7 +116,7 @@ func backupName(v string) string {
 func moment(v string) string {
 	t, err := time.Parse(time.RFC3339, v)
 	if err != nil {
-		return "must be a date and time with a time zone, for example `2026-12-24T10:00:00Z`"
+		return "must be a date and time with a time zone, for example `2025-01-31T10:00:00Z`"
 	}
 	if t.After(time.Now()) {
 		return "must be in the past"

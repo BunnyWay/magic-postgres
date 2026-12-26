@@ -82,7 +82,7 @@ var All = []Setting{
 	{Name: RestoreFrom, DefaultText: "Own backup", check: backupName,
 		Help: "The backup ID of the database to copy."},
 	{Name: RestoreTo, DefaultText: "Newest data", check: moment,
-		Help: "The moment to restore, for example `2026-12-24T10:00:00Z`."},
+		Help: "The moment to restore, for example `2025-01-31T10:00:00Z`."},
 	{Name: RestoreApproval, check: approved,
 		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
