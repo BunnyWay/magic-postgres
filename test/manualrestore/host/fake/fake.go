@@ -108,7 +108,8 @@ type zone struct {
 
 type settings struct {
 	App struct {
-		Name       string `json:"name"`
+		Name       string   `json:"name"`
+		Regions    []string `json:"regions"`
 		Containers map[string]struct {
 			Image     string            `json:"image"`
 			Registry  string            `json:"registry"`
@@ -465,7 +466,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 			}
 			a = p.deleted[i]
 		}
-		attached, instances := 1, []object{{"region": "DE", "status": "attached"}}
+		attached, instances := 1, []object{{"region": a.config.App.Regions[0], "status": "attached"}}
 		if a.Stopped && !p.Faults.Attached {
 			attached, instances = 0, []object{}
 		}
