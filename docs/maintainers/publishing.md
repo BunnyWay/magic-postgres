@@ -13,7 +13,7 @@ All images go to the public repository [`bunnyway/magic-postgres`](https://hub.d
 | CI | Each pull request and push to `main`, once `CI_CHECK=enabled` | Nothing |
 | Docker Hub check | A person, from `main` | Nothing. It shows [the rights of the token](#check-the-token). |
 | Candidate | A person, from `main` | With `publish`, one [candidate](#make-a-candidate). Without it, nothing. |
-| Release | A person, from `main` | No new image. It gives [two tags](#make-a-release) to the digest of a candidate. |
+| Release | A person, from `main` | No new image. It gives [two tags](#make-a-release) to the digest of a candidate, and then writes [the page](#the-page-on-docker-hub). |
 | Weekly check | Each Tuesday, but [off by default](#weekly-check) | Nothing |
 
 CI and the weekly check run the gates: the workflow tests, `go vet`, all tests of the repository, and the build of a candidate. "Candidate" runs no gates: the full suite runs before it, on the test host. Only the fast Go tests in the Dockerfile run again.
@@ -22,12 +22,13 @@ No workflow uses a bunny.net key, or a real storage zone. No workflow has a righ
 
 ### Who can read the token
 
-The user name and the token of Docker Hub are in the environment `docker-hub`, which permits only `main`. Three jobs use this environment, and only their last step gets the token:
+The user name and the token of Docker Hub are in the environment `docker-hub`, which permits only `main`. Four jobs use this environment, and only their last step gets the token:
 
 | Workflow, job | Why it needs the token |
 |---|---|
 | Candidate, "Publish" | To push the image |
 | Release, "Tag" | To write the two tags |
+| Release, "Page" | To write the text of the page |
 | Docker Hub check, "Check" | To read the rights of the token |
 
 The jobs that verify an image have no login, so they see what everybody sees.
@@ -166,6 +167,7 @@ gh workflow run release.yml --ref main -f commit=FULL_SHA -f digest=sha256:DIGES
 | Check | Checks the conditions below, downloads the digest without a login, and compares the commit and the PostgreSQL version with the image |
 | Tag | Checks the conditions again. Writes the release tag, and compares its digest. Then writes the moving tag of the major version, for example `19`. |
 | Verify | Reads both tags without a login, and compares their digests |
+| Page | Writes [the page on Docker Hub](#the-page-on-docker-hub) |
 
 The conditions:
 
@@ -179,7 +181,30 @@ An error or an unclear answer is a refusal. The workflow builds nothing, runs no
 
 **If a run stopped between the two tags, start the same run again.** It accepts the release tag with this digest, and writes only the moving tag. A release tag with a different digest is always a refusal.
 
-**A release is ready only if "Verify" is green.**
+**A release is ready only if "Verify" is green.** A red "Page" changes nothing for the image.
+
+### The page on Docker Hub
+
+| Text | Source | Limit |
+|---|---|---|
+| Page | [`docs/docker-hub.md`](../docker-hub.md). `make generate` writes its settings. | 25,000 characters |
+| Short text | The label `org.opencontainers.image.description` in the `Dockerfile` | 100 characters |
+
+The job "Page" takes both texts from the commit of the image, so the page shows the settings of this image. It writes only if the repository is public, and both tags have the digest of the release. Then it reads the page without a login, and compares the texts.
+
+If only "Page" failed, correct the cause, for example the scope of the token. Then repeat only this job:
+
+```sh
+gh run rerun RUN_ID --failed
+```
+
+**The token:** a token of an organization can change the text with the scope "Repository Edit", see [the scopes](https://docs.docker.com/security/access-tokens/reference/). The API of Docker Hub accepts `PATCH` for a repository, but its public reference does not describe this request. So it can change without a notice.
+
+**By hand:** if the job cannot write the page, the owner of the organization on Docker Hub does this:
+
+1. Open the [repository on Docker Hub](https://hub.docker.com/r/bunnyway/magic-postgres), and sign in.
+2. Copy `docs/docker-hub.md` from the commit of the image into the repository overview.
+3. Copy the text of the label into the short description.
 
 ## What the workflows cannot prevent
 
@@ -269,7 +294,7 @@ Before you turn it on, look at the time of some CI runs, and set the budget in s
 
 - CI uses up to 60 minutes for each change. A newer change stops the older run.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 25 for "Publish", and 10 for "Verify". Without `publish`, it is 20.
-- A release uses up to 20 minutes: 10 for "Check", 5 for "Tag", and 5 for "Verify". The check of the token uses up to 5.
+- A release uses up to 25 minutes: 10 for "Check", and 5 each for "Tag", "Verify" and "Page". The check of the token uses up to 5.
 - Candidates stay on Docker Hub. Never delete the candidates of a release before this release: they decide the next number. Never delete a release tag.
 
 ## Change the workflows

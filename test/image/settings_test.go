@@ -45,6 +45,29 @@ func TestImageSettings(t *testing.T) {
 	}
 }
 
+// TestImageLabels reads the labels from the built image. The platform shows them.
+func TestImageLabels(t *testing.T) {
+	image, _ := build(t)
+	out, err := exec.Command("docker", "image", "inspect", "-f", "{{json .Config.Labels}}", image).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels map[string]string
+	if err := json.Unmarshal(out, &labels); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"title":       "Magic Postgres",
+		"description": "Experimental alpha: one PostgreSQL 19 for bunny.net Magic Containers. Not for production.",
+		"source":      "https://github.com/BunnyWay/magic-postgres",
+		"licenses":    "MIT",
+	} {
+		if got := labels["org.opencontainers.image."+name]; got != want {
+			t.Errorf("the label %s is %q, want %q", name, got, want)
+		}
+	}
+}
+
 // TestSettingsFromFiles has only files, also for each setting that has a
 // default in ENV of the image.
 func TestSettingsFromFiles(t *testing.T) {

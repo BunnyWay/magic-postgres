@@ -8,15 +8,7 @@ need_run
 need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
 need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
 
-for tag in "$TAG" "${TAG%%.*}"; do
-  # A reader can see a new tag a moment later.
-  for try in 1 2 3 4 5 6; do
-    tagged=$(registry_digest "$tag") || exit 1
-    [[ $tagged != "$DIGEST" ]] || break
-    [[ $try != 6 ]] || refuse "A tag of the release does not have the digest of the release. Do not use it."
-    sleep "${VERIFY_PAUSE:-10}"
-  done
-done
+need_release_tags
 
 {
   echo "### Release"

@@ -1,6 +1,6 @@
 # Gives a tested digest on Docker Hub its fixed release tag, and then the moving tag of
-# the major version. It builds nothing. Only a person can start it, only from main, and
-# only after the repository is public.
+# the major version. After that, it writes the page on Docker Hub. It builds nothing.
+# Only a person can start it, only from main, and only after the repository is public.
 # Read docs/maintainers/publishing.md first.
 name: Release
 
@@ -86,3 +86,33 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           DIGEST: ${{ inputs.digest }}
           TAG: ${{ inputs.tag }}
+
+  # The page on Docker Hub. The image is ready before this job, so a failure here changes
+  # nothing for the tags. A person can repeat only this job.
+  page:
+    name: Page
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: docker-hub
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only the text of the page and the short text come from the commit of the image.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          path: source
+          persist-credentials: false
+      - run: bash .github/scripts/release-page.sh
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+          TAG: ${{ inputs.tag }}
+          SOURCE: source
+          GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

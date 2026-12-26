@@ -244,10 +244,40 @@ need_release() {
   need_full_suite
 }
 
+# Both tags of a release, as a reader without a login sees them. A reader can see a new
+# tag a moment later.
+# Input: TAG, DIGEST.
+need_release_tags() {
+  local tag tagged try
+  for tag in "$TAG" "${TAG%%.*}"; do
+    for try in 1 2 3 4 5 6; do
+      tagged=$(registry_digest "$tag") || exit 1
+      [[ $tagged != "$DIGEST" ]] || break
+      [[ $try != 6 ]] || refuse "A tag of the release does not have the digest of the release. Do not use it."
+      sleep "${VERIFY_PAUSE:-10}"
+    done
+  done
+}
+
+need_secrets() {
+  [[ -n ${DOCKERHUB_USERNAME:-} && -n ${DOCKERHUB_TOKEN:-} ]] || refuse "The environment docker-hub gives no user name or no token."
+}
+
+# A request with a secret. The headers and the body come from a pipe, so no secret is in
+# the list of processes.
+ask() { curl -q -sS --fail --max-time 20 --retry 3 "$@"; }
+
+# A short session for the API of Docker Hub, which does not accept the token itself.
+# Input: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
+hub_session() {
+  jq -n '{identifier: env.DOCKERHUB_USERNAME, secret: env.DOCKERHUB_TOKEN}' \
+    | ask -H 'Content-Type: application/json' --data @- "$HUB/auth/token" | jq -er '.access_token | strings' 2>/dev/null
+}
+
 # The login lives in a temporary folder, and only until the script ends.
 # Input: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
 login() {
-  [[ -n ${DOCKERHUB_USERNAME:-} && -n ${DOCKERHUB_TOKEN:-} ]] || refuse "The environment docker-hub gives no user name or no token."
+  need_secrets
   DOCKER_CONFIG=$(mktemp -d)
   export DOCKER_CONFIG
   trap 'rm -rf "$DOCKER_CONFIG"' EXIT
