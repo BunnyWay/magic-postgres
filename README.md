@@ -141,7 +141,7 @@ Enter the password of `app` from your password manager. Do not give your app the
 - **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. There is no failover.
 - **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Three crash tests lost up to [25 seconds of writes](docs/restore.md#what-you-can-lose). During a storage outage, they wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
 - **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
-- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-<UTC build time>`, see [Image versioning](docs/versioning.md).
+- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. A release has the tag `<postgres version>-v<number>`, for example `19.0-v1`, see [Image versioning](docs/versioning.md).
 - **The container must start as root.** Postgres itself does not run as root.
 - **The volume belongs at `/var/lib/postgresql`.** If it is directly at `PGDATA`, each new container makes a new full backup.
 

@@ -34,13 +34,27 @@ No workflow uses a stored secret, a bunny.net key, or a real storage zone.
      --jq '.[] | select(.context == "factory/full-suite") | [.created_at, .state] | @tsv'
    ```
 
-4. Start the run with the same commit.
+4. Find the [next tag](versioning.md#tags). This shows all tags of the package:
 
    ```sh
-   gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true
+   gh api --paginate "orgs/BunnyWay/packages/container/magic-postgres-candidate/versions?per_page=100" \
+     --jq '.[].metadata.container.tags[]'
    ```
 
-Without `publish=true`, the run only builds the image. It needs the status too.
+5. Start the run with the same commit.
+
+   ```sh
+   gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true -f tag=19.0-v1.rc1
+   ```
+
+Without `publish=true`, the run only builds the image. It needs the status, but no tag.
+
+The workflow refuses the tag in these cases:
+
+- It does not have the form of a candidate.
+- It exists already, in the list of GitHub or in the registry.
+- Its number is not the next one after the tags of the package. A tag from before the numbers does not count.
+- The image has a different version of PostgreSQL.
 
 `main` can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
 
@@ -49,13 +63,13 @@ Without `publish=true`, the run only builds the image. It needs the status too.
 
 The rules are the same for each attempt. An error or an unclear answer is a refusal. A later failed status stops a push that did not start.
 
-The run starts on `main`, so the workflow and its scripts come from `main`. Only the source of the image comes from the commit. The label, the tag, and the checks use the commit.
+The run starts on `main`, so the workflow and its scripts come from `main`. Only the source of the image comes from the commit. The label and the checks use the commit.
 
 | Job | Rights | Work |
 |---|---|---|
-| Authorize | Read | Checks the input, the history of `main`, the full suite, the repository, and the package |
-| Build | Read the code | Builds the commit, reads the release evidence, and exports the image |
-| Publish | Push packages, read statuses | Checks the privacy, `main` and the full suite again, and pushes the exported file. Builds nothing. |
+| Authorize | Read | Checks the input, the tag, the history of `main`, the full suite, the repository, and the package |
+| Build | Read the code | Builds the commit, reads the release evidence, compares the PostgreSQL version with the tag, and exports the image |
+| Publish | Push packages, read statuses | Checks the privacy, the tag, `main` and the full suite again, and pushes the exported file. Builds nothing. |
 | Verify | Read | Downloads the digest on a new computer, compares it with the built image, and shows the release evidence |
 
 **Use only the digest from the summary of "Verify".** If this job fails, do not use the image.
@@ -72,11 +86,11 @@ A missing value is a failure. The job "Build" reads the same values before the p
 
 **The full suite tests the commit, and not this image file.** The build on GitHub uses the newest base image and Debian packages, so they can be different from the versions in the full suite. Compare the evidence with the image of the full suite.
 
-Each attempt has its own tag: `candidate-COMMIT-RUN-ATTEMPT`. The workflow never moves a tag, and never writes `latest` or a version tag. GitHub does not lock tags, so a person can still move one. A digest cannot change.
+**After a push, a new attempt refuses the same tag.** If "Verify" failed, start a new run with the next number. The workflow never moves a tag, and never writes `latest` or a release tag. GitHub does not lock tags, so a person can still move one. A digest cannot change.
 
 ## Give a release tag
 
-**A tag is not a public release.** The image stays in the private package. The workflow only gives the tested digest its fixed name from [Image versioning](versioning.md).
+**A tag is not a public release.** The image stays in the private package. The workflow only gives the digest of the last candidate its release tag from [Image versioning](versioning.md).
 
 The owner decides on a release, after all [release gates](release-gates.md) have evidence for this digest. The workflow cannot check the live tests.
 
@@ -84,21 +98,22 @@ Take the values from the summary of "Verify" of the candidate:
 
 ```sh
 gh workflow run release.yml --ref main \
-  -f commit=FULL_SHA -f digest=sha256:DIGEST -f tag=19.0-20261225T1114Z
+  -f commit=FULL_SHA -f digest=sha256:DIGEST -f tag=19.0-v1
 ```
 
-The tag is the PostgreSQL version and the build time in UTC, without the seconds. Use the seconds (`19.0-20261225T111405Z`) only if a different build has the same minute.
+The tag is the tag of the last candidate, without `.rc` and its number.
 
 | Job | Rights | Work |
 |---|---|---|
-| Check | Read | Checks the conditions below, downloads the digest, and compares the commit, the PostgreSQL version and the build time with the image |
+| Check | Read | Checks the conditions below, downloads the digest, and compares the commit and the PostgreSQL version with the image |
 | Tag | Write packages | Checks the conditions again, writes the tag, reads its digest from the registry, and checks the privacy again |
 
 The conditions:
 
 - The variable `PRIVATE_RELEASE_TAG` is `enabled`. This is not the switch of the candidates.
 - The repository and the package are private, with the same checks as for a [candidate](#privacy).
-- The package has the digest, and no version has the tag.
+- The tag does not exist, and its number is the next one.
+- The digest is the last candidate of this release: `19.0-v1` needs the digest of the newest `19.0-v1.rc…`.
 - The commit is in the history of `main`, and its newest status `factory/full-suite` is `success`.
 
 An error or an unclear answer is a refusal. The workflow builds nothing, runs no tests, and writes no `latest` and no major tag.
@@ -199,7 +214,7 @@ Before you turn it on, look at the time of some CI runs, and set the budget in s
 - CI uses up to 60 minutes for each change. A newer change stops the older run.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 15 for "Build", 10 for "Publish", and 10 for "Verify". The build, push and download of the first canary took 3 minutes. With `publish`, the image stays for one day as a private artifact.
 - A release tag uses up to 15 minutes: 10 for "Check" and 5 for "Tag".
-- Old candidates stay in the package. Delete them by hand, but never a version with a release tag.
+- Old candidates stay in the package. Delete the candidates of a release by hand, but only after this release: before it, they decide the next number. Never delete a version with a release tag.
 
 ## Change the workflows
 

@@ -5,7 +5,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_run
-need_format "${TAG:-}" "candidate-$COMMIT-[0-9]+-[0-9]+" "The tag"
+need_format "${TAG:-}" "$CANDIDATE_TAG" "The tag"
 need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
 need_format "${IMAGE_ID:-}" 'sha256:[0-9a-f]{64}' "The image ID"
 
@@ -25,6 +25,7 @@ login
 docker pull --quiet "$REMOTE@$DIGEST" >/dev/null || refuse "The candidate cannot be downloaded."
 need_image "$REMOTE@$DIGEST"
 facts=$(image_facts "$REMOTE@$DIGEST") || exit 1
+need_version "$facts"
 
 {
   echo "### Private candidate"

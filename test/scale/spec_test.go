@@ -74,7 +74,7 @@ func TestCheckSize(t *testing.T) {
 	}
 }
 
-const testImage = "registry.example/magic-postgres:19@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const testImage = "registry.example/magic-postgres:19.0-v2.rc1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func price(p float64) *float64 { return &p }
 
@@ -154,7 +154,7 @@ func testPreflight(t *testing.T, complete func() Spec) {
 		"capital letters":     {"image", digest(strings.Repeat("0123456F", 8))},
 		"only zeros":          {"image", digest(strings.Repeat("0", 64))},
 		"line after digest":   {"image", func(s *Spec) { s.Image = testImage + "\n" }},
-		"digest without name": {"image", func(s *Spec) { s.Image = strings.TrimPrefix(testImage, "registry.example/magic-postgres:19") }},
+		"digest without name": {"image", func(s *Spec) { s.Image = strings.TrimPrefix(testImage, "registry.example/magic-postgres:19.0-v2.rc1") }},
 
 		"no budget":         {"budget: not set", func(s *Spec) { s.Budget = nil }},
 		"small budget":      {"budget: the estimate", func(s *Spec) { s.Budget.Limit = 0.01 }},

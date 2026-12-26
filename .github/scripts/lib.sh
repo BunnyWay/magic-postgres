@@ -11,6 +11,11 @@ readonly OWNER=${REPOSITORY%%/*}
 readonly REMOTE=ghcr.io/${OWNER,,}/$PACKAGE
 readonly SUITE=factory/full-suite
 
+# The tags of docs/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
+readonly RELEASE_TAG='[1-9][0-9]*\.[0-9]+-v[1-9][0-9]*'
+# shellcheck disable=SC2034 # The other scripts use it.
+readonly CANDIDATE_TAG=$RELEASE_TAG'\.rc[1-9][0-9]*'
+
 # The messages are fixed texts. They never contain an input.
 refuse() {
   echo "::error::$1" >&2
@@ -128,25 +133,54 @@ versions() {
     --jq '.[] | {digest: .name, tags: .metadata.container.tags}'
 }
 
+# The tags in the package decide which tag is next. Other tags do not count. The
+# numbers do not depend on the version of PostgreSQL. A release needs the digest
+# of its last candidate.
+# Input: TAG, and DIGEST for a release.
+need_next_tag() {
+  local existing answer
+  existing=$(versions) || refuse "GitHub does not show the versions of the package."
+  # The package is never empty, so an empty list is not an answer.
+  answer=$(jq -ser --arg tag "$TAG" --arg digest "${DIGEST:-}" '
+    def parts: capture("\\A[1-9][0-9]*\\.[0-9]+-v(?<release>[1-9][0-9]*)(\\.rc(?<candidate>[1-9][0-9]*))?\\z")
+      | map_values(if . then tonumber else null end);
+    if length > 0 and all(.[]; (.digest | type == "string") and (.tags | type == "array" and all(.[]; type == "string")))
+      and (map(.digest) | length == (unique | length)) then . else error("not clear") end
+    | ($tag | parts) as $new
+    | [.[] | .digest as $digest | .tags[] | {tag: ., digest: $digest} + parts] as $known
+    | ([$known[] | select(.candidate == null) | .release] | max // 0) as $released
+    | ([$known[] | select(.release == $new.release and .candidate)] | max_by(.candidate)) as $last
+    | if any(.[]; .tags | index($tag)) then "taken"
+      elif $new.release != $released + 1 then "number"
+      elif $new.candidate then if $new.candidate == ($last.candidate // 0) + 1 then "next" else "number" end
+      elif $last and $last.digest == $digest and $last.tag == "\($tag).rc\($last.candidate)" then "next"
+      else "candidate" end' <<<"$existing" 2>/dev/null) \
+    || refuse "The list of the versions is not clear."
+  case $answer in
+    next) ;;
+    taken) refuse "The tag exists already." ;;
+    number) refuse "The number in the tag is not the next one." ;;
+    *) refuse "This is not the last candidate of the release." ;;
+  esac
+}
+
+# The list can be a moment behind a push, so the registry must also say that the
+# tag is free. It needs the login.
+need_free_tag() {
+  local answer
+  if answer=$(docker buildx imagetools inspect "$REMOTE:$TAG" 2>&1); then refuse "The tag exists already."; fi
+  [[ $answer == *"$REMOTE:$TAG: not found" ]] || refuse "The registry does not say that the tag is free."
+}
+
 # All conditions of a release tag that can change after the image exists.
 # Input: COMMIT, DIGEST, TAG, PUBLISH_SWITCH, GH_TOKEN.
 need_release() {
-  local existing answer
   need_run
   need_switch
   need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
-  need_format "${TAG:-}" '[1-9][0-9]*\.[0-9]+-20[0-9]{6}T[0-9]{4}([0-9]{2})?Z' "The tag"
+  need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
   need_private_package
-  existing=$(versions) || refuse "GitHub does not show the versions of the package."
-  # The digest must be in the list, so an empty or old list is not a free tag.
-  answer=$(jq -ser --arg tag "$TAG" --arg digest "$DIGEST" '
-    if all(.[]; (.digest | type == "string") and (.tags | type == "array" and all(.[]; type == "string")))
-      then . else error("not clear") end
-    | if any(.[]; .tags | index($tag)) then "taken"
-      elif map(select(.digest == $digest)) | length == 1 then "free"
-      else error("not clear") end' <<<"$existing" 2>/dev/null) \
-    || refuse "The list does not show the digest clearly."
-  [[ $answer == free ]] || refuse "The tag exists already."
+  need_next_tag
   need_main_history
   need_full_suite
 }
@@ -201,4 +235,12 @@ image_facts() { # image
   [[ $(grep -cE '^\| [A-Za-z() ]+ \| [0-9A-Za-z][-+.:~@()/, 0-9A-Za-z]* \|$' <<<"$rows") == 7 && $(wc -l <<<"$rows") == 7 ]] \
     || refuse "The versions of the image are not clear."
   echo "$rows"
+}
+
+# A beta or a release candidate of PostgreSQL has no point in its version.
+need_version() { # facts of the image
+  local version
+  version=$(sed -nE 's/^\| PostgreSQL \| postgres \(PostgreSQL\) ([0-9]+\.[0-9]+) .*/\1/p' <<<"$1")
+  [[ -n $version ]] || refuse "The image has no stable PostgreSQL version."
+  [[ ${TAG%%-*} == "$version" ]] || refuse "The PostgreSQL version in the image is different from the tag."
 }

@@ -4,22 +4,33 @@ Magic Postgres has one base OS and one supported PostgreSQL major at launch. Use
 
 ## Tags
 
+The tag of an image is `<postgres version>-v<number>`.
+
 | Kind | Example | Meaning |
 |---|---|---|
-| Fixed release | `19.0-20261225T1114Z` | PostgreSQL **19.0**, built on December 25, 2026 at 11:14 UTC. Never reuse this tag. |
-| Rebuild on the same PostgreSQL version | `19.0-20270108T0930Z` | A new image for changes such as base OS security fixes, extensions, pgBackRest, or our startup code. Only the build timestamp changes in the tag. |
-| New PostgreSQL minor | `19.1-20270218T1400Z` | A new verified PostgreSQL minor within major 19. Both version and build timestamp change. |
-| Optional moving major alias | `19` | The newest promoted release in the PostgreSQL 19 line. It never advances to major 20 and is not the default for production templates. |
-| Internal test candidate | `canary-…` or `candidate-…` | An image that has not been promoted. Use its pinned digest on disposable apps to check that the platform pulls and runs the image and to run acceptance tests. No customer rollout is implied. |
+| Release | `19.0-v1` | The first release, with PostgreSQL 19.0. |
+| Next release, same PostgreSQL | `19.0-v2` | A new image, for example with security fixes of the base OS, a new extension, or a change of our program. |
+| Next release, new PostgreSQL | `19.1-v3` | The number continues, also with a new major version: later for example `20.0-v4`. |
+| Candidate | `19.0-v2.rc1`, `19.0-v2.rc2` | An image for the tests of the release `v2`. It is only for disposable apps. |
+| Moving tag | `19` | The newest release with PostgreSQL 19. It never changes to major 20. Do not use it in a production template. |
 
-The examples illustrate the scheme, not announced release versions. Use `<postgres-version>-<YYYYMMDDTHHMMZ>` with the UTC **build** time, not the approval or publish time. If distinct builds collide within a minute, use seconds for the new tag rather than overwriting a tag. Verify the actual PostgreSQL version **inside the image** against the tag. Record the base image digest, Debian release, PostgreSQL and extension versions, pgBackRest version, Git revision, and GHCR digest in release evidence. An exact release tag is stable by policy; the digest is the content identity. Templates and rollbacks should use a fixed release tag plus its verified digest. Do not publish an unqualified `latest` tag.
+The examples show the form. They are not a list of releases.
 
-The first disposable deployment of a candidate is its canary. If the same artifact later passes the release gates, give **that exact digest** the fixed release tag; do not rebuild it to promote it.
+- **The number of a release increases by one for each release.** It does not depend on the version of PostgreSQL.
+- **The number of a candidate starts at 1 for each release.** It continues if the version of PostgreSQL changes before the release.
+- **A release is its last candidate, after all tests passed.** The same digest gets the tag without `.rc`. Nothing is built again.
+- **A tag never moves, and is never used again.** Only the tag `19` moves. There is no `latest`.
+- **Older private images have no version tag.** They do not count for the numbers.
+- **Candidates stay in the private package.** Only a release goes to Docker Hub.
+
+The PostgreSQL version in the tag must be the version **inside the image**. The build time is not in the tag. It stays in the image and in the release evidence, together with the base image digest, the Debian release, the versions of PostgreSQL, the extensions and pgBackRest, the Git revision, and the digest of the image.
+
+The digest is the identity of the content. Templates and rollbacks use a release tag together with its digest.
 
 ## Upgrade and rollback
 
-- **Same PostgreSQL major and same distro release:** validate the existing-volume upgrade, supported extensions and backup compatibility, and rollback to the prior known-good digest. Do not update installed database extensions automatically if doing so would break rollback. A security rebuild gets a new timestamped tag and still runs the applicable release gates.
+- **Same PostgreSQL major and same distro release:** validate the existing-volume upgrade, supported extensions and backup compatibility, and rollback to the prior known-good digest. Do not update installed database extensions automatically if doing so would break rollback. A security rebuild is a new release with the next number, and still runs the applicable release gates.
 - **New PostgreSQL major:** use a new major series. Do not update an existing app to it in place through a floating tag. Require an explicit, separately validated migration path; reject an incompatible existing volume without changing its database data. Retaining prior image digests for recovery does not imply parallel maintenance of all old majors.
 - **New Debian release:** treat a distro transition as a separate migration with its own notes and collation, existing-volume, restore and rollback checks. Do not fold it invisibly into an ordinary security rebuild or move the major alias across it automatically.
 
-Promotion is separate from source merges and private candidate pushes. The [private release gates](release-gates.md) apply before any release tag is assigned or major alias moves. To give a private image its fixed tag, see [Give a release tag](private-release.md#give-a-release-tag).
+Promotion is separate from source merges and private candidate pushes. The [private release gates](release-gates.md) apply before any release tag is assigned or major alias moves. To give a private image its release tag, see [Give a release tag](private-release.md#give-a-release-tag).

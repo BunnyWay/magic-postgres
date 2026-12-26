@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const image = "ghcr.io/bunnyway/magic-postgres-candidate:t@sha256:abababababababababababababababababababababababababababababababab"
+const image = "ghcr.io/bunnyway/magic-postgres-candidate:19.0-v2.rc1@sha256:abababababababababababababababababababababababababababababababab"
 
 // TestCommand starts no program: each run ends before its first command.
 func TestCommand(t *testing.T) {
