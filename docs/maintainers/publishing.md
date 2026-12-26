@@ -1,0 +1,258 @@
+# Publish images
+
+All images go to the public repository [`bunnyway/magic-postgres`](https://hub.docker.com/r/bunnyway/magic-postgres) on Docker Hub. A person starts each push, and only from `main`.
+
+**A pushed image is public immediately, also a candidate.** A wrong image gets a new version. Nobody changes a fixed tag.
+
+**A candidate is not a release.** See [Release gates](release-gates.md) for the tests before a release, and [Image versioning](versioning.md) for the tags.
+
+## Workflows
+
+| Workflow | Starts | What it writes to Docker Hub |
+|---|---|---|
+| CI | Each pull request and push to `main`, once `CI_CHECK=enabled` | Nothing |
+| Docker Hub check | A person, from `main` | Nothing. It shows [the rights of the token](#check-the-token). |
+| Candidate | A person, from `main` | With `publish`, one [candidate](#make-a-candidate). Without it, nothing. |
+| Release | A person, from `main` | No new image. It gives [two tags](#make-a-release) to the digest of a candidate. |
+| Weekly check | Each Tuesday, but [off by default](#weekly-check) | Nothing |
+
+CI and the weekly check run the gates: the workflow tests, `go vet`, all tests of the repository, and the build of a candidate. "Candidate" runs no gates: the full suite runs before it, on the test host. Only the fast Go tests in the Dockerfile run again.
+
+No workflow uses a bunny.net key, or a real storage zone. No workflow has a right to write in GitHub.
+
+### Who can read the token
+
+The user name and the token of Docker Hub are in the environment `docker-hub`, which permits only `main`. Three jobs use this environment, and only their last step gets the token:
+
+| Workflow, job | Why it needs the token |
+|---|---|
+| Candidate, "Publish" | To push the image |
+| Release, "Tag" | To write the two tags |
+| Docker Hub check, "Check" | To read the rights of the token |
+
+The jobs that verify an image have no login, so they see what everybody sees.
+
+### Pull requests from forks
+
+A fork can change each file in its pull request, also the workflows. So the limits come from GitHub, and not only from our files: the token of such a run can only read, and it gets no secrets.
+
+| Workflow | A fork can start it | Rights | Why it is safe |
+|---|---|---|---|
+| CI, with the gates | Yes, with a pull request | Read the code | No secret, environment, artifact, or cache. It runs on a computer of GitHub. |
+| Candidate, Release, Docker Hub check | No | Read the code. "Candidate" and "Release" also read the statuses. | Only a person with write access can start them, and only from `main` of this repository. The environment refuses each other branch. |
+| Weekly check | No | Read the code | Only the schedule of `main` starts it. |
+
+`.github/scripts/test.sh` has the list of the starts and rights of each workflow, and of the steps with a secret. A new one fails it.
+
+## Check the token
+
+Do this before the full suite, and after each change of the token. It works before and after the opening of the repository, and needs no full suite.
+
+```sh
+gh workflow run docker-hub-check.yml --ref main
+```
+
+It logs in, and shows two answers in its summary:
+
+| Answer | Source |
+|---|---|
+| Can it push an image? | The token service of Docker. Without this right, the run fails. |
+| Can it change the text of the page? | The API of Docker Hub. The answer is "likely" if it shows the right "admin", and "unknown" in all other cases, also with the right to push. This never fails the run. The API does not show the scope "Repository Edit": look for it in the settings of the token. Only a change proves the right. |
+
+It pushes nothing, and changes nothing.
+
+## Make a candidate
+
+1. Run the full suite on one commit of `main`.
+2. Write the result as a commit status. Use `state=failure` if the suite is red.
+
+   ```sh
+   gh api --method POST repos/BunnyWay/magic-postgres/statuses/FULL_SHA \
+     -f state=success -f context=factory/full-suite -f description="Full suite passed"
+   ```
+
+3. Read the statuses. The first line is the newest one, and it must be `success`.
+
+   ```sh
+   gh api "repos/BunnyWay/magic-postgres/commits/FULL_SHA/statuses?per_page=100" \
+     --jq '.[] | select(.context == "factory/full-suite") | [.created_at, .state] | @tsv'
+   ```
+
+4. Start the run with the same commit and the next tag, for example `19.0-v1.rc1`:
+
+   ```sh
+   gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true -f tag=TAG
+   ```
+
+   Without `publish` and `tag`, the run only builds the image, and pushes nothing.
+
+The repository on GitHub can be private or public.
+
+The workflow refuses the tag in these cases:
+
+- It does not have the form of a candidate.
+- It exists already, in the list of Docker Hub or in the registry.
+- Its number is not the next one after the tags on Docker Hub. In an empty repository, only the first candidate of `v1` is the next one.
+- Docker Hub and the registry do not show the same versions. Then one list is old: start the run again later.
+- The image has a different version of PostgreSQL.
+
+`main` can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
+
+- The commit is the newest commit of `main`, or it is in the history of `main`.
+- The newest status `factory/full-suite` of the commit is `success`.
+
+The rules are the same for each attempt. An error or an unclear answer is a refusal. A later failed status stops a push that did not start.
+
+The run starts on `main`, so the workflow and its scripts come from `main`. Only the source of the image comes from the commit. The label and the checks use the commit.
+
+| Job | Work |
+|---|---|
+| Authorize | Checks the input, the history of `main`, the full suite, and the tag |
+| Build, only without `publish` | Builds the commit, and reads the release evidence |
+| Publish, only with `publish` | Builds the commit, reads the release evidence, and compares the PostgreSQL version with the tag. Its last step logs in, checks the tag, `main` and the full suite again, and pushes this image. |
+| Verify | Downloads the digest on a new computer without a login, compares it with the built image, and shows the release evidence |
+
+**Use only the digest from the summary of "Verify".** If this job fails, do not use the image. It is public, so make a new candidate.
+
+The summary also shows the release evidence from the downloaded image:
+
+| Value | Source |
+|---|---|
+| UTC build time | The creation time in the image. It is the time of the newest layer, so a build from a cache shows the time of the first build. |
+| Base image digest, Git revision | Labels. The build writes them. |
+| PostgreSQL, Debian, pgBackRest, extension packages | The programs and the package list in the image. They run without a network and without a token. |
+
+A missing value is a failure. The build reads the same values before the push.
+
+**The full suite tests the commit, and not this image file.** The build on GitHub uses the newest base image and Debian packages, so they can be different from the versions in the full suite. Compare the evidence with the image of the full suite.
+
+**After a push, a new attempt refuses the same tag.** If "Verify" failed, only a new run with the next number can push again. "Candidate" never moves a tag, and never writes a release tag. A digest cannot change.
+
+## Make a release
+
+The owner decides on a release, after all [release gates](release-gates.md) have evidence for the digest, and after the repository is public. The workflow cannot check the live tests.
+
+The commit and the digest come from the summary of "Verify" of the candidate. The tag is the tag of the last candidate, without `.rc` and its number, for example `19.0-v1`:
+
+```sh
+gh workflow run release.yml --ref main -f commit=FULL_SHA -f digest=sha256:DIGEST -f tag=TAG
+```
+
+| Job | Work |
+|---|---|
+| Check | Checks the conditions below, downloads the digest without a login, and compares the commit and the PostgreSQL version with the image |
+| Tag | Checks the conditions again. Writes the release tag, and compares its digest. Then writes the moving tag of the major version, for example `19`. |
+| Verify | Reads both tags without a login, and compares their digests |
+
+The conditions:
+
+- The repository on GitHub is public.
+- The digest is the last candidate of this release on Docker Hub: `19.0-v1` needs the digest of the newest `19.0-v1.rc…`. The list of Docker Hub and the list of the registry must show the same versions, and the registry must say that the next candidate with the same version of PostgreSQL does not exist. See [the limit](#old-tag-lists).
+- The number of the release is the next one.
+- The release tag does not exist, or has exactly this digest.
+- The commit is in the history of `main`, and its newest status `factory/full-suite` is `success`.
+
+An error or an unclear answer is a refusal. The workflow builds nothing, runs no tests, and never writes `latest`.
+
+**If a run stopped between the two tags, start the same run again.** It accepts the release tag with this digest, and writes only the moving tag. A release tag with a different digest is always a refusal.
+
+**A release is ready only if "Verify" is green.**
+
+## What the workflows cannot prevent
+
+- A person with the token, or with the right to push on Docker Hub, can push or move a tag without these workflows. Use a release tag together with its digest.
+- An administrator can change the environment `docker-hub`, or permit a different branch.
+- A person who can merge to `main` can change the workflows.
+- `main` can lose the commit, or the status can change, during a push. The last check is directly before it.
+- A person with write access to the repository can write the status `factory/full-suite`. The workflow does not check who wrote it.
+- Both tag lists can miss the same new tag. See [Old tag lists](#old-tag-lists).
+- A new attempt uses the scripts from the start of the run.
+- If the repository becomes public, its workflow logs and summaries also become public, with the old ones.
+
+### Old tag lists
+
+The workflows compare the list of Docker Hub with the list of the registry. If both lists miss the same candidate at the same time, they agree, and the workflows do not see that they are old. A direct question to the registry needs the exact tag. So it does not find a candidate with a different version of PostgreSQL:
+
+| Workflow | What it asks the registry directly | What it can accept if both lists miss `19.1-v1.rc2` |
+|---|---|---|
+| Release | The next candidate with the same version of PostgreSQL: `19.0-v1.rc2` | The digest of the older candidate `19.0-v1.rc1` for the tag `19.0-v1` |
+| Candidate | Only the new tag: `19.0-v1.rc2` | The tag `19.0-v1.rc2`, so two candidates have the number 2 |
+
+So the person checks this before each "Release", and before each "Candidate" after the first one:
+
+1. The last run of "Candidate" is finished. For "Release", its "Verify" is green.
+2. Read the tags on Docker Hub, with the newest first:
+
+   ```sh
+   curl -fsS "https://hub.docker.com/v2/namespaces/bunnyway/repositories/magic-postgres/tags?page_size=100" \
+     | jq -r '.results[] | [.name, .digest] | @tsv'
+   ```
+
+3. The list shows the tag of the last run that pushed an image. If not, the list is old: wait, and read it again.
+4. **For "Release":** the candidate with the highest number of this release is the tested one, also if its version of PostgreSQL is different. Use its digest and its version.
+5. **For "Candidate":** the new number is one higher than the highest number of this release, with all versions of PostgreSQL.
+
+## Setup
+
+A repository administrator does these steps.
+
+1. **Docker Hub token:** use a token of the organization, only for this repository, with the right to push ("Image Push"). To change the text of the page, it also needs "Repository Edit". Its user name is the name of the organization. See [the scopes](https://docs.docker.com/security/access-tokens/reference/).
+2. **Environment `docker-hub`:** create it, and permit only the branch `main`. Add the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` to the environment, and not to the repository. Each command asks for the value:
+
+   ```sh
+   gh secret set DOCKERHUB_USERNAME --env docker-hub
+   gh secret set DOCKERHUB_TOKEN --env docker-hub
+   ```
+
+3. **Default token of the workflows:** it can only read, and workflows cannot approve pull requests.
+
+   ```sh
+   gh api --method PUT repos/BunnyWay/magic-postgres/actions/permissions/workflow \
+     -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+   ```
+
+4. **Workflows of forks:** require an approval for all external contributors. GitHub permits this setting only in a public repository, so do it directly after the opening.
+
+   ```sh
+   gh api --method PUT repos/BunnyWay/magic-postgres/actions/permissions/fork-pr-contributor-approval \
+     -f approval_policy=all_external_contributors
+   ```
+
+5. **Actions budget:** set a limit that stops the usage. A private repository pays for minutes above the plan.
+6. Run the [check of the token](#check-the-token). It must pass.
+
+## Weekly check
+
+It builds the image with the newest base image and packages, and runs the gates. So it finds a bad update before a release.
+
+It is off until a person sets a variable. A skipped run uses no minutes.
+
+```sh
+gh variable set WEEKLY_CHECK --body enabled
+gh variable delete WEEKLY_CHECK
+```
+
+| Limit | Value |
+|---|---|
+| Runs | One each week, never two together, no automatic repeat |
+| Time | 60 minutes for each run, so 300 minutes a month at most |
+| Rights | Read the code. It has no right to push, and it keeps no image. |
+| Failure | GitHub shows a failed run. Nothing else happens. |
+
+Before you turn it on, look at the time of some CI runs, and set the budget in step 5. After a good check, a person decides if a candidate is necessary.
+
+## Costs
+
+- CI uses up to 60 minutes for each change. A newer change stops the older run.
+- A candidate uses up to 40 minutes: 5 for "Authorize", 25 for "Publish", and 10 for "Verify". Without `publish`, it is 20.
+- A release uses up to 20 minutes: 10 for "Check", 5 for "Tag", and 5 for "Verify". The check of the token uses up to 5.
+- Candidates stay on Docker Hub. Never delete the candidates of a release before this release: they decide the next number. Never delete a release tag.
+
+## Change the workflows
+
+```sh
+bash .github/scripts/test.sh
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+```
+
+The first command uses stand-ins for GitHub, Docker and Docker Hub, and needs no token. Each action has a fixed commit. To update one, compare the commit with the tag in the repository of the action.

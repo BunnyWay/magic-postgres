@@ -22,7 +22,7 @@ build() { # options. It prints the digest of the base image.
 }
 
 # The second build comes from the cache, and adds the labels.
-candidate=$PACKAGE:$COMMIT
+candidate=$LOCAL:$COMMIT
 base=$(build) || exit 1
 labeled=$(build --label "org.opencontainers.image.revision=$COMMIT" \
   --label "org.opencontainers.image.base.digest=sha256:$base" -t "$candidate") || exit 1

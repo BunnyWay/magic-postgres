@@ -1,28 +1,23 @@
 #!/usr/bin/env bash
-# Gives the release tag to the checked digest. It builds nothing, and runs no
-# code of the image.
-# Input: COMMIT, DIGEST, TAG, PUBLISH_SWITCH, GH_TOKEN.
+# Gives the checked digest its release tag, and then the moving tag of the major
+# version. It builds nothing, and runs no code of the image.
+# If a run stopped between the two tags, a new run writes only the moving tag.
+# Input: COMMIT, DIGEST, TAG, GH_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+write_tag() { # tag
+  local tagged
+  # Without this option, the registry gets a new index with a different digest.
+  docker buildx imagetools create --prefer-index=false --tag "$REMOTE:$1" "$REMOTE@$DIGEST" >/dev/null \
+    || refuse "The registry does not confirm a tag. Start the same run again."
+  tagged=$(registry_digest "$1") || exit 1
+  [[ $tagged == "$DIGEST" ]] || refuse "A new tag has a different digest. Do not use it."
+}
 
 need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
 login
-need_free_tag
-# The last checks before the tag. Keep nothing between these lines.
+# The last checks before the tags. Keep nothing between these lines.
 need_release
-# Without this option, the registry gets a new index with a different digest.
-docker buildx imagetools create --prefer-index=false --tag "$REMOTE:$TAG" "$REMOTE@$DIGEST" >/dev/null \
-  || refuse "The registry does not confirm the tag. Look at the package before a new run."
-
-# From here, a refusal means that the tag exists, but nobody can use it.
-tagged=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$REMOTE:$TAG") \
-  || refuse "The registry does not show the new tag. Do not use it."
-[[ $tagged == "$DIGEST" ]] || refuse "The new tag has a different digest. Do not use it."
-need_private_package
-
-{
-  echo "### Private release tag"
-  echo
-  echo "\`$REMOTE:$TAG@$DIGEST\`"
-  echo
-  echo "Commit \`$COMMIT\`. The package is private: this is not a public release."
-} >>"$GITHUB_STEP_SUMMARY"
+[[ -n $fixed ]] || write_tag "$TAG"
+# The moving tag is last, so it never points to a digest without a release tag.
+write_tag "${TAG%%.*}"

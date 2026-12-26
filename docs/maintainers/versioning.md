@@ -19,9 +19,9 @@ The examples show the form. They are not a list of releases.
 - **The number of a release increases by one for each release.** It does not depend on the version of PostgreSQL.
 - **The number of a candidate starts at 1 for each release.** It continues if the version of PostgreSQL changes before the release.
 - **A release is its last candidate, after all tests passed.** The same digest gets the tag without `.rc`. Nothing is built again.
-- **A tag never moves, and is never used again.** Only the tag `19` moves. There is no `latest`.
+- **A tag never moves, and is never used again.** Only the tag `19` moves. There is no `latest`. A wrong image gets a new version, and never a changed fixed tag.
 - **Older private images have no version tag.** They do not count for the numbers.
-- **All new images go to Docker Hub**, also the candidates. The old private package gets no new images.
+- **Docker Hub is the public registry for candidates and releases:** [`bunnyway/magic-postgres`](https://hub.docker.com/r/bunnyway/magic-postgres). Each pushed image is public immediately. **A candidate is not a release.**
 
 The PostgreSQL version in the tag must be the version **inside the image**. The build time is not in the tag. It stays in the image and in the release evidence, together with the base image digest, the Debian release, the versions of PostgreSQL, the extensions and pgBackRest, the Git revision, and the digest of the image.
 
@@ -33,4 +33,4 @@ The digest is the identity of the content. Templates and rollbacks use a release
 - **New PostgreSQL major:** use a new major series. Do not update an existing app to it in place through a floating tag. Require an explicit, separately validated migration path; reject an incompatible existing volume without changing its database data. Retaining prior image digests for recovery does not imply parallel maintenance of all old majors.
 - **New Debian release:** treat a distro transition as a separate migration with its own notes and collation, existing-volume, restore and rollback checks. Do not fold it invisibly into an ordinary security rebuild or move the major alias across it automatically.
 
-Promotion is separate from source merges and private candidate pushes. The [private release gates](release-gates.md) apply before any release tag is assigned or major alias moves. Do not start the workflow for the release tag now: see [Give a release tag](private-release.md#give-a-release-tag).
+Promotion is separate from source merges and from the push of a candidate. The [release gates](release-gates.md) apply before a release tag exists or the moving tag changes. See [Make a release](publishing.md#make-a-release).

@@ -31,7 +31,7 @@ const (
 	RoundLimit = scale.RoundLimit
 
 	// Repository is the only package that a run accepts. It is private, see
-	// docs/maintainers/private-release.md.
+	// docs/maintainers/publishing.md.
 	Repository = "ghcr.io/bunnyway/magic-postgres-candidate"
 
 	// stored and sent are multiples of the data, from the package scale.

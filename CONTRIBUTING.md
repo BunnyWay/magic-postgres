@@ -129,4 +129,4 @@ Your contribution gets the [MIT license](LICENSE) of this project.
 
 ## For maintainers
 
-These steps need rights in this repository: [images and release tags](docs/maintainers/private-release.md), [release gates](docs/maintainers/release-gates.md), and [versions](docs/maintainers/versioning.md).
+These steps need rights in this repository: [images and release tags](docs/maintainers/publishing.md), [release gates](docs/maintainers/release-gates.md), and [versions](docs/maintainers/versioning.md).
