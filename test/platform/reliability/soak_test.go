@@ -56,7 +56,7 @@ func TestSoakOpensS3(t *testing.T) {
 	f.fault = "no wait"
 	d := driver(f)
 	// Long enough to close S3 before the limit, and to open it after, also on a busy computer.
-	d.pace.minute, d.pace.event = 3*time.Second, 1500*time.Millisecond
+	d.pace.minute, d.pace.event = 8*time.Second, 5*time.Second
 	_, err := d.Run(t.Context(), root(t), config(Soak))
 	_, after, closed := strings.Cut(strings.Join(f.calls, "\n"), "hosts=closed")
 	if err == nil || !strings.Contains(err.Error(), "changes_wait") || !closed || !strings.Contains(after, "hosts=normal") {

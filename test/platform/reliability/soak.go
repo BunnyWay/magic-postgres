@@ -356,14 +356,14 @@ func (s *soaking) compare(ctx context.Context, l scale.Layout) (map[string]strin
 
 // The webhook -----------------------------------------------------------------
 
-// collect saves the new events of the receiver.
+// collect saves the new calls of the receiver. A second call with the same ID is a new line.
 func (s *soaking) collect(ctx context.Context) error {
 	list, err := s.received(ctx)
 	if err != nil {
 		return err
 	}
 	for _, e := range list {
-		if slices.ContainsFunc(s.events, func(old Event) bool { return old.ID == e.ID }) {
+		if slices.ContainsFunc(s.events, func(old Event) bool { return old.ID == e.ID && old.Received.Equal(e.Received) }) {
 			continue
 		}
 		if err := s.append(eventsFile, e); err != nil {
