@@ -1,13 +1,17 @@
 package supervisor
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/internal/restore"
+	"github.com/BunnyWay/magic-postgres/internal/server"
 )
 
 // TestVolumeOnGVisor has the line of /proc/self/mountinfo and the two sizes from
@@ -34,7 +38,7 @@ func TestVolumeOnGVisor(t *testing.T) {
 			s.data = e.Volume.Data
 			mounts := strings.Replace(recorded, "/var/lib/postgresql", root, 1)
 			size := func(string) (int64, error) { return c.size, nil }
-			if wrong, err := s.attach(mounts, root, size); err != nil || wrong != "" {
+			if wrong, err := s.attach(mounts, root, size); err != nil || wrong != nil {
 				t.Fatalf("%q %v", wrong, err)
 			}
 			if (s.volume == root) != c.attached || (s.volume == "") == c.attached {
@@ -74,6 +78,95 @@ func TestVolumeOnGVisor(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Dir(s.data)); err == nil {
 				t.Error("the restore wrote a file")
+			}
+		})
+	}
+}
+
+// TestVolumeElsewhere follows the start with a volume outside the database
+// folder. The server has no programs, so each start that is not refused ends
+// before it writes.
+func TestVolumeElsewhere(t *testing.T) {
+	const none, volume = 2000 << 30, 1 << 30
+	line := func(mount string) string { return "66 48 0:64 / " + mount + " rw - 9p none rw,trans=fd\n" }
+	// OUT is the folder of the volume.
+	const (
+		is  = "The volume is at OUT. The database does not use it."
+		can = "The folder OUT can be a volume. The database does not use it."
+	)
+	app := []string{appID}
+	for name, c := range map[string]struct {
+		root, other int64
+		environ     []string
+		// files are on the volume. A name with "/" at its end is a folder.
+		files   []string
+		exists  bool
+		refused bool
+		warning string
+	}{
+		"empty":             {none, volume, app, nil, false, true, is},
+		"lost+found":        {none, volume, app, []string{"lost+found/"}, false, true, is},
+		"database":          {none, volume, app, []string{"lost+found/", "19/docker/PG_VERSION"}, false, true, is},
+		"database at top":   {none, volume, app, []string{"PG_VERSION", "base/"}, false, true, is},
+		"database below":    {none, volume, app, []string{"data/PG_VERSION"}, false, true, is},
+		"other version":     {none, volume, app, []string{"18/docker/PG_VERSION"}, false, true, is},
+		"database, PGDATA":  {none, volume, append([]string{"PGDATA=" + root + "/a/b/c"}, app...), []string{"a/b/c/PG_VERSION"}, false, true, is},
+		"other files":       {none, volume, app, []string{"lost+found/", "conf/site.conf"}, false, false, can},
+		"other folder":      {none, volume, app, []string{"conf/"}, false, false, can},
+		"size not clear":    {none, 0, app, nil, false, false, can},
+		"not platform":      {none, volume, nil, nil, false, false, can},
+		"existing database": {none, volume, app, nil, true, false, is},
+		"two volumes":       {volume, volume, app, nil, false, false, ""},
+		"root not clear":    {500 << 30, volume, app, nil, false, false, can},
+		// The purpose of a volume does not come from a setting.
+		"setting": {none, volume, append([]string{"POSTGRES_CONFIG=include_dir 'OUT'"}, app...), nil, false, true, is},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			write := func(path, content string) {
+				t.Helper()
+				err := os.MkdirAll(filepath.Dir(path), 0o700)
+				if !strings.HasSuffix(path, "/") {
+					err = errors.Join(err, os.WriteFile(path, []byte(content), 0o600))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range c.files {
+				write(outside+"/"+file, "19")
+			}
+			named := func(text string) string { return strings.ReplaceAll(text, "OUT", outside) }
+			environ := []string{folder}
+			for _, line := range c.environ {
+				environ = append(environ, named(line))
+			}
+			log := new(bytes.Buffer)
+			s := &supervisor{log: log, server: &server.Server{}}
+			if err := s.settings(environ, nil); err != nil {
+				t.Fatal(err)
+			}
+			s.data = strings.Replace(s.data, "/var/lib/postgresql", root, 1)
+			if c.exists {
+				write(s.data+"/PG_VERSION", "19")
+				write(s.data+"/global/pg_control", "x")
+			}
+			err := s.decide(t.Context(), "19", line(root)+line(outside), root, func(mount string) (int64, error) {
+				if mount == root {
+					return c.root, nil
+				}
+				return c.other, nil
+			})
+			var p *problem
+			if !errors.As(err, &p) || (p.message.Code == message.WrongMount.Code) != c.refused {
+				t.Fatalf("the start gives %#v", err)
+			}
+			if c.refused && !slices.Equal(p.details, []string{named("The volume is at OUT.")}) {
+				t.Errorf("details: %q", p.details)
+			}
+			s.warnNoVolume()
+			if got := log.String(); (c.warning == "") != (got == "") || !strings.Contains(got, named(c.warning)) {
+				t.Errorf("log:\n%s", got)
 			}
 		})
 	}

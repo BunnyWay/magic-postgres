@@ -2,10 +2,14 @@ package start
 
 import (
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func files(t *testing.T, root string, content map[string]string) {
@@ -179,5 +183,136 @@ func TestMountsOnGVisor(t *testing.T) {
 		if folder != c.folder || wrong != c.wrong || (unclear != "") != c.unclear {
 			t.Errorf("%s: %q %q %q", name, folder, wrong, unclear)
 		}
+	}
+}
+
+// TestElsewhere has the recorded lists of Magic Containers and Docker. Only the
+// first list of each has all mounts of the system.
+func TestElsewhere(t *testing.T) {
+	const top, data = "/var/lib/postgresql", "/var/lib/postgresql/19/docker"
+	content, err := os.ReadFile("testdata/mounts.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type list struct {
+		mounts string
+		sizes  map[string]int64
+		kinds  map[string]string
+	}
+	lists := map[string]list{}
+	for _, section := range strings.Split(string(content), "=== ")[1:] {
+		name, rest, _ := strings.Cut(section, "\n")
+		mounts, sizes, _ := strings.Cut(rest, "--- mount|")
+		l := list{mounts, map[string]int64{}, map[string]string{}}
+		for _, line := range strings.Split(sizes, "\n")[1:] {
+			if f := strings.Split(line, "|"); len(f) == 7 {
+				l.kinds[f[0]] = f[1]
+				if l.sizes[f[0]], err = strconv.ParseInt(f[5], 10, 64); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		lists[name] = l
+	}
+	const cloud, docker = "Magic Containers, 1 GB volume at /data", "Docker, named volume at /data"
+	// changed replaces a text in a list, and the size and the kind of /data.
+	changed := func(name, old, text string, size int64, kind string) list {
+		l := lists[name]
+		if !strings.Contains(l.mounts, old) {
+			t.Fatalf("%s has no %q", name, old)
+		}
+		sizes, kinds := maps.Clone(l.sizes), maps.Clone(l.kinds)
+		for _, folder := range []string{"/data", "/my data"} {
+			sizes[folder], kinds[folder] = size, kind
+		}
+		return list{strings.Replace(l.mounts, old, text, 1), sizes, kinds}
+	}
+	type want struct{ certain, possible string }
+	cases := map[string]want{
+		"Magic Containers, no volume": {},
+		cloud:                         {"/data", ""},
+		"Magic Containers, 1 GB volume at /var/lib/postgresql and 1 GB volume at /data":            {"/data", ""},
+		"Magic Containers, 1 GB volume at /var/lib and 1 GB volume at /docker-entrypoint-initdb.d": {"/var/lib /docker-entrypoint-initdb.d", ""},
+		docker:                                {"", "/data"},
+		"Docker, folder of the host at /data": {"", "/data"},
+		"Docker, one read-only file of the host for POSTGRES_PASSWORD_FILE": {},
+		"Docker, read-only folder of the host at /data":                     {},
+		"Docker, --tmpfs /data":                                             {},
+	}
+	if len(lists) != len(cases) {
+		t.Errorf("%d lists", len(lists))
+	}
+	for name, l := range map[string]list{
+		"largest":        changed(cloud, "/data", "/data", Largest, "folder"),
+		"too large":      changed(cloud, "/data", "/data", 2*Largest, "folder"),
+		"no size":        changed(cloud, "/data", "/data", 0, "folder"),
+		"size fails":     changed(cloud, "/data", "/data", -1, "folder"),
+		"temporary":      changed(cloud, "/data", "/data", 2*host, "folder"),
+		"read-only":      changed(cloud, "/data rw", "/data ro", 1<<30, "folder"),
+		"read-only disk": changed(docker, "/data rw,relatime master:1 - ext4 /dev/x rw", "/data rw,relatime master:1 - ext4 /dev/x ro", 1<<30, "folder"),
+		"file":           changed(cloud, "/data", "/data", 1<<30, "file"),
+		"kind fails":     changed(cloud, "/data", "/data", 1<<30, ""),
+		"space":          changed(cloud, "/data", `/my\040data`, 1<<30, "folder"),
+		"holds the root": changed(docker, " "+top+" ", " /etc/other ", 1<<30, "folder"),
+	} {
+		lists[name] = l
+	}
+	for name, w := range map[string]want{
+		"largest": {"/data", ""}, "too large": {"", "/data"}, "no size": {"", "/data"}, "size fails": {"", "/data"},
+		"temporary": {}, "read-only": {}, "read-only disk": {}, "file": {}, "kind fails": {"", "/data"}, "space": {"/my data", ""},
+	} {
+		cases[name] = w
+	}
+	// Without a mount at the root, a volume at a parent has the database.
+	parent := lists["holds the root"]
+	parent.mounts = strings.Replace(parent.mounts, " /data ", " /var/lib ", 1)
+	lists["holds the root"], cases["holds the root"] = parent, want{}
+
+	for name, w := range cases {
+		l, ok := lists[name]
+		if !ok {
+			t.Errorf("no list %q", name)
+			continue
+		}
+		certain, possible := Elsewhere(l.mounts, top, data, func(folder string) (int64, error) {
+			if l.sizes[folder] < 0 {
+				return 0, errors.New("no answer")
+			}
+			return l.sizes[folder], nil
+		}, func(path string) (bool, error) {
+			if l.kinds[path] == "" {
+				return false, errors.New("no answer")
+			}
+			return l.kinds[path] == "folder", nil
+		})
+		if got := (want{strings.Join(certain, " "), strings.Join(possible, " ")}); got != w {
+			t.Errorf("%s: %q, want %q", name, got, w)
+		}
+	}
+}
+
+// counted counts the files and folders that somebody opens.
+type counted struct {
+	fs.FS
+	n int
+}
+
+func (c *counted) Open(name string) (fs.File, error) {
+	c.n++
+	return c.FS.Open(name)
+}
+
+// TestLargeVolume has many folders, and no database at the usual places.
+func TestLargeVolume(t *testing.T) {
+	files := fstest.MapFS{}
+	for i := range 20 * most {
+		files[strconv.Itoa(i)+"/docker/file"] = &fstest.MapFile{}
+	}
+	volume := &counted{FS: files}
+	if ForDatabase(volume, "19/docker") {
+		t.Error("a volume with other files is for a database")
+	}
+	if volume.n > 3*most {
+		t.Errorf("the search opens %d files", volume.n)
 	}
 }

@@ -3,10 +3,13 @@ package start
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -166,6 +169,101 @@ func Mounts(mountinfo, root, data string, size func(string) (int64, error)) (fol
 		}
 	}
 	return folder, wrong, unclear
+}
+
+// Elsewhere finds the folders outside the root that can be a volume of the
+// customer. It is only for a database folder without a volume.
+//
+// "certain" has each folder with the form of gVisor and the size of a volume.
+// Magic Containers attaches nothing else like it, but Docker with gVisor can.
+// "possible" has all others.
+//
+// A file, a read-only folder, a tmpfs, and a mount of the system are in neither.
+func Elsewhere(mountinfo, root, data string, size func(string) (int64, error), isFolder func(string) (bool, error)) (certain, possible []string) {
+	// If nothing covers it, a parent of the root has the database.
+	holder := "/"
+	var mounts [][]string
+	for _, line := range strings.Split(mountinfo, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 9 {
+			continue
+		}
+		fields[4] = unescape.Replace(fields[4])
+		if mount := fields[4]; within(mount, data) && len(mount) >= len(holder) {
+			holder = mount
+		}
+		mounts = append(mounts, fields)
+	}
+	for _, fields := range mounts {
+		source, mount, options, kind := fields[3], fields[4], fields[5], fields[len(fields)-3]
+		switch {
+		case mount == "/" || mount == holder || within(root, mount),
+			within("/proc", mount) || within("/sys", mount) || within("/dev", mount),
+			strings.HasPrefix(options, "ro") || strings.HasPrefix(fields[len(fields)-1], "ro"),
+			kind == "tmpfs" && source == "/",
+			temporary.MatchString(source):
+			continue
+		}
+		folder, err := isFolder(mount)
+		if err == nil && !folder {
+			continue
+		}
+		if !hidden(fields) {
+			possible = append(possible, mount)
+			continue
+		}
+		switch n, sizeErr := size(mount); {
+		case sizeErr == nil && n > host:
+		case err == nil && sizeErr == nil && n > 0 && n <= Largest:
+			certain = append(certain, mount)
+		default:
+			possible = append(possible, mount)
+		}
+	}
+	return certain, possible
+}
+
+// unescape reads the characters that the kernel hides in a path of mountinfo.
+var unescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
+// IsFolder tells if a path is a folder.
+func IsFolder(path string) (bool, error) {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir(), err
+}
+
+// most is how many entries of a volume the image looks at. A volume can be large.
+const most = 100
+
+// ForDatabase tells if a volume can only be for a database: it is empty, or it
+// has a database at one of the usual places. "data" is the database folder
+// inside a volume at the correct place.
+func ForDatabase(volume fs.FS, data string) bool {
+	top, err := volume.Open(".")
+	if err != nil {
+		return false
+	}
+	defer top.Close()
+	folder, ok := top.(fs.ReadDirFile)
+	if !ok {
+		return false
+	}
+	entries, err := folder.ReadDir(most)
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	// A new volume on Magic Containers has only the folder "lost+found".
+	if err == nil && len(entries) == 1 && entries[0].Name() == "lost+found" {
+		return true
+	}
+	places := []string{data, "."}
+	for _, entry := range entries {
+		places = append(places, entry.Name(), entry.Name()+"/docker")
+	}
+	return slices.ContainsFunc(places, func(place string) bool {
+		_, err := fs.Stat(volume, path.Join(place, "PG_VERSION"))
+		return err == nil
+	})
 }
 
 // within tells if a path is a folder, or is inside it.

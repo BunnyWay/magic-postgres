@@ -34,7 +34,7 @@ Tested only in part:
 
 - **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Six crash tests lost up to [28 seconds of writes](docs/restore.md#what-you-can-lose). This is no upper limit. During a storage outage, the changes wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
 - **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
-- **Without a volume at `/var/lib/postgresql`, a new container loses all data.** The image starts, and only warns with `MP206`.
+- **Without a volume at `/var/lib/postgresql`, a new container loses all data.** The image starts, and only warns with `MP206`. On Magic Containers, a volume in a different folder can also stop a new database with `MP207`.
 - **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups.
 - **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version.
 - **The container must start as root.** Postgres itself does not run as root.

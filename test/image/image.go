@@ -60,6 +60,8 @@ type Options struct {
 	Volume string
 	// Folder replaces Root as the place of the volume.
 	Folder string
+	// Second is one more volume, at /data.
+	Second string
 	Files  map[string][]byte
 	Args   []string
 	// User replaces the Linux user of the container.
@@ -151,11 +153,15 @@ func Run(t *testing.T, o Options) *Database {
 		Image: image, Env: maps.Clone(o.Env), Files: o.Files, Args: o.Args, User: o.User,
 		Ports: append([]string{"5432", podPort}, o.Ports...),
 	}
+	options.Volumes = map[string]string{}
+	if o.Second != "" {
+		options.Volumes[o.Second] = "/data"
+	}
 	if o.Volume != "" {
 		if o.Folder == "" {
 			o.Folder = Root
 		}
-		options.Volumes = map[string]string{o.Volume: o.Folder}
+		options.Volumes[o.Volume] = o.Folder
 	}
 	if o.S3 != nil {
 		connect(&options, o.S3, true)

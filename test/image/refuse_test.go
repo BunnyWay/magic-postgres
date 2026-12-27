@@ -237,6 +237,48 @@ func TestWarnings(t *testing.T) {
 	})
 }
 
+// TestVolumeElsewhere has a volume at /data. Docker cannot tell if it is for the
+// database, so the image starts, and the warning has the folder.
+func TestVolumeElsewhere(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	const (
+		what  = "[magic] WARNING MP206: No volume is attached.\n"
+		next  = "[magic] Data: You lose all data when the container goes away.\n[magic] Next: Attach a volume at /var/lib/postgresql before you store important data.\n"
+		named = what + "[magic] - The folder /data can be a volume. The database does not use it.\n" + next
+	)
+	for name, c := range map[string]struct {
+		o       Options
+		warning string
+	}{
+		"no volume":   {Options{}, what + next},
+		"only /data":  {Options{Second: docker.Volume(t)}, named},
+		"two volumes": {Options{Volume: docker.Volume(t), Second: docker.Volume(t)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := Start(t, c.o)
+			log := waitForLog(t, d, "INFO MP201")
+			if !strings.Contains(log, c.warning) || (c.warning == "") == strings.Contains(log, "MP206") || strings.Contains(log, "MP223") {
+				t.Errorf("log:\n%s", log)
+			}
+			if c.warning != named {
+				return
+			}
+			// The database exists now, and starts again.
+			d.Query("create table a as select 7 as n")
+			d.Stop()
+			d.Restart()
+			if got := d.Query("select n::text from a"); got != "7" {
+				t.Errorf("got %q", got)
+			}
+			if n := strings.Count(d.Logs(), named); n != 2 {
+				t.Errorf("%d warnings:\n%s", n, d.Logs())
+			}
+		})
+	}
+}
+
 func waitForLog(t *testing.T, d *Database, text string) string {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {

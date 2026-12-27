@@ -43,8 +43,8 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP203` | REFUSED | The database is from a different major version. | Use an image with the old version again. |
 | `MP204` | REFUSED | The database is in a different folder. | Set `PGDATA` to the folder in the log. |
 | `MP205` | REFUSED | The folder has files, but no complete database. | Look at the files, or attach the correct volume. |
-| `MP206` | WARNING | No volume is attached. You lose the data with the container. | Attach a volume at `/var/lib/postgresql`. |
-| `MP207` | REFUSED | The volume is in the wrong folder. | Move it to `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
+| `MP206` | WARNING | The database has no volume. You lose the data with the container. If the log names a folder, the database does not use it. | Attach a volume at `/var/lib/postgresql`. |
+| `MP207` | REFUSED | The volume is in the wrong folder, so the image creates no database. With Docker, a folder outside `/var/lib/postgresql` gives only `MP206`. | If the volume is for the database, set its path to `/var/lib/postgresql`. If it is for a different purpose, keep it, and add a volume at `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
 | `MP208` | REFUSED | A different container uses the volume. | Stop the other container. |
 | `MP209` | REFUSED | `SORT_ORDER` has a language. | Remove it. See [Sort order](../README.md#sort-order). |
 | `MP210` | REFUSED | The container does not start as root. | Remove the user option. |
@@ -60,7 +60,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP220` | REFUSED | Nothing proves that indexes on text are correct on this system, for example with a volume from Alpine. | Move the data with `pg_dump`. See [Sort order of an old volume](sort-order.md#move-the-data-mp220). |
 | `MP221` | WARNING | The database has sort orders from a different system. No index uses them. | See [Unused sort orders](sort-order.md#unused-sort-orders-mp221). |
 | `MP222` | REFUSED | The lock file `postmaster.pid` is empty. | See [The lock file is empty](#the-lock-file-is-empty-mp222). |
-| `MP223` | WARNING | The size of the volume is not clear, so the image cannot tell if one is attached. | Make sure that the app has a volume at `/var/lib/postgresql`. |
+| `MP223` | WARNING | The size of the volume is not clear, so the image cannot tell if one is attached. The log can also name other folders. | Make sure that the app has a volume at `/var/lib/postgresql`. |
 
 ### The lock file is empty (MP222)
 
