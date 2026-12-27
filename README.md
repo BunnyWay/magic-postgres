@@ -2,41 +2,41 @@
 
 > Magic Postgres is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time. It is [tested](docs/what-works.md), and you can use it. If you have a problem or a question, open an [issue](https://github.com/BunnyWay/magic-postgres/issues): both are welcome.
 
-One PostgreSQL 19 database for bunny.net Magic Containers, beside your app or alone. It works without settings, and then makes its own password. With your storage key, it makes backups to Bunny Storage.
+One PostgreSQL 19 database for bunny.net Magic Containers, beside your app or alone. You run it yourself: it is not a managed service and not a cluster, and it has no failover.
 
-On Magic Containers, you deploy an app (a pod): one or more containers that run together. An app can run as many instances. With this image, it must be one instance.
+## What the image chooses for you
 
-You run it yourself. It is not a managed service and not a cluster, and it has no failover.
+It works without settings. These are its main choices:
 
-[What works](#what-works) · [Limits](#limits) · [Quick start](#quick-start) · [Try it locally](#try-it-locally) · [Guides](#guides) · [Settings](#settings)
+- **One database in one instance.** An app (a pod) is one or more containers that run together, and it can run as many instances. With this image, it must be [one instance](docs/magic-containers.md#parts-that-are-off).
+- **Only PostgreSQL 19, on one base OS.** The image refuses a volume from a different major version. See [Official Postgres image](docs/official-image.md#use-a-volume-of-the-official-image).
+- **A generated password,** if you set none. The log shows it one time. See [The password](docs/messages.md#the-password).
+- **TLS and the password for each connection from outside.** With the public port 5432, everybody who has the password can connect by default. Without this port and without your own list, only containers of the same app can. See [Who can connect](docs/outside.md#who-can-connect).
+- **An automatic certificate for the Anycast IPv4 address.** It is from Let's Encrypt, and the image accepts the terms for you. This needs the public ports 5432 and 80 in one Anycast endpoint. See [Certificate](docs/outside.md#certificate).
+- **Backups to Bunny Storage,** when the three S3 settings exist. An idle or slow database sends its changes about every 30 seconds, and a busy one sooner. By default, the image keeps what a restore of the last 14 days needs. See [Backups](docs/backups.md).
+- **A restore only with your approval.** Each restore needs a new one. See [A lost volume](docs/restore.md#a-lost-volume-restore_approval).
+- **A refusal, and not a guess.** For example, with backups on, the image creates no empty database if its backup ID already has a backup. See [Messages](docs/messages.md).
+- **Extensions are included,** for example pgvector, PostGIS, and pg_cron. See [Extensions](docs/extensions.md#list).
+- **Some PostgreSQL settings are different,** for example for the backups and for small volumes. See [PostgreSQL settings](docs/postgres-settings.md).
+
+[What works](#what-works) · [Limits](#limits) · [Quick start](#quick-start) · [When something fails](#when-something-fails) · [Try it locally](#try-it-locally) · [Guides](#guides) · [Settings](#settings)
 
 ## What works
 
-Tested on Magic Containers with test data:
+[What works](docs/what-works.md) shows what passed on Magic Containers, what passed only locally, what does not work, and what nobody tested.
 
-- **Restart.** Data stays after a restart, or a stop and start, on the same volume.
-- **Sidecar.** A second container in the same app connects with a password.
-- **Backups** go to Bunny Storage, encrypted with your passphrase. Writes continue while the container cannot reach the storage.
-- **Restore** of a lost volume, a moment, or a copy. The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval). The largest one had 2 GB of data.
-- **Update** from an earlier build and back, without load. With backups, the database was away for 34 seconds.
-- **Access from outside over IPv4,** with TLS, your own certificate, a password, and a [list of addresses](docs/outside.md). A chain of certificates passed only from files, and not in `TLS_CERTIFICATE`.
-- **Alerts.** 21 of the 23 events arrived at a [webhook](docs/webhook.md). `backups_kept` and `deletion_wrong` passed only local tests.
-
-Tested only in part:
-
-- **Automatic certificate.** The image gets and renews a certificate from [Let's Encrypt](docs/outside.md#certificate), and accepts its terms for you. This needs one Anycast endpoint with the public ports 5432 and 80. The first certificate for the public address passed. A domain passed only with the test directory of Let's Encrypt, and a renewal only with a test authority.
-- **Restore of 80 GB.** A test script did it, and not the image.
-- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the image deleted all old backups of a test. Their age was invented, and no test ran for 14 days. The deletion after a restore passed only local tests. Above 100 GB of backups, the deletion never starts. If it stops or does not start, the storage and its cost grow.
-
-**How it is tested:** automated tests of the code and of the real image, crash and restore tests, and runs on Magic Containers with Bunny Storage. [What works](docs/what-works.md) has the proof and the limits of each part.
+**Some parts are tested only in part, or not at all.** Examples are the open access by default, the renewal of the certificate, the deletion of old backups, and a restore of more than 2 GB by the image.
 
 ## Limits
 
-- **With backups, you can restore a lost volume, and you lose about the last 30 seconds of writes.** Six crash tests lost 0.1 to 27.9 seconds. The target is 1 minute at most while the storage works. If the storage does not answer, the changes wait on the volume, and the loss can be larger. See [What you can lose](docs/restore.md#what-you-can-lose).
-- **Backups need the three S3 settings.** Without them, you lose the database with its volume. Then make copies with `pg_dump`.
-- **The data needs a volume at `/var/lib/postgresql`.** Without it, the image starts and warns with `MP206`, and a new container loses all data. On Magic Containers, a volume in a different folder can also stop a new database with `MP207`. The quick start below adds the correct volume.
-- **Run one instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups.
-- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. Move the data with `pg_dump`.
+These limits can cost data:
+
+- **Without a volume at `/var/lib/postgresql`, a new container loses all data.** The image can start without it, and then only warns. See [The volume](docs/magic-containers.md#the-volume).
+- **Without the three S3 settings, there are no backups.** You then lose the database with its volume. See [Turn on backups](docs/magic-containers.md#turn-on-backups).
+- **With backups, a lost volume still loses the newest writes.** The target is 1 minute at most while the storage works, and this is no guarantee. See [What you can lose](docs/restore.md#what-you-can-lose).
+- **Run one instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups. See [What the image cannot prove](docs/restore.md#what-the-image-cannot-prove).
+
+Above 100 GB of backups, the image never deletes old ones, so the storage and its cost grow. See [Old backups](docs/backups.md#when-old-backups-stay-mp318).
 
 ## Quick start
 
@@ -130,7 +130,7 @@ By default, everybody who has the password can connect. [Restrict the access](do
 
 ## When something fails
 
-**Do not delete the volume or the backups.** Read the log first: open your app in the dashboard, then **Logging**, **Logs**, **Application**. The lines of the image start with `[magic]`. The page [Logs](https://bunny.net/docs/magic-containers/logs) has the details.
+**Do not delete the volume or the backups.** Read the log first: see [The database does not start](docs/messages.md).
 
 | Problem | First action |
 |---|---|
@@ -165,6 +165,7 @@ The database needs some seconds to start. Use one terminal for all commands, bec
 - [Messages](docs/messages.md): what does this `MP` code mean?
 - [Connect from outside](docs/outside.md): how do TLS and the allowed addresses work?
 - [Webhook](docs/webhook.md): how do I get alerts?
+- [PostgreSQL settings](docs/postgres-settings.md): which ones does this image change, and how do I change one?
 - [Extensions](docs/extensions.md): what is there, for example pgvector and PostGIS?
 - [Official Postgres image](docs/official-image.md): what is different?
 - [Sort order](docs/sort-order.md): how does a new database sort text, and why does the image refuse my old volume?
@@ -172,11 +173,4 @@ The database needs some seconds to start. Use one terminal for all commands, bec
 
 ## Settings
 
-All settings are optional. Add `_FILE` to a name to read the value from a file.
-
-- **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG` apply. Without `POSTGRES_PASSWORD`, the old password stays.
-- **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database.
-- **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs `RESTORE_APPROVAL`. Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
-- **Only with an Anycast endpoint:** `TLS_DOMAIN`. The [automatic certificate](docs/outside.md#certificate) does not need it, but it needs the public ports 5432 and 80 on this endpoint.
-
-**All settings, with their defaults: [Settings](docs/docker-hub.md#settings).** The same page is on Docker Hub.
+All settings of the image are optional environment variables. **[Settings](docs/docker-hub.md#settings) has each one, with its default and when it applies.** The same page is on Docker Hub.
