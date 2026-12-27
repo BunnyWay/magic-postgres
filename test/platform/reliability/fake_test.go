@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
@@ -480,6 +481,31 @@ var (
 	anyCode  = regexp.MustCompile(`MP[0-9]{3}`)
 )
 
+// prints tells if the script has the complete name, and not only as the end of a longer one.
+func prints(script, name string) bool {
+	parts := strings.Split(script, name)
+	return slices.ContainsFunc(parts[:len(parts)-1], func(before string) bool {
+		if before == "" || strings.HasSuffix(before, `\n`) {
+			return true
+		}
+		last := rune(before[len(before)-1])
+		return last != '_' && !unicode.IsLetter(last) && !unicode.IsDigit(last)
+	})
+}
+
+// A script makes the end of the names seen_CODE and port_NUMBER.
+var value = regexp.MustCompile(`(?m)^(seen_|port_|[a-z0-9_]+=).*\n`)
+
+// printed drops each value that the script does not print, so the stand-in cannot give it.
+func printed(script, out string) string {
+	return value.ReplaceAllStringFunc(out, func(line string) string {
+		if !prints(script, value.FindStringSubmatch(line)[1]) {
+			return ""
+		}
+		return line
+	})
+}
+
 // inside knows only the scripts of the tracks.
 func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 	out, code := "", 0
@@ -576,7 +602,8 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 			f.event("webhook_test", "MP701")
 		}
 	case is(sampleScript):
-		out = fmt.Sprintf("waiting=1\noldest_waiting_seconds=7\nmemory_bytes=1000\npostgres_started=%d\n", 1000+a.starts)
+		out = fmt.Sprintf("waiting=1\noldest_waiting_seconds=7\ndatabase_bytes=2000\nvolume_used_bytes=3000\nvolume_size_bytes=4000\nvolume_files=5\n"+
+			"memory_bytes=1000\nmemory_programs_bytes=900\ncontainer_started=%d\npostgres_started=%[1]d\n", 1000+a.starts)
 	case is(archiveScript): // Also a part of sampleScript.
 		out = "waiting=0\noldest_waiting_seconds=0\n"
 	case is(storedScript):
@@ -662,5 +689,5 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 	default:
 		out, code = hunter+"\n", 1
 	}
-	return fmt.Sprintf("login text\n%s\n%s@reliability exit=%d\n", begin, out, code), code
+	return fmt.Sprintf("login text\n%s\n%s@reliability exit=%d\n", begin, printed(script, out), code), code
 }
