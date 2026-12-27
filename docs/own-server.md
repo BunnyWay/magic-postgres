@@ -24,7 +24,7 @@ This is also true if the old app still runs, or stopped cleanly. `MP215` says th
 | pgBackRest | 2.60.2 or newer |
 | Extensions | The packages of `pg_cron`, `pgvector`, and PostGIS 3. PostgreSQL has [all others](extensions.md#list). |
 | S3 | The endpoint, for example `de-s3.storage.bunnycdn.com`, and the name of the storage zone. The region is the first part of the endpoint, for example `de`. |
-| Backup ID | The line `Backup ID` in your notes. If you do not have it, look below `/magic-postgres` in the storage zone: the names of the folders are the [backup IDs](backup-identity.md). |
+| Backup ID | The line `Backup ID` in your notes. If you do not have it, see step 1 of [A new app for the same database](backup-identity.md#a-new-app-for-the-same-database): it shows where to find the ID. |
 | **Read-only password** of the storage zone | The command below shows it as `Secret Access Key`. Do not use the normal password: it can change and delete the backups. |
 | `BACKUP_PASSPHRASE` | The passphrase of the old app, if it had one. **Without it, nobody can read an encrypted backup.** |
 
@@ -264,21 +264,4 @@ Each try needs an empty folder. This keeps the first try, and uses the new name 
 
 ## What is tested
 
-A test runs these commands in a new container of Debian 13 on `amd64`, without a part of the image. The backup is from the image, with a passphrase. The old app stopped cleanly. The storage is a local S3 stand-in. The versions are PostgreSQL 19.0, pgBackRest 2.60.2, pg_cron 1.6.8, pgvector 1.0.0, and PostGIS 3.7.1.
-
-| Case | Result |
-|---|---|
-| The newest data | All rows from after the backup are there, with the correct sum. The checksums of the files are good. |
-| A moment | The rows from before the moment are there, and the later ones are not. The next transaction was a commit in one case, and a rollback in the other. |
-| A change file is missing, newest data | The database stays closed, and `complete` is `f`. After the file arrives, the server continues to the last file. |
-| A record in the last file is damaged | The database stays closed, and `complete` is `f`. |
-| Old values of `ALTER SYSTEM` for the network and the subscriptions | They have no effect. |
-| A change file is missing before a moment | The server stops, and the database does not open. |
-| Source and other data | The read-only password was sufficient, and no file in S3 changed. A different database on the server stayed. A second restore to the same folder was refused. |
-
-**Only by hand, one time each, and not in the test:**
-
-- A backup without a passphrase, a different administrator, a larger `max_connections`, scheduled jobs, and [Start again](#start-again).
-- S3 with only the first part of the last record. `complete` was `t`, and `rest` was more than 0.
-
-**Not tested:** an old app that still runs, a sudden stop of the old app, Bunny Storage with these steps, a database that was restored before, logical subscriptions, other Linux distributions, ARM, a database with tablespaces, a volume of the official Docker image, and a large database.
+The commands of this guide have only local tests. **Nobody tested them with Bunny Storage, with a large database, or after a sudden stop of the old app.** See [the cases and all limits](what-works.md#own-postgresql-server).

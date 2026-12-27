@@ -1,6 +1,6 @@
 # Webhook
 
-The image sends its alerts to your address. On Magic Containers, `webhook_test` and 20 of the 22 [events](#events) below arrived at a public address. The test did not compare the `facts` in the calls. **`backups_kept` and `deletion_wrong` passed only local tests.**
+The image sends its alerts to your address. **The events `backups_kept` and `deletion_wrong` passed only local tests.** See [What works](what-works.md).
 
 ## Set it up
 
@@ -11,7 +11,7 @@ The image sends its alerts to your address. On Magic Containers, `webhook_test` 
    bunny apps console --container db -- magic-postgres test webhook
    ```
 
-   With local Docker, use `docker exec db magic-postgres test webhook`.
+   With local Docker, use `docker exec db magic-postgres test webhook`. `db` is the name of your container.
 
 3. `MP709` shows that the webhook accepted the call. Look for the event `webhook_test` there.
 
@@ -57,7 +57,7 @@ Each call is a `POST` with JSON:
 | `database_stopped` | `MP212` | Postgres stopped on its own. |
 | `restore_started`, `restore_done`, `restore_stopped` | `MP406`, `MP407`, `MP412` | See [Restore](restore.md). |
 | `restore_failed` | `MP408`, `MP409`, `MP415` | The restore gave no open database. |
-| `backup_failed` | `MP309` | The image could not make or confirm a backup. |
+| `backup_failed` | `MP309` | See [the message](messages.md#backups-and-restore). |
 | `backup_done` | `MP308` | The webhook gets it only after `backup_failed` or `changes_missing`. |
 | `changes_wait`, `changes_arrive` | `MP311`, `MP312` | Changes wait too long for S3, or reach it again. |
 | `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | See [Backups](backups.md#s3-does-not-answer). |
@@ -67,7 +67,29 @@ Each call is a `POST` with JSON:
 | `outside_closed` | `MP606` | There is no usable certificate, so nobody outside can connect. |
 | `certificate_new` | `MP608` | The webhook gets it only after `certificate_failed` or `outside_closed`. |
 
-The log has all events, also as JSON. See [the facts of each event](backups.md#events-for-programs).
+### Events in the log
+
+The log has all events too. Each message about the backups of a running database is also one line of JSON:
+
+```
+[magic] {"time":"2025-01-31T17:30:00Z","event":"changes_dropped","code":"MP314","level":"WARNING","message":"...","facts":{"found":"2025-01-31T17:29:58Z","from":"000000010000000000000023","since":"2025-01-31T14:02:11Z","to":"00000001000000000000009C"}}
+```
+
+| Event | Facts |
+|---|---|
+| `backup_done` | `backup`, `type` |
+| `backup_failed` | `reason`, `next`. One of them can be absent. |
+| `changes_wait` | `files`, `bytes`, `oldest` |
+| `changes_arrive` | None |
+| `changes_missing` | None |
+| `changes_dropped` | `from`, `to`, `since`, `found`. `to` is the last missing file until now. |
+| `gap_closed` | `backup`, `from`, `to`, `since`, `until`. `to` is the last file of the backup. |
+| `volume_almost_full` | `free`, `total`, `waiting` |
+| `backups_deleted`, only in the log, with `MP317` | `backups`, `base`. `base` is the oldest full backup that stays. |
+| `backups_kept` | `reason` |
+| `deletion_wrong` | `reason` |
+
+Other messages are events too, without facts.
 
 ## What you must know
 

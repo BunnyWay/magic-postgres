@@ -104,4 +104,4 @@ The source code of PostgreSQL has `/tmp` for `unix_socket_directories`. The pack
 
 ## What is tested
 
-A test with Docker compares this page with all settings of this image and of `postgres:19-trixie`. It covers each row. It also tries to change each setting, except `wal_segment_size` and the settings that a restore leaves. A different test does this for the jobs of a copy. **It did not run on Magic Containers.**
+A local test compares this page with the image. **It did not run on Magic Containers.** See [What works](what-works.md#tested-only-locally).

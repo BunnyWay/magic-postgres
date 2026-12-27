@@ -116,7 +116,7 @@ Never remove an extension inside a major version. Existing databases can need it
 - Do not repeat a failed test until it passes. An unstable test is a bug.
 - Optional: `BUNNY_S3_ENDPOINT`, `BUNNY_S3_ZONE`, and `BUNNY_S3_KEY` send the S3 behaviour tests to a real zone. The tests write to it, and it can cost money. Use only a test zone.
 - `test/platform` has tests for Magic Containers. They need an account, and cost money. A pull request does not need them.
-- `test/docs` checks the links, and refuses texts that do not belong in the README, the guides, the templates, and the messages: for example commits, digests, and dates of test runs.
+- `test/docs` checks the links, and refuses texts that do not belong in the README, the guides, the templates, and the messages: for example commits, digests, and dates of test runs. It also refuses the same table, commands, or long sentence in two user pages.
 
 ## Commits
 
