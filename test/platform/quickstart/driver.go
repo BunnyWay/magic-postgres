@@ -1175,8 +1175,9 @@ func (r *run) Closed(ctx context.Context, b *base.Resource) error {
 		c.Close()
 		return errors.New("the public address still answers")
 	}
-	// A different error can come from this computer, and then proves nothing.
-	if late, ok := errors.AsType[net.Error](err); errors.Is(err, syscall.ECONNREFUSED) || ok && late.Timeout() {
+	// A router answers "no route to host" for some addresses without an app. A different error can
+	// come from this computer, and then proves nothing.
+	if late, ok := errors.AsType[net.Error](err); errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || ok && late.Timeout() {
 		return nil
 	}
 	return fmt.Errorf("nobody could look at the public address: %w", err)
