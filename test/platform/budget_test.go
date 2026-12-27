@@ -99,7 +99,7 @@ func startWith(t *testing.T, folder Folder, c *clock, spec Spec, spend *Spend) (
 		return nil, err
 	}
 	r := &rig{s, t, c, folder}
-	r.ok(s.RecordImage(ImageCheck{At: c.Now(), Digest: spec.Digest(), Private: true, Source: "test"}))
+	r.ok(s.RecordImage(ImageCheck{At: c.Now(), Digest: spec.Digest(), Source: "test"}))
 	return r, nil
 }
 
@@ -117,7 +117,7 @@ func startPractical(t *testing.T) *rig {
 func TestPracticalRun(t *testing.T) {
 	begin := func(r *rig) error {
 		r.t.Helper()
-		r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Private: true, Source: "test"}))
+		r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 		r.empty()
 		name, err := r.Plan(App, "db")
 		r.ok(err)
@@ -135,7 +135,7 @@ func TestPracticalRun(t *testing.T) {
 			r := startPractical(t)
 			c.change(r)
 			if c.want == "paused" {
-				r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Private: true, Source: "test"}))
+				r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 				r.empty()
 				r.ok(r.Resume())
 				return

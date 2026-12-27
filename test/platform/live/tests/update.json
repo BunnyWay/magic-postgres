@@ -6,7 +6,7 @@
    "expect": {"result": "pass", "class": "platform", "track": "persistence", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
   {"name": "persistence-previous", "cases": [], "minutes": 3, "usd": 2,
    "about": "The update tool wants this proof for the previous image too.",
-   "command": "{bin}/reliability run -track persistence -profile {profile} -registry {previous_registry} -image {previous} -allowance-usd {usd} -minutes 45 -root {runs} {program}",
+   "command": "{bin}/reliability run -track persistence -profile {profile} -registry {registry} -image {previous} -allowance-usd {usd} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",
    "expect": {"result": "pass", "class": "platform", "track": "persistence", "ledger.config.image": "{previous}", "cleanup": "complete"}, "gone": "cleanup"},

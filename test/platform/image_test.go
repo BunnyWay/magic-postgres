@@ -29,36 +29,30 @@ func TestCheckImage(t *testing.T) {
 	at := func(repository, manifest string) string {
 		return fmt.Sprintf("%s:v1@sha256:%x", repository, sha256.Sum256([]byte(manifest)))
 	}
-	name := func(manifest string) string { return at(Repository, manifest) }
-	hub := func(manifest string) string { return at(PublicRepository, manifest) }
+	name := func(manifest string) string { return at(PublicRepository, manifest) }
 	for _, manifest := range []string{single, index} {
-		for _, public := range []bool{false, true} {
-			image := map[bool]string{false: name(manifest), true: hub(manifest)}[public]
-			c, err := checkImage(t.Context(), registry{manifest: manifest, anonymous: public}, image, "test", day)
-			if err != nil || c.Private == public || !strings.HasSuffix(image, ":v1@"+c.Digest) {
-				t.Errorf("%s: %+v, %v", image, c, err)
-			}
-			if manifest == index && !slices.Equal(c.Platforms, []string{"linux/amd64"}) {
-				t.Errorf("wrong platforms %q", c.Platforms)
-			}
+		image := name(manifest)
+		c, err := checkImage(t.Context(), registry{manifest: manifest, anonymous: true}, image, "test", day)
+		if err != nil || !strings.HasSuffix(image, ":v1@"+c.Digest) {
+			t.Errorf("%s: %+v, %v", image, c, err)
+		}
+		if manifest == index && !slices.Equal(c.Platforms, []string{"linux/amd64"}) {
+			t.Errorf("wrong platforms %q", c.Platforms)
 		}
 	}
 	for text, c := range map[string]struct {
 		registry registry
 		image    string
 	}{
-		"other content":         {registry{manifest: single + " "}, name(single)},
-		"public":                {registry{manifest: single, anonymous: true}, name(single)},
-		"login on Docker Hub":   {registry{manifest: single}, hub(single)},
-		"other on Docker Hub":   {registry{manifest: single + " ", anonymous: true}, hub(single)},
-		"no answer, Docker Hub": {registry{manifest: single, anonymous: true, err: errors.New("password=x")}, hub(single)},
-		"other repository":      {registry{manifest: single, anonymous: true}, at("bunnyway/other", single)},
-		"registry is down":      {registry{manifest: single, err: errors.New("password=x")}, name(single)},
-		"tag":                   {registry{manifest: single}, Repository + ":latest"},
-		"no manifest":           {registry{manifest: `{}`}, name(`{}`)},
-		"index is empty":        {registry{manifest: strings.ReplaceAll(index, "linux", "unknown")}, name(strings.ReplaceAll(index, "linux", "unknown"))},
-		"no layer":              {registry{manifest: strings.Replace(single, `{"digest": "sha256:2"}`, "", 1)}, name(strings.Replace(single, `{"digest": "sha256:2"}`, "", 1))},
-		"too large":             {registry{manifest: single + strings.Repeat(" ", 5<<20)}, name(single + strings.Repeat(" ", 5<<20))},
+		"other content":    {registry{manifest: single + " ", anonymous: true}, name(single)},
+		"login":            {registry{manifest: single}, name(single)},
+		"other repository": {registry{manifest: single, anonymous: true}, at("bunnyway/other", single)},
+		"registry is down": {registry{manifest: single, anonymous: true, err: errors.New("password=x")}, name(single)},
+		"tag":              {registry{manifest: single, anonymous: true}, PublicRepository + ":latest"},
+		"no manifest":      {registry{manifest: `{}`, anonymous: true}, name(`{}`)},
+		"index is empty":   {registry{manifest: strings.ReplaceAll(index, "linux", "unknown"), anonymous: true}, name(strings.ReplaceAll(index, "linux", "unknown"))},
+		"no layer":         {registry{manifest: strings.Replace(single, `{"digest": "sha256:2"}`, "", 1), anonymous: true}, name(strings.Replace(single, `{"digest": "sha256:2"}`, "", 1))},
+		"too large":        {registry{manifest: single + strings.Repeat(" ", 5<<20), anonymous: true}, name(single + strings.Repeat(" ", 5<<20))},
 	} {
 		if _, err := checkImage(t.Context(), c.registry, c.image, "test", day); err == nil {
 			t.Errorf("%s: no error", text)
@@ -73,7 +67,7 @@ func TestShown(t *testing.T) {
 	const digest = "@sha256:0123"
 	for image, want := range map[string]string{
 		PublicRepository + ":19.0-v1.rc1": "bunnyway/magic-postgres",
-		Repository + ":19.0-v1":           "bunnyway/magic-postgres-candidate",
+		"registry.example/team/app:v1":    "team/app",
 		"pgvector/pgvector:pg19-trixie":   "pgvector/pgvector",
 		"postgres:19-trixie":              "library/postgres",
 	} {

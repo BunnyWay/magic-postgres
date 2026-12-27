@@ -30,14 +30,12 @@ type Config struct {
 	Dir, Repo string
 	// CLI must have the version that the README names.
 	CLI, Home, Profile string
-	// Image is the image on Docker Hub, or an older private one.
-	Image string
-	// Registry can read the private image. PublicRegistry is the one for Docker Hub.
-	Registry, PublicRegistry string
-	Region                   string
-	Templates                []string
-	Log                      io.Writer
-	Time                     Timing
+	// Image is the image on Docker Hub, and PublicRegistry is Docker Hub without a login.
+	Image, PublicRegistry string
+	Region                string
+	Templates             []string
+	Log                   io.Writer
+	Time                  Timing
 }
 
 // Timing has the limits. Only tests change them.
@@ -125,13 +123,9 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 	if (platform.Spec{Image: c.Image}).Digest() == "" {
 		return s, errors.New("the image needs the form " + platform.ImageForm)
 	}
-	isPublic := platform.Public(c.Image)
-	if isPublic {
-		r.Registry = c.PublicRegistry
-	}
 	switch {
-	case !number.MatchString(r.Registry) || !number.MatchString(r.PublicRegistry):
-		return s, errors.New("each registry needs a number")
+	case !number.MatchString(c.PublicRegistry):
+		return s, errors.New("the registry needs a number")
 	case c.Profile == "" || c.Region == "" || len(c.Templates) == 0:
 		return s, errors.New("the run needs a profile, a region, and a template")
 	case !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.Home) || !filepath.IsAbs(c.Repo):
@@ -162,10 +156,8 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 	if s.CLI != s.Wanted {
 		return s, fmt.Errorf("the CLI has the version %q, and the text needs %s. Nothing started", s.CLI, s.Wanted)
 	}
-	if isPublic {
-		if err := r.noCredential(ctx); err != nil {
-			return s, err
-		}
+	if err := r.noCredential(ctx); err != nil {
+		return s, err
 	}
 	if s.Revision, s.Uncommitted, err = revision(ctx, c.Repo); err != nil {
 		return s, err
@@ -367,7 +359,7 @@ func (r *run) version(ctx context.Context) (string, error) {
 	return words[0], nil
 }
 
-// noCredential proves that the pull of the public image uses no login.
+// noCredential proves that the pull of the image uses no login.
 func (r *run) noCredential(ctx context.Context) error {
 	out, _, err := r.read(ctx, "apps", "registries", "list")
 	if err != nil {
@@ -387,7 +379,7 @@ func (r *run) noCredential(ctx context.Context) error {
 			return nil
 		}
 	}
-	return errors.New("the public image needs the registry of Docker Hub without a login. Nothing started")
+	return errors.New("the image needs the registry of Docker Hub without a login. Nothing started")
 }
 
 // find returns the ID of a resource in the complete list, or nothing.
@@ -566,7 +558,7 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 		return err
 	}
 	maps.Copy(values, map[string]string{"REPLACE_APP_NAME": resource, "REPLACE_REGION": r.Region, "REPLACE_SIZE_GB": "1",
-		"REPLACE_DOCKERHUB_REGISTRY_ID": r.Registry, "REPLACE_POSTGRES_PASSWORD": r.secret(), "REPLACE_BACKUP_PASSPHRASE": r.secret(),
+		"REPLACE_DOCKERHUB_REGISTRY_ID": r.PublicRegistry, "REPLACE_POSTGRES_PASSWORD": r.secret(), "REPLACE_BACKUP_PASSPHRASE": r.secret(),
 		"REPLACE_APP_IMAGE": appImage, "REPLACE_APP_TAG": appTag, "REPLACE_APP_DIGEST": appDigest, "REPLACE_APP_REGISTRY_ID": r.PublicRegistry})
 	secrets, err := p.quickStart(ctx, name, resource, values)
 	if err != nil {

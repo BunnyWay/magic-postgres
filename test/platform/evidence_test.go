@@ -60,17 +60,17 @@ func TestEvidence(t *testing.T) {
 	}{
 		"other digest": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
-			f.Image = Repository + ":v1@sha256:" + strings.Repeat("ab", 32)
+			f.Image = PublicRepository + ":v1@sha256:" + strings.Repeat("ab", 32)
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
 		"other place": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
-			f.Image = strings.Replace(f.Image, Repository, PublicRepository, 1)
+			f.Image = strings.Replace(f.Image, PublicRepository, "other/magic-postgres", 1)
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
 		"only a tag": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
-			f.Image = Repository + ":latest"
+			f.Image = PublicRepository + ":latest"
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
 		"no memory": {func(r *rig) {

@@ -87,7 +87,7 @@ var OtherGaps = []string{
 	"The size of the backups: the image deletes a backup only after BACKUP_DAYS, so only the end of the run and the deletion of the zone limit the storage.",
 	"The answer of storage zones credentials: the S3 address and the key for .env. It is a secret, so no list and no error may have it.",
 	"The answer of apps registries list: the ID and the name of the registry for the file.",
-	"The registry: a login that can only read the package, for the manifest.",
+	"The registry: a program that reads the manifest without a login.",
 	"The cases: a program that runs each one on the app, and saves its output.",
 }
 

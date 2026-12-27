@@ -194,7 +194,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		_, digest, _ := strings.Cut(a.image, "@")
 		templates := []object{{"name": database, "image": platform.Shown(a.image), "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}
 		if _, digest, _ := strings.Cut(a.app, "@"); a.app != "" {
-			templates = append(templates, object{"name": client, "image": platform.Shown(a.app), "imageDigest": digest, "imageRegistryId": "42", "env": hunter})
+			templates = append(templates, object{"name": client, "image": platform.Shown(a.app), "imageDigest": digest, "imageRegistryId": "7", "env": hunter})
 		}
 		return text(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.pod()}},
 			"containerTemplates": templates})
@@ -253,7 +253,7 @@ func (f *fake) deploy(dir string) (string, int) {
 		}
 		a.before, a.image, a.old = a.image, db.Image, 2
 		// Like the CLI, it reads the registry of an existing container only here.
-		if r := linked.Containers[database].Registry; r != "" && !f.broken("old registry") {
+		if r := linked.Containers[database].Registry; r != "" {
 			a.registry = r
 		}
 		if !a.crashed {

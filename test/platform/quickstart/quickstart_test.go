@@ -158,7 +158,7 @@ func newRig(t *testing.T, mode string) *rig {
 	must(0, os.WriteFile(cli, []byte("#!/bin/sh\nSTANDIN='"+home+"' exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
 	must(0, os.WriteFile(filepath.Join(home, "mode"), []byte(mode), 0o600))
 	r.Config = Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: cli, Home: home, Profile: "test",
-		Image: "ghcr.io/bunnyway/magic-postgres-candidate:19.0-v1.rc1" + digest, Registry: "42", PublicRegistry: "7", Region: "DE",
+		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: "DE",
 		Templates: []string{Sidecar, Standalone}, Log: r.out, Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
 			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute}}
 	return r
@@ -258,9 +258,9 @@ type watch struct {
 
 func (w watch) Write(p []byte) (int, error) { w.look(); return w.Buffer.Write(p) }
 
-func TestPublicImage(t *testing.T) {
+func TestRegistry(t *testing.T) {
 	r := newRig(t, "")
-	r.Image, r.Registry, r.Templates = platform.PublicRepository+":19.0-v1"+digest, "", []string{Standalone}
+	r.Templates = []string{Standalone}
 	image, registry := "", ""
 	r.Log = watch{r.out, func() {
 		for _, x := range r.account().Apps {

@@ -271,8 +271,8 @@ func (p *Platform) Manifest(context.Context, string) ([]byte, error) {
 }
 
 // Anonymous implements platform.Registry.
-func (p *Platform) Anonymous(_ context.Context, image string) (bool, error) {
-	return platform.Public(image) != p.Faults.WrongAccess, nil
+func (p *Platform) Anonymous(context.Context, string) (bool, error) {
+	return !p.Faults.WrongAccess, nil
 }
 
 // Spent implements platform.Meter.

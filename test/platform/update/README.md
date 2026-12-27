@@ -15,8 +15,8 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 
 | Moment | Proof |
 |---|---|
-| Before | For each image: a reader without a login is refused, and a persistence run of its own passed |
-| Update | Same app and volume. New digest and registry on the platform. Other program or packages in the container. New start of Postgres. |
+| Before | For each image: a reader without a login gets exactly its digest from Docker Hub, and a persistence run of its own passed |
+| Update | Same app and volume. New digest on the platform. Other program or packages in the container. New start of Postgres. |
 | Rollback | The same, and the container has exactly the program and packages of the first image |
 | Each time | All rows, also those from the target. Five extensions with their versions, and known answers from four of them. All B-tree indexes. |
 | End | The app, the volume, and the zone are gone, with the cleanup of [reliability](../reliability/README.md) |
@@ -62,7 +62,7 @@ mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 
-initial=PREVIOUS_IMAGE
+initial=bunnyway/magic-postgres:PREVIOUS_TAG@sha256:PREVIOUS_DIGEST
 target=bunnyway/magic-postgres:TAG@sha256:DIGEST
 ```
 
@@ -71,9 +71,10 @@ Write the specification `$up/spec.json`. The function `image_of` and the part `u
 | Field | Value |
 |---|---|
 | `profile` | The profile of the CLI. The `persistence` runs must have the same one. |
+| `registry` | The `REGISTRY_ID` of Docker Hub without a login. The `persistence` runs must have the same one. |
 | `minutes`, `allowance_usd` | 60 and 2 |
 | `rollback` | `$initial` again |
-| `initial`, `target` | For each image: its name, its `REGISTRY_ID`, the answer to a reader without a login, the present time, and the path of `evidence/summary.json` from its `persistence` run with the same registry |
+| `initial`, `target` | For each image: its name, the answer to a reader without a login, the present time, and the path of `evidence/summary.json` from its `persistence` run |
 
 ```sh
 "$up/update" plan -spec "$up/spec.json"             # starts nothing
@@ -90,9 +91,9 @@ done
 ```
 
 - `minutes` is the limit of the test. The cleanup can need 60 more.
-- `anonymous_status` is the HTTP status for a reader without a login. It must be 200 for an image from Docker Hub, and 401 or 403 for an image from the private registry.
+- `anonymous_status` is the HTTP status for a reader without a login. It must be 200.
 - `checked_at` is the time of `anonymous_status`, 24 hours ago at most.
-- `manifest` is a file with the exact bytes from the registry. The run compares them with the digest before the start. For Docker Hub, it is necessary, and is the answer to the same reader. For the private registry, it can be empty.
+- `manifest` is a file with the exact bytes that Docker Hub gives to this reader for the tag. The run compares them with the digest before the start.
 - Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`.
 - The result is `evidence/update.json` in the folder of the run.
 - The app has the name `mpg-rel-RUN-persistence` or `mpg-rel-RUN-s3-outage`, because the cleanup accepts only these forms.

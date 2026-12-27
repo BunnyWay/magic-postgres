@@ -71,23 +71,31 @@ func note(text string) {
 // attemptOf finds TEST-RUN/N in a path of the root folder.
 var attemptOf = regexp.MustCompile(`/([a-z0-9-]+)/[0-9]+/(runs|spec\.json)`)
 
-// manifest is the one of the image on Docker Hub.
-const manifest = `{"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": {"digest": "sha256:01"}, "layers": [{}]}`
+// manifest is the one of the image with this tag on Docker Hub. Each image has its own configuration.
+func manifest(tag string) string {
+	return fmt.Sprintf(`{"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": {"digest": "sha256:%x"}, "layers": [{}]}`, sha256.Sum256([]byte(tag)))
+}
 
-// curl answers a reader without a login: Docker Hub gives the image, and GHCR refuses.
+// The tags of the rig. Docker Hub has no others.
+const (
+	previousTag = "19.0-v1"
+	testedTag   = "19.0-v2.rc1"
+)
+
+// curl answers a reader without a login. The mode "access" has a fault and the tag of its image.
 func curl(args []string) {
 	switch url := args[len(args)-1]; {
-	case strings.HasPrefix(url, "https://ghcr.io/"):
-		fmt.Print(map[bool]string{true: "200", false: "401"}[mode("access") == "public package"])
 	case strings.HasPrefix(url, "https://auth.docker.io/"):
 		fmt.Print(`{"token": "reader"}`)
 	case strings.HasPrefix(url, "https://registry-1.docker.io/"):
-		if !strings.HasSuffix(url, "/v2/bunnyway/magic-postgres/manifests/"+digest(hub("x"))) || !slices.Contains(args, "Authorization: Bearer reader") || mode("access") == "private image" {
-			fmt.Print("401")
-			return
+		for _, tag := range []string{previousTag, testedTag} {
+			if strings.HasSuffix(url, "/v2/bunnyway/magic-postgres/manifests/"+tag) && slices.Contains(args, "Authorization: Bearer reader") && mode("access") != "private image "+tag {
+				put(args[slices.Index(args, "-o")+1], manifest(tag)+map[bool]string{true: " "}[mode("access") == "other digest "+tag])
+				fmt.Print("200")
+				return
+			}
 		}
-		put(args[slices.Index(args, "-o")+1], manifest+map[bool]string{true: " "}[mode("access") == "other digest"])
-		fmt.Print("200")
+		fmt.Print("401")
 	default:
 		fmt.Print("1.1.1.1")
 	}
@@ -125,14 +133,16 @@ func tool(name string, args []string) int {
 	size, _ := spec["size"].(string)
 	if target, ok := spec["target"].(map[string]any); ok {
 		image, _ = target["image"].(string)
-		registry, _ = target["registry"].(string)
 		initial := spec["initial"].(map[string]any)
-		if got, _ := initial["registry"].(string); got != registryOf(previous) || initial["image"] != previous {
-			note("wrong registry of the previous image: " + key)
+		if initial["image"] != previous {
+			note("wrong previous image: " + key)
 			return 1
 		}
 	}
-	if name == "quickstart" && option("-public-registry") != "7" || registry != registryOf(image) && name != "retention" { // It starts no app.
+	if name == "quickstart" {
+		registry = option("-public-registry")
+	}
+	if registry != "7" && name != "retention" { // It starts no app.
 		note("wrong registry: " + key)
 		return 1
 	}
@@ -279,26 +289,16 @@ type rig struct {
 	out  *bytes.Buffer
 }
 
-func name(tag, letter string) string {
-	return "ghcr.io/bunnyway/magic-postgres-candidate:" + tag + "@sha256:" + letter + strings.Repeat("0123456789abcdef", 4)[1:]
-}
-
 // hub is the image on Docker Hub.
 func hub(tag string) string {
-	return fmt.Sprintf("bunnyway/magic-postgres:%s@sha256:%x", tag, sha256.Sum256([]byte(manifest)))
+	return fmt.Sprintf("bunnyway/magic-postgres:%s@sha256:%x", tag, sha256.Sum256([]byte(manifest(tag))))
 }
 
-// registryOf has the IDs of the rig.
-func registryOf(image string) string {
-	return map[bool]string{true: "7", false: cmp.Or(os.Getenv("STANDIN_PRIVATE"), "42")}[strings.HasPrefix(image, "bunnyway/magic-postgres:")]
-}
-
-// newRig has the tested image from Docker Hub, and the previous one from GHCR.
 func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
-	r.Config = Config{Image: hub("19.0-v2.rc1"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
-		Root: filepath.Join(home, "root"), Profile: "test", Registry: "7", PreviousRegistry: "42", PublicRegistry: "7", Parallel: 4,
+	r.Config = Config{Image: hub(testedTag), Previous: hub(previousTag), Commit: strings.Repeat("1", 40),
+		Root: filepath.Join(home, "root"), Profile: "test", Registry: "7", PublicRegistry: "7", Parallel: 4,
 		CLI: filepath.Join(home, "path", "bunny"), Home: filepath.Join(home, "login"), Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())
 	commands := string(must(os.ReadFile("start.sh")))

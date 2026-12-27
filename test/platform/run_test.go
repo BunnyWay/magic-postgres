@@ -49,7 +49,7 @@ func start(t *testing.T, template Template) *rig {
 		t.Fatal(err)
 	}
 	r := &rig{s, t, c, folder}
-	r.ok(s.RecordImage(ImageCheck{At: c.Now(), Digest: testSpec(template).Digest(), Private: true, Source: "test"}))
+	r.ok(s.RecordImage(ImageCheck{At: c.Now(), Digest: testSpec(template).Digest(), Source: "test"}))
 	return r
 }
 
@@ -264,7 +264,7 @@ func TestBeginGates(t *testing.T) {
 		r.ok(r.spend(2))
 		_, err = r.Begin(App, app)
 		r.refused(err, "image")
-		r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Private: true, Source: "test"}))
+		r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 		_, err = r.Begin(App, app)
 		r.ok(err)
 	})
@@ -580,7 +580,7 @@ func TestPause(t *testing.T) {
 	r.refused(r.Resume(), "cost")
 	r.ok(r.spend(2))
 	r.refused(r.Resume(), "image")
-	r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Private: true, Source: "test"}))
+	r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 	r.refused(r.Resume(), "list")
 	r.ok(r.list(App, "", true, Resource{ID: "a1", Name: name}))
 	r.ok(r.list(Zone, "", true))
@@ -613,16 +613,9 @@ func TestSpend(t *testing.T) {
 
 func TestImageCheck(t *testing.T) {
 	r := start(t, Sidecar)
-	for name, c := range map[string]ImageCheck{
-		"public":       {At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "x"},
-		"other digest": {At: r.clock.Now(), Digest: "sha256:" + strings.Repeat("ab", 32), Private: true, Source: "x"},
-	} {
-		if err := r.RecordImage(c); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-		if r.run().Image != nil {
-			t.Errorf("%s: the older check still counts", name)
-		}
+	r.refused(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: "sha256:" + strings.Repeat("ab", 32), Source: "x"}), "different digest")
+	if r.run().Image != nil {
+		t.Error("the older check still counts")
 	}
 }
 
@@ -632,8 +625,8 @@ func TestFailedImageCheck(t *testing.T) {
 	if r.run().Image == nil {
 		t.Fatal("no check")
 	}
-	if err := r.VerifyImage(t.Context(), registry{manifest: single, anonymous: true}, "test"); err == nil {
-		t.Error("a public image is accepted")
+	if err := r.VerifyImage(t.Context(), registry{manifest: single}, "test"); err == nil {
+		t.Error("an image that needs a login is accepted")
 	}
 	if r.run().Image != nil {
 		t.Error("the older check still counts")

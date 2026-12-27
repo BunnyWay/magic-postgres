@@ -111,47 +111,37 @@ public() { # The specification has the address of this computer, so it does not 
     if $authority then {authority: $authority} else {} end' >"$spec"
 }
 
-# image_of NAME IMAGE REGISTRY CANARY makes the part of the specification for one image, with the
-# answer to a reader without a login. Docker Hub must give the exact manifest, and the private
-# registry must refuse. The tool decides.
+# image_of NAME IMAGE CANARY makes the part of the specification for one image, with the answer of
+# Docker Hub to a reader without a login. It asks for the tag, so a digest of a different tag does
+# not pass. The tool decides.
 image_of() {
-  local code token manifest=''
-  if [[ $2 == bunnyway/magic-postgres:* ]]; then
-    manifest=$folder/$1-manifest.json
-    token=$(curl -q -sS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:bunnyway/magic-postgres:pull" | jq -r .token)
-    code=$(curl -q -sS -o "$manifest" -w '%{http_code}' -H "Authorization: Bearer $token" \
-      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
-      "https://registry-1.docker.io/v2/bunnyway/magic-postgres/manifests/${2#*@}")
-  else
-    code=$(curl -q -sS -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:bunnyway/magic-postgres-candidate:pull")
-  fi
-  jq -n --arg image "$2" --arg registry "$3" --arg canary "$4" --arg manifest "$manifest" --argjson code "$code" --arg now "$(date -u +%FT%TZ)" \
-    '{image: $image, registry: $registry, manifest: $manifest, anonymous_status: $code, checked_at: $now, canary: $canary}'
+  local code token manifest=$folder/$1-manifest.json tag=${2%@*}
+  token=$(curl -q -sS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:bunnyway/magic-postgres:pull" | jq -r .token)
+  code=$(curl -q -sS -o "$manifest" -w '%{http_code}' -H "Authorization: Bearer $token" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "https://registry-1.docker.io/v2/bunnyway/magic-postgres/manifests/${tag#*:}")
+  jq -n --arg image "$2" --arg canary "$3" --arg manifest "$manifest" --argjson code "$code" --arg now "$(date -u +%FT%TZ)" \
+    '{image: $image, manifest: $manifest, anonymous_status: $code, checked_at: $now, canary: $canary}'
 }
 
 access() {
   local one
-  for one in "$image" "$previous"; do
-    case $one:$(image_of access "$one" '' '' | jq .anonymous_status) in
-    bunnyway/magic-postgres:*:200)
-      [ "$(sha256sum <"$folder/access-manifest.json")" = "${one#*@sha256:}  -" ] || { echo "Docker Hub has a different digest for $one"; return 1; }
-      json apps registries list | jq -e --arg id "$public_registry" \
-        'any(.[]; (.id | tostring) == $id and .public and .username == null and .hostname == "docker.io")' >/dev/null ||
-        { echo "The public registry is not the one of Docker Hub without a login"; return 1; }
-      ;;
-    ghcr.io/*:401 | ghcr.io/*:403) ;;
-    *) echo "A reader without a login gets the wrong answer for $one"; return 1 ;;
-    esac
+  for one in "$image" ${previous:+"$previous"}; do
+    [ "$(image_of access "$one" '' | jq .anonymous_status)" = 200 ] || { echo "A reader without a login does not get $one"; return 1; }
+    [ "$(sha256sum <"$folder/access-manifest.json")" = "${one#*@sha256:}  -" ] || { echo "Docker Hub has a different digest for $one"; return 1; }
   done
+  json apps registries list | jq -e --arg id "$public_registry" \
+    'any(.[]; (.id | tostring) == $id and .public and .username == null and .hostname == "docker.io")' >/dev/null ||
+    { echo "The public registry is not the one of Docker Hub without a login"; return 1; }
 }
 
 case $what in
 access) access ;;
 update)
-  initial=$(image_of initial "$previous" "$previous_registry" "$previous_canary")
-  target=$(image_of target "$image" "$registry" "$canary")
-  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --argjson usd "$usd" \
-    '{profile: $profile, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target}' >"$spec"
+  initial=$(image_of initial "$previous" "$previous_canary")
+  target=$(image_of target "$image" "$canary")
+  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" \
+    '{profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target}' >"$spec"
   exec "$bin/update" run -case "$case" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
   ;;
 drill)

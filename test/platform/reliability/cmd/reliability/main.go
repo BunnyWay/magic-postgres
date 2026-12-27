@@ -47,7 +47,7 @@ func run(args []string, out, problems io.Writer) int {
 	config := func() {
 		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, soak, no-volume, events, or moves")
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
-		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
+		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.StringVar(&c.PublicRegistry, "public-registry", "", "ID of the registry for Docker Hub, only for events and moves")
 		flags.IntVar(&c.Minutes, "minutes", 45, "time limit of the test, without the cleanup")
