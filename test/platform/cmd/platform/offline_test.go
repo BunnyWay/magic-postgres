@@ -269,7 +269,6 @@ var oldImports = map[string][]string{
 	tree + "/recoveryguard": {drill, tree + "/reliability", tree + "/retention", tree + "/update"},
 	tree + "/reliability":   {drill},
 	tree + "/tls":           {drill, tree + "/reliability"},
-	tree + "/update":        {drill, tree + "/reliability", tree + "/rpo"},
 }
 
 // in returns the one of these folders that has the package or file, or an empty text.

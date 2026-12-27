@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/outage"
 )
 
 // notProven is in each plan and each result.
@@ -315,48 +316,63 @@ func (d *Driver) parts(parts ...part) error {
 
 // S3 --------------------------------------------------------------------------
 
+// The outage is a shared check with the tool update. These are its short names.
 const (
-	statusScript = "magic-postgres status"
-	backupScript = "magic-postgres backup now"
-	mark         = "reliability-test"
-	openScript   = `rm -f /tmp/hosts; sed -e '/# ` + mark + `$/d' -e 's/^#` + mark + `# //' /etc/hosts >/tmp/hosts; cat /tmp/hosts >/etc/hosts; echo hosts=normal`
-	// walScript ends the current change file, and returns its name.
-	walScript      = query + `"select 'wal=' || pg_walfile_name(pg_current_wal_insert_lsn())" -c "select 'switched=' || (pg_switch_wal() is not null)"`
-	archivedScript = query + `"select 'archived=' || coalesce(last_archived_wal, 'none') from pg_stat_archiver"`
+	statusScript = outage.StatusScript
+	backupScript = outage.BackupScript
+	openScript   = outage.OpenScript
+	walScript    = outage.EndFileScript
 )
-
-// closeScript leads the name of S3 to nowhere, only in this container. It also hides
-// an older line for the name.
-func closeScript(host string) string {
-	return fmt.Sprintf(`{ echo '127.0.0.1 %[1]s # %[2]s'; echo '::1 %[1]s # %[2]s'; sed '/^#/!{/ *%[1]s/s/^/#%[2]s# /}' /etc/hosts; } >/tmp/hosts; cat /tmp/hosts >/etc/hosts; echo hosts=closed`, host, mark)
-}
-
-func reachScript(host, port string) string {
-	return fmt.Sprintf(`if timeout 10 bash -c '</dev/tcp/%s/%s' 2>/dev/null; then echo s3=open; else echo s3=closed; fi`, host, port)
-}
 
 var (
+	closeScript, reachScript, address = outage.CloseScript, outage.ReachScript, outage.Address
+
+	lateFiles, calmFiles, noGaps, safeNow = outage.LateFiles, outage.CalmFiles, outage.NoGaps, outage.SafeNow
+
 	lastBackup = regexp.MustCompile(`(?m)^Last backup +[0-9]{8}-[0-9]{6}F`)
-	lateFiles  = regexp.MustCompile(`(?m)^Changes +([0-9]+) files wait too long for S3`)
-	calmFiles  = regexp.MustCompile(`(?m)^Changes +[0-9]+ files wait for S3$`)
-	noGaps     = regexp.MustCompile(`(?m)^Gaps +none$`)
-	request    = regexp.MustCompile(`(?m)^Your request +(waits since|the backup runs now|done at)?`)
-	walFile    = regexp.MustCompile(`^[0-9A-F]{24}\z`)
-	// newest and finished have the name of a backup.
-	newest   = regexp.MustCompile(`(?m)^Last backup +(\S+), from `)
-	finished = regexp.MustCompile(`(?m)^Your request +done at \S+: ([0-9]{8}-[0-9]{6}F(?:_[0-9]{8}-[0-9]{6}[DI])?)$`)
-	safeNow  = regexp.MustCompile(`(?m)^Protection +Protected\.`)
 )
 
-func (d *Driver) status(ctx context.Context, what string, done func(string) (bool, error)) error {
-	return d.Until(ctx, d.Time.Ready, what, func() (bool, error) {
-		out, err := d.inside(ctx, database, "status", statusScript)
-		if err != nil {
-			return false, err
-		}
-		return done(out)
-	})
+func (d *Driver) s3() outage.Database {
+	return outage.Database{
+		Text: func(ctx context.Context, label, script string) (string, error) {
+			return d.inside(ctx, database, label, script)
+		},
+		Values: func(ctx context.Context, label, script string) (map[string]string, error) {
+			return d.ask(ctx, database, label, script)
+		},
+		Until: func(ctx context.Context, what string, look func() (bool, error)) error {
+			return d.Until(ctx, d.Time.Ready, what, look)
+		},
+	}
 }
+
+func (d *Driver) repeat(ctx context.Context, label, script string) (map[string]string, error) {
+	return d.s3().Repeat(ctx, label, script)
+}
+
+func (d *Driver) status(ctx context.Context, what string, done func(string) (bool, error)) error {
+	return d.s3().Status(ctx, what, done)
+}
+
+func (d *Driver) reach(ctx context.Context, endpoint, want string) error {
+	return d.s3().Reach(ctx, endpoint, want)
+}
+
+func (d *Driver) closeS3(ctx context.Context, endpoint string) error {
+	return d.s3().Close(ctx, endpoint)
+}
+
+func (d *Driver) openS3(ctx context.Context, endpoint string) error {
+	return d.s3().Open(ctx, endpoint)
+}
+
+func (d *Driver) endFile(ctx context.Context) (string, error) { return d.s3().EndFile(ctx) }
+
+func (d *Driver) arrives(ctx context.Context, wal string) (string, error) {
+	return d.s3().Arrives(ctx, wal)
+}
+
+func (d *Driver) backup(ctx context.Context) (string, error) { return d.s3().Backup(ctx) }
 
 func (d *Driver) outage(ctx context.Context) error {
 	var endpoint, key, wal string
@@ -426,134 +442,6 @@ func (d *Driver) outage(ctx context.Context) error {
 			return d.check(ctx, 3*rowsEach)
 		}},
 	)
-}
-
-// repeat tries a script again that can run more than one time, because a session of the console
-// can close too early.
-func (d *Driver) repeat(ctx context.Context, label, script string) (got map[string]string, err error) {
-	return got, d.Until(ctx, d.Time.Ready, "answer: "+label, func() (bool, error) {
-		got, err = d.ask(ctx, database, label, script)
-		return true, err
-	})
-}
-
-func (d *Driver) reach(ctx context.Context, endpoint, want string) error {
-	name, port := address(endpoint)
-	got, err := d.repeat(ctx, "reach S3", reachScript(name, port))
-	if err == nil && got["s3"] != want {
-		err = stop("S3 is " + got["s3"] + " in the container, and not " + want)
-	}
-	return err
-}
-
-func (d *Driver) closeS3(ctx context.Context, endpoint string) error {
-	if err := d.reach(ctx, endpoint, "open"); err != nil {
-		return err
-	}
-	name, _ := address(endpoint)
-	if _, err := d.repeat(ctx, "close S3", closeScript(name)); err != nil {
-		return err
-	}
-	return d.reach(ctx, endpoint, "closed")
-}
-
-func (d *Driver) openS3(ctx context.Context, endpoint string) error {
-	if _, err := d.repeat(ctx, "open S3", openScript); err != nil {
-		return err
-	}
-	return d.reach(ctx, endpoint, "open")
-}
-
-// endFile ends the current change file, and returns its name.
-func (d *Driver) endFile(ctx context.Context) (string, error) {
-	got, err := d.ask(ctx, database, "end the change file", walScript)
-	if err == nil && !walFile.MatchString(got["wal"]) {
-		err = platform.Plain("the name of the change file is not known")
-	}
-	return got["wal"], err
-}
-
-// arrives waits until the change file is in S3, and returns the last one there.
-func (d *Driver) arrives(ctx context.Context, wal string) (archived string, err error) {
-	return archived, d.Until(ctx, d.Time.Ready, "change file "+wal+" in S3", func() (bool, error) {
-		got, err := d.ask(ctx, database, "archive", archivedScript)
-		archived = got["archived"]
-		return walFile.MatchString(archived) && archived >= wal, err
-	})
-}
-
-// backup asks for a backup, waits for its end, and returns its name.
-func (d *Driver) backup(ctx context.Context) (name string, err error) {
-	if _, err := d.inside(ctx, database, "backup now", backupScript); err != nil {
-		return "", err
-	}
-	err = d.status(ctx, "requested backup", func(s string) (bool, error) {
-		switch m := request.FindStringSubmatch(s); {
-		case m == nil:
-			return false, platform.Plain("the status has no request")
-		case m[1] == "":
-			return false, stop("the requested backup failed")
-		case m[1] != "done at":
-			return false, nil
-		}
-		m := finished.FindStringSubmatch(s)
-		if m == nil {
-			return false, stop("the name of the requested backup is not known")
-		}
-		name = m[1]
-		return true, nil
-	})
-	return name, err
-}
-
-// Zone creates the zone in the ledger of a different package, and returns its
-// credentials. The folder dir has the form of this package, so Cleanup works there.
-func (d *Driver) Zone(ctx context.Context, dir string, book *Ledger) (endpoint, key string, err error) {
-	d.open(dir, book)
-	return d.NewZone(ctx)
-}
-
-// Protected proves for the app of a different package that the backups work now: a new
-// change file arrives, a new backup is complete, and the status shows "Protected".
-func (d *Driver) Protected(ctx context.Context, dir string, book *Ledger) (map[string]string, error) {
-	d.open(dir, book)
-	before := ""
-	if err := d.status(ctx, "first backup", func(s string) (bool, error) {
-		m := newest.FindStringSubmatch(s)
-		if m != nil {
-			before = m[1]
-		}
-		return m != nil, nil
-	}); err != nil {
-		return nil, err
-	}
-	wal, err := d.endFile(ctx)
-	if err != nil {
-		return nil, err
-	}
-	archived, err := d.arrives(ctx, wal)
-	if err != nil {
-		return nil, err
-	}
-	name, err := d.backup(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if name <= before { // The names have the time.
-		return nil, stop("the requested backup is not a new one")
-	}
-	return map[string]string{"wal": wal, "archived": archived, "backup_before": before, "backup": name},
-		d.status(ctx, "status Protected without a gap", func(s string) (bool, error) {
-			return safeNow.MatchString(s) && calmFiles.MatchString(s) && noGaps.MatchString(s), nil
-		})
-}
-
-func address(endpoint string) (name, port string) {
-	name, port, _ = strings.Cut(endpoint, ":")
-	if port == "" {
-		port = "443"
-	}
-	return name, port
 }
 
 // Sidecar ---------------------------------------------------------------------

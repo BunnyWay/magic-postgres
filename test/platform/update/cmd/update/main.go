@@ -14,8 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
 )
 
@@ -42,7 +41,7 @@ func run(args []string, out, problems io.Writer) int {
 	flags.SetOutput(problems)
 	file := flags.String("spec", "", "JSON file, see the README")
 	name := flags.String("case", update.Plain, "one of "+strings.Join(update.Cases, ", "))
-	var cli host.Process
+	var cli base.Process
 	var root string
 	if args[0] == "run" {
 		flags.StringVar(&root, "root", "", "folder for all runs, with an absolute path and the mode 700")
@@ -75,7 +74,7 @@ func run(args []string, out, problems io.Writer) int {
 	// The signals stay caught during the cleanup.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	d := update.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Log: func(s string) { fmt.Fprintln(out, s) }}
+	d := update.Driver{CLI: cli, Class: base.ClassPlatform, Time: base.Normal, Log: func(s string) { fmt.Fprintln(out, s) }}
 	s, err := d.Run(ctx, root, spec)
 	if err != nil {
 		return fail(err)

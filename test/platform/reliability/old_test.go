@@ -13,10 +13,15 @@ import (
 )
 
 // oldRun copies a run from testdata/old. An earlier form of the tool wrote these ledgers, and a
-// person can still have such a run. Never write them again.
+// person can still have such a run. Never write them again. The command cleanup of this tool also
+// reads the runs of the tool update, so its old runs count too.
 func oldRun(t *testing.T, name string) (dir string, text []byte) {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join("testdata", "old", name, ledgerFile))
+	folder := filepath.Join("testdata", "old")
+	if rest, ok := strings.CutPrefix(name, "update-"); ok {
+		folder, name = filepath.Join("..", "update", folder), rest
+	}
+	text, err := os.ReadFile(filepath.Join(folder, name, ledgerFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,11 +33,11 @@ func oldRun(t *testing.T, name string) (dir string, text []byte) {
 }
 
 func TestOldRuns(t *testing.T) {
-	for _, name := range []string{"open", "closed"} {
+	for _, name := range []string{"open", "closed", "update-open", "update-closed"} {
 		t.Run(name, func(t *testing.T) {
 			dir, text := oldRun(t, name)
 			l, err := loadLedger(dir)
-			if err != nil || l.Closed != (name == "closed") {
+			if err != nil || l.Closed != strings.HasSuffix(name, "closed") {
 				t.Fatalf("%+v %v", l, err)
 			}
 			f := newFake()
@@ -50,7 +55,7 @@ func TestOldRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			clean(t, f, d)
-			if name == "open" {
+			if !l.Closed {
 				return
 			}
 			if again, _ := os.ReadFile(filepath.Join(dir, ledgerFile)); !bytes.Equal(again, text) {

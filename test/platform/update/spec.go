@@ -1,8 +1,8 @@
 // Package update tests one update and one rollback on Magic Containers, with the
 // same app, the same volume, and the same major version of Postgres. One case has no
-// backups, and the other one has backups and an app in the same pod. The ledger has
-// the form of the package reliability, which does the complete cleanup. README.md
-// has the commands, and what a pass does not prove.
+// backups, and the others have backups and an app in the same pod. The command cleanup of
+// the tool reliability also reads the ledger of this tool. README.md has the commands, and
+// what a pass does not prove.
 package update
 
 import (
@@ -20,7 +20,6 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
 const (
@@ -109,17 +108,6 @@ func readFile(path string) ([]byte, error) {
 		err = errors.New("too large")
 	}
 	return text, err
-}
-
-// config is the part that the package reliability knows. Its track gives the name of
-// the app, so its cleanup accepts the ledger.
-func (s Spec) config(i Image) reliability.Config {
-	track := reliability.Persistence
-	if s.backups() {
-		track = reliability.S3Outage // The one with a zone.
-	}
-	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry, Region: s.Region,
-		Minutes: s.Minutes, Allowance: s.Allowance}
 }
 
 // Check proves both images apart from each other, and returns all problems. A
@@ -215,30 +203,6 @@ func (i Image) manifest() (parts []string, err error) {
 	return parts, nil
 }
 
-// canary accepts only a passed persistence run with exactly this image and this
-// registry, whose cleanup was complete. It returns the name of the run.
-func (s Spec) canary(i Image, class string) (string, error) {
-	var c reliability.Summary
-	text, err := readFile(i.Canary)
-	if err != nil || json.Unmarshal(text, &c, json.RejectUnknownMembers(true)) != nil || c.Ledger == nil || c.Ledger.App == nil {
-		return "", platform.Plain("there is no result of a persistence run")
-	}
-	l := c.Ledger
-	switch {
-	case c.Class != class || l.Class != class:
-		return "", platform.Plain("the persistence run has the class " + c.Class + ", and not " + class)
-	case c.Track != reliability.Persistence || l.Config.Track != reliability.Persistence:
-		return "", platform.Plain("the result is not from a persistence run")
-	case c.Result != "pass" || len(c.Passed) == 0 || c.Problems != "":
-		return "", platform.Plain("the persistence run did not pass")
-	case c.Cleanup != "complete" || !l.Closed || l.App.State != reliability.Gone || l.App.ID == "" || l.App.Volume == "":
-		return "", platform.Plain("the persistence run has no complete cleanup")
-	case l.Config.Image != i.Name || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
-		return "", platform.Plain("the persistence run had a different image, registry, or profile")
-	}
-	return l.Run, nil
-}
-
 // The lines in .env. bunny.jsonc has only these names.
 const (
 	secretPassword   = "SECRET_POSTGRES_PASSWORD"
@@ -248,7 +212,7 @@ const (
 
 // settings returns bunny.jsonc. The app in the same pod is a loop in the initial image,
 // because its digest is proven. An update never changes it.
-func (s Spec) settings(l *reliability.Ledger, i Image, endpoint string) ([]byte, error) {
+func (s Spec) settings(l *base.Ledger[Config], i Image, endpoint string) ([]byte, error) {
 	type object = map[string]any
 	env := object{"POSTGRES_PASSWORD": secretPassword, "BACKUPS": "off"}
 	containers := object{database: object{"image": i.Name, "registry": s.Registry, "endpoints": []string{}, "env": env,
@@ -262,9 +226,9 @@ func (s Spec) settings(l *reliability.Ledger, i Image, endpoint string) ([]byte,
 			"env":     object{"PGHOST": "localhost", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
 	}
 	if s.Case == Outages {
-		containers[database].(object)["command"] = reliability.OutageCommand(endpoint)
+		containers[database].(object)["command"] = outageCommand(endpoint)
 	}
-	return reliability.File(l.App.Name, s.Region, containers)
+	return base.Settings(l.App.Name, s.Region, containers)
 }
 
 // containers are the exact containers that must run with this image of the database.
@@ -278,10 +242,10 @@ func (s Spec) containers(i Image) []platform.TargetContainer {
 
 // Plan returns the dry run as text. It starts nothing, and writes nothing.
 func (s Spec) Plan(now time.Time) (string, error) {
-	if err := s.Check(reliability.ClassPlatform, now); err != nil {
+	if err := s.Check(base.ClassPlatform, now); err != nil {
 		return "", err
 	}
-	l := s.ledger("RUN", reliability.ClassPlatform)
+	l := base.NewLedger(s.config(s.Initial), "RUN", base.ClassPlatform)
 	text, err := s.settings(l, s.Initial, "S3_ENDPOINT_OF_THE_ZONE")
 	if err != nil {
 		return "", err
@@ -289,15 +253,4 @@ func (s Spec) Plan(now time.Time) (string, error) {
 	return fmt.Sprintf("Dry run of the case "+s.Case+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
 		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, text, strings.Join(s.notProven(), "\n- ")), nil
-}
-
-// ledger uses the exact names of the package reliability: its cleanup accepts no others.
-func (s Spec) ledger(run, class string) *reliability.Ledger {
-	c := s.config(s.Initial)
-	l := &reliability.Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
-		App: &reliability.Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: reliability.Planned}}
-	if s.backups() {
-		l.Zone = &reliability.Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: reliability.Planned}
-	}
-	return l
 }

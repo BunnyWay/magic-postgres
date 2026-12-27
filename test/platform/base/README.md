@@ -51,7 +51,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | Refuses | Result |
 |---|---|
 | A root folder with a mode other than 700, in a repository, or below settings of the CLI, also behind a link | Error. No run starts. |
-| A fourth open run in one root folder, of all tools together, or a folder without a readable ledger | Error. No run starts. |
+| A fourth open run in one root folder, of all tools together, or a folder without a readable ledger | Error. No run starts. The configuration of a different tool can have any fields. |
 | A second process for the same run | Error |
 | A ledger with an unknown field, or with a name, a kind, or an ID that the run cannot have | Error. Nothing is deleted. |
 | A secret in the evidence | The run fails, and the evidence is not saved. |
@@ -108,15 +108,15 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base |
-|---|---|---|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 |
-| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 |
-| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 |
-| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 |
-| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base |
+|---|---|---|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 |
 
-The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill.
+The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill. `update` no longer loads the drill, `reliability`, and `rpo`.

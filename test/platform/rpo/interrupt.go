@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
 )
 
 // Freeze is the only accepted end of the source. It first stops the main program
@@ -27,69 +29,18 @@ var refused = map[string]string{
 // evidence from the platform can pass. Remove a line only with its proof.
 var Blockers []string
 
-// scriptHead finds the main program. PID 1 is tini, and has exactly one child of
-// root with this name. An extra start from a console has a different parent.
-const scriptHead = `set -euo pipefail
-one() { [[ $1 =~ ^[1-9][0-9]*$ ]]; }
-owner=$(id -u postgres)
-[[ $(cat /proc/1/comm) == tini ]]
-keeper=$(pgrep -P 1 -u 0 -x magic-postgres)
-one "$keeper"
-control() { pg_controldata -D "$PGDATA" | sed -n "s/^$1: *//p"; }
-state() { local t; t=$(<"/proc/$1/stat"); t=${t##*) }; echo "${t%% *}"; }
-started() { local t; t=$(<"/proc/$1/stat"); read -ra t <<<"${t##*) }"; echo "${t[19]}"; }
-alive() { local all; all=$(ps -eo uid=,state=); awk -v u="$owner" '$1 == u && $2 !~ /^Z/ { n++ } END { print n + 0 }' <<<"$all"; }
-`
-
-// CrashScript ends the database with this system ID. Send it one time only. After a
-// lost answer, only LookScript tells what happened. A second one fails, although the
-// frozen main program keeps the ended Postgres in the list of the processes.
-func CrashScript(id string) (string, error) {
-	if !systemID.MatchString(id) {
-		return "", errors.New("the system ID of the disposable database is necessary")
-	}
-	return scriptHead + `[[ $(control 'Database system identifier') == ` + id + ` ]]
-main=$(pgrep -P "$keeper" -u "$owner" -x postgres)
-one "$main"
-[[ $(state "$main") != Z && $(state "$keeper") != T ]]
-kill -STOP "$keeper"
-for ((i = 0; i < 100; i++)); do [[ $(state "$keeper") != T ]] || break; sleep 0.02; done
-[[ $(state "$keeper") == T ]]
-for ((i = 0; i < 100; i++)); do
-  pkill -KILL -u "$owner" || true
-  [[ $(alive) != 0 ]] || break
-  sleep 0.02
-done
-[[ $(alive) == 0 ]]
-echo killed=yes
-`, nil
-}
-
-// endLines come last in a look, because the list of the processes must be the newest fact.
-const endLines = `echo "cluster=$(control 'Database cluster state' | tr ' ' _)"
-echo "supervisor=$(state "$keeper")"
-echo "alive=$(alive)"
-`
-
-// EndScript changes nothing, and needs no S3. Look.Crashed judges its three values.
-const EndScript = scriptHead + endLines
-
-// RestartScript ends the frozen main program after CrashScript, so the container ends, and
-// the platform starts it again on the same volume. It never ends a program that works, so
-// it can repeat.
-const RestartScript = scriptHead + `[[ $(state "$keeper") == T ]]
-kill -KILL "$keeper"
-`
+// CrashScript ends the database with this system ID. The tool update uses the same crash.
+var CrashScript = crash.Script
 
 // LookScript changes nothing. It reads the end of the database from its files, and
 // the newest change file from S3.
-const LookScript = scriptHead + `s3=$(cd / && gosu postgres env -i "PATH=$PATH" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main info --output=json |
+const LookScript = crash.Head + `s3=$(cd / && gosu postgres env -i "PATH=$PATH" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main info --output=json |
   grep -oE '"max":"[0-9A-F]{24}"' | tail -n 1 | cut -d '"' -f 4)
 echo "system_id=$(control 'Database system identifier')"
 echo "checkpoint=$(control 'Latest checkpoint location')"
 echo "s3_last=$s3"
 echo "boot=$(started 1).$(started "$keeper")"
-` + endLines + `echo complete=yes
+` + crash.EndLines + `echo complete=yes
 `
 
 // Look is the output of LookScript. At is the time on the clock of the runner after
@@ -110,7 +61,7 @@ type Look struct {
 
 var lookForms = map[string]*regexp.Regexp{
 	"cluster":    regexp.MustCompile(`^[a-z_]{1,40}\z`),
-	"system_id":  systemID,
+	"system_id":  crash.SystemID,
 	"checkpoint": regexp.MustCompile(`^[0-9A-F]{1,8}/[0-9A-F]{1,8}\z`),
 	"s3_last":    regexp.MustCompile(`^[0-9A-F]{24}\z`),
 	"boot":       regexp.MustCompile(`^[0-9]{1,20}\.[0-9]{1,20}\z`),
@@ -150,18 +101,7 @@ func fields(text string, known func(name, value string) bool) (map[string]string
 }
 
 // Crashed returns all reasons why this look shows no crash that still lasts.
-func (l Look) Crashed() (problems []string) {
-	if l.Cluster != "in_production" {
-		problems = append(problems, "the files of the database do not show an abrupt end, but the state "+l.Cluster)
-	}
-	if l.Supervisor != "T" {
-		problems = append(problems, "the main program is not frozen, so it can upload changes or start Postgres again")
-	}
-	if l.Alive != 0 {
-		problems = append(problems, "processes of Postgres still run")
-	}
-	return problems
-}
+func (l Look) Crashed() []string { return crash.Problems(l.Cluster, l.Supervisor, l.Alive) }
 
 // Same tells if nothing started and nothing arrived in S3 between two looks.
 func (l Look) Same(later Look) bool {

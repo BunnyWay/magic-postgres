@@ -58,6 +58,9 @@ The live tools share these parts. Use them, and do not write a copy:
 | `Sum`: the sum of the texts with the commands for a customer. Each shared check is one folder in `test/platform/checks`. | `test/platform/checks/guides/guides.go` |
 | `Fixture`: backups from past days, and the rule for the old ones | `test/platform/checks/history/history.go` |
 | `files.Zone`: reads and compares all files of a storage zone. The tool gives the right to write. | `test/platform/checks/files/files.go` |
+| The facts of a database: its rows, five extensions with known answers, and all indexes | `test/platform/checks/facts/facts.go` |
+| A crash of Postgres in a container, with its proof, and the new start | `test/platform/checks/crash/crash.go` |
+| `outage.Database`: an outage of S3 for one container, change files, a backup, and the status | `test/platform/checks/outage/outage.go` |
 | `gotest.Run`: starts Go tests for a live tool, and removes their containers | `test/platform/checks/gotest/gotest.go` |
 
 ## Which tests to run

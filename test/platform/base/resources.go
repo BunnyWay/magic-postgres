@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -77,7 +78,7 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 				return false, err
 			}
 			if !s.Closing {
-				return false, Stop(r.Name + ": the start created a second app. The cleanup removes both")
+				return false, Stop(r.Name + ": the start created a second app, so more than one app has this name. The cleanup removes both")
 			}
 		default:
 			return false, fit
@@ -128,6 +129,9 @@ func (s *Session[C]) Live(ctx context.Context, r *Resource, want func(Resource) 
 		reply, err := s.Read(ctx, x.op, r)
 		if err != nil {
 			return err
+		}
+		if reply.Code != 0 { // Read permits a code for GetApp, because the cleanup needs the 404.
+			return platform.Plain(fmt.Sprintf("%s: the CLI ended with the code %d", x.op, reply.Code))
 		}
 		*x.into = reply.Out
 	}
@@ -195,7 +199,7 @@ func (s *Session[C]) Volumes(ctx context.Context, r *Resource) (list []Volume, t
 		id, ok := planned[v.Name]
 		delete(planned, v.Name) // A second volume with this name is not planned.
 		if !ok || !platform.IsWord(v.ID) || id != "" && v.ID != id {
-			return nil, nil, Stop(r.Name + ": the app has a volume that is not planned, so nothing is changed")
+			return nil, nil, Stop(r.Name + ": the app has a second or a different volume: a volume that is not planned, so nothing is changed")
 		}
 	}
 	return list, reply.Out, nil

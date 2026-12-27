@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
-	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -145,7 +145,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 			return string(out), map[bool]int{false: 1}[err == nil]
 		}
 		out, code := inContainer(p.db(), script)
-		if strings.Contains(script, rpo.RestartScript) {
+		if strings.Contains(script, crash.RestartScript) {
 			// The platform starts the same container again. The app stays, but it needs the new network.
 			p.db().Wait(10 * time.Second)
 			p.db().Restart()
@@ -275,10 +275,11 @@ func inside(t *testing.T, c *docker.Container) *Driver {
 	f.apps = append(f.apps, &fakeApp{id: "SIM1"})
 	f.exec = func(_, script string) (string, int) { return inContainer(c, script) }
 	d := driver(f)
-	d.spec, d.dir = spec(t), root(t)
-	d.image = d.spec.Initial
-	d.book = &reliability.Ledger{Run: "0123abcd", App: &reliability.Resource{State: reliability.Owned, ID: "SIM1", Pod: f.apps[1].pod(), Volume: "v"}}
 	d.Time.Poll = 100 * time.Millisecond
+	d.spec = spec(t)
+	d.image = d.spec.Initial
+	d.open(root(t), base.NewLedger(d.spec.config(d.image), "0123abcd", simulated))
+	d.Book.App = &base.Resource{State: base.Owned, ID: "SIM1", Pod: f.apps[1].pod(), Volume: "v"}
 	return d
 }
 

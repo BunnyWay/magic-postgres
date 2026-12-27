@@ -19,7 +19,7 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 | Update | Same app and volume. New digest on the platform. Other program or packages in the container. New start of Postgres. |
 | Rollback | The same, and the container has exactly the program and packages of the first image |
 | Each time | All rows, also those from the target. Five extensions with their versions, and known answers from four of them. All B-tree indexes. |
-| End | The app, the volume, and the zone are gone, with the cleanup of [reliability](../reliability/README.md) |
+| End | The app, the volume, and the zone are gone, with the cleanup of the [base](../base/README.md) |
 
 All cases except `plain` also prove this with the first image, after the update, and after the rollback:
 
@@ -96,6 +96,7 @@ done
 - `checked_at` is the time of `anonymous_status`, 24 hours ago at most.
 - `manifest` is a file with the exact bytes that Docker Hub gives to this reader for the tag. The run compares them with the digest before the start.
 - Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`.
+- If the CLI has a different version after the test, the cleanup deletes only the secrets on this computer. Install the known version, and use the command `cleanup`.
 - The result is `evidence/update.json` in the folder of the run.
 - The app has the name `mpg-rel-RUN-persistence` or `mpg-rel-RUN-s3-outage`, because the cleanup accepts only these forms.
 
