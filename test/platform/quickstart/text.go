@@ -3,8 +3,6 @@
 package quickstart
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -353,21 +351,6 @@ func fits(shape, command string) (folder string, ok bool) {
 	}
 	// One command can name the folder more than one time.
 	return folder, m != nil && !slices.ContainsFunc(m[1:], func(name string) bool { return name != folder })
-}
-
-// Sum is the SHA-256 of all files that the commands come from or use. A result counts only for
-// the same text.
-func Sum(repo string) (string, error) {
-	h := sha256.New()
-	for _, name := range []string{readme, guide, hub, "templates/check.sh", "templates/sidecar/app.template.jsonc", "templates/sidecar/env.template",
-		"templates/standalone/app.template.jsonc", "templates/standalone/env.template", "templates/standalone/external.template.jsonc"} {
-		text, err := os.ReadFile(filepath.Join(repo, name))
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(h, "%s %d\n%s", name, len(text), text)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 var templateImage = regexp.MustCompile(`"image":\s*"[^"]*magic-postgres[^"]*"`)

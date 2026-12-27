@@ -16,6 +16,16 @@ import (
 // Cleanup continues the cleanup of a run that did not end, for example after SIGKILL. It
 // needs only the folder of the run, and it creates nothing. You can repeat it.
 func (s *Session[C]) Cleanup(ctx context.Context) error {
+	return s.CleanupWith(ctx, func() (err error) {
+		if s.Book, err = Load[C](s.Dir); err == nil && s.Book.Class != s.Class {
+			err = platform.Plain("a simulation and a real run must stay apart")
+		}
+		return err
+	})
+}
+
+// CleanupWith is Cleanup for a tool with its own form of the record. load reads and checks it.
+func (s *Session[C]) CleanupWith(ctx context.Context, load func() error) error {
 	if !filepath.IsAbs(s.Dir) {
 		return platform.Plain("the folder of the run needs an absolute path")
 	}
@@ -24,14 +34,11 @@ func (s *Session[C]) Cleanup(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	if s.Book, err = Load[C](s.Dir); err != nil {
+	if err := load(); err != nil {
 		return err
 	}
-	if s.Book.Class != s.Class {
-		return platform.Plain("a simulation and a real run must stay apart")
-	}
 	os.RemoveAll(filepath.Join(s.Dir, PrivateDir)) // Also with a wrong CLI. clean reports an error.
-	if err := s.Version(ctx); err != nil {
+	if err := s.Version(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	return s.clean(ctx)
@@ -59,11 +66,11 @@ func (s *Session[C]) clean(ctx context.Context) error {
 	}
 	// Extra can become longer during the loop.
 	for done := map[*Resource]bool{}; ; {
-		i := slices.IndexFunc(s.Book.All(), func(r *Resource) bool { return !done[r] })
+		i := slices.IndexFunc(s.all(), func(r *Resource) bool { return !done[r] })
 		if i < 0 {
 			break
 		}
-		r := s.Book.All()[i]
+		r := s.all()[i]
 		done[r] = true
 		if r.State == Planned || r.State == Gone {
 			continue
@@ -97,6 +104,8 @@ func (s *Session[C]) remove(ctx context.Context, r *Resource) error {
 	ops := []platform.Op{platform.UndeployApp, platform.DeleteApp}
 	if r.Kind == platform.Zone {
 		ops = []platform.Op{platform.DeleteZone}
+	} else if s.Own != nil {
+		ops = []platform.Op{platform.DeleteApp}
 	}
 	var failed error
 	for _, op := range ops {
@@ -114,6 +123,9 @@ func (s *Session[C]) remove(ctx context.Context, r *Resource) error {
 				failed = nil
 				break
 			}
+			if s.Own != nil && r.Kind == platform.App {
+				s.Own.Before(ctx, r)
+			}
 			args, err := s.command(op, r)
 			if err != nil {
 				return err
@@ -123,12 +135,15 @@ func (s *Session[C]) remove(ctx context.Context, r *Resource) error {
 			}
 		}
 	}
-	return errors.Join(s.gone(ctx, r), failed)
+	if err := s.gone(ctx, r); err != nil {
+		return errors.Join(err, failed)
+	}
+	return nil // The proof counts, and not the answer of the deletion.
 }
 
 // gone needs several looks that find nothing.
 func (s *Session[C]) gone(ctx context.Context, r *Resource) error {
-	if err := s.in(ctx, s.Time.Gone, "proof that it does not exist", func() error {
+	if err := s.in(ctx, s.Time.Gone, "proof that it is gone", func() error {
 		there, err := s.Find(ctx, r)
 		if err == nil && there {
 			err = platform.Plain(r.Name + " still exists")
@@ -161,11 +176,14 @@ func (s *Session[C]) nothingLeft(ctx context.Context, r *Resource) error {
 	}
 	if reply.Code != platform.NotFoundCode || json.Unmarshal(reply.Out, &no) != nil || no.Status != 404 || no.Error.Status != 404 ||
 		no.Error.Title != "Not Found" || no.Error.Instance != "/v3/apps/"+r.ID {
-		return platform.Plain("the exact read of the app is no proof that it is gone")
+		return platform.Plain("the platform does not say that the app is gone")
 	}
 	list, _, err := s.Volumes(ctx, r)
 	if err == nil && len(list) > 0 {
 		err = platform.Plain("the volume still exists")
+	}
+	if err == nil && s.Own != nil {
+		err = s.Own.Closed(ctx, r)
 	}
 	return err
 }

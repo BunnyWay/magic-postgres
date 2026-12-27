@@ -53,7 +53,10 @@ No run starts the commands of "Deploy with a template". `TestText` only compares
 - **Restarts of the app:** the test app stops if it cannot connect. In the live runs, it connected 45 seconds to 2 minutes after the creation of the user or the change of the password.
 - **Secrets** are only in `private` in the folder of the run, with the mode 600. The cleanup deletes it first. The log does not show them.
 - **Names:** each name has the random ID of the run. The tool proves that a name is free before it creates something. The cleanup refuses a ledger with a different name. If two apps or two zones have one name, the tool deletes none of them, and a person must look.
-- **Cleanup:** three looks in a row must prove the end. No list has the app or the zone, the app gives 404, its list of volumes is empty, and its public address does not answer on port 5432. The tool sends nothing to this address. Only a refused connection or no answer in 5 seconds is a proof. If nobody could read the address before the deletion, this cleanup and each later one are a failure. Then a person must look.
+- **Isolation:** the zone must have no pull zone, and the app of the sidecar no endpoint. If not, the run fails.
+- **Limits:** the test ends after 90 minutes. The cleanup then has 60 minutes more.
+- **Shared parts:** the wait, the record on the disk, and the cleanup are in the [common base](../base/README.md). The tool has its own form of `ledger.json`.
+- **Cleanup:** it needs the recorded version of the CLI. An app with a volume that is not planned stays, and a person must look. Three looks in a row must prove the end. No list has the app or the zone, the app gives 404, its list of volumes is empty, and its public address does not answer on port 5432. The tool sends nothing to this address. Only a refused connection or no answer in 5 seconds is a proof. If nobody could read the address before the deletion, this cleanup and each later one are a failure. Then a person must look.
 
 The evidence is `evidence/summary.json`, with the digest, the version of the CLI, and the SHA-256 of the text. The text is the README, the guide, the page with the settings, the templates, and `check.sh`. A change of the text during the run is a failure. `not_proven` names the open parts.
 

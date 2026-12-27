@@ -30,6 +30,7 @@ type fakeApp struct {
 	Database                  bool                         // The database "app" exists.
 	Host                      string                       // The public address.
 	Row                       string                       // The data from before the backups.
+	Volume                    string                       // Its name.
 	Looks, Asked              int
 }
 
@@ -57,10 +58,14 @@ func TestMain(m *testing.M) {
 	bin := must(os.MkdirTemp("", "quickstart"))
 	must(0, os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nGORACE=atexit_sleep_ms=0 STANDIN_DOCKER=yes exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
 	must(0, os.Setenv("PATH", bin+":"+os.Getenv("PATH")))
+	must(0, os.Setenv(callerKey, "secret"))
 	code := m.Run()
 	os.RemoveAll(bin)
 	os.Exit(code)
 }
+
+// callerKey is in the environment of the tool, and must never reach the CLI.
+const callerKey = "BUNNYNET_API_KEY"
 
 // publicHost is an address for examples. No computer has it.
 const publicHost = "203.0.113.7"
@@ -176,6 +181,10 @@ func bunny(home string, args []string) (code int) {
 		args = slices.Delete(slices.Clone(args), i, i+2)
 	}
 	all := strings.Join(args, " ")
+	if os.Getenv(callerKey) != "" {
+		fmt.Println("the key of the caller")
+		return 1
+	}
 	if all != "--version" && os.Getenv("HOME") != home {
 		fmt.Println("no login")
 		return 1
@@ -229,10 +238,14 @@ func bunny(home string, args []string) (code int) {
 			}
 			print(list)
 		case is("storage zones list"):
-			list := []any{map[string]any{"Id": 1, "Name": "production", "Region": "DE", "Password": "foreign-key"}}
+			list := []any{map[string]any{"Id": 1, "Name": "production", "Region": "DE", "Password": "foreign-key", "PullZones": []any{map[string]any{"Id": 2}}}}
+			pull := []any{}
+			if mode == "pull zone" {
+				pull = append(pull, map[string]any{"Id": 3})
+			}
 			for _, name := range slices.Sorted(maps.Keys(a.Zones)) {
 				shown := strings.TrimPrefix(strings.TrimPrefix(name, "first-"), "second-")
-				list = append(list, map[string]any{"Id": 100 + len(name), "Name": shown, "Region": "DE"})
+				list = append(list, map[string]any{"Id": 100 + len(name), "Name": shown, "Region": "DE", "PullZones": pull})
 			}
 			print(list)
 		case is("storage zones create"):
@@ -252,7 +265,11 @@ func bunny(home string, args []string) (code int) {
 		case is("apps volumes list"):
 			list := []any{}
 			if app != nil || mode == "volume stays" {
-				list = append(list, map[string]string{"id": "v-" + id})
+				name := "postgres-data"
+				if app != nil && app.Volume != "" {
+					name = app.Volume
+				}
+				list = append(list, map[string]string{"id": "v-" + id, "name": name})
 			}
 			print(list)
 		case is("apps endpoints list"):
@@ -377,8 +394,11 @@ func deploy(a *account, dry bool, mode string) int {
 			Containers map[string]struct {
 				Image, Registry string
 				Env             map[string]string
-				Volumes         []struct{ Size int }
-				Endpoints       []struct{ Ports []struct{ Public int } }
+				Volumes         []struct {
+					Name string
+					Size int
+				}
+				Endpoints []struct{ Ports []struct{ Public int } }
 			}
 		}
 	}
@@ -392,7 +412,10 @@ func deploy(a *account, dry bool, mode string) int {
 	}
 	x := &fakeApp{ID: "id-" + file.App.Name, Name: file.App.Name, Env: map[string]map[string]string{}}
 	x.Image, x.Registry = file.App.Containers["db"].Image, file.App.Containers["db"].Registry
-	if e := file.App.Containers["db"].Endpoints; len(e) > 0 && e[0].Ports[0].Public == 5432 {
+	if v := file.App.Containers["db"].Volumes; len(v) > 0 {
+		x.Volume = v[0].Name
+	}
+	if e := file.App.Containers["db"].Endpoints; len(e) > 0 && e[0].Ports[0].Public == 5432 || mode == "public" {
 		x.Host = publicHost
 	}
 	secrets := variables(".env")
@@ -437,6 +460,9 @@ func command(x *fakeApp, container, line, mode string) int {
 		deletion := "on, for backups older than BACKUP_DAYS (" + days + "). MP318 in the log tells if old ones stay."
 		if mode == "no-days" {
 			deletion = "on, for backups older than BACKUP_DAYS. MP318 in the log tells if old ones stay."
+		}
+		if mode == "secret in the status" {
+			deletion += " " + x.Env["db"]["S3_SECRET_KEY"]
 		}
 		fmt.Printf("Database       running\nProtection     %s\nStorage zone   %s\nBackup ID      %s\nLast backup    %s\nDeletion       %s\n", state, x.Env["db"]["S3_BUCKET"], x.ID, last, deletion)
 	case container == "db" && strings.Contains(line, "create table if not exists before_backups"):

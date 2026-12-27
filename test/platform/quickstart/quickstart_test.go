@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
 )
 
 const digest = "@sha256:a123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -187,7 +190,7 @@ func config(home string) Config {
 	return Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: filepath.Join(home, "the cli"), Home: home, Profile: "test",
 		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: "DE",
 		Templates: []string{Sidecar, Standalone}, Dial: dial(home), Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
-			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute}}
+			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute, Work: 10 * time.Minute}}
 }
 
 func (r *rig) account() *account { return change(r.home, func(*account) {}) }
@@ -231,7 +234,7 @@ func TestPass(t *testing.T) {
 	r.clean()
 	s := r.summary()
 	side, alone := s.Apps[Sidecar], s.Apps[Standalone]
-	if s.Result != "pass" || s.Cleanup != "complete" || s.Image != r.Image || s.CLI != fakeVersion || s.Sum != must(Sum(r.Repo)) || side.Result != "pass" || alone.Result != "pass" ||
+	if s.Result != "pass" || s.Cleanup != "complete" || s.Image != r.Image || s.CLI != fakeVersion || s.Sum != must(guides.Sum(r.Repo)) || side.Result != "pass" || alone.Result != "pass" ||
 		side.FirstQuery <= 0 || side.FirstBackup < side.FirstQuery || side.OwnComputer != "" || alone.Days != "14" || len(s.Resources) != 4 ||
 		alone.FirstQuery <= 0 || alone.OwnComputer != "pass" || alone.OwnComputerTime < alone.FirstQuery || alone.FirstBackup < alone.OwnComputerTime {
 		t.Errorf("got %+v", s)
@@ -298,17 +301,31 @@ type watch struct {
 
 func (w watch) Write(p []byte) (int, error) { w.look(); return w.Buffer.Write(p) }
 
+// line gets each line of the log.
+type line func(string)
+
+func (l line) Write(p []byte) (int, error) { l(string(p)); return len(p), nil }
+
 func TestRegistry(t *testing.T) {
 	r := newRig(t, "")
 	r.Templates = []string{Sidecar} // Only its file names a registry.
 	image, registry := "", ""
+	var second error
 	r.Log = watch{r.out, func() {
 		for _, x := range r.account().Apps {
+			if image == "" { // Only one time.
+				c := r.Config
+				c.Log = &bytes.Buffer{}
+				second = Cleanup(t.Context(), c)
+			}
 			image, registry = x.Image, x.Registry
 		}
 	}}
 	if _, err := Run(t.Context(), r.Config); err != nil {
 		t.Fatalf("%v\n%s", err, r.out)
+	}
+	if second == nil || !strings.Contains(second.Error(), "a different process") {
+		t.Errorf("a cleanup during the run: got %v", second)
 	}
 	if r.clean(); image != r.Image || registry != "7" {
 		t.Errorf("the app used %s with the registry %s", image, registry)
@@ -400,6 +417,11 @@ func TestLiteralFolder(t *testing.T) {
 		}
 	}
 	r.clean()
+}
+
+// cleanup is for a test that starts only one part of a run, without a ledger on the disk.
+func (r *run) cleanup(ctx context.Context) error {
+	return r.session().CleanupWith(ctx, func() error { return nil })
 }
 
 // TestDeployFolder changes the commands after the check of the text. A deploy in a linked folder
@@ -527,11 +549,16 @@ func TestFailure(t *testing.T) {
 		{"backups before the change", "backups before", Standalone, "no status without backups in 2s"},
 		{"a new database", "data lost", Standalone, "no row from before the backups in 2s"},
 		{"no number of days", "no-days", Standalone, "not the default of 14 days"},
+		{"time limit", "slow", Standalone, "stop"},
+		{"public app", "public", Sidecar, "no proof that the app has no endpoint"},
+		{"pull zone", "pull zone", Sidecar, "no proof that it has no pull zone"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.mode)
 			r.Templates = []string{c.template}
-			if c.mode == "slow" {
+			if c.name == "time limit" {
+				r.Time.Work = 5 * time.Second
+			} else if c.mode == "slow" {
 				r.Time.Query = 2 * time.Second
 			}
 			if c.mode == "backups before" || c.mode == "data lost" {
@@ -772,6 +799,343 @@ func TestKilled(t *testing.T) {
 		}
 	}
 	r.clean()
+}
+
+// answers changes what the stand-in says.
+type answers struct {
+	base.CLI
+	change func(command string, reply *base.Reply)
+}
+
+func (a answers) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
+	reply, err := a.CLI.Run(ctx, dir, args)
+	a.change(strings.Join(args, " "), &reply)
+	return reply, err
+}
+
+// opened is a run with one app and one zone. change can change each answer to a command of the base.
+func opened(r *rig, change func(command string, reply *base.Reply)) *run {
+	const name = "mpg-qs-0123abcd-sidecar"
+	began := time.Now()
+	must(0, os.Mkdir(r.Dir, 0o700))
+	x := &run{Config: r.Config, book: Ledger{Run: "0123abcd", Profile: "test", Resources: []*Resource{
+		{base.Resource{Kind: platform.Zone, Name: name, State: base.Owned, ID: zoneID(name), Began: began}, ""},
+		{base.Resource{Kind: platform.App, Name: name, State: base.Owned, ID: "id-" + name, Volume: "v-id-" + name, Began: began}, "none"}}}}
+	s := x.session()
+	s.CLI = answers{s.CLI, change}
+	r.fill(func(a *account) { a.Apps["id-"+name], a.Zones[name] = &fakeApp{ID: "id-" + name, Name: name}, "key" })
+	return x
+}
+
+func (r *rig) fill(do func(*account)) { change(r.home, do) }
+
+// TestWrongAnswers changes one answer during a cleanup. The cleanup must not end well, and must not
+// delete what it does not know.
+func TestWrongAnswers(t *testing.T) {
+	const noDelete, noZone = "apps delete", "storage zones delete"
+	for _, c := range []struct {
+		name, command, old, text string // Without old, the text is the complete answer.
+		code                     int    // The new exit code, or -1.
+		problem, never           string
+	}{
+		{"the ID has a different name", "apps list", `"name":"mpg-qs-0123abcd-sidecar"`, `"name":"other"`, -1, "do not belong together", noDelete},
+		{"an option as an ID", "storage zones list", `"Id":123`, `"Id":"--force"`, -1, "the ID does not have the known form", noZone},
+		{"a list with an error", "apps list", "", "", 1, "ended with the code 1", noDelete},
+		{"no list of the volumes", "apps volumes list", "[", `{"error":[`, -1, "does not have the known form", noDelete},
+		{"an unknown volume", "apps volumes list", "postgres-data", "other", -1, "a volume that is not planned", noDelete},
+		{"a different volume", "apps volumes list", `"id":"v-`, `"id":"w-`, -1, "a volume that is not planned", noDelete},
+		{"404 with the code 0", "api GET", "", "", 0, "does not say that the app is gone", ""},
+		{"a different status", "api GET", "", `{"status":500,"error":{"title":"Not Found","status":404,"instance":"/v3/apps/id-mpg-qs-0123abcd-sidecar"}}`, -1, "does not say that the app is gone", ""},
+		{"a different status of the error", "api GET", "", `{"status":404,"error":{"title":"Not Found","status":500,"instance":"/v3/apps/id-mpg-qs-0123abcd-sidecar"}}`, -1, "does not say that the app is gone", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "")
+			r.Time.Gone = 300 * time.Millisecond
+			x := opened(r, func(command string, reply *base.Reply) {
+				if !strings.HasPrefix(command, c.command) {
+					return
+				}
+				if c.old != "" {
+					reply.Out = bytes.Replace(reply.Out, []byte(c.old), []byte(c.text), 1)
+				} else if c.text != "" {
+					reply.Out = []byte(c.text)
+				}
+				if c.code >= 0 {
+					reply.Code = c.code
+				}
+			})
+			if err := x.cleanup(t.Context()); err == nil || !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if c.never != "" && slices.ContainsFunc(r.account().Calls, func(call string) bool { return strings.HasPrefix(call, c.never) }) {
+				t.Errorf("%q started", c.never)
+			}
+		})
+	}
+	t.Run("a secret in a command", func(t *testing.T) {
+		r := newRig(t, "")
+		r.Time.Gone = 300 * time.Millisecond
+		x := opened(r, func(string, *base.Reply) {})
+		x.hide("id-mpg-qs-0123abcd-sidecar")
+		if err := x.cleanup(t.Context()); err == nil || !strings.Contains(err.Error(), "a secret must not be in a command") {
+			t.Errorf("got %v", err)
+		}
+	})
+	t.Run("a deletion that hangs", func(t *testing.T) { // The stand-in ends it after a minute.
+		r, began := newRig(t, "hang:apps delete"), time.Now()
+		r.Time.Change = time.Second
+		x := opened(r, func(string, *base.Reply) {})
+		if err := x.cleanup(t.Context()); err != nil || time.Since(began) > 40*time.Second {
+			t.Errorf("got %v after %s", err, time.Since(began))
+		}
+		r.clean()
+	})
+	t.Run("the third deletion loses its answer", func(t *testing.T) {
+		r, tries := newRig(t, ""), 0
+		x := opened(r, func(command string, reply *base.Reply) {
+			if strings.HasPrefix(command, "apps delete") {
+				reply.Code = 1
+			}
+		})
+		s := x.session()
+		permit := s.Permit
+		s.Permit = func(dir string, args []string) error { // The first two deletions do nothing.
+			if strings.HasPrefix(strings.Join(args, " "), "apps delete") {
+				if tries++; tries < 3 {
+					return errors.New("no answer")
+				}
+			}
+			return permit(dir, args)
+		}
+		if err := x.cleanup(t.Context()); err != nil || tries != 3 {
+			t.Errorf("%d deletions: %v", tries, err)
+		}
+		r.clean()
+	})
+	t.Run("a bad look between good ones", func(t *testing.T) {
+		r, looks := newRig(t, ""), 0
+		x := opened(r, func(command string, reply *base.Reply) {
+			if strings.HasPrefix(command, "api GET") {
+				if looks++; looks == 3 {
+					reply.Code = 0
+				}
+			}
+		})
+		if err := x.cleanup(t.Context()); err != nil || looks != 6 {
+			t.Errorf("%d looks, and not 6: %v", looks, err)
+		}
+		r.clean()
+	})
+	t.Run("a late app", func(t *testing.T) {
+		r, lists := newRig(t, ""), 0
+		r.Time.Late = time.Minute
+		x := opened(r, func(command string, reply *base.Reply) {
+			if strings.HasPrefix(command, "apps list") {
+				if lists++; lists <= 5 {
+					reply.Out = []byte("[]")
+				}
+			}
+		})
+		x.book.Resources[1].ID, x.book.Resources[1].State = "", base.Creating
+		if err := x.cleanup(t.Context()); err != nil {
+			t.Errorf("%v\n%s", err, r.out)
+		}
+		r.clean()
+	})
+}
+
+// TestStoppedCleanup stops a cleanup before its first command. It must still remove everything.
+func TestStoppedCleanup(t *testing.T) {
+	r := newRig(t, "")
+	x := opened(r, func(string, *base.Reply) {})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := x.cleanup(ctx); err != nil {
+		t.Errorf("%v\n%s", err, r.out)
+	}
+	r.clean()
+}
+
+// TestCleanupDuringDownload starts a cleanup before the run creates something. If it ends well, the
+// run still creates an app after it.
+func TestCleanupDuringDownload(t *testing.T) {
+	r := newRig(t, "")
+	r.Templates = []string{Standalone}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var tried bool
+	var second error
+	r.Log = line(func(text string) {
+		if strings.Contains(text, "# Download psql") {
+			c := r.Config
+			c.Log = &bytes.Buffer{}
+			tried, second = true, Cleanup(t.Context(), c)
+			cancel()
+		}
+	})
+	if _, err := Run(ctx, r.Config); err == nil {
+		t.Error("the run passed without psql")
+	}
+	if !tried || second == nil || !strings.Contains(second.Error(), "a different process") {
+		t.Errorf("tried: %v, got %v", tried, second)
+	}
+	r.clean()
+}
+
+// TestWrongZone changes the answer after the creation of the zone.
+func TestWrongZone(t *testing.T) {
+	const name = "mpg-qs-0123abcd-sidecar"
+	for _, c := range []struct{ name, old, text, problem string }{
+		{"good", "", "", ""},
+		{"a different region", `"Region":"DE"`, `"Region":"UK"`, "the zone has a different region"},
+		{"no zone", `"Id":123`, `"Id":124`, "the zone is not in the list"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, lists := newRig(t, ""), 0
+			x := opened(r, func(command string, reply *base.Reply) {
+				if strings.HasPrefix(command, "storage zones list") {
+					if lists++; lists == 3 { // The name is free, the ID is known, and now the proof.
+						reply.Out = bytes.ReplaceAll(reply.Out, []byte(c.old), []byte(c.text))
+					}
+				}
+			})
+			r.fill(func(a *account) { clear(a.Zones); clear(a.Apps) })
+			x.book.Resources, x.text = nil, must(Read(r.Repo))
+			p := &person{run: x, app: &App{}, home: filepath.Join(x.private(), Sidecar), dir: r.Repo}
+			must(0, errors.Join(os.MkdirAll(p.home, 0o700), x.command()))
+			if _, err := p.newZone(t.Context(), name); (err == nil) != (c.problem == "") || err != nil && !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if !strings.Contains(string(must(os.ReadFile(filepath.Join(r.Dir, "ledger.json")))), `"id": "123"`) {
+				t.Error("the ID of the zone is not on the disk")
+			}
+		})
+	}
+}
+
+// TestPermitted has commands that no moment of the run permits, and a deletion before the cleanup.
+func TestPermitted(t *testing.T) {
+	r := newRig(t, "")
+	x := opened(r, func(string, *base.Reply) {})
+	try := func(command string) error {
+		return x.session().Change(t.Context(), base.EmptyDir, time.Minute, append(strings.Fields(command), "--profile", "test", "--output", "json"))
+	}
+	const deletion = "apps delete --id id-mpg-qs-0123abcd-sidecar --force"
+	for _, command := range []string{deletion, "storage zones delete 123 --force", "apps deploy", "apps volumes list --id foreign", "apps undeploy --id id-mpg-qs-0123abcd-sidecar --force"} {
+		if err := try(command); err == nil || !strings.Contains(err.Error(), "not permitted") {
+			t.Errorf("%s: got %v", command, err)
+		}
+	}
+	x.session().Closing = true
+	for _, command := range []string{"apps delete --id foreign --force", "storage zones delete 1 --force"} {
+		if err := try(command); err == nil || !strings.Contains(err.Error(), "not permitted") {
+			t.Errorf("%s: got %v", command, err)
+		}
+	}
+	if n := len(r.account().Calls); n > 0 {
+		t.Errorf("%d commands started", n)
+	}
+	if err := try(deletion); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestSecretInEvidence has a status that shows a secret.
+func TestSecretInEvidence(t *testing.T) {
+	r := newRig(t, "secret in the status")
+	r.Templates = []string{Sidecar}
+	if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), "a secret is in the evidence") {
+		t.Errorf("got %v\n%s", err, r.out)
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "evidence", "summary.json")); err == nil {
+		t.Error("the evidence is saved")
+	}
+	r.clean()
+}
+
+// TestPanic stops the script after the deploy. The run must fail, and must clean up.
+func TestPanic(t *testing.T) {
+	r := newRig(t, "")
+	r.Templates = []string{Standalone}
+	stopped := false
+	r.Log = watch{r.out, func() {
+		if !stopped && len(r.account().Apps) > 0 {
+			stopped = true
+			panic("planted")
+		}
+	}}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("no panic")
+			}
+		}()
+		Run(t.Context(), r.Config)
+	}()
+	if s := r.summary(); s.Result != "fail" || s.Cleanup != "complete" || !strings.Contains(strings.Join(s.Problems, " "), "the test did not end") {
+		t.Errorf("got %+v", s)
+	}
+	r.clean()
+}
+
+// TestOldRuns cleans up runs of an older build, which has no folder "empty". It wrote the ledgers in
+// testdata/old: never write them again.
+func TestOldRuns(t *testing.T) {
+	for _, name := range []string{"open", "closed"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, "")
+			text := must(os.ReadFile(filepath.Join("testdata", "old", name, "ledger.json")))
+			must(0, os.Mkdir(r.Dir, 0o700))
+			must(0, os.WriteFile(filepath.Join(r.Dir, "ledger.json"), text, 0o600))
+			var book Ledger
+			must(0, json.Unmarshal(text, &book))
+			change(r.home, func(a *account) {
+				for _, x := range book.Resources {
+					switch {
+					case name == "closed":
+					case x.Kind == platform.Zone:
+						a.Zones[x.Name] = "key"
+					default:
+						a.Apps["id-"+x.Name] = &fakeApp{ID: "id-" + x.Name, Name: x.Name}
+					}
+				}
+			})
+			if err := Cleanup(t.Context(), r.Config); err != nil {
+				t.Errorf("%v\n%s", err, r.out)
+			}
+			r.clean()
+			must(0, json.Unmarshal(must(os.ReadFile(filepath.Join(r.Dir, "ledger.json"))), &book))
+			for _, x := range book.Resources {
+				if x.State != base.Gone {
+					t.Errorf("%s %s is %s in the ledger", x.Kind, x.Name, x.State)
+				}
+			}
+			calls := r.account().Calls
+			if name == "closed" && (!bytes.Equal(must(os.ReadFile(filepath.Join(r.Dir, "ledger.json"))), text) || !slices.Equal(calls, []string{"--version"})) {
+				t.Errorf("the form of a closed run changed, or it got the commands %q", calls)
+			}
+			// A second process, a different profile, and a different version of the CLI change nothing.
+			must(0, os.WriteFile(filepath.Join(r.Dir, "ledger.json"), text, 0o600))
+			lock := must(os.Open(filepath.Join(r.Dir, "lock")))
+			defer lock.Close()
+			must(0, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+			busy := Cleanup(t.Context(), r.Config)
+			must(0, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+			c := r.Config
+			c.Profile = "other"
+			foreign := Cleanup(t.Context(), c)
+			must(0, os.WriteFile(filepath.Join(r.home, "mode"), []byte("old"), 0o600))
+			old := Cleanup(t.Context(), r.Config)
+			c = r.Config
+			c.Dir = "run"
+			relative := Cleanup(t.Context(), c)
+			for want, err := range map[string]error{"an absolute path": relative, "a different process": busy, "a different profile": foreign, "does not have the version": old} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s: got %v", want, err)
+				}
+			}
+		})
+	}
 }
 
 // TestForeignLedger proves that a cleanup deletes only what its run can make.

@@ -249,19 +249,21 @@ func SafeRoot(root, class string) error {
 	if class != ClassPlatform {
 		return nil
 	}
-	for _, path := range []string{filepath.Clean(root), real} {
-		for up := path; ; up = filepath.Dir(up) {
-			for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
-				if _, err := os.Lstat(filepath.Join(up, name)); !errors.Is(err, os.ErrNotExist) {
-					return platform.Plain("the root folder, or one above it, has " + name)
-				}
-			}
-			if up == filepath.Dir(up) {
-				break
+	return errors.Join(Apart(filepath.Clean(root)), Apart(real))
+}
+
+// Apart refuses a folder in a repository, or below settings of the CLI. It follows no link.
+func Apart(folder string) error {
+	for up := folder; ; up = filepath.Dir(up) {
+		for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
+			if _, err := os.Lstat(filepath.Join(up, name)); !errors.Is(err, os.ErrNotExist) {
+				return platform.Plain("the root folder, or one above it, has " + name)
 			}
 		}
+		if up == filepath.Dir(up) {
+			return nil
+		}
 	}
-	return nil
 }
 
 // lock permits only one process for a folder. The system removes it with the process, also

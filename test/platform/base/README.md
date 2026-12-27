@@ -44,6 +44,8 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | `Frame` | Does the test with a time limit. Then it always does the cleanup, and saves the evidence of the tool. |
 | `Step`, `Until` | One part of the test with its facts, and looks that repeat until a limit |
 | `Version` | Proves the version of the CLI. Each tool calls it before its first command. |
+| `Own` | For a tool with its own form of the ledger, or with several apps and zones: it saves and lists the resources itself. The [quick start](../quickstart/README.md) uses it. |
+| `Apart` | Proves that a folder is not in a repository, or below settings of the CLI |
 | `Private` | Writes `bunny.jsonc` and `.env` in the private folder. A secret without a value gets a random one. |
 
 | Refuses | Result |
@@ -61,17 +63,19 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 |---|---|
 | `Find` | Looks for one resource in the complete account, and learns its ID |
 | `Create` | Proves that the name is free, saves the ledger, and creates. Then it waits for the ID. It never creates two times. |
+| `Begin` | Only the first part of `Create`: proves that the name is free, and saves the ledger. It is for a tool that creates with a different command. |
 | `Live` | Proves the exact private app. The tool gives the plan. |
 | `NoEndpoint`, `Volumes` | Two proofs of `Live`, also for an app that does not start |
 | `StopApp` | Stops the app. Several looks prove that no instance runs, and that the volume is there but not attached. |
 | `StartApp` | Deploys the stopped app again. The ledger has the time before the command. |
+| `Isolated` | Proves the region of a zone, and that it has no pull zone |
 | `NewZone` | Creates the zone, proves that it is not public, and returns its password. The file with the password goes away at once. |
 
 | Refuses | Result |
 |---|---|
 | A name that is not free | `Fatal`. Nothing is created. |
 | Two resources with the name of the run, before its ID is known | `Fatal`. Nobody knows which one is from the run, so the cleanup deletes none. |
-| An ID and a name that do not belong together | `Fatal` |
+| An ID and a name that do not belong together, for example a second app with the name of a known one | `Fatal` |
 | A volume that is not planned | `Fatal`. The app stays. |
 | A second start, if the field `id` in the file of the CLI does not name the app | `Fatal`, because the CLI could create a second app, or change a different one |
 | A second app after the second start | `Fatal`. The cleanup removes both. |
@@ -79,12 +83,16 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 
 ## Cleanup
 
-`Frame` calls the cleanup. `Session.Cleanup` does it for a run that did not end, and needs only its folder. You can repeat it.
+`Frame` calls the cleanup. `Session.Cleanup` does it for a run that did not end, and needs only its folder. You can repeat it. Ctrl-C does not stop it.
 
 1. It deletes the private folder.
 2. It waits for each resource that a command without an answer can still create.
 3. It looks before each deletion, and deletes only an exact ID from the ledger. `Permit` must accept the command.
 4. Several looks prove the end. For an app, the CLI must also answer 404 for this ID, and show no volume.
+
+With `Own`, the tool can read an app directly before its deletion, and gives one more proof of its end. The cleanup then sends only the deletion, and no stop before it. `CleanupWith` is `Cleanup` for such a tool.
+
+**A deletion without an answer is no failure** if the looks prove the end.
 
 A resource without this proof keeps the run open, and the error has its name. A run of the stand-in never uses the real CLI.
 
@@ -99,15 +107,15 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup |
-|---|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 |
-| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 |
-| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 |
-| `update` | 18,655 | 18,749 | 16,173 | 16,623 |
-| `tls` | 21,689 | 21,783 | 19,216 | 19,666 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base |
+|---|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 |
 
-The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool.
+The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller.
