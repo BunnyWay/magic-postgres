@@ -1,5 +1,5 @@
 // Package tlsconfig decides which TLS certificate the database uses, and who
-// can connect from outside. It is the only part that makes, checks, and stores
+// can connect from outside. It is the only part that makes and stores
 // certificates.
 //
 // It does not know Postgres, the settings, or the texts for the customer. It

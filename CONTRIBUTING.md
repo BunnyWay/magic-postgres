@@ -43,20 +43,23 @@ Each part has one responsibility:
 | `internal/supervisor` | Starts and stops the other parts in order |
 | `internal/settings` | All settings, and their checks |
 | `internal/message` | All texts for the customer |
-| `internal/start` | Selects start, create, or refuse. Locks the volume. The only part that writes to an empty volume. |
-| `internal/server` | Runs the Postgres programs. The only part that knows their options. |
+| `internal/start` | Selects start, create, restore, or refuse. Locks the volume. The only part that creates a new database. |
+| `internal/restore` | Brings a database back to an empty volume: the approval, the plan, the replay, and the proof of the result |
+| `internal/collation` | Finds text indexes that can have the wrong order. It changes nothing. |
+| `internal/server` | Runs the Postgres programs, and has their options. Only the replay of `internal/restore` starts Postgres on its own. |
+| `internal/tuning` | The limits for the change files of a new database. **Not active in the image:** the profiles for CPU and memory, and the tools in `capture` and `cmd`. See its [README](internal/tuning/README.md). |
 | `internal/access` | Passwords, and who can connect |
-| `internal/tlsconfig` | Certificates, keys, and allowed networks. The only part that makes, checks, and stores certificates. |
+| `internal/tlsconfig` | Certificates, keys, and allowed networks. The only part that makes and stores certificates. |
 | `internal/acmecert` | Requests to an ACME authority: when, for which names, and the account key. See its [README](internal/acmecert/README.md). |
-| `internal/backup` | Archive, schedule, checks, and deletion of the backups. Protects the volume in an S3 outage. The only part that knows pgBackRest. |
+| `internal/backup` | Archive, schedule, checks, and deletion of the backups. Protects the volume in an S3 outage. It runs pgBackRest, and `internal/restore` does too. |
 | `internal/alerts` | Sends events to the webhook. The only part that connects to it. |
 | `internal/control` | The socket for the commands in the console |
 | `internal/operations` | Connects the commands with the backups and the webhook |
 | `cmd/magic-postgres` | The program, and the output of the commands |
-| `test/image` | Tests of the real image |
-| `test/check` | The standard check, for the end of each test |
-| `test/s3`, `test/writer` | S3 stand-in, and a writer that finds lost rows |
-| `test/reference` | A plain Postgres with backups. It tests the test tools, and is not the product. |
+| `tools/generate` | `make generate`: writes the settings into the texts and the Dockerfile. Not in the image. |
+| `tools/local` | The S3 stand-in and the webhook viewer of `make local`. Not in the image. |
+
+[AGENTS.md](AGENTS.md#test-tools) has the folders of the tests, and the first file to read for a usual change.
 
 The list in `test/imports/imports_test.go` says which parts can import each other. A new import needs an entry there, and a reason in the commit message.
 
