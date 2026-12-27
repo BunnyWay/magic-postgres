@@ -10,6 +10,7 @@ import (
 	"regexp"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const (
@@ -36,19 +37,19 @@ func (d *Driver) wrongFolder(ctx context.Context) error {
 		part{"Deploy one private app with a volume only at " + otherFolder, func() (map[string]string, error) {
 			// The CLI can report an error, because the app never becomes ready. Then the app decides.
 			sent := d.deployBare(ctx)
-			if _, ok := errors.AsType[fatal](sent); ok || d.book.Bare.State == Planned {
+			if _, ok := errors.AsType[fatal](sent); ok || d.Book.Bare.State == Planned {
 				return nil, sent
 			}
-			if err := d.until(ctx, d.Time.Ready, "volume at "+otherFolder, func() (bool, error) {
+			if err := d.Until(ctx, d.Time.Ready, "volume at "+otherFolder, func() (bool, error) {
 				_, err := d.planned(ctx)
 				return true, err
 			}); err != nil {
 				return nil, errors.Join(sent, err)
 			}
-			return map[string]string{"app": d.book.Bare.ID, "volume": d.book.Bare.Other}, nil
+			return map[string]string{"app": d.Book.Bare.ID, "volume": d.Book.Bare.Other}, nil
 		}},
 		part{"The image refuses this volume, and names its folder", func() (map[string]string, error) {
-			only := message{r: d.book.Bare, fact: "only_other", app: "with a volume only at " + otherFolder}
+			only := message{r: d.Book.Bare, fact: "only_other", app: "with a volume only at " + otherFolder}
 			facts, err := d.messages(ctx, "refusal with the folder "+otherFolder, func(facts map[string]string) error {
 				if err := d.names(ctx, facts); err != nil {
 					return err
@@ -66,15 +67,15 @@ func (d *Driver) wrongFolder(ctx context.Context) error {
 			if err == nil {
 				err = d.ready(ctx, database)
 			}
-			return map[string]string{"app": d.book.App.ID, "volume": d.book.App.Volume, "other_volume": d.book.App.Other}, err
+			return map[string]string{"app": d.Book.App.ID, "volume": d.Book.App.Volume, "other_volume": d.Book.App.Other}, err
 		}},
 		part{"The app with two volumes starts without a message about a volume", func() (map[string]string, error) {
-			both := message{r: d.book.App, fact: "two_volumes", app: "with two volumes"}
+			both := message{r: d.Book.App, fact: "two_volumes", app: "with two volumes"}
 			return d.messages(ctx, "start with two volumes", nil,
 				both.no(wrongFolder), both.no(volumeMissing), both.no(volumeUnclear), both.has(starts))
 		}},
 		part{"Both apps are still the planned ones", func() (map[string]string, error) {
-			return nil, d.until(ctx, d.Time.Ready, "one ready app, and one that refuses", func() (bool, error) {
+			return nil, d.Until(ctx, d.Time.Ready, "one ready app, and one that refuses", func() (bool, error) {
 				if err := d.live(ctx); err != nil {
 					return false, err
 				}
@@ -86,7 +87,7 @@ func (d *Driver) wrongFolder(ctx context.Context) error {
 
 // names wants the correct folder in each line about the place of the volume.
 func (d *Driver) names(ctx context.Context, facts map[string]string) error {
-	list, err := d.search(ctx, d.book.Bare, "volume")
+	list, err := d.search(ctx, d.Book.Bare, "volume")
 	if err != nil {
 		return err
 	}
@@ -109,27 +110,27 @@ func (d *Driver) names(ctx context.Context, facts map[string]string) error {
 // planned proves the exact private app with a volume only at otherFolder. It returns its status.
 // The image ends again and again, so at some moments no instance exists.
 func (d *Driver) planned(ctx context.Context) (status string, err error) {
-	r := d.book.Bare
+	r := d.Book.Bare
 	status, _, err = d.shown(ctx, r, database)
 	if err != nil {
 		return "", err
 	}
-	if _, err := d.noEndpoint(ctx, r); err != nil {
+	if _, err := d.NoEndpoint(ctx, r); err != nil {
 		return "", err
 	}
-	list, text, err := d.volumes(ctx, r)
+	list, text, err := d.Volumes(ctx, r)
 	if err != nil {
 		return "", err
 	}
 	if _, err := d.elsewhere(r, list, text); err != nil {
 		return "", err
 	}
-	return status, d.save()
+	return status, d.Save()
 }
 
 // elsewhere proves the volume at otherFolder, and returns the list of the volumes without it.
 // Only the app that runs always has it attached.
-func (d *Driver) elsewhere(r *Resource, list []volume, text []byte) (rest []byte, err error) {
+func (d *Driver) elsewhere(r *Resource, list []base.Volume, text []byte) (rest []byte, err error) {
 	var raw []jsontext.Value
 	if json.Unmarshal(text, &raw) != nil || len(raw) != len(list) {
 		return nil, platform.Plain("the list of the volumes does not have the known form")
@@ -138,7 +139,7 @@ func (d *Driver) elsewhere(r *Resource, list []volume, text []byte) (rest []byte
 		if v.Name != otherName {
 			continue
 		}
-		if v.Attached == nil || *v.Attached != 1 && r != d.book.Bare || v.Size != volumeGB || len(v.Mounts) != 1 || v.Mounts[0].Container != database || v.Mounts[0].Folder != otherFolder {
+		if v.Attached == nil || *v.Attached != 1 && r != d.Book.Bare || v.Size != volumeGB || len(v.Mounts) != 1 || v.Mounts[0].Container != database || v.Mounts[0].Folder != otherFolder {
 			break
 		}
 		r.Other = v.ID

@@ -112,16 +112,16 @@ const (
 
 func (d *Driver) soak(ctx context.Context) error {
 	d.odd = &atomic.Int64{}
-	s := &soaking{Driver: d, counts: map[string]*count{}, soaked: soaked{full: d.book.Config.Load >= fullLoad}}
+	s := &soaking{Driver: d, counts: map[string]*count{}, soaked: soaked{full: d.Book.Config.Load >= fullLoad}}
 	for _, w := range words {
 		s.counts[w] = &count{}
 	}
-	layout := scale.Layout{Version: scale.LayoutVersion, Seed: d.book.Run, Chunks: 1}
+	layout := scale.Layout{Version: scale.LayoutVersion, Seed: d.Book.Run, Chunks: 1}
 	var endpoint, key, url string
 	var id string
 	facts := func(k, v string) map[string]string { return map[string]string{k: v} }
 	identity := func() (err error) {
-		return d.until(ctx, d.Time.Ready, "identity of the database", func() (bool, error) {
+		return d.Until(ctx, d.Time.Ready, "identity of the database", func() (bool, error) {
 			got, err := d.ask(ctx, database, "identity", identityScript)
 			if err == nil && id != "" && got["system_id"] != id {
 				return false, stop("this is a different database")
@@ -132,13 +132,13 @@ func (d *Driver) soak(ctx context.Context) error {
 	}
 	return d.parts(
 		part{"Create one zone without a pull zone", func() (_ map[string]string, err error) {
-			endpoint, key, err = d.zone(ctx)
+			endpoint, key, err = d.NewZone(ctx)
 			s.name, s.port = address(endpoint)
-			return facts("zone", d.book.Zone.ID), err
+			return facts("zone", d.Book.Zone.ID), err
 		}},
 		part{"Start the receiver of the webhook", func() (_ map[string]string, err error) {
 			url, err = d.receive(ctx)
-			return facts("app", d.book.Hook.ID), err
+			return facts("app", d.Book.Hook.ID), err
 		}},
 		part{"Deploy one private app with backups and the webhook", func() (map[string]string, error) {
 			err := d.deploy(ctx, endpoint, map[string]string{"SECRET_S3_SECRET_KEY": key, "SECRET_WEBHOOK_URL": url})
@@ -148,7 +148,7 @@ func (d *Driver) soak(ctx context.Context) error {
 			if err == nil {
 				err = d.status(ctx, "first backup", func(s string) (bool, error) { return lastBackup.MatchString(s) && calmFiles.MatchString(s), nil })
 			}
-			return map[string]string{"app": d.book.App.ID, "volume": d.book.App.Volume, "system_id": id}, err
+			return map[string]string{"app": d.Book.App.ID, "volume": d.Book.App.Volume, "system_id": id}, err
 		}},
 		part{"The receiver gets the test of the webhook", func() (map[string]string, error) { return s.testWebhook(ctx) }},
 		part{"Make the tables", func() (map[string]string, error) {
@@ -156,7 +156,7 @@ func (d *Driver) soak(ctx context.Context) error {
 			if err != nil {
 				return nil, err
 			}
-			return nil, d.until(ctx, d.Time.Ready, "tables", func() (bool, error) {
+			return nil, d.Until(ctx, d.Time.Ready, "tables", func() (bool, error) {
 				_, err := s.sql(ctx, d.Time.Change, "tables", "set client_min_messages = error;\ndrop schema if exists magic_scale cascade;\n"+text)
 				return true, err
 			})
@@ -203,7 +203,7 @@ func (d *Driver) soak(ctx context.Context) error {
 func (s *soaking) rest(ctx context.Context) error {
 	s.wait(ctx, s.pace.settle)
 	until := time.Now()
-	return s.until(ctx, s.Time.Ready, "complete log and list of events", func() (bool, error) {
+	return s.Until(ctx, s.Time.Ready, "complete log and list of events", func() (bool, error) {
 		if err := s.collect(ctx); err != nil {
 			_, again := s.hooked(ctx) // The receiver can have a new pod.
 			return false, errors.Join(err, again)
@@ -251,7 +251,7 @@ func (s *soaking) sql(ctx context.Context, limit time.Duration, label, text stri
 	z := gzip.NewWriter(&small)
 	_, err := z.Write([]byte(text))
 	if err = errors.Join(err, z.Close()); err != nil {
-		return "", fatal{err}
+		return "", fatal{Err: err}
 	}
 	return s.long(ctx, limit, database, label, "echo "+base64.StdEncoding.EncodeToString(small.Bytes())+" | base64 -d | gzip -d | psql -Xw -U postgres -d postgres -f - 2>/dev/null")
 }
@@ -282,7 +282,7 @@ func (s *soaking) load(ctx context.Context) (facts map[string]string, err error)
 	defer func() { err = errors.Join(err, record.Close()) }()
 	count := max(int(s.pace.batch/orderPause), 1)
 	began := time.Now()
-	end, late := began.Add(time.Duration(s.book.Config.Load)*s.pace.minute), began.Add(s.pace.event)
+	end, late := began.Add(time.Duration(s.Book.Config.Load)*s.pace.minute), began.Add(s.pace.event)
 	next, answered := began, began
 	batches, partly, all := 0, 0, 0
 	for time.Now().Before(end) || s.phase != proven && time.Now().Before(late) {
@@ -373,7 +373,7 @@ func (s *soaking) compare(ctx context.Context, l scale.Layout) (map[string]strin
 		return nil, err
 	}
 	var scan scale.Scan
-	if err := s.until(ctx, s.Time.Ready, "complete list of the orders", func() (bool, error) {
+	if err := s.Until(ctx, s.Time.Ready, "complete list of the orders", func() (bool, error) {
 		out, err := s.sql(ctx, s.Time.Change, "check of the orders", text)
 		if err == nil {
 			scan, err = scale.ParseScan(out)
@@ -418,7 +418,7 @@ func (s *soaking) arrived(known int, name, code string) bool {
 }
 
 func (s *soaking) testWebhook(ctx context.Context) (map[string]string, error) {
-	return map[string]string{"event": "webhook_test"}, s.until(ctx, s.Time.Ready, "test of the webhook", func() (bool, error) {
+	return map[string]string{"event": "webhook_test"}, s.Until(ctx, s.Time.Ready, "test of the webhook", func() (bool, error) {
 		if err := s.collect(ctx); err != nil {
 			return false, err
 		}
@@ -539,16 +539,16 @@ func (s *soaking) lines(ctx context.Context, word string, until time.Time) (stri
 	c := s.counts[word]
 	from := c.until
 	if from.IsZero() {
-		from = s.book.Began
+		from = s.Book.Began
 	}
 	from, until = from.UTC().Truncate(time.Millisecond), until.UTC().Truncate(time.Millisecond)
 	if !from.Before(until) {
 		return "0", nil
 	}
-	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", s.book.App.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
-		"--profile", s.book.Config.Profile, "--output", "json"}
+	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", s.Book.App.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
+		"--profile", s.Book.Config.Profile, "--output", "json"}
 	c.late = true
-	reply, err := s.call(ctx, emptyDir, s.Time.Call, args, strings.Join(args, " "))
+	reply, err := s.Call(ctx, emptyDir, s.Time.Call, args, strings.Join(args, " "))
 	if err != nil {
 		return "", err
 	}
@@ -654,18 +654,18 @@ func (s *soaking) totals() map[string]string {
 func (s *soaking) append(name string, v any) error {
 	text, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
-		return fatal{err}
+		return fatal{Err: err}
 	}
-	if s.leaks(string(text)) {
+	if s.Leaks(string(text)) {
 		return stop("a secret must not be in the evidence")
 	}
 	f, err := os.OpenFile(filepath.Join(s.dir, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fatal{err}
+		return fatal{Err: err}
 	}
 	_, err = f.Write(append(text, '\n'))
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return fatal{err}
+		return fatal{Err: err}
 	}
 	return nil
 }

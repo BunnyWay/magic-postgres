@@ -81,8 +81,8 @@ func (d *Driver) moves(ctx context.Context) error {
 	}
 	// warnings waits for the number of messages in the log.
 	warnings := func(code string, want int) error {
-		return d.until(ctx, d.Time.Ready, code+" in the log", func() (bool, error) {
-			n, err := d.says(ctx, d.book.App, code)
+		return d.Until(ctx, d.Time.Ready, code+" in the log", func() (bool, error) {
+			n, err := d.says(ctx, d.Book.App, code)
 			if err == nil && n > want {
 				return false, stop("the log has " + code + " more than " + strconv.Itoa(want) + " time")
 			}
@@ -94,8 +94,8 @@ func (d *Driver) moves(ctx context.Context) error {
 			if err := d.deploy(ctx, "", nil); err != nil {
 				return nil, err
 			}
-			volume = d.book.App.Volume
-			return map[string]string{"app": d.book.App.ID, "volume": volume}, d.until(ctx, d.Time.Ready, "answer of three servers", func() (bool, error) {
+			volume = d.Book.App.Volume
+			return map[string]string{"app": d.Book.App.ID, "volume": volume}, d.Until(ctx, d.Time.Ready, "answer of three servers", func() (bool, error) {
 				got, err := d.ask(ctx, database, "three servers", normalScript)
 				return got["port_5432"] == "19" && got["port_5433"] == "18" && got["port_5434"] == "19", err
 			})

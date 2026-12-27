@@ -92,7 +92,7 @@ const runs = "runs"
 
 // logged waits until the log has all codes, and the image runs, or ended with the exit code.
 func (s *soaking) logged(ctx context.Context, code string, codes ...string) error {
-	return s.until(ctx, s.Time.Ready, "code "+code+" with "+strings.Join(codes, ", ")+" in the log", func() (bool, error) {
+	return s.Until(ctx, s.Time.Ready, "code "+code+" with "+strings.Join(codes, ", ")+" in the log", func() (bool, error) {
 		got, err := s.ask(ctx, database, "look at the image", imageScript(codes))
 		if err == nil && code == runs && got["code"] != runs {
 			return false, stop("the image ended with the code " + got["code"])
@@ -106,7 +106,7 @@ func (s *soaking) restart(ctx context.Context, name, before, settings, code stri
 	if _, err := s.repeat(ctx, "stop the image", stopScript); err != nil {
 		return err
 	}
-	if err := s.until(ctx, s.Time.Ready, "end of the image", func() (bool, error) {
+	if err := s.Until(ctx, s.Time.Ready, "end of the image", func() (bool, error) {
 		got, err := s.ask(ctx, database, "look at the image", imageScript([]string{starts}))
 		return got["code"] != runs, err
 	}); err != nil {
@@ -124,7 +124,7 @@ func (s *soaking) restart(ctx context.Context, name, before, settings, code stri
 // hears waits for events after the first known ones. Each one is NAME CODE.
 func (s *soaking) hears(ctx context.Context, known int, want ...string) (map[string]string, error) {
 	facts := map[string]string{}
-	return facts, s.until(ctx, s.Time.Ready, "events "+strings.Join(want, ", "), func() (bool, error) {
+	return facts, s.Until(ctx, s.Time.Ready, "events "+strings.Join(want, ", "), func() (bool, error) {
 		if err := s.collect(ctx); err != nil {
 			return false, err
 		}
@@ -155,7 +155,7 @@ func (s *soaking) prepareExtensions(ctx context.Context) error {
 			text += prepare
 		}
 		done := `select 'installed=' || count(*) from pg_extension where extname in ('` + strings.Join(part, "', '") + "');\n"
-		if err := s.until(ctx, s.Time.Ready, "extensions "+part[0]+" to "+part[len(part)-1], func() (bool, error) {
+		if err := s.Until(ctx, s.Time.Ready, "extensions "+part[0]+" to "+part[len(part)-1], func() (bool, error) {
 			out, err := s.sql(ctx, s.Time.Change, "installed extensions", "\\pset format unaligned\n\\pset tuples_only on\n"+done)
 			if err != nil || strings.Contains(out, fmt.Sprintf("installed=%d\n", len(part))) {
 				return err == nil, err
@@ -180,7 +180,7 @@ func (s *soaking) askExtensions(ctx context.Context) (map[string]string, error) 
 			text += "select 'answer=" + name + "=' || " + correct + "::text;\n"
 		}
 		var out string
-		if err := s.until(ctx, s.Time.Ready, "answers of the extensions", func() (_ bool, err error) {
+		if err := s.Until(ctx, s.Time.Ready, "answers of the extensions", func() (_ bool, err error) {
 			out, err = s.sql(ctx, s.Time.Change, "questions to the extensions", text)
 			return true, err
 		}); err != nil {
@@ -230,12 +230,12 @@ func (d *Driver) allEvents(ctx context.Context) error {
 	}
 	return d.parts(
 		part{"Create one zone without a pull zone", func() (_ map[string]string, err error) {
-			endpoint, key, err = d.zone(ctx)
-			return facts("zone", d.book.Zone.ID), err
+			endpoint, key, err = d.NewZone(ctx)
+			return facts("zone", d.Book.Zone.ID), err
 		}},
 		part{"Start the receiver of the webhook", func() (_ map[string]string, err error) {
 			url, err = d.receive(ctx)
-			return facts("app", d.book.Hook.ID), err
+			return facts("app", d.Book.Hook.ID), err
 		}},
 		part{"The first start waits, because S3 is closed", func() (map[string]string, error) {
 			err := d.deploy(ctx, endpoint, map[string]string{"SECRET_S3_SECRET_KEY": key, "SECRET_WEBHOOK_URL": url})

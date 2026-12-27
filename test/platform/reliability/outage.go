@@ -28,7 +28,7 @@ func OutageCommand(endpoint string) []string {
 
 // NewOutage closes S3 for the app of a different package.
 func (d *Driver) NewOutage(ctx context.Context, dir string, book *Ledger, endpoint string) (*Outage, error) {
-	d.dir, d.book = dir, book
+	d.open(dir, book)
 	o := &Outage{d: d, endpoint: endpoint}
 	if _, err := d.repeat(ctx, "keep S3 closed", "touch "+closedFile+"; echo kept=yes"); err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func (o *Outage) Lasts(ctx context.Context, files int) (n int, err error) {
 
 // EndFile ends the current change file, and returns its name. A second end does no harm.
 func (o *Outage) EndFile(ctx context.Context) (wal string, err error) {
-	return wal, o.d.until(ctx, o.d.Time.Ready, "end of the change file", func() (bool, error) {
+	return wal, o.d.Until(ctx, o.d.Time.Ready, "end of the change file", func() (bool, error) {
 		wal, err = o.d.endFile(ctx)
 		return true, err
 	})

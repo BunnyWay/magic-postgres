@@ -1,0 +1,41 @@
+{
+  "run": "4cb69fba",
+  "class": "simulated",
+  "config": {
+    "track": "soak",
+    "profile": "SIMULATED",
+    "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+    "registry": "42",
+    "minutes": 5,
+    "load_minutes": 1,
+    "allowance_usd": 2
+  },
+  "began": "2026-12-27T13:06:52.671777745Z",
+  "app": {
+    "kind": "app",
+    "name": "mpg-rel-4cb69fba-soak",
+    "state": "owned",
+    "id": "SIM3",
+    "volume": "volume-SIM3",
+    "pod": "pod-SIM3-1",
+    "began": "2026-12-27T13:06:52.673267632Z"
+  },
+  "zone": {
+    "kind": "zone",
+    "name": "mpg-rel-4cb69fba-s3",
+    "state": "owned",
+    "id": "5001",
+    "began": "2026-12-27T13:06:52.672195044Z"
+  },
+  "hook": {
+    "kind": "app",
+    "name": "mpg-rel-4cb69fba-hook",
+    "state": "owned",
+    "id": "SIM2",
+    "pod": "pod-SIM2-1",
+    "began": "2026-12-27T13:06:52.672614993Z"
+  },
+  "start_asked": "2026-12-27T13:06:52.738739629Z",
+  "started": false,
+  "closed": false
+}

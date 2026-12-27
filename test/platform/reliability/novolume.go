@@ -19,7 +19,7 @@ const (
 
 // bareSettings returns bunny.jsonc of the app without a volume for the database. All other
 // settings are the ones of the app with it.
-func (l *Ledger) bareSettings() ([]byte, []string, error) {
+func bareSettings(l *Ledger) ([]byte, []string, error) {
 	db := object{"image": l.Config.Image, "registry": l.Config.Registry, "endpoints": []string{},
 		"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}}
 	if l.Config.Track == WrongFolder {
@@ -30,46 +30,46 @@ func (l *Ledger) bareSettings() ([]byte, []string, error) {
 }
 
 func (d *Driver) deployBare(ctx context.Context) error {
-	settings, names, err := d.book.bareSettings()
+	settings, names, err := bareSettings(d.Book)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(filepath.Join(d.dir, bareDir))
-	if err := d.private(bareDir, settings, names, nil); err != nil {
+	if err := d.Private(bareDir, settings, names, nil); err != nil {
 		return err
 	}
-	return d.create(ctx, d.book.Bare, bareDir, d.deployArgs(database))
+	return d.Create(ctx, d.Book.Bare, bareDir, d.deployArgs(database))
 }
 
 // noVolume compares the logs of two apps. Only the volume is different.
 func (d *Driver) noVolume(ctx context.Context) error {
 	bared := func() error {
-		pod, err := d.bare(ctx, d.book.Bare, database)
+		pod, err := d.bare(ctx, d.Book.Bare, database)
 		if err == nil {
-			_, err = d.noEndpoint(ctx, d.book.Bare)
+			_, err = d.NoEndpoint(ctx, d.Book.Bare)
 		}
 		if err != nil {
 			return err
 		}
-		d.book.Bare.Pod = pod
-		return d.save()
+		d.Book.Bare.Pod = pod
+		return d.Save()
 	}
 	return d.parts(
 		part{"Deploy one private app with a volume", func() (map[string]string, error) {
 			err := d.deploy(ctx, "", nil)
 			os.RemoveAll(filepath.Join(d.dir, appDir))
-			return map[string]string{"app": d.book.App.ID, "volume": d.book.App.Volume}, err
+			return map[string]string{"app": d.Book.App.ID, "volume": d.Book.App.Volume}, err
 		}},
 		part{"Deploy one private app without a volume", func() (map[string]string, error) {
 			if err := d.deployBare(ctx); err != nil {
 				return nil, err
 			}
-			return map[string]string{"app": d.book.Bare.ID, "volumes": "0"},
-				d.until(ctx, d.Time.Ready, "ready app without a volume", func() (bool, error) { return true, bared() })
+			return map[string]string{"app": d.Book.Bare.ID, "volumes": "0"},
+				d.Until(ctx, d.Time.Ready, "ready app without a volume", func() (bool, error) { return true, bared() })
 		}},
 		part{"Both apps start, and only the app without a volume warns", func() (map[string]string, error) { return d.warnings(ctx) }},
 		part{"Both apps are still the planned ones", func() (map[string]string, error) {
-			return nil, d.until(ctx, d.Time.Ready, "two ready apps", func() (bool, error) {
+			return nil, d.Until(ctx, d.Time.Ready, "two ready apps", func() (bool, error) {
 				if err := d.live(ctx); err != nil {
 					return false, err
 				}
@@ -88,7 +88,7 @@ type message struct {
 }
 
 func (d *Driver) warnings(ctx context.Context) (map[string]string, error) {
-	with, without := message{d.book.App, "with_volume", "with a volume", "", false}, message{d.book.Bare, "without_volume", "without a volume", "", false}
+	with, without := message{d.Book.App, "with_volume", "with a volume", "", false}, message{d.Book.Bare, "without_volume", "without a volume", "", false}
 	return d.messages(ctx, "start of both apps with the correct warnings", nil,
 		with.no(volumeMissing), with.no(volumeUnclear), with.has(starts), without.has(volumeMissing), without.has(starts))
 }
@@ -100,7 +100,7 @@ func (m message) no(code string) message  { m.code, m.want = code, false; return
 // a part of each look.
 func (d *Driver) messages(ctx context.Context, what string, more func(facts map[string]string) error, list ...message) (map[string]string, error) {
 	facts, looks := map[string]string{}, 0
-	return facts, d.until(ctx, d.Time.Ready, what, func() (bool, error) {
+	return facts, d.Until(ctx, d.Time.Ready, what, func() (bool, error) {
 		last := looks
 		looks = 0 // A failed look proves nothing.
 		for _, x := range list {
@@ -134,10 +134,10 @@ func (d *Driver) says(ctx context.Context, r *Resource, code string) (int, error
 
 // search returns the lines with this word in the log of one app, since the start of the run.
 func (d *Driver) search(ctx context.Context, r *Resource, word string) ([]Line, error) {
-	from, until := d.book.Began.UTC().Truncate(time.Millisecond), time.Now().UTC().Truncate(time.Millisecond)
+	from, until := d.Book.Began.UTC().Truncate(time.Millisecond), time.Now().UTC().Truncate(time.Millisecond)
 	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", r.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
-		"--profile", d.book.Config.Profile, "--output", "json"}
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+		"--profile", d.Book.Config.Profile, "--output", "json"}
+	reply, err := d.Call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
 	if err != nil {
 		return nil, err
 	}

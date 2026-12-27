@@ -355,7 +355,7 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 				}
 			case in(to, account) != "" && in(file, account) == "" && !strings.HasSuffix(file, "_test.go"):
 				problems = append(problems, file+" imports the test account, but it is no test")
-			case from == base:
+			case from == base && to != tree: // The form has a stricter rule of its own.
 				if f := brings(files, to, notForBase...); f != "" {
 					problems = append(problems, file+" imports "+to+": the base must not need "+f)
 				}

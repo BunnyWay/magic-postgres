@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
@@ -81,43 +80,6 @@ func (c Config) target(r Resource) platform.Target {
 		Containers: []platform.TargetContainer{{Name: container, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: c.GB},
 	}
-}
-
-// Shape has all names in the .env file that "storage zones credentials" saves.
-type Shape struct {
-	Endpoint, Bucket, Secret, Region string
-}
-
-// Recorded has the names of a storage preflight with the CLI 0.22.0. It did not
-// record the values, so the driver compares them.
-var Recorded = Shape{Endpoint: "AWS_ENDPOINT_URL", Bucket: "AWS_ACCESS_KEY_ID", Secret: "AWS_SECRET_ACCESS_KEY", Region: "AWS_REGION"}
-
-// Timing has all time limits of a run.
-type Timing struct {
-	// Poll is the time between two looks.
-	Poll time.Duration
-	// Work ends the drill, and starts the cleanup. Cleanup is an extra limit.
-	Work, Cleanup time.Duration
-	// Call is for one command, and Change for one that changes something.
-	Call, Change time.Duration
-	// Ready is for each start, stop, or backup. Gone is for each deletion.
-	Ready, Gone time.Duration
-	// Late is how long a resource can appear after a creation without an answer.
-	Late time.Duration
-	// Looks is how many looks one after the other prove a stop or an absence.
-	Looks int
-	// Write and Settle are only for the crash test: how long the orders run before the
-	// crash, and the time between the two looks after it.
-	Write, Settle time.Duration
-}
-
-// Normal has the limits for a real run. All of them are assumptions.
-var Normal = Timing{
-	Poll: 10 * time.Second, Work: 90 * time.Minute, Cleanup: 60 * time.Minute,
-	Call: time.Minute, Change: 5 * time.Minute, Ready: 10 * time.Minute, Gone: 10 * time.Minute,
-	Late: 15 * time.Minute, Looks: 3,
-	// More than a minute counts, and the source uploads each 30 seconds.
-	Write: 150 * time.Second, Settle: 90 * time.Second,
 }
 
 type (

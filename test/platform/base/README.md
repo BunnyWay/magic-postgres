@@ -33,6 +33,61 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 
 **The runner does not decide what an answer means.** If `Call` ends with an error after the start, nobody knows what the command did.
 
+## Record of a run
+
+`Ledger` has the names and the IDs of all resources of a run. `Setup` is the configuration of the tool. It answers three questions: is it complete, which account, and which resources (`Parts`). `Session` is one run: its `Runner`, its `Ledger`, and its time limits (`Timing`, `Normal`).
+
+| Offers | What it does |
+|---|---|
+| `Reserve` | Makes the folder of a new run, and its ledger with a random name for each resource |
+| `Load` | Reads a ledger. Runs of an older build must stay readable, so the names and the form never change. |
+| `Frame` | Does the test with a time limit. Then it always does the cleanup, and saves the evidence of the tool. |
+| `Step`, `Until` | One part of the test with its facts, and looks that repeat until a limit |
+| `Version` | Proves the version of the CLI. Each tool calls it before its first command. |
+| `Private` | Writes `bunny.jsonc` and `.env` in the private folder. A secret without a value gets a random one. |
+
+| Refuses | Result |
+|---|---|
+| A root folder with a mode other than 700, in a repository, or below settings of the CLI, also behind a link | Error. No run starts. |
+| A fourth open run in one root folder, of all tools together, or a folder without a readable ledger | Error. No run starts. |
+| A second process for the same run | Error |
+| A ledger with an unknown field, or with a name, a kind, or an ID that the run cannot have | Error. Nothing is deleted. |
+| A secret in the evidence | The run fails, and the evidence is not saved. |
+| A panic, or a cleanup without a proof | The run fails. |
+
+## Resources
+
+| Offers | What it does |
+|---|---|
+| `Find` | Looks for one resource in the complete account, and learns its ID |
+| `Create` | Proves that the name is free, saves the ledger, and creates. Then it waits for the ID. It never creates two times. |
+| `Live` | Proves the exact private app. The tool gives the plan. |
+| `NoEndpoint`, `Volumes` | Two proofs of `Live`, also for an app that does not start |
+| `StopApp` | Stops the app. Several looks prove that no instance runs, and that the volume is there but not attached. |
+| `StartApp` | Deploys the stopped app again. The ledger has the time before the command. |
+| `NewZone` | Creates the zone, proves that it is not public, and returns its password. The file with the password goes away at once. |
+
+| Refuses | Result |
+|---|---|
+| A name that is not free | `Fatal`. Nothing is created. |
+| Two resources with the name of the run, before its ID is known | `Fatal`. Nobody knows which one is from the run, so the cleanup deletes none. |
+| An ID and a name that do not belong together | `Fatal` |
+| A volume that is not planned | `Fatal`. The app stays. |
+| A second start, if the field `id` in the file of the CLI does not name the app | `Fatal`, because the CLI could create a second app, or change a different one |
+| A second app after the second start | `Fatal`. The cleanup removes both. |
+| A file with the password that has a different value, one more line, or a name two times | Error |
+
+## Cleanup
+
+`Frame` calls the cleanup. `Session.Cleanup` does it for a run that did not end, and needs only its folder. You can repeat it.
+
+1. It deletes the private folder.
+2. It waits for each resource that a command without an answer can still create.
+3. It looks before each deletion, and deletes only an exact ID from the ledger. `Permit` must accept the command.
+4. Several looks prove the end. For an app, the CLI must also answer 404 for this ID, and show no volume.
+
+A resource without this proof keeps the run open, and the error has its name. A run of the stand-in never uses the real CLI.
+
 ## What a session loads
 
 This counts the lines of Go code, without tests, of all packages below `test/` that a tool uses, with its own. Run it at the top of the repository:
@@ -44,15 +99,15 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool |
-|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 |
-| `rpo` | 11,586 | 11,680 | 9,113 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 |
-| `retention` | 14,571 | 14,665 | 12,098 |
-| `reliability` | 16,911 | 17,005 | 14,438 |
-| `update` | 18,655 | 18,749 | 16,173 |
-| `tls` | 21,689 | 21,783 | 19,216 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup |
+|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 |
 
-The numbers get smaller when a tool stops the import of a different tool.
+The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool.

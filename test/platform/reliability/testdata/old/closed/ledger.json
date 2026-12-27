@@ -1,0 +1,25 @@
+{
+  "run": "be017ac8",
+  "class": "simulated",
+  "config": {
+    "track": "persistence",
+    "profile": "SIMULATED",
+    "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+    "registry": "42",
+    "minutes": 5,
+    "allowance_usd": 2
+  },
+  "began": "2026-12-27T13:06:52.756821841Z",
+  "app": {
+    "kind": "app",
+    "name": "mpg-rel-be017ac8-persistence",
+    "state": "gone",
+    "id": "SIM1",
+    "volume": "volume-SIM1",
+    "pod": "pod-SIM1-3",
+    "began": "2026-12-27T13:06:52.757359204Z"
+  },
+  "start_asked": "2026-12-27T13:06:52.774069118Z",
+  "started": true,
+  "closed": true
+}

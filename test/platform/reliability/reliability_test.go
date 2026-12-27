@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -57,7 +58,6 @@ const short = 2 * time.Second
 // foreign resource.
 func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	secrets := append([]string{fakeKey, hunter}, d.secrets...)
 	all := strings.Join(f.calls, "\n")
 	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
@@ -66,10 +66,13 @@ func safe(t *testing.T, f *fake, d *Driver) {
 		}
 		return nil
 	})
-	for _, s := range secrets {
+	for _, s := range []string{fakeKey, hunter} {
 		if strings.Contains(all, s) {
 			t.Error("a secret is in a command or in the folder")
 		}
+	}
+	if d.Leaks(all) {
+		t.Error("a secret of the run is in a command or in the folder")
 	}
 	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign resource is in %q", m)
@@ -98,7 +101,7 @@ func TestTracks(t *testing.T) {
 			}
 			clean(t, f, d)
 			// The receiver of the soak uses the same function.
-			if settings, _, _ := d.book.settings(s3Host); !platform.NameFirst(settings) {
+			if settings, _, _ := settings(d.Book, s3Host); !platform.NameFirst(settings) {
 				t.Error("the guard of the test host refuses the order of the fields")
 			}
 			text, _ := os.ReadFile(filepath.Join(d.dir, evidenceDir, "summary.json"))
@@ -300,10 +303,11 @@ func TestKilled(t *testing.T) {
 			func() {
 				defer func() { recover() }()
 				// The deferred cleanup of Run cannot happen after SIGKILL, so call the test alone.
-				var err error
-				if d.dir, d.book, err = reserve(root(t), config(track), d.Class); err != nil {
+				dir, book, err := reserve(root(t), config(track), d.Class)
+				if err != nil {
 					t.Error(err)
 				}
+				d.open(dir, book)
 				d.test(t.Context())
 			}()
 			f.mu.Lock() // A batch of the soak can still run.
@@ -327,7 +331,7 @@ func TestKilled(t *testing.T) {
 
 func TestOpenRuns(t *testing.T) {
 	dir := root(t)
-	for range maxOpen {
+	for range 3 {
 		if _, _, err := reserve(dir, config(Persistence), "simulated"); err != nil {
 			t.Fatal(err)
 		}
@@ -340,7 +344,7 @@ func TestOpenRuns(t *testing.T) {
 	for _, e := range entries {
 		if l, err := loadLedger(filepath.Join(dir, e.Name())); err == nil {
 			l.Closed = true
-			l.save(filepath.Join(dir, e.Name()))
+			l.Save(filepath.Join(dir, e.Name()))
 			// Older tools wrote one more field.
 			path := filepath.Join(dir, e.Name(), ledgerFile)
 			text, _ := os.ReadFile(path)
@@ -353,6 +357,36 @@ func TestOpenRuns(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, entries[0].Name(), ledgerFile), []byte("{}"), 0o600)
 	if _, _, err := reserve(dir, config(Sidecar), "simulated"); err == nil {
 		t.Error("an unknown run")
+	}
+}
+
+// TestOneProcess starts a cleanup next to a living run, and two new runs at once.
+func TestOneProcess(t *testing.T) {
+	f, dir := newFake(), root(t)
+	d := driver(f)
+	var second error
+	var began atomic.Bool // Without a lock, the cleanup sends commands too, and must not wait for itself.
+	f.hook = func(string) {
+		if !began.Swap(true) {
+			second = driver(f).Cleanup(t.Context(), d.dir)
+		}
+	}
+	if _, err := d.Run(t.Context(), dir, config(Persistence)); err != nil {
+		t.Error(err)
+	}
+	if second == nil || !strings.Contains(second.Error(), "a different process") {
+		t.Errorf("a cleanup next to the run: %v", second)
+	}
+	other, err := os.Create(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reserve(dir, config(Persistence), "simulated"); err == nil || !strings.Contains(err.Error(), "a different run starts now") {
+		t.Errorf("a new run next to a different one: %v", err)
 	}
 }
 
@@ -378,11 +412,16 @@ func TestRefusedConfig(t *testing.T) {
 	}
 	dir := root(t)
 	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
-	if safeRoot(dir, ClassPlatform) == nil {
+	if _, _, err := reserve(dir, config(Persistence), ClassPlatform); err == nil {
 		t.Error("a folder below .env")
 	}
-	if safeRoot(".", "simulated") == nil {
+	t.Chdir(dir)
+	if _, _, err := reserve(".", config(Persistence), "simulated"); err == nil {
 		t.Error("a relative folder")
+	}
+	os.Chmod(dir, 0o750)
+	if _, _, err := reserve(dir, config(Persistence), "simulated"); err == nil {
+		t.Error("a folder that others can read")
 	}
 }
 
@@ -390,9 +429,9 @@ func TestRefusedConfig(t *testing.T) {
 func TestPermitted(t *testing.T) {
 	f := newFake()
 	d := driver(f)
-	d.dir, d.book = t.TempDir(), newLedger(config(S3Outage), "0123abcd", "simulated")
-	d.book.App.State, d.book.App.ID, d.book.App.Pod = Owned, "SIM1", "pod-1"
-	d.book.Zone.State, d.book.Zone.ID = Owned, "5001"
+	d.open(t.TempDir(), newLedger(config(S3Outage), "0123abcd", "simulated"))
+	d.Book.App.State, d.Book.App.ID, d.Book.App.Pod = Owned, "SIM1", "pod-1"
+	d.Book.Zone.State, d.Book.Zone.ID = Owned, "5001"
 	for _, call := range []string{"apps undeploy --id foreign1 --force", "apps delete --id SIM1 --force", "storage zones delete 5001 --force",
 		"storage zones delete 11 --force", "apps deploy --container db", "apps endpoints add --id SIM1", "apps env list --id SIM1", "api DELETE /mc/apps/SIM1"} {
 		if d.permitted(emptyDir, append(strings.Fields(call), "--profile", "SIMULATED", "--output", "json")) {
@@ -400,9 +439,9 @@ func TestPermitted(t *testing.T) {
 		}
 	}
 	soak := driver(f)
-	soak.dir, soak.book = t.TempDir(), newLedger(config(Soak), "0123abcd", "simulated")
-	soak.book.App.State, soak.book.App.ID, soak.book.App.Pod = Owned, "SIM1", "pod-1"
-	soak.book.Hook.State, soak.book.Hook.ID, soak.book.Hook.Pod = Owned, "SIM2", "pod-2"
+	soak.open(t.TempDir(), newLedger(config(Soak), "0123abcd", "simulated"))
+	soak.Book.App.State, soak.Book.App.ID, soak.Book.App.Pod = Owned, "SIM1", "pod-1"
+	soak.Book.Hook.State, soak.Book.Hook.ID, soak.Book.Hook.Pod = Owned, "SIM2", "pod-2"
 	const window = "/logs?search=ERROR&limit=1000&from=2026-12-25T10:00:00.000Z&to=2026-12-25T10:10:00.000Z"
 	for call, want := range map[string]bool{"api GET /mc/apps/SIM1" + window: true, "api GET /mc/apps/foreign1" + window: false, "api GET /mc/apps/SIM1" + window + "&x=1": false,
 		"apps deploy --container hook": false, "apps endpoints add --id SIM2": false} {
@@ -418,7 +457,7 @@ func TestPermitted(t *testing.T) {
 	if soak.permitted(emptyDir, wrong) {
 		t.Error("the container of the receiver with the ID of the database")
 	}
-	d.closed = true
+	d.Closing = true
 	if d.permitted(emptyDir, append(d.head(database), "true")) || d.permitted(emptyDir, []string{"apps", "delete", "--id", "foreign1", "--force", "--profile", "SIMULATED", "--output", "json"}) {
 		t.Error("the cleanup can do too much")
 	}

@@ -3,8 +3,6 @@ package reliability
 import (
 	"context"
 	"crypto/md5"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -125,7 +123,7 @@ func (d *Driver) long(ctx context.Context, limit time.Duration, container, label
 		return "", stop(label + ": the command is too long")
 	}
 	args := append(d.head(container), framed(script))
-	reply, err := d.call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
+	reply, err := d.Call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
 	if err != nil {
 		d.strange()
 		return "", fmt.Errorf("%s: %w", label, err)
@@ -167,7 +165,7 @@ func (d *Driver) ask(ctx context.Context, container, label, script string) (map[
 	values := map[string]string{}
 	for line := range strings.Lines(out) {
 		m := field.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
-		if m == nil || values[m[1]] != "" || d.leaks(line) {
+		if m == nil || values[m[1]] != "" || d.Leaks(line) {
 			return nil, platform.Plain(label + ": the output has an unknown line")
 		}
 		values[m[1]] = m[2]
@@ -180,7 +178,7 @@ func (d *Driver) ready(ctx context.Context, container string) error {
 	if container == client {
 		script = "export PGPORT=5433; " + script
 	}
-	return d.until(ctx, d.Time.Ready, "answer of the database in "+container, func() (bool, error) {
+	return d.Until(ctx, d.Time.Ready, "answer of the database in "+container, func() (bool, error) {
 		got, err := d.ask(ctx, container, "ready", script)
 		return got["ready"] == "42", err
 	})
@@ -192,7 +190,7 @@ func (d *Driver) check(ctx context.Context, rows int) (map[string]string, error)
 	if err != nil {
 		return nil, err
 	}
-	if got["rows"] != strconv.Itoa(rows) || got["sum"] != sum(d.book.Run, rows) {
+	if got["rows"] != strconv.Itoa(rows) || got["sum"] != sum(d.Book.Run, rows) {
 		return got, stop("ROWS ARE LOST OR CHANGED")
 	}
 	if got["system_id"] == "" || got["started"] == "" {
@@ -203,7 +201,7 @@ func (d *Driver) check(ctx context.Context, rows int) (map[string]string, error)
 
 // write sends rows one time. After a lost answer, only the rows decide.
 func (d *Driver) write(ctx context.Context, from, to int) (map[string]string, error) {
-	_, sent := d.ask(ctx, database, "write", writeScript(d.book.Run, from, to))
+	_, sent := d.ask(ctx, database, "write", writeScript(d.Book.Run, from, to))
 	if _, ok := errors.AsType[fatal](sent); ok {
 		return nil, sent
 	}
@@ -216,14 +214,14 @@ func (d *Driver) write(ctx context.Context, from, to int) (map[string]string, er
 
 // again waits for a new start of the same database with the same rows.
 func (d *Driver) again(ctx context.Context, before map[string]string, volume string, rows int) (got map[string]string, err error) {
-	err = d.until(ctx, d.Time.Ready, "new start of the database", func() (bool, error) {
+	err = d.Until(ctx, d.Time.Ready, "new start of the database", func() (bool, error) {
 		if err := d.live(ctx); err != nil {
 			return false, err
 		}
 		if got, err = d.check(ctx, rows); err != nil {
 			return false, err
 		}
-		if got["system_id"] != before["system_id"] || d.book.App.Volume != volume {
+		if got["system_id"] != before["system_id"] || d.Book.App.Volume != volume {
 			return false, stop("this is a different database or a different volume")
 		}
 		was, err1 := strconv.ParseInt(before["started"], 10, 64)
@@ -237,7 +235,7 @@ func (d *Driver) again(ctx context.Context, before map[string]string, volume str
 		return nil, err
 	}
 	got = maps.Clone(got)
-	got["volume"], got["pod"] = d.book.App.Volume, d.book.App.Pod
+	got["volume"], got["pod"] = d.Book.App.Volume, d.Book.App.Pod
 	return got, nil
 }
 
@@ -253,8 +251,8 @@ func (d *Driver) persistence(ctx context.Context) error {
 			if err := d.deploy(ctx, "", nil); err != nil {
 				return nil, err
 			}
-			volume = d.book.App.Volume
-			return map[string]string{"app": d.book.App.ID, "volume": volume}, d.ready(ctx, database)
+			volume = d.Book.App.Volume
+			return map[string]string{"app": d.Book.App.ID, "volume": volume}, d.ready(ctx, database)
 		}},
 		part{"Write rows", func() (got map[string]string, err error) {
 			before, err = d.write(ctx, 1, rowsEach)
@@ -351,7 +349,7 @@ var (
 )
 
 func (d *Driver) status(ctx context.Context, what string, done func(string) (bool, error)) error {
-	return d.until(ctx, d.Time.Ready, what, func() (bool, error) {
+	return d.Until(ctx, d.Time.Ready, what, func() (bool, error) {
 		out, err := d.inside(ctx, database, "status", statusScript)
 		if err != nil {
 			return false, err
@@ -365,8 +363,8 @@ func (d *Driver) outage(ctx context.Context) error {
 	facts := func(k, v string) map[string]string { return map[string]string{k: v} }
 	return d.parts(
 		part{"Create one zone without a pull zone", func() (_ map[string]string, err error) {
-			endpoint, key, err = d.zone(ctx)
-			return facts("zone", d.book.Zone.ID), err
+			endpoint, key, err = d.NewZone(ctx)
+			return facts("zone", d.Book.Zone.ID), err
 		}},
 		part{"Deploy one private app with backups", func() (map[string]string, error) {
 			err := d.deploy(ctx, endpoint, map[string]string{"SECRET_S3_SECRET_KEY": key})
@@ -377,7 +375,7 @@ func (d *Driver) outage(ctx context.Context) error {
 			if err == nil {
 				err = d.status(ctx, "first backup", func(s string) (bool, error) { return lastBackup.MatchString(s) && calmFiles.MatchString(s), nil })
 			}
-			return facts("volume", d.book.App.Volume), err
+			return facts("volume", d.Book.App.Volume), err
 		}},
 		part{"Write rows", func() (map[string]string, error) { return d.write(ctx, 1, rowsEach) }},
 		part{"Close S3 in the container", func() (map[string]string, error) {
@@ -433,7 +431,7 @@ func (d *Driver) outage(ctx context.Context) error {
 // repeat tries a script again that can run more than one time, because a session of the console
 // can close too early.
 func (d *Driver) repeat(ctx context.Context, label, script string) (got map[string]string, err error) {
-	return got, d.until(ctx, d.Time.Ready, "answer: "+label, func() (bool, error) {
+	return got, d.Until(ctx, d.Time.Ready, "answer: "+label, func() (bool, error) {
 		got, err = d.ask(ctx, database, label, script)
 		return true, err
 	})
@@ -477,7 +475,7 @@ func (d *Driver) endFile(ctx context.Context) (string, error) {
 
 // arrives waits until the change file is in S3, and returns the last one there.
 func (d *Driver) arrives(ctx context.Context, wal string) (archived string, err error) {
-	return archived, d.until(ctx, d.Time.Ready, "change file "+wal+" in S3", func() (bool, error) {
+	return archived, d.Until(ctx, d.Time.Ready, "change file "+wal+" in S3", func() (bool, error) {
 		got, err := d.ask(ctx, database, "archive", archivedScript)
 		archived = got["archived"]
 		return walFile.MatchString(archived) && archived >= wal, err
@@ -511,14 +509,14 @@ func (d *Driver) backup(ctx context.Context) (name string, err error) {
 // Zone creates the zone in the ledger of a different package, and returns its
 // credentials. The folder dir has the form of this package, so Cleanup works there.
 func (d *Driver) Zone(ctx context.Context, dir string, book *Ledger) (endpoint, key string, err error) {
-	d.dir, d.book = dir, book
-	return d.zone(ctx)
+	d.open(dir, book)
+	return d.NewZone(ctx)
 }
 
 // Protected proves for the app of a different package that the backups work now: a new
 // change file arrives, a new backup is complete, and the status shows "Protected".
 func (d *Driver) Protected(ctx context.Context, dir string, book *Ledger) (map[string]string, error) {
-	d.dir, d.book = dir, book
+	d.open(dir, book)
 	before := ""
 	if err := d.status(ctx, "first backup", func(s string) (bool, error) {
 		m := newest.FindStringSubmatch(s)
@@ -550,105 +548,12 @@ func (d *Driver) Protected(ctx context.Context, dir string, book *Ledger) (map[s
 		})
 }
 
-// zone creates the zone of the run, and returns its credentials.
-func (d *Driver) zone(ctx context.Context) (endpoint, key string, err error) {
-	args, err := d.command(platform.CreateZone, d.book.Zone)
-	if err != nil {
-		return "", "", err
-	}
-	if err := d.create(ctx, d.book.Zone, emptyDir, args); err != nil {
-		return "", "", err
-	}
-	if err := d.isolated(ctx); err != nil {
-		return "", "", err
-	}
-	return d.credentials(ctx)
-}
-
 func address(endpoint string) (name, port string) {
 	name, port, _ = strings.Cut(endpoint, ":")
 	if port == "" {
 		port = "443"
 	}
 	return name, port
-}
-
-// isolated proves the region of the zone, and that it has no pull zone.
-func (d *Driver) isolated(ctx context.Context) error {
-	reply, err := d.read(ctx, platform.ListZones, &Resource{})
-	if err != nil {
-		return err
-	}
-	var zones []struct {
-		ID        jsontext.Value    `json:"Id"`
-		Region    string            `json:"Region"`
-		PullZones *[]jsontext.Value `json:"PullZones"`
-	}
-	if json.Unmarshal(reply.Out, &zones) != nil {
-		return platform.Plain("the list of the zones does not have the known form")
-	}
-	for _, z := range zones {
-		if strings.Trim(string(z.ID), `"`) == d.book.Zone.ID {
-			if z.Region != region || z.PullZones == nil || len(*z.PullZones) > 0 {
-				return platform.Plain("the zone has a different region, or there is no proof that it has no pull zone")
-			}
-			return nil
-		}
-	}
-	return platform.Plain("the zone is not in the list")
-}
-
-var (
-	usable    = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
-	localPort = regexp.MustCompile(`^` + regexp.QuoteMeta(s3Host) + `:[0-9]{1,5}\z`)
-)
-
-// credentials lets the CLI save the password in a private file, reads the file as
-// text, and deletes it.
-func (d *Driver) credentials(ctx context.Context) (endpoint, key string, err error) {
-	path := filepath.Join(d.dir, keyDir)
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return "", "", err
-	}
-	defer os.RemoveAll(path)
-	file := filepath.Join(path, ".env")
-	if err := os.WriteFile(file, nil, 0o600); err != nil { // The CLI keeps the mode.
-		return "", "", err
-	}
-	if err := d.change(ctx, keyDir, []string{"storage", "zones", "credentials", d.book.Zone.ID, "--connection", "s3", "--save-env",
-		"--profile", d.book.Config.Profile, "--output", "json"}); err != nil {
-		return "", "", err
-	}
-	unknown := platform.Plain("the file .env does not have the known form for this zone")
-	info, err := os.Lstat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 64<<10 {
-		return "", "", unknown
-	}
-	text, err := os.ReadFile(file)
-	if err != nil {
-		return "", "", unknown
-	}
-	values := map[string]string{}
-	for line := range strings.Lines(string(text)) {
-		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
-			continue
-		}
-		name, value, _ := strings.Cut(line, "=")
-		if len(value) > 1 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-			value = value[1 : len(value)-1]
-		}
-		values[name] = value
-	}
-	if key = values[d.Shape.Secret]; !usable.MatchString(key) {
-		return "", "", unknown
-	}
-	d.secrets = append(d.secrets, key)
-	endpoint, https := strings.CutPrefix(values[d.Shape.Endpoint], "https://")
-	local := d.Class != ClassPlatform && localPort.MatchString(endpoint)
-	if !https || endpoint != s3Host && !local || len(values) != 4 || values[d.Shape.Bucket] != d.book.Zone.Name || values[d.Shape.Region] != strings.ToLower(region) {
-		return "", "", unknown
-	}
-	return endpoint, key, nil
 }
 
 // Sidecar ---------------------------------------------------------------------
@@ -680,7 +585,7 @@ func (d *Driver) sidecar(ctx context.Context) error {
 					err = d.ready(ctx, c)
 				}
 			}
-			return map[string]string{"app": d.book.App.ID, "volume": d.book.App.Volume}, err
+			return map[string]string{"app": d.Book.App.ID, "volume": d.Book.App.Volume}, err
 		}},
 		part{"Write rows", func() (map[string]string, error) {
 			got, err := d.write(ctx, 1, rowsEach)

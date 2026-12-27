@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
@@ -54,8 +54,8 @@ func run(args []string, out, problems io.Writer) int {
 		flags.IntVar(&c.Load, "load-minutes", 0, "how long the soak writes, as a part of -minutes")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
 	}
-	var cli host.Process
-	limits := host.Normal
+	var cli base.Process
+	limits := base.Normal
 	program := func() {
 		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
 		flags.StringVar(&cli.Home, "home", "", "absolute path of the home folder with the login of the CLI")
@@ -69,7 +69,7 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	parsed := func() bool { return flags.Parse(args[1:]) == nil && flags.NArg() == 0 }
 	driver := func() *reliability.Driver {
-		return &reliability.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: limits, Shape: host.Recorded,
+		return &reliability.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: limits, Shape: base.Recorded,
 			Log: func(s string) { fmt.Fprintln(out, s) }}
 	}
 	// The signals stay caught during the cleanup.
