@@ -58,6 +58,8 @@ Each part has one responsibility:
 | `test/s3`, `test/writer` | S3 stand-in, and a writer that finds lost rows |
 | `test/reference` | A plain Postgres with backups. It tests the test tools, and is not the product. |
 
+The list in `test/imports/imports_test.go` says which parts can import each other. A new import needs an entry there, and a reason in the commit message.
+
 **If a part is not sure, it refuses.** The image never creates a database when a backup can exist.
 
 ## Add a setting
