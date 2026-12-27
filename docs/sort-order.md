@@ -1,4 +1,16 @@
-# Sort order of an old volume
+# Sort order
+
+## A new database
+
+New databases sort text by character code: `B a b z ä`. A new Linux distribution cannot change this order.
+
+The order of a language can change, and indexes on text are then wrong. So the image refuses a language in `SORT_ORDER` with `MP209`. You can select one for a query. The same risk applies to an index on it:
+
+```sql
+select name from customers order by name collate "sv-x-icu";
+```
+
+## An old volume
 
 Postgres can take the order of text from the operating system. Alpine and Debian sort differently, and so do two versions of Debian. An index from one system is then wrong on the other: **a query misses rows, and Postgres reports no error.**
 

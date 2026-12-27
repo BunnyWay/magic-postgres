@@ -16,7 +16,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Subject | What the tests showed |
 |---|---|
 | Start without settings, with a generated password | The password from the log works, and a wrong one is refused. |
-| First deploy with the [sidecar and the standalone template](magic-containers.md#deploy) | Three starts, with the copied templates. The [quick start](../README.md#quick-start) has the same configuration, but its new steps have no run there yet. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
+| First deploy with the [sidecar and the standalone template](magic-containers.md#deploy-with-a-template) | Three starts, with the copied templates. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
 | Restart, and stop and start, on the same volume | All rows stay. |
 | Clean stop in the 30 seconds of the platform | 2.3 seconds, during writes. An earlier build in SE: 3.3 and 5.4 seconds, with 50 updates each second. |
 | Crash of Postgres on the same volume | All confirmed rows stay. |
@@ -134,6 +134,8 @@ These can work. Do not depend on them before your own test.
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
 | Renewal with Let's Encrypt, and a domain with its production directory | The certificate is valid for about 6 days, and no test ran so long. See [Certificate](outside.md#certificate). |
 | A chain of several certificates directly in the setting `TLS_CERTIFICATE` | No test, also no local one. The chain from files passed. |
+| The [quick start](../README.md#quick-start), and [backups turned on later](magic-containers.md#turn-on-backups) | The new steps passed only with a stand-in for the platform. A local test turns on backups for a database with data. |
+| The [steps for your app and the database](magic-containers.md#your-app-and-the-database-sidecar), without a copy of the repository | Their configuration is equal to the sidecar template, which passed. The commands that write and check the files passed only with a stand-in. |
 | The template with a public endpoint | The tests on the platform had their own configuration. |
 | Update or rollback under load, or during a restore | Stop the writes. Wait until `magic-postgres status` shows no waiting changes and no running backup. |
 | Update to a new minor version of Postgres, and from each older image | The tests compared only two builds, both with Postgres 19.0. Make a backup before an update. |

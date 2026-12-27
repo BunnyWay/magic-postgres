@@ -177,6 +177,11 @@ func (t *terminal) login(user, password string) (bool, error) {
 	if err := t.send("psql -h localhost -U " + user + " -d " + user + "\r"); err != nil {
 		return false, err
 	}
+	return t.answer(password)
+}
+
+// answer gives psql the password, and tells if psql is then ready for a query.
+func (t *terminal) answer(password string) (bool, error) {
 	if _, _, err := t.expect(askPassword); err != nil {
 		return false, err
 	}

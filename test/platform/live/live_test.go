@@ -302,7 +302,7 @@ func TestOtherPrevious(t *testing.T) {
 func TestChangedReadme(t *testing.T) {
 	r := newRig(t)
 	repo := filepath.Join(r.home, "repo")
-	for _, name := range []string{"README.md", "docs/magic-containers.md"} {
+	for _, name := range []string{"README.md", "docs/magic-containers.md", "docs/docker-hub.md"} {
 		put(filepath.Join(repo, name), string(must(os.ReadFile(filepath.Join(r.Repo, name)))))
 	}
 	must(0, os.CopyFS(filepath.Join(repo, "templates"), os.DirFS(filepath.Join(r.Repo, "templates"))))
@@ -317,7 +317,7 @@ func TestChangedReadme(t *testing.T) {
 	if calls := r.calls(); calls[0] != "" {
 		t.Errorf("the same text started %q", calls)
 	}
-	for _, name := range []string{"README.md", "docs/magic-containers.md", "templates/check.sh", "templates/standalone/env.template"} {
+	for _, name := range []string{"README.md", "docs/magic-containers.md", "docs/docker-hub.md", "templates/check.sh", "templates/standalone/env.template"} {
 		path := filepath.Join(repo, name)
 		put(path, string(must(os.ReadFile(path)))+"\nnew\n")
 		report := must(r.Table(must(List())))

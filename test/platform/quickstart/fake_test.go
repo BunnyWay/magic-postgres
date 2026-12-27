@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,7 +28,9 @@ type fakeApp struct {
 	Env                       map[string]map[string]string // Of each container.
 	App, Admin                string                       // The passwords in the database.
 	Database                  bool                         // The database "app" exists.
-	Looks                     int
+	Host                      string                       // The public address.
+	Row                       string                       // The data from before the backups.
+	Looks, Asked              int
 }
 
 type account struct {
@@ -37,6 +40,9 @@ type account struct {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("STANDIN_DOCKER") != "" {
+		os.Exit(docker(os.Args[1:]))
+	}
 	if home := os.Getenv("STANDIN"); home != "" {
 		os.Exit(bunny(home, os.Args[1:]))
 	}
@@ -48,7 +54,79 @@ func TestMain(m *testing.M) {
 		fmt.Println("the tool was not killed:", err)
 		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	bin := must(os.MkdirTemp("", "quickstart"))
+	must(0, os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nGORACE=atexit_sleep_ms=0 STANDIN_DOCKER=yes exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
+	must(0, os.Setenv("PATH", bin+":"+os.Getenv("PATH")))
+	code := m.Run()
+	os.RemoveAll(bin)
+	os.Exit(code)
+}
+
+// publicHost is an address for examples. No computer has it.
+const publicHost = "203.0.113.7"
+
+// docker is the client on the own computer. It finds the account above its home folder.
+func docker(args []string) int {
+	if strings.Join(args, " ") == "pull -q "+psqlImage {
+		return 0
+	}
+	home := os.Getenv("HOME")
+	for home != "/" {
+		if _, err := os.Stat(filepath.Join(home, "account.json")); err == nil {
+			break
+		}
+		home = filepath.Dir(home)
+	}
+	m := regexp.MustCompile(`^run --rm -it -e PGCONNECT_TIMEOUT=10 ` + psqlImage + ` psql host=(\S+) user=postgres dbname=postgres sslmode=require$`).FindStringSubmatch(strings.Join(args, " "))
+	if m == nil || home == "/" || !strings.HasPrefix(must(os.Readlink("/proc/self/fd/0")), "/dev/pts/") {
+		fmt.Println("docker: unknown command, or no terminal")
+		return 125
+	}
+	mode, admin := string(must(os.ReadFile(filepath.Join(home, "mode")))), ""
+	change(home, func(a *account) {
+		a.Calls = append(a.Calls, "psql")
+		for _, x := range a.Apps {
+			if x.Host == m[1] && mode != "closed" {
+				admin = x.Admin
+			}
+		}
+	})
+	if admin == "" {
+		fmt.Printf("psql: error: connection to server at %q, port 5432 failed: Connection refused\n", m[1])
+		return 2
+	}
+	in := bufio.NewReader(os.Stdin)
+	fmt.Print("Password for user postgres: ")
+	if password, _ := in.ReadString('\n'); strings.TrimSpace(password) != admin {
+		fmt.Println("psql: error: FATAL:  password authentication failed for user \"postgres\"")
+		return 2
+	}
+	fmt.Print("psql (19.0)\nSSL connection (protocol: TLSv1.3)\n\npostgres=# ")
+	in.ReadString('\n')
+	return 0
+}
+
+// dial is the network of the own computer. The address answers while its app is there.
+func dial(home string) func(context.Context, string, string) (net.Conn, error) {
+	return func(_ context.Context, _, address string) (net.Conn, error) {
+		mode, _ := os.ReadFile(filepath.Join(home, "mode"))
+		open := string(mode) == "address stays"
+		change(home, func(a *account) {
+			a.Calls = append(a.Calls, "dial "+address)
+			for _, x := range a.Apps {
+				open = open || x.Host+":5432" == address
+			}
+		})
+		if !open {
+			if string(mode) == "no network" {
+				return nil, &net.OpError{Op: "dial", Err: syscall.ENETUNREACH}
+			}
+			return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+		}
+		c, other := net.Pipe()
+		other.Close()
+		return c, nil
+	}
 }
 
 func must[T any](v T, err error) T {
@@ -177,6 +255,25 @@ func bunny(home string, args []string) (code int) {
 				list = append(list, map[string]string{"id": "v-" + id})
 			}
 			print(list)
+		case is("apps endpoints list"):
+			if app == nil {
+				code = fail("App " + id + " not found.")
+				return
+			}
+			host := ""
+			if app.Asked++; app.Host != "" && app.Asked > 2 && mode != "no address" { // The platform needs some time.
+				host = app.Host + ":5432"
+			}
+			switch {
+			case option("--output") == "json" && app.Host == "":
+				print([]any{})
+			case option("--output") == "json":
+				print([]any{map[string]any{"id": "e1", "container": "db", "type": "anycast", "host": host, "ssl": nil, "ports": "5432→5432, 80→80"}})
+			case app.Host == "":
+				fmt.Println("ℹ No endpoints configured.")
+			default:
+				fmt.Printf(" ID  Container  Type     Host  SSL  Ports\n e1  db         anycast  %s  No   5432→5432, 80→80\n", host)
+			}
 		case is("api GET"):
 			if app := a.Apps[filepath.Base(args[2])]; app != nil {
 				print(map[string]string{"id": app.ID})
@@ -217,8 +314,14 @@ func bunny(home string, args []string) (code int) {
 					app.Env[option("--container")][name] = value
 				}
 			}
+			if !a.zoneFits(app) {
+				code = fail("the zone is wrong")
+			}
 			if password := app.Env["db"]["POSTGRES_PASSWORD"]; password != "" {
 				app.Admin = password // The new container has started.
+			}
+			if mode == "data lost" {
+				app.Row = ""
 			}
 		case is("apps console") && !slices.Contains(args, "--"):
 			code = shell(app)
@@ -228,15 +331,20 @@ func bunny(home string, args []string) (code int) {
 				code = fail("Container db not found")
 				return
 			}
-			code = command(app, option("--container"), strings.Join(inside, " "), mode)
+			container := option("--container")
+			if container == "" && len(app.Env) == 1 { // With more than one, the CLI asks.
+				container = "db"
+			}
+			code = command(app, container, strings.Join(inside, " "), mode)
 		default:
 			code = fail("unknown command")
 		}
 	})
-	if mode == "wait" && is("apps deploy --container") {
+	created := is("apps deploy") && !slices.Contains(args, "--dry-run")
+	if mode == "wait" && created {
 		must(0, os.WriteFile(filepath.Join(home, "deployed"), nil, 0o600))
 	}
-	if mode == "kill" && is("apps deploy --container") {
+	if mode == "kill" && created {
 		must(0, syscall.Kill(must(strconv.Atoi(string(must(os.ReadFile(filepath.Join(home, "pid")))))), syscall.SIGKILL))
 		syscall.Kill(0, syscall.SIGKILL) // Also the shell of this command, so nothing writes after the kill.
 	}
@@ -251,6 +359,16 @@ func bunny(home string, args []string) (code int) {
 	return code
 }
 
+// zoneFits tells if the backups of an app have the values of a zone. Without a zone, they are off.
+func (a *account) zoneFits(x *fakeApp) bool {
+	env := x.Env["db"]
+	if env["S3_BUCKET"]+env["S3_ENDPOINT"]+env["S3_SECRET_KEY"] == "" {
+		return env["BACKUPS"] != "on"
+	}
+	key, ok := a.Zones[env["S3_BUCKET"]]
+	return ok && key == env["S3_SECRET_KEY"] && env["S3_ENDPOINT"] == "https://de-s3.example.com" && len(env["BACKUP_PASSPHRASE"]) == 48
+}
+
 func deploy(a *account, dry bool, mode string) int {
 	text := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAll(must(os.ReadFile("bunny.jsonc")), nil)
 	var file struct {
@@ -260,6 +378,7 @@ func deploy(a *account, dry bool, mode string) int {
 				Image, Registry string
 				Env             map[string]string
 				Volumes         []struct{ Size int }
+				Endpoints       []struct{ Ports []struct{ Public int } }
 			}
 		}
 	}
@@ -273,6 +392,9 @@ func deploy(a *account, dry bool, mode string) int {
 	}
 	x := &fakeApp{ID: "id-" + file.App.Name, Name: file.App.Name, Env: map[string]map[string]string{}}
 	x.Image, x.Registry = file.App.Containers["db"].Image, file.App.Containers["db"].Registry
+	if e := file.App.Containers["db"].Endpoints; len(e) > 0 && e[0].Ports[0].Public == 5432 {
+		x.Host = publicHost
+	}
 	secrets := variables(".env")
 	for name, c := range file.App.Containers {
 		x.Env[name] = map[string]string{}
@@ -283,7 +405,7 @@ func deploy(a *account, dry bool, mode string) int {
 			x.Env[name][key] = value
 		}
 	}
-	if key, ok := a.Zones[x.Env["db"]["S3_BUCKET"]]; !ok || key != x.Env["db"]["S3_SECRET_KEY"] || x.Env["db"]["S3_ENDPOINT"] != "https://de-s3.example.com" {
+	if !a.zoneFits(x) {
 		fmt.Println("the zone is wrong")
 		return 1
 	}
@@ -302,6 +424,8 @@ func deploy(a *account, dry bool, mode string) int {
 // command answers a command in a container.
 func command(x *fakeApp, container, line, mode string) int {
 	switch {
+	case container == "db" && line == "magic-postgres status" && x.Env["db"]["S3_BUCKET"] == "" && mode != "backups before":
+		fmt.Println("Database       running\nProtection     Backups are off. If you lose the volume, you lose all data.")
 	case container == "db" && line == "magic-postgres status":
 		days, last, state := x.Env["db"]["BACKUP_DAYS"], "20261226-101010F, from 2026-12-26T10:10:12Z", "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL."
 		if days == "" {
@@ -315,6 +439,11 @@ func command(x *fakeApp, container, line, mode string) int {
 			deletion = "on, for backups older than BACKUP_DAYS. MP318 in the log tells if old ones stay."
 		}
 		fmt.Printf("Database       running\nProtection     %s\nStorage zone   %s\nBackup ID      %s\nLast backup    %s\nDeletion       %s\n", state, x.Env["db"]["S3_BUCKET"], x.ID, last, deletion)
+	case container == "db" && strings.Contains(line, "create table if not exists before_backups"):
+		x.Row = regexp.MustCompile(`as select ([0-9]+) as run$`).FindStringSubmatch(line)[1]
+		fmt.Println("SELECT 1")
+	case container == "db" && strings.HasSuffix(line, "select run from before_backups"):
+		fmt.Printf("    run\n------------\n %s\n", x.Row)
 	case container == "db" && strings.Contains(line, "select version()"):
 		fmt.Println(" PostgreSQL 19.0 on x86_64-pc-linux-gnu")
 	case container == "app" && strings.Contains(line, "$DATABASE_URL"):

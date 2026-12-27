@@ -48,7 +48,7 @@ var liveFiles = map[string][]string{
 	tree + "/live/cmd/live/main.go":    {"os/exec"},
 	tree + "/live/run.go":              {"os/exec"},
 	tree + "/quickstart/console.go":    {"os/exec", "unsafe"},
-	tree + "/quickstart/driver.go":     {"os/exec"},
+	tree + "/quickstart/driver.go":     {"net", "os/exec"},
 	tree + "/recoveryguard/zone.go":    {"net/http", "net/url"},
 	tree + "/retention/gate.go":        {"net", "net/http"},
 	tree + "/retention/gotest.go":      {"os/exec"},

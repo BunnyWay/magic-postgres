@@ -5,8 +5,8 @@
 One PostgreSQL 19 database for [bunny.net](https://bunny.net) Magic Containers, beside your app or alone. It works without settings, and makes its own password. With the S3 settings of a Bunny Storage zone, it makes backups. You run it yourself: it is not a managed service and not a cluster.
 
 - **Code:** [github.com/BunnyWay/magic-postgres](https://github.com/BunnyWay/magic-postgres)
-- **Deploy it:** [quick start](https://github.com/BunnyWay/magic-postgres/blob/main/README.md#quick-start), without a copy of the code
-- **More about it:** [deployment guide](https://github.com/BunnyWay/magic-postgres/blob/main/docs/magic-containers.md)
+- **Deploy it:** [quick start](https://github.com/BunnyWay/magic-postgres/blob/main/README.md#quick-start), a database and a first query
+- **More about it:** [deployment guide](https://github.com/BunnyWay/magic-postgres/blob/main/docs/magic-containers.md), also for your app and the database together
 
 ## Start it locally
 

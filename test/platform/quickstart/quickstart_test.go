@@ -35,7 +35,7 @@ func TestText(t *testing.T) {
 // texts copies what the script reads.
 func texts(t *testing.T) string {
 	repo := t.TempDir()
-	for _, name := range []string{readme, guide} {
+	for _, name := range []string{readme, guide, hub} {
 		must(0, os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o700))
 		must(0, os.WriteFile(filepath.Join(repo, name), must(os.ReadFile("../../../"+name)), 0o600))
 	}
@@ -53,30 +53,48 @@ func edit(path, old, text string) {
 
 func TestChangedText(t *testing.T) {
 	for _, c := range []struct{ name, file, old, text, problem string }{
-		{"no section", readme, "## Check that it works", "## Look at it", `"Check that it works" is there 0 times`},
-		{"no command", readme, "grep REPLACE_ bunny.jsonc .env\n", "", `expects the command "grep REPLACE_ bunny.jsonc .env"`},
+		{"no section", guide, "### Check that it works", "### Look at it", `"Check that it works" is there 0 times`},
+		{"no command", guide, "grep REPLACE_ bunny.jsonc .env\n", "", `expects the command "grep REPLACE_ bunny.jsonc .env"`},
 		{"no command in the guide", guide, "   sh templates/check.sh ~/my-db\n", "", `expects the command "sh templates/check.sh ~/NAME"`},
-		{"the last command is gone", readme, "create database app owner app;\n", "", `the command "create database app owner app;" is missing`},
-		{"a different command", readme, "bunny apps deploy --container db", "bunny apps up", `does not understand "bunny apps up"`},
-		{"a new command", readme, "psql -U postgres\n```\n\n```sql", "psql -U postgres\nbunny apps restart\n```\n\n```sql", `does not understand "bunny apps restart"`},
+		{"the last command is gone", guide, "create database app owner app;\n", "", `the command "create database app owner app;" is missing`},
+		{"a different command", guide, "bunny apps deploy --container db", "bunny apps up", `does not understand "bunny apps up"`},
+		{"a new command", guide, "psql -U postgres\n```\n\n```sql", "psql -U postgres\nbunny apps restart\n```\n\n```sql", `does not understand "bunny apps restart"`},
 		{"no version", readme, "`npm install -g @bunny.net/cli@", "`npm install -g @bunny.net/cli-", "version of the CLI is missing"},
-		{"no good value", readme, "| `Protection` | `Protected` |", "", `the line "Protection" is missing`},
+		{"no good value", guide, "| `Protection` | `Protected` |", "", `the line "Protection" is missing`},
 		{"the guide", guide, "env push changed.env --container app\n", "env push changed.env\n", "The password of the user `app`"},
-		{"an absolute path", readme, "&& cd ~/my-db &&", "&& cd /srv/app &&", `does not understand "mkdir -m 700 ~/my-db && cd /srv/app &&`},
-		{"a path with ..", readme, "&& cd ~/my-db &&", "&& cd ~/../app &&", `does not understand "mkdir -m 700 ~/my-db && cd ~/../app &&`},
-		{"a different folder", readme, "&& cd ~/my-db &&", "&& cd ~/other &&", `does not understand "mkdir -m 700 ~/my-db && cd ~/other &&`},
+		{"an absolute path", guide, "&& cd ~/my-db &&", "&& cd /srv/app &&", `does not understand "mkdir -m 700 ~/my-db && cd /srv/app &&`},
+		{"a path with ..", guide, "&& cd ~/my-db &&", "&& cd ~/../app &&", `does not understand "mkdir -m 700 ~/my-db && cd ~/../app &&`},
+		{"a different folder", guide, "&& cd ~/my-db &&", "&& cd ~/other &&", `does not understand "mkdir -m 700 ~/my-db && cd ~/other &&`},
 		{"a different folder in the guide", guide, "check.sh ~/my-db", "check.sh ~/other", `"sh templates/check.sh ~/other" needs the folder ~/my-db`},
-		{"a backslash", readme, "bunny apps deploy --container db", "bunny apps deploy \\\n   --container db", "must be on one line"},
-		{"a backslash and a space", readme, "bunny apps deploy --container db", "bunny apps deploy \\ \n   --container db", "must be on one line"},
-		{"a split option", readme, "bunny apps deploy --dry-run", "bunny apps deploy --dry\\\n   -run", "must be on one line"},
+		{"a backslash", guide, "bunny apps deploy --container db", "bunny apps deploy \\\n   --container db", "must be on one line"},
+		{"a backslash and a space", guide, "bunny apps deploy --container db", "bunny apps deploy \\ \n   --container db", "must be on one line"},
+		{"a split option", guide, "bunny apps deploy --dry-run", "bunny apps deploy --dry\\\n   -run", "must be on one line"},
 		{"a new value", "templates/standalone/env.template", "REPLACE_BACKUP_PASSPHRASE", "REPLACE_NEW", "REPLACE_NEW of the template standalone is missing"},
-		{"a different bunny.jsonc", readme, `"max": 1`, `"max": 2`, "bunny.jsonc is not equal to the template sidecar"},
+		{"a different bunny.jsonc", guide, `"max": 1`, `"max": 2`, "bunny.jsonc is not equal to the template sidecar"},
 		{"a different template", "templates/sidecar/app.template.jsonc", `"BACKUPS": "on"`, `"BACKUPS": "auto"`, "bunny.jsonc is not equal to the template sidecar"},
-		{"a damaged bunny.jsonc", readme, `"max": 1 }`, `"max": 1`, "bunny.jsonc is not equal to the template sidecar"},
-		{"no bunny.jsonc", readme, "```jsonc", "```", "code block of the type"},
-		{"a different .env", readme, "SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)", "SECRET_BACKUP_PASSPHRASE=secret", ".env is not equal to the template sidecar"},
+		{"a damaged bunny.jsonc", guide, `"max": 1 }`, `"max": 1`, "bunny.jsonc is not equal to the template sidecar"},
+		{"no bunny.jsonc", guide, "```jsonc", "```", "code block of the type"},
+		{"a different .env", guide, "SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)", "SECRET_BACKUP_PASSPHRASE=secret", ".env is not equal to the template sidecar"},
 		{"a different template of .env", "templates/sidecar/env.template", "@localhost:5432", "@localhost:6432", ".env is not equal to the template sidecar"},
-		{"no end of .env", readme, "\nEND\n", "\n", "the line END is missing"},
+		{"no end of .env", guide, "\nEND\n", "\n", "the line END is missing"},
+		{"no first query", readme, "bunny apps console -- psql", "bunny apps console -- echo psql", `"3. Run your first query"`},
+		{"a different first deploy", readme, "\nbunny apps deploy\n", "\nbunny apps up\n", `does not understand "bunny apps up"`},
+		{"no TLS", readme, "sslmode=require", "sslmode=disable", `"4. Connect from your computer"`},
+		{"no version of the query", readme, "The query must show PostgreSQL 19", "Look at the query", "version of a good query is missing"},
+		{"no default of the days", hub, "| `BACKUP_DAYS` | `14` |", "| `BACKUP_DAYS` | None |", "the default of BACKUP_DAYS is missing"},
+		{"two instances", readme, `"max": 1`, `"max": 2`, "not the simple form"},
+		{"no port 80", readme, `, { "public": 80, "container": 80 }`, "", "not the simple form"},
+		{"no volume", readme, `/var/lib/postgresql", "size"`, `/data", "size"`, "not the simple form"},
+		{"a password in the file", readme, `"SECRET_POSTGRES_PASSWORD" }`, `"secret" }`, "not the simple form"},
+		{"one more setting", readme, `"SECRET_POSTGRES_PASSWORD" }`, `"SECRET_POSTGRES_PASSWORD", "ALLOWED_IPS": "" }`, "not the simple form"},
+		{"a damaged file", readme, `"max": 1 }`, `"max": 1`, "not the simple form"},
+		{"a different open template", "templates/standalone/external.template.jsonc", `"max": 1`, `"max": 2`, "not the simple form"},
+		{"no password", readme, ` > .env &&`, ` > .env`, `"1. Make the files"`},
+		{"a fixed password", readme, "$(openssl rand -hex 24)", "secret", `"1. Make the files"`},
+		{"no end of the file", readme, "\nEND\n", "\n", "the line END is missing"},
+		{"backups stay off", guide, "<<END\nBACKUPS=on\n", "<<END\n", `"Turn on backups"`},
+		{"no empty link", readme, "echo '{}' > .bunny/app.json", "true", `"1. Make the files"`},
+		{"a different setting for backups", guide, "S3_BUCKET=REPLACE", "S3_ZONE=REPLACE", `"Turn on backups"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo := texts(t)
@@ -110,7 +128,7 @@ func TestChangedCommand(t *testing.T) {
 		inside("--dry-run"), inside("--help"), inside("-o json"),
 		func(s string) string { first, rest, _ := strings.Cut(s, " "); return first + " --help " + rest },
 		func(s string) string { return strings.Replace(s, "&& ", "&& echo ", 1) }}
-	for _, p := range slices.Concat([]part{zonePart, checkPart, connectPart, settingPart, secretPart, passwordPart}, startParts[Sidecar], startParts[Standalone]) {
+	for _, p := range slices.Concat([]part{queryPart, computerPart, templatePart, backupPart, zonePart, checkPart, connectPart, settingPart, secretPart, passwordPart}, startParts[Sidecar], startParts[Standalone]) {
 		body := must(find(files[p.file], p.file, p.section))
 		for i, command := range must(p.commands(files[p.file])) {
 			all := changes
@@ -168,7 +186,7 @@ func newRig(t *testing.T, mode string) *rig {
 func config(home string) Config {
 	return Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: filepath.Join(home, "the cli"), Home: home, Profile: "test",
 		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: "DE",
-		Templates: []string{Sidecar, Standalone}, Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
+		Templates: []string{Sidecar, Standalone}, Dial: dial(home), Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
 			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute}}
 }
 
@@ -198,8 +216,8 @@ func TestPass(t *testing.T) {
 	r.Log = watch{r.out, func() { // All secrets that ever exist in a file.
 		filepath.WalkDir(filepath.Join(r.Dir, "private"), func(path string, e fs.DirEntry, err error) error {
 			if err == nil && strings.HasSuffix(path, ".env") {
-				for _, value := range variables(path) {
-					if !strings.HasPrefix(value, "REPLACE_") && !strings.HasPrefix(value, "postgres://") {
+				for name, value := range variables(path) {
+					if name != "BACKUPS" && name != "S3_ENDPOINT" && name != "S3_BUCKET" && !strings.HasPrefix(value, "REPLACE_") && !strings.HasPrefix(value, "postgres://") {
 						seen[value] = true
 					}
 				}
@@ -214,8 +232,21 @@ func TestPass(t *testing.T) {
 	s := r.summary()
 	side, alone := s.Apps[Sidecar], s.Apps[Standalone]
 	if s.Result != "pass" || s.Cleanup != "complete" || s.Image != r.Image || s.CLI != fakeVersion || s.Sum != must(Sum(r.Repo)) || side.Result != "pass" || alone.Result != "pass" ||
-		side.FirstQuery <= 0 || side.FirstBackup < side.FirstQuery || alone.Days != "14" || len(s.Resources) != 4 {
+		side.FirstQuery <= 0 || side.FirstBackup < side.FirstQuery || side.OwnComputer != "" || alone.Days != "14" || len(s.Resources) != 4 ||
+		alone.FirstQuery <= 0 || alone.OwnComputer != "pass" || alone.OwnComputerTime < alone.FirstQuery || alone.FirstBackup < alone.OwnComputerTime {
 		t.Errorf("got %+v", s)
+	}
+	addresses := map[string]string{}
+	for _, x := range s.Resources {
+		if x.Kind == platform.App {
+			addresses[strings.TrimPrefix(x.Name, "mpg-qs-")[9:]] = x.Address
+		}
+	}
+	if addresses[Sidecar] != "none" || addresses[Standalone] != publicHost {
+		t.Errorf("got the addresses %q", addresses)
+	}
+	if n := slices.Index(r.account().Calls, "dial "+publicHost+":5432"); n < 0 {
+		t.Error("nobody looked at the public address after the deletion")
 	}
 	// The live list reads its stand-in for this evidence, so both must have the same names.
 	for _, name := range []string{"quickstart", "quickstart-standalone"} {
@@ -227,7 +258,8 @@ func TestPass(t *testing.T) {
 		want []string
 	}{
 		{side, []string{secretCheck, "grep REPLACE_ bunny.jsonc .env", "bunny apps deploy --container db", `\password app`, "bunny apps env push changed.env --container app"}},
-		{alone, []string{"cp templates/standalone/app.template.jsonc ~/my-db/bunny.jsonc", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
+		{alone, []string{"bunny apps deploy", "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'", "bunny apps endpoints list", "cat .env",
+			`psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`, "bunny apps env push changed.env --container db", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
 	} {
 		for _, line := range c.want {
 			if !slices.Contains(c.app.Commands, line) {
@@ -268,7 +300,7 @@ func (w watch) Write(p []byte) (int, error) { w.look(); return w.Buffer.Write(p)
 
 func TestRegistry(t *testing.T) {
 	r := newRig(t, "")
-	r.Templates = []string{Standalone}
+	r.Templates = []string{Sidecar} // Only its file names a registry.
 	image, registry := "", ""
 	r.Log = watch{r.out, func() {
 		for _, x := range r.account().Apps {
@@ -300,7 +332,7 @@ func TestRefused(t *testing.T) {
 	refused("an old CLI", `"0.22.0", and the text needs `+fakeVersion, func(*Config) {})
 	refused("a changed text", "does not understand", func(c *Config) {
 		c.Repo = texts(t)
-		edit(filepath.Join(c.Repo, readme), "bunny apps deploy --container db", "bunny apps up")
+		edit(filepath.Join(c.Repo, guide), "bunny apps deploy --container db", "bunny apps up")
 	})
 	refused("an unknown image", "needs the form", func(c *Config) { c.Image = "postgres:19" + digest })
 	refused("a repository", "in a repository", func(c *Config) { c.Dir = filepath.Join(c.Repo, "run") })
@@ -375,8 +407,10 @@ func TestLiteralFolder(t *testing.T) {
 func TestDeployFolder(t *testing.T) {
 	for _, c := range []struct{ name, line, problem string }{
 		{"a foreign folder", `cd "$HOME/../../../foreign"`, "the current folder is"},
-		{"a folder with .bunny", "mkdir .bunny", "already has .bunny"},
-		{"a dead link .bunny", "ln -s nothing .bunny", "already has .bunny"},
+		{"a linked app", `echo '{"id": "id-foreign"}' > .bunny/app.json`, "does not have an empty link"},
+		{"no .bunny", "rm -r .bunny", "does not have an empty link"},
+		{"a dead link .bunny", "rm -r .bunny && ln -s nothing .bunny", "does not have an empty link"},
+		{"a link .bunny", "mv .bunny ../other && ln -s ../other .bunny", "does not have an empty link"},
 		{"a link to the new folder", "ln -s ~/my-db ~/link && cd ~/link", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -385,14 +419,14 @@ func TestDeployFolder(t *testing.T) {
 			must(0, os.MkdirAll(r.Dir, 0o700))
 			text := must(Read(r.Repo))
 			lines := text.start[Standalone]
-			text.start[Standalone] = slices.Insert(lines, slices.Index(lines, "bunny apps deploy --container db"), c.line)
+			text.start[Standalone] = slices.Insert(lines, slices.Index(lines, "bunny apps deploy"), c.line)
 			x := &run{Config: r.Config, text: text, book: Ledger{Run: "0123abcd", Profile: "test"}}
 			must(0, x.command())
 			err := x.template(t.Context(), Standalone, &App{})
 			if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
 				t.Errorf("got %v\n%s", err, r.out)
 			}
-			if started := slices.Contains(r.account().Calls, "apps deploy --container db"); started != (c.problem == "") {
+			if started := slices.Contains(r.account().Calls, "apps deploy"); started != (c.problem == "") {
 				t.Errorf("deploy started: %v", started)
 			}
 			// The cleanup waits for each app in the ledger, also for one that was never created.
@@ -441,7 +475,24 @@ func TestWrongSecret(t *testing.T) {
 // TestPaste pastes the commands for .env into a shell, which continues after an error. They must
 // not change a file that already exists.
 func TestPaste(t *testing.T) {
-	block := must(Read("../../..")).start[Sidecar][0] + "\n"
+	for _, app := range []string{Sidecar, Standalone} {
+		paste(t, must(Read("../../..")).start[app][0]+"\n")
+	}
+	// Without a password, the quick start makes no configuration, so there is nothing to deploy.
+	home := t.TempDir()
+	cmd := exec.Command("bash")
+	cmd.Dir, cmd.Env = home, []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	cmd.Stdin = strings.NewReader("openssl() { return 1; }\n" + must(Read("../../..")).start[Standalone][0] + "\n")
+	cmd.Run()
+	if _, err := os.Stat(filepath.Join(home, "my-db", ".env")); err != nil {
+		t.Error("the block did not start")
+	}
+	if _, err := os.Stat(filepath.Join(home, "my-db", "bunny.jsonc")); err == nil {
+		t.Error("the block continued without a password")
+	}
+}
+
+func paste(t *testing.T, block string) {
 	for name, before := range map[string]string{
 		"the folder exists": "mkdir ~/my-db; echo mine >~/my-db/.env\n",
 		"cd fails":          "cd() { return 1; }\n",
@@ -455,7 +506,7 @@ func TestPaste(t *testing.T) {
 		cmd.Dir, cmd.Env = here, []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
 		cmd.Stdin = strings.NewReader(before + block)
 		out, _ := cmd.CombinedOutput()
-		for _, path := range []string{filepath.Join(here, ".env"), filepath.Join(home, "my-db", ".env")} {
+		for _, path := range []string{filepath.Join(here, ".env"), filepath.Join(home, "my-db", ".env"), filepath.Join(here, "bunny.jsonc"), filepath.Join(home, "my-db", "bunny.jsonc")} {
 			if got, err := os.ReadFile(path); err == nil && string(got) != "mine\n" {
 				t.Errorf("%s: %s changed\n%s", name, path, out)
 			}
@@ -466,11 +517,15 @@ func TestPaste(t *testing.T) {
 func TestFailure(t *testing.T) {
 	for _, c := range []struct{ name, mode, template, problem string }{
 		{"dry run", "fail:apps deploy --dry-run", Sidecar, `"bunny apps deploy --dry-run" ended with the code 1`},
-		{"no end of the dry run", "no-dry-run", Standalone, `does not show "Dry run complete"`},
-		{"deploy", "fail:apps deploy --container", Standalone, `"bunny apps deploy --container db" ended with the code 1`},
+		{"no end of the dry run", "no-dry-run", Sidecar, `does not show "Dry run complete"`},
+		{"deploy", "fail:apps deploy", Standalone, `"bunny apps deploy" ended with the code 1`},
 		{"zone", "fail:storage zones create", Standalone, "ended with the code 1"},
 		{"push", "fail:apps env push", Sidecar, "--dry-run\" ended with the code 1"},
+		{"deploy of the sidecar", "fail:apps deploy --container", Sidecar, `"bunny apps deploy --container db" ended with the code 1`},
+		{"backups", "fail:apps env push", Standalone, `"bunny apps env push changed.env --container db" ended with the code 1`},
 		{"no query", "slow", Standalone, "no good query in 2s"},
+		{"backups before the change", "backups before", Standalone, "no status without backups in 2s"},
+		{"a new database", "data lost", Standalone, "no row from before the backups in 2s"},
 		{"no number of days", "no-days", Standalone, "not the default of 14 days"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -479,11 +534,41 @@ func TestFailure(t *testing.T) {
 			if c.mode == "slow" {
 				r.Time.Query = 2 * time.Second
 			}
+			if c.mode == "backups before" || c.mode == "data lost" {
+				r.Time.Ready = 2 * time.Second
+			}
 			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), c.problem) {
 				t.Errorf("got %v\n%s", err, r.out)
 			}
 			if s := r.summary(); s.Result != "fail" || s.Cleanup != "complete" || s.Apps[c.template].Result != "fail" {
 				t.Errorf("got %+v", s)
+			}
+			r.clean()
+		})
+	}
+}
+
+// TestClosedImage has an image that is closed by default. Only the step for the own computer fails.
+func TestClosedImage(t *testing.T) {
+	for mode, problem := range map[string]string{"closed": "no login from the own computer", "no address": "no public address with the port 5432"} {
+		t.Run(mode, func(t *testing.T) {
+			r := newRig(t, mode)
+			r.Templates, r.Time.Ready = []string{Standalone}, 3*time.Second
+			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), `README.md, "4. Connect from your computer": `+problem) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			s := r.summary()
+			a := s.Apps[Standalone]
+			if a.Result != "fail" || a.FirstQuery <= 0 || a.OwnComputer != "fail" || a.OwnComputerTime < a.FirstQuery || !slices.Contains(a.Commands, "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'") {
+				t.Errorf("got %+v", a)
+			}
+			// Without the address, nobody can prove that it is closed.
+			if want := map[string]string{"closed": "complete", "no address": "incomplete"}[mode]; s.Cleanup != want {
+				t.Errorf("the cleanup is %s, and not %s", s.Cleanup, want)
+			}
+			// The live runner repeats the cleanup. This must not hide the missing proof.
+			if err := Cleanup(t.Context(), r.Config); (err == nil) != (mode == "closed") {
+				t.Errorf("the second cleanup: got %v", err)
 			}
 			r.clean()
 		})
@@ -543,15 +628,17 @@ func TestNotProvenCleanup(t *testing.T) {
 		mode, kind, problem, app string
 		left                     []string // The IDs after the cleanup, without the name of the app. The run made "id-" and 126.
 	}{
-		// The stand-in keeps the zone while an app is there.
-		{"second app", "app", twice, "fail", []string{"app id-", "app second-", "zone 126"}},
-		{"second app is first", "app", twice, "fail", []string{"app first-", "app id-", "zone 126"}},
+		// The run stops before it makes the zone. In the other cases, the stand-in keeps the zone while an app is there.
+		{"second app", "app", twice, "fail", []string{"app id-", "app second-"}},
+		{"second app is first", "app", twice, "fail", []string{"app first-", "app id-"}},
 		{"second zone", "zone", twice, "fail", []string{"zone 126", "zone 133"}},
 		{"second zone is first", "zone", twice, "fail", []string{"zone 126", "zone 132"}},
 		{"new app", "app", other, "pass", []string{"app new-", "zone 126"}},
 		{"left", "app", "no proof that it is gone", "pass", []string{"app id-", "zone 126"}},
 		{"zone stays", "zone", "no proof that it is gone", "pass", []string{"zone 126"}},
 		{"volume stays", "app", "the volume still exists", "pass", nil},
+		{"address stays", "app", "the public address still answers", "pass", nil},
+		{"no network", "app", "nobody could look at the public address", "pass", nil},
 		{"404 for a different app", "app", "the platform does not say that the app is gone", "pass", nil},
 		{"404 with a different title", "app", "the platform does not say that the app is gone", "pass", nil},
 		// The deletion has no good answer, and did nothing.
@@ -623,13 +710,13 @@ func TestLostAnswers(t *testing.T) {
 		looks                  []string
 	}{
 		{"lose", "storage zones create", `--force" ended with the code 1`, 1, nil},
-		{"lose", "apps deploy --container", `"bunny apps deploy --container db" ended with the code 1`, 1, nil},
+		{"lose", "apps deploy", `"bunny apps deploy" ended with the code 1`, 1, nil},
 		{"lose", "storage zones delete", "", 1, zoneLooks},
 		{"lose", "apps delete", "", 1, appLooks},
 		{"fail once", "storage zones delete", "", 2, zoneLooks},
 		{"fail once", "apps delete", "", 2, appLooks},
 		{"hang", "storage zones create", `--force" did not end normally`, 1, nil},
-		{"hang", "apps deploy --container", `"bunny apps deploy --container db" did not end normally`, 1, nil},
+		{"hang", "apps deploy", `"bunny apps deploy" did not end normally`, 1, nil},
 		{"hang", "storage zones delete", "", 1, zoneLooks},
 		{"hang", "apps delete", "", 1, appLooks},
 		{"hang once", "storage zones delete", "", 2, zoneLooks},
@@ -648,7 +735,7 @@ func TestLostAnswers(t *testing.T) {
 			if s := r.summary(); s.Result != result || s.Cleanup != "complete" {
 				t.Errorf("got %+v", s)
 			}
-			parts := strings.Split(strings.Join(r.account().Calls, "\n"), c.command+" ")
+			parts := strings.Split(strings.Join(r.account().Calls, " \n")+" ", c.command+" ")
 			if len(parts) != c.times+1 {
 				t.Errorf("%q started %d times, and not %d", c.command, len(parts)-1, c.times)
 			}
@@ -704,6 +791,7 @@ func TestForeignLedger(t *testing.T) {
 		"an app of a different run": `{"kind": "app", "name": "mpg-qs-ffffffff-sidecar", ` + began + `}`,
 		"a foreign ID":              `{"kind": "app", "name": "` + own + `", "id": "id-1", ` + began + `}`,
 		"an option as an ID":        `{"kind": "app", "name": "` + own + `", "id": "--id", ` + began + `}`,
+		"an unknown address":        `{"kind": "app", "name": "` + own + `", "id": "id-9", "address": "example.com", ` + began + `}`,
 		"an unknown kind":           `{"kind": "volume", "name": "` + own + `", ` + began + `}`,
 	} {
 		c := r.Config
