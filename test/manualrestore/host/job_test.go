@@ -17,6 +17,14 @@ import (
 	"time"
 )
 
+// SkipSlow skips a slow test in short mode, except with DRILL_TESTS=1.
+func SkipSlow(t *testing.T) {
+	t.Helper()
+	if testing.Short() && os.Getenv("DRILL_TESTS") != "1" {
+		t.Skip("slow: set DRILL_TESTS=1")
+	}
+}
+
 // pod is a folder that looks like the container for job.sh.
 type pod struct {
 	*testing.T
@@ -173,6 +181,7 @@ func TestJobStop(t *testing.T) {
 }
 
 func TestJobDeadline(t *testing.T) {
+	SkipSlow(t)
 	t.Parallel()
 	p := newPod(t, stuck)
 	p.good("start after-backup 1", "state=started\n")
@@ -274,6 +283,7 @@ func TestJobArguments(t *testing.T) {
 
 // TestJobFloor has more and fewer free bytes than the floor.
 func TestJobFloor(t *testing.T) {
+	SkipSlow(t)
 	t.Parallel()
 	p := newPod(t, stuck)
 	p.floor = "999999999999999"
@@ -324,6 +334,7 @@ func TestJobParts(t *testing.T) {
 
 // TestJobSeveral starts one file in several parts. After an error in one part, the others end too.
 func TestJobSeveral(t *testing.T) {
+	SkipSlow(t)
 	t.Parallel()
 	const step = `[[ $* =~ first=(on|off)\ .*middle=(on|off)\ .*last=(on|off)\ .*parts=[28]\ .*part=([0-7])\ .*/(load|check).sql ]] || exit 9
 is=${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]} part=${BASH_REMATCH[4]}

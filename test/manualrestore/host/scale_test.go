@@ -51,6 +51,7 @@ func good(t *testing.T, d *host.Driver, s host.Summary, err error) {
 }
 
 func TestScale(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	small := fake.Large()
 	small.Region = "NY" // The stand-in still wants the zone in DE.
@@ -81,6 +82,7 @@ func TestScale(t *testing.T) {
 
 // TestScaleFull has the numbers of 80 GB.
 func TestScaleFull(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := startLarge(t, fake.Full())
 	var approval time.Time
@@ -110,6 +112,7 @@ func TestScaleFull(t *testing.T) {
 }
 
 func TestScaleFailures(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	const check = "SIM3 .*job.sh start check-parts"
 	for name, c := range map[string]struct {
@@ -170,6 +173,7 @@ func TestScaleFailures(t *testing.T) {
 // container and the log tell if the settings arrived. An order after the last upload can
 // be missing.
 func TestScaleUnknown(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := startLarge(t, fake.Large())
 	p.Set(func(p *fake.Platform) {
@@ -186,6 +190,7 @@ func TestScaleUnknown(t *testing.T) {
 
 // TestScaleInterrupted ends the run in each long step. The time limit works the same way.
 func TestScaleInterrupted(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	for _, at := range []string{"SIM2 .*status load-parts", "part check-parts 3", "env push", "SIM2 .*status tail", " -v n=3 ", "undeploy --id SIM2", "delete --id SIM2",
 		"SIM3/logs.search=MP420", "env set", "SIM3/logs.search=MP406", "SIM3 .*status check-parts", "SIM3 .*magic-postgres status"} {
@@ -216,6 +221,7 @@ func TestScaleInterrupted(t *testing.T) {
 
 // TestScaleFast has backups that begin and end in the same second.
 func TestScaleFast(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := startLarge(t, fake.Large())
 	p.Set(func(p *fake.Platform) { p.Faults.Scale = "fast backup" })
@@ -229,6 +235,7 @@ func TestScaleFast(t *testing.T) {
 // TestScaleParts damages one part of a long output. The sum shows it, and a new read
 // repairs it.
 func TestScaleParts(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	for fault, set := range map[string]func(*fake.Faults, map[string]int){
 		"a line is missing": func(f *fake.Faults, m map[string]int) { f.Thin = m },

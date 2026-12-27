@@ -23,6 +23,14 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// skipSlow is host.SkipSlow, which only the tests of that package can use.
+func skipSlow(t *testing.T) {
+	t.Helper()
+	if testing.Short() && os.Getenv("DRILL_TESTS") != "1" {
+		t.Skip("slow: set DRILL_TESTS=1")
+	}
+}
+
 func TestCommands(t *testing.T) {
 	image := "bunnyway/magic-postgres:19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	for _, c := range []struct {
@@ -74,6 +82,7 @@ var foreign = []string{"production-app", "production-zone"}
 
 // TestRun uses the complete way of a real run, but only with the stand-in.
 func TestRun(t *testing.T) {
+	skipSlow(t)
 	p, dir, program := account(t)
 	args := append([]string{"run", "-profile", fake.Config.Profile, "-registry", fake.Config.Registry, "-image", fake.Config.Image, "-repo", "../../../../.."}, program...)
 	host.Blockers = []string{"a test"}
@@ -166,6 +175,7 @@ func TestCleanup(t *testing.T) {
 // TestScale gives a specification to each command, and keeps the example refused
 // until somebody fills it in.
 func TestScale(t *testing.T) {
+	skipSlow(t)
 	p, dir, program := account(t)
 	text, _ := json.Marshal(fake.Large())
 	spec := filepath.Join(filepath.Dir(dir), "spec.json")

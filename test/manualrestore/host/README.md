@@ -160,11 +160,13 @@ Only these files leave the containers. They are in `evidence`:
 ## Tests
 
 ```sh
-go test -short ./test/manualrestore/host/...              # 25 seconds, no Docker
-go test -run RealImage -v ./test/manualrestore/host/      # 1 minute, plus the build of the image
+go test -short ./test/manualrestore/host/...                  # only the fast tests, no Docker
+DRILL_TESTS=1 go test -short ./test/manualrestore/host/...    # also the slow tests: some minutes, no Docker
+go test ./test/manualrestore/host/...                         # all tests, with Docker
+go test -run RealImage -v ./test/manualrestore/host/          # 1 minute, plus the build of the image
 ```
 
-The first one stops a run at each different command, and kills the driver during creations and deletions. It also breaks each answer of a job, tests `job.sh` with the real bash, and uses the real `run` and `cleanup` with the stand-in. `TestRealImage` and `TestScaleRealImage` run the same scripts in the real image with the local S3 stand-in. The first one uses the real `recover.sh`. The second one has 75 MB, and the image restores itself. **None of them is evidence for bunny.net, or for an automatic failover.**
+Without `-short`, `DRILL_TESTS` changes nothing. **After a change of the driver, run the second one.** It stops a run at each different command, and kills the driver during creations and deletions. It also breaks each answer of a job, tests `job.sh` with the real bash, and uses the real `run` and `cleanup` with the stand-in. `TestRealImage` and `TestScaleRealImage` run the same scripts in the real image with the local S3 stand-in. The first one uses the real `recover.sh`. The second one has 75 MB, and the image restores itself. **None of them is evidence for bunny.net, or for an automatic failover.**
 
 ## Jobs
 
