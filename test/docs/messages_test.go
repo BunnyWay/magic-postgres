@@ -9,15 +9,14 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/message"
 )
 
-// TestStartCodes finds each code of a start in the list of the guide, with its
-// level. The other groups do not have such a test yet.
-func TestStartCodes(t *testing.T) {
+// TestCodes finds each code in the lists of the guide, with its level.
+func TestCodes(t *testing.T) {
 	guide, err := os.ReadFile("../../docs/messages.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range message.All {
-		if strings.HasPrefix(m.Code, "MP2") && !strings.Contains(string(guide), "\n| `"+m.Code+"` | "+string(m.Level)+" | ") {
+		if !strings.Contains(string(guide), "\n| `"+m.Code+"` | "+string(m.Level)+" | ") {
 			t.Errorf("docs/messages.md does not have %s with the level %s", m.Code, m.Level)
 		}
 	}

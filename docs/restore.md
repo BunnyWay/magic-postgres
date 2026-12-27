@@ -2,36 +2,36 @@
 
 The image restores a lost volume from the backups in S3, after a one-time approval.
 
-**Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The backups were encrypted, but not for the interrupted restore. The old app stopped cleanly. The largest of these restores had 2 GB of data: see [How long it takes](#how-long-it-takes). **Not tested there:** a larger database with the restore of the image, and a sudden loss of the old volume. A separate test script restored 10 GB and 80 GB. This proves those backups, and not the restore of the image.
+**The largest tested restore by the image had 2 GB of data.** Nobody tested a larger one, or a sudden loss of the old volume. See [How long it takes](#how-long-it-takes) and [What works](what-works.md).
 
 To restore to a PostgreSQL server outside Magic Containers, see [Restore on your own PostgreSQL server](own-server.md).
 
 ## A lost volume (RESTORE_APPROVAL)
 
+**For a new app, start with [A new app for the same database](backup-identity.md#a-new-app-for-the-same-database).** It sends you back here for the approval.
+
 1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
-2. Look for the old volume. If you have it, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
+2. Look for the old volume. A volume is on one computer: if its disk fails, the platform gives you an empty one. If you have the old volume, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
 3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.** `bunny apps undeploy --id OLD_ID` stops an app, and keeps its volume. Wait until `bunny apps show --id OLD_ID` shows `inactive`.
 4. Start the image with an empty volume. In a new app, set `BACKUP_NAME` to the [backup ID](backup-identity.md#a-new-app-for-the-same-database) of the old app. **Without it, you get a new and empty database.** The image refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
-5. [Set it](#change-a-setting-on-magic-containers) for the container **with the same volume**. The restore begins with `MP406`.
+5. [Set it](#set-or-remove-the-approval) for the container **with the same volume**. The restore begins with `MP406`.
 6. Wait for `MP407`, and then for `MP201`. Compare the newest rows with your app. The warning `MP313` some seconds later is normal, because the image makes a new full backup after a restore.
-7. [Remove](#change-a-setting-on-magic-containers) `RESTORE_APPROVAL`. It does not work again.
+7. [Remove](#set-or-remove-the-approval) `RESTORE_APPROVAL`. It does not work again. The line `Approval` of the [status](backups.md#is-my-data-safe-now) shows if the container still has it.
 
 **With the approval, you say that the old instance stopped, and that only this volume restores.** Without it, the image changes nothing in S3. It writes only the ID of the approval to the volume.
 
 **Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you. On a server of your own, follow [these steps](own-server.md): they prevent this.
 
-### Change a setting on Magic Containers
+### Set or remove the approval
 
-**Do not use `bunny apps deploy` for this.** For an existing app, it ignores a changed variable, and reports success. `ID` is the ID of the app that restores:
+**`ID` is the ID of the app that restores.** For a copy, this is the new app, and not the original. Without `--id`, the command changes the app of your folder, and starts it again:
 
 ```sh
 bunny apps env set RESTORE_APPROVAL APP/NAME/ID --id ID --container db
 bunny apps env remove RESTORE_APPROVAL --id ID --container db
 ```
 
-- Each command starts the container again, with the same volume.
-- To see that the container has the approval, look at the line `Approval` of `magic-postgres status` after the restore.
-- `RESTORE_APPROVAL`, `RESTORE_FROM`, and `RESTORE_TO` are no secrets. **Never write a passphrase, a password, or a key into a command.** It stays in the history of the shell. Use a [file](magic-containers.md#change-something-later).
+`bunny apps list` shows the IDs. For `RESTORE_FROM` and `RESTORE_TO` of an existing app, use `--id` too. See [Change something later](magic-containers.md#change-something-later).
 
 ### What an approval permits
 
@@ -63,7 +63,8 @@ If you lose the volume during a restore, start again at step 3 with a new empty 
 
 | Limit | Effect |
 |---|---|
-| **The old instance stopped.** | Only you can say so. If it still runs, both write to one place in S3. New files during the restore stop it with `MP408`. |
+| **The old instance stopped.** | Only you can say so. If it still runs, both write to one place in S3. New files during the restore stop it with `MP408`. A different instance can still write after the last look of the image. |
+| **Only one instance runs.** | A lock finds a second container only on the same volume. Nothing in S3 stops a different one. |
 | **Only one volume restores.** | Before each write, the image reads its open request in S3 again. If a different restore replaced it, the image stops, and opens no database. **S3 has no safe lock.** Two approved volumes can pass this check at the same moment, and both can open. So approve only one volume. |
 | **The volume is not a copy.** | A copy has the same ID, so the approval works there too. |
 | **The app is the correct one.** | A person can also set `BUNNYNET_MC_APPID`. |
@@ -127,7 +128,7 @@ There is no setting that ignores a gap.
 
 ## A moment (RESTORE_TO)
 
-The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2025-01-31T10:00:00Z`. The start refuses, and shows the approval for this moment. [Set it](#change-a-setting-on-magic-containers).
+The image changes only an empty volume. Keep the old volume, and attach a new one. Set `RESTORE_TO`, for example `2025-01-31T10:00:00Z`. The start refuses, and shows the approval for this moment. [Set it](#set-or-remove-the-approval) for the app with the new volume.
 
 The old volume refuses with `MP409` while the restore is open, and after it is complete. It starts again if the restore fails with `MP408`.
 
@@ -152,9 +153,9 @@ A copy takes the data of a different database in the same storage zone:
 2. Set `RESTORE_FROM` to the [backup ID](backup-identity.md#write-down-the-backup-id) of the original. Set `RESTORE_TO` if you want a moment.
 3. Leave `BACKUP_NAME` out: the copy uses the ID of its own app. Only a second database in one app needs a [random ID](backup-identity.md#make-a-random-backup-id).
 4. Use the same `BACKUP_PASSPHRASE` as the original.
-5. [Set](#change-a-setting-on-magic-containers) the approval from `MP416`.
+5. [Set](#set-or-remove-the-approval) the approval from `MP416` for the copy, and not for the original.
 
-The restore only reads the place of the original. **But the copy has the same S3 key.** This key can also write there.
+The restore only reads the place of the original. **But the copy has the same S3 key.** This key can change and delete the backups of the original. So make a copy only in an app that you trust. If not, use `pg_dump` and a new database with its own storage zone.
 
 If the original works during the copy, new files arrive all the time. If a gap stays for 2 minutes, set `RESTORE_TO` to a moment some minutes ago.
 
@@ -164,7 +165,7 @@ A copy with logical subscriptions is refused. It could take changes from the ori
 
 The copy has the scheduled jobs of the original, for example "send invoices". So `pg_cron` starts no job in a copy, and each start shows `MP411`. This stays after a restart, and after a restore of the copy.
 
-**You cannot adopt a copy.** Adoption makes a copy an independent database with its own jobs. No setting or command does this. `ALTER SYSTEM` does not turn the jobs on. Run the commands of a job yourself.
+**You cannot adopt a copy.** Adoption makes a copy an independent database with its own jobs. No setting or command does this. `ALTER SYSTEM` does not turn the jobs on. Run the commands of a job yourself. For an independent database, use `pg_dump` and a new database. **The import also starts the jobs.**
 
 ## How long it takes
 
@@ -187,8 +188,7 @@ Measured on Magic Containers with Bunny Storage. Each value is one measurement, 
 | Limit | Effect today |
 |---|---|
 | **No automatic restore.** | Each restore needs an operator. See [What the image cannot prove](#what-the-image-cannot-prove). |
-| **The checks are not a lock.** | The image reads S3 again before the last step. A different instance can still write after this look. |
-| **No adoption of a copy.** | Its jobs stay off. |
+| **No adoption of a copy.** | See [The jobs of a copy stay off](#the-jobs-of-a-copy-stay-off). |
 | **No cancel.** | A crash can leave a restore open. Only its own approval continues it, or a new approval gives it up. While a restore is open, the old volume refuses with `MP409`. |
 | **No tablespaces.** | The image refuses such a backup. |
 | **No update of the major version.** | The backup must be from the same major version. |

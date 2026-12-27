@@ -28,19 +28,29 @@ select name, default_version, installed_version from pg_available_extensions ord
 | Diagnosis and speed | `amcheck`, `pageinspect`, `pg_buffercache`, `pg_freespacemap`, `pg_logicalinspect`, `pg_prewarm`, `pg_stash_advice`, `pg_stat_statements`, `pg_visibility`, `pg_walinspect`, `pgrowlocks`, `pgstattuple` |
 | Repair | `pg_surgery` |
 
-A test installs all of them in one database, and asks each one a question with a known answer. It asks again after a crash.
+[What works](what-works.md#tested-on-magic-containers) shows what is tested.
 
 ## A user for your app
 
-`POSTGRES_USER` is the administrator. It can read files and run programs in the container. Give your app its own user and database:
+`POSTGRES_USER` is the administrator. It can read files and run programs in the container. Give your app its own user and database.
 
-```sql
-create role app login;
-\password app
-create database shop owner app;
-```
+1. Open `psql` as the administrator:
+   - on Magic Containers, `bunny apps console --container db`, and then `psql -U postgres -d postgres`;
+   - with local Docker, `docker exec -it db psql -U postgres -d postgres`. `db` is the name of your container.
 
-`\password` is a command of `psql`. It keeps the password out of the logs. Then install the extensions in the new database as the administrator.
+   With your own `POSTGRES_USER`, write its name after `-U`. Keep `-d postgres`: this database always exists in a new installation.
+2. Make a password with `openssl rand -hex 24`, and enter it after `\password`:
+
+   ```sql
+   create role app login;
+   \password app
+   create database shop owner app;
+   ```
+
+   `\password` is a command of `psql`. It keeps the password out of the logs.
+3. Go to the new database with `\c shop`. Then install the extensions there.
+
+For an app in the same Magic Containers app, see [Connect your app](magic-containers.md#connect-your-app-sidecar).
 
 ## Safe use
 

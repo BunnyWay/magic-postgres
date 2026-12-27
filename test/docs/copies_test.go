@@ -14,12 +14,12 @@ import (
 // names the two pages, and all that the two parts have in common. So it does not cover one more
 // equal line. A row of a table has only its first cell here, if the other cells are different.
 var sharedParts = map[[3]string]string{
-	{"docs/backup-identity.md", "docs/backups.md", "bunny apps console --container db -- magic-postgres status"}:          "One command, and each page reads different lines of the answer.",
-	{"docs/backup-identity.md", "docs/magic-containers.md", "bunny apps console --container db -- magic-postgres status"}: "One command, and each page reads different lines of the answer.",
-	{"docs/backups.md", "docs/magic-containers.md", "bunny apps console --container db -- magic-postgres status"}:         "One command, and each page reads different lines of the answer.",
-	{"docs/backups.md", "docs/messages.md", "docker logs db 2>&1 | grep -F '[magic]'"}:                                    "One command, and each page looks for different messages.",
-	{"docs/extensions.md", "docs/magic-containers.md", "create role app login;\n\\password app"}:                          "The sidecar steps are for a first deploy, with fixed names. The other page is for each database.",
-	{"docs/backup-identity.md", "docs/docker-hub.md", "`RESTORE_FROM`\n`BACKUP_NAME`"}:                                    "The small table has only the values for a copy, and not the settings.",
+	{"docs/backups.md", "docs/magic-containers.md", "bunny apps console --container db -- magic-postgres status"}:                                                        "One command, and each page reads different lines of the answer.",
+	{"docs/extensions.md", "docs/magic-containers.md", "create role app login;\n\\password app"}:                                                                         "The sidecar steps are for a first deploy, with the password from its files. The other page is for each database, also with local Docker.",
+	{"README.md", "docs/docker-hub.md", "magic postgres is not an official bunny.net project at the moment so nobody commits to support maintenance or a response time"}: "Docker Hub shows its page alone, so it needs the status.",
+	{"README.md", "docs/docker-hub.md", "if you have a problem or a question open an issue"}:                                                                             "As the status.",
+	{"docs/magic-containers.md", "docs/what-works.md", "magic postgres is not an official bunny.net project at the moment"}:                                              "The two pages that a new reader opens first have the short status.",
+	{"README.md", "docs/docker-hub.md", "one postgresql 19 database for bunny.net magic containers beside your app or alone"}:                                            "Docker Hub shows its page alone, so it must tell what the image is.",
 }
 
 var tableLine = regexp.MustCompile(`(?m)^[ \t]*\|(.*)\|[ \t]*$`)
@@ -77,6 +77,24 @@ func common(a, b []string, name func(string) string) (text string, same bool) {
 	return strings.Join(shared, "\n"), n > 0 && (n == len(a) && n == len(b) || n > 1 && 2*n >= min(len(a), len(b)))
 }
 
+var (
+	sentenceStop = regexp.MustCompile(`[.:!?](?:\s|$)|[|\n]`)
+	notWord      = regexp.MustCompile("[^a-z0-9/_.-]+")
+)
+
+// sentences returns the long sentences of a text and of its tables, without their format. A
+// short one, for example "Read the log.", is no copy of an explanation.
+func sentences(text string) (found []string) {
+	// Bold text can end after its point.
+	text = strings.NewReplacer("*", "", "`", "").Replace(linkText.ReplaceAllString(codeBlock.ReplaceAllString(text, ""), "$1"))
+	for _, s := range sentenceStop.Split(strings.ToLower(text), -1) {
+		if s = strings.TrimSpace(notWord.ReplaceAllString(s, " ")); len(strings.Fields(s)) >= 9 {
+			found = append(found, s)
+		}
+	}
+	return found
+}
+
 // copies returns each part that two pages have.
 func copies(pages map[string]string) (found [][3]string) {
 	names := slices.Sorted(maps.Keys(pages))
@@ -95,6 +113,12 @@ func copies(pages map[string]string) (found [][3]string) {
 			}
 			compare(blocks, otherBlocks, command)
 			compare(tables, otherTables, firstCell)
+			others := sentences(pages[two])
+			for _, s := range sentences(pages[one]) {
+				if slices.Contains(others, s) {
+					found = append(found, [3]string{one, two, s})
+				}
+			}
 		}
 	}
 	return found
@@ -118,7 +142,7 @@ func userPages(t *testing.T) map[string]string {
 	return pages
 }
 
-// TestOneCopy refuses the same table or the same commands in two user pages. Two copies become
+// TestOneCopy refuses the same table, commands, or long sentence in two user pages. Two copies become
 // different after some time. Keep one, and link to it.
 func TestOneCopy(t *testing.T) {
 	used := map[[3]string]bool{}
@@ -152,6 +176,8 @@ func TestCopies(t *testing.T) {
 		{"commands in a list, with a comment and one new option", block, "1. A step:\n\n   ```sh\n   # Two steps\n   one --b\n   two\n   three\n   ```\n", 1},
 		{"the same single command", "```sh\none\n```\n", "```\none\n```\n", 1},
 		{"one common command", block, "```sh\ntwo\nfour\n```\n", 0},
+		{"the same sentence, with a different format", "**The image never deletes** the [old files](a.md) of a database.\n", "One. The image never deletes the old files of a database. Two.\n", 1},
+		{"the same short sentence", "Read the log of the database first.\n", "Read the log of the database first.\n", 0},
 		{"a table in a code block", table, "```\n" + table + "```\n", 0},
 	} {
 		if found := copies(map[string]string{"a.md": c.a, "b.md": c.b}); len(found) != c.want {

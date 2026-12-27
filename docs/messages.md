@@ -2,9 +2,11 @@
 
 **Do not delete anything yet.** Read the log first.
 
+## Read the log
+
 Each line of the image starts with `[magic]`. All other lines come from Postgres.
 
-**On Magic Containers:** open your app in the dashboard, then **Logging**, **Logs**, **Application**. See [Logs](https://bunny.net/docs/magic-containers/logs). With local Docker:
+**On Magic Containers:** open your app in the dashboard, then **Logging**, **Logs**, **Application**. See [Logs](https://bunny.net/docs/magic-containers/logs). With local Docker, `db` is the name of your container:
 
 ```sh
 docker logs db 2>&1 | grep -F '[magic]'
@@ -61,7 +63,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP220` | REFUSED | Nothing proves that indexes on text are correct on this system, for example with a volume from Alpine. | Move the data with `pg_dump`. See [Sort order of an old volume](sort-order.md#move-the-data-mp220). |
 | `MP221` | WARNING | The database has sort orders from a different system. No index uses them. | See [Unused sort orders](sort-order.md#unused-sort-orders-mp221). |
 | `MP222` | REFUSED | The lock file `postmaster.pid` is empty. | See [The lock file is empty](#the-lock-file-is-empty-mp222). |
-| `MP223` | WARNING | The size of the volume is not clear, so the image cannot tell if one is attached. The log can also name other folders. | Make sure that the app has a volume at `/var/lib/postgresql`. |
+| `MP223` | WARNING | The size of the volume is not clear, so the image cannot tell if one is attached. The log can also name other folders. | See [The volume](magic-containers.md#the-volume). |
 
 ### The lock file is empty (MP222)
 
@@ -136,8 +138,16 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP602` | ERROR | The image cannot set the password, because the user cannot log in. | Set `POSTGRES_USER` to a user that exists. |
 | `MP603` | WARNING | The user in the settings cannot log in. The others can. | Set `POSTGRES_USER` to a user that exists. |
 | `MP604` | WARNING | The configured database does not exist or does not accept connections. | Set `POSTGRES_DB` to an existing database that accepts connections, or create it, then restart. |
-
-The messages from `MP605` to `MP614` are in [Connect from outside](outside.md#messages). `MP605` says who can connect: everybody with the password, or only your list in `ALLOWED_IPS`.
+| `MP605` | INFO | Computers outside the app can connect. The log says if this is everybody, or only your list. | Follow the steps in the log. |
+| `MP606` | WARNING | No usable certificate. New connections from outside are not possible. | Correct the problem in the log. Start the container again. |
+| `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one ends. |
+| `MP608` | INFO | Postgres uses a new certificate. | Replace copies of the old one. |
+| `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](outside.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
+| `MP610` | WARNING | The self-signed certificate on the volume has a problem. | Correct it. Compare the fingerprint after the next start. |
+| `MP611` | INFO | The image gets a certificate from the authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
+| `MP612` | WARNING | The authority gave no new certificate that works. Postgres keeps its certificate, also after its end. | Correct the problem in the log. The image tries again. |
+| `MP613` | WARNING | The volume does not keep the certificate of the authority. After a restart, Postgres can use a self-signed one for some time. | Correct the volume before the next start. |
+| `MP614` | WARNING | The image cannot get a certificate from an authority, and asks for none. The access stays the same. | Read the reason in the log: port 80, the domain, the volume, or a folder on it. Correct it, then start the container again. |
 
 ## Console and webhook
 

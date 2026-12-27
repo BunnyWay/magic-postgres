@@ -14,11 +14,7 @@ The backups are in your storage zone, at `/magic-postgres/BACKUP_ID/repo`. The I
 
 Do this after the first deploy. You need the ID if you lose the app.
 
-```sh
-bunny apps console --container db -- magic-postgres status
-```
-
-Keep the lines `Storage zone` and `Backup ID` with your passphrase.
+The [status](backups.md#is-my-data-safe-now) has the lines `Storage zone` and `Backup ID`. Keep both with your passphrase.
 
 Use one storage zone for each database.
 
@@ -56,15 +52,36 @@ For an existing app, [send it with `env set`](magic-containers.md#a-setting-that
 A new app cannot find the old backups itself.
 
 1. **Find the backup ID of the old database.** It is in the status, in your notes, or in the old log. If you have none of them, look below `/magic-postgres` in the storage zone: the names of the folders are the backup IDs.
-2. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.**
-3. Fill in the template for the new app. Use the same storage zone and the same `BACKUP_PASSPHRASE`. In `env` of `db`, add the old ID:
+2. **Make sure that the old instance does not run.** The image cannot check this. Do not delete the backups, or the old volume if you have it.
+   - The old app exists: stop it, with step 3 of [A lost volume](restore.md#a-lost-volume-restore_approval).
+   - You deleted the old app: there is nothing to stop. Make sure that `bunny apps list` does not show it.
+3. **Make the files of the new app.** Do only the steps 1 to 3 of [Deploy with a template](magic-containers.md#deploy-with-a-template): copy the template, replace the values, and save the secrets.
+   - **Use a new folder,** and write its name in each command instead of `my-db`. The folder of the old app has the ID of the old app, so a deploy there changes the old app.
+   - **The storage zone, its endpoint, and its key come from the old database.** Do not create a zone. With the name of the old zone, the second command of [Storage zone](magic-containers.md#storage-zone) shows them.
+   - **Use the old `BACKUP_PASSPHRASE`, and do not make a new one.** The table "The values" tells you to make one, but this is only for a new database.
+4. **Only then, add the old ID** to `env` of `db` in the new `bunny.jsonc`:
 
    ```jsonc
    "BACKUP_NAME": "OLD_BACKUP_ID",
    ```
 
-4. [Deploy](magic-containers.md#deploy-with-a-template) the new app. With an empty volume, the image refuses with `MP420`. The message `MP416` in the log has the approval.
-5. Follow [A lost volume](restore.md#a-lost-volume-restore_approval), and [set the approval](magic-containers.md#change-something-later).
+   **Do not copy the template again after this step.** The copy removes `BACKUP_NAME`.
+5. **Check the files.** Do step 4 of the deploy guide: `check.sh` and the dry run. Then go back to the copy of this repository, and check the ID:
+
+   ```sh
+   sh templates/check-backup-name.sh ~/my-db
+   ```
+
+   **If the note `There is no BACKUP_NAME` appears, stop.** Do step 4 again.
+6. **Deploy.** In the new folder, do only step 5 of the deploy guide: the deploy command. `MP201` does not come yet: with an empty volume, the image refuses with `MP420`. Wait for `MP416`, which has the approval.
+
+   If the log shows `MP201` and `MP321` instead, the app did not get the old ID. See [Without the old backup ID](#without-the-old-backup-id).
+7. Give the new app its data:
+   - **You have the old volume:** attach it to the new app at `/var/lib/postgresql`, instead of the empty one. Start the container. It needs no restore, and no approval. Only a local test shows this.
+   - **The old volume is lost:** use the approval from `MP416` for the new app. Continue with step 5 of [A lost volume](restore.md#a-lost-volume-restore_approval).
+8. After `MP201`, do the steps 6 to 8 of the deploy guide: look at the status, write down the two lines, and delete `.env`. With the old volume, `MP308` can come up to one day later, with the next backup. Do not wait for it.
+
+**Do you write the files by hand,** as in [Write two files](magic-containers.md#write-two-files)? The same order applies. The command there makes a new `SECRET_BACKUP_PASSPHRASE`: replace it with the old one. Add `BACKUP_NAME` before the first deploy.
 
 Keep `BACKUP_NAME` for the life of the new app.
 
@@ -78,30 +95,8 @@ Did you expect your data? Then the new volume has the wrong database, and the im
 
 ## A copy
 
-A copy reads one place, and writes to a different one.
-
-| Setting | Value |
-|---|---|
-| `RESTORE_FROM` | The backup ID of the original. The restore only reads there. |
-| `BACKUP_NAME` | In a new app: leave it out. The copy then uses the ID of its own app. |
-
-The copy has the same S3 key, and this key can also write to the original. A copy needs an approval. See [A copy](restore.md#a-copy-restore_from).
+A copy reads the place of the original, and writes to its own one. In a new app, leave `BACKUP_NAME` out: the copy then uses the ID of this app. **The S3 key of the copy can also delete the backups of the original.** See [A copy](restore.md#a-copy-restore_from).
 
 ## What is tested
 
-"Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is a run there with Bunny Storage, in the region DE.
-
-| Case | Local | Magic Containers |
-|---|---|---|
-| Only the app ID: the place has this ID | Passed | Passed |
-| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed, with an earlier version of the image |
-| `BACKUP_NAME` | Passed | Passed |
-| No name and no app ID: `MP101` | Passed | Not tested |
-| New app, old volume, old backup ID: same place | Passed | Not tested |
-| New app, empty volume, old backup ID: refused, S3 unchanged | Passed | Passed, with `MP420` |
-| The restore after this refusal, with an approval | Passed | Passed, see [Restore](restore.md#how-long-it-takes) |
-| New app, empty volume, no name: new empty database, with `MP321` | Passed | Not tested |
-| Copy with a `BACKUP_NAME` | Passed | Passed |
-| Copy only with the ID of its own app | Passed | Not tested |
-| Two copies with the same `BACKUP_NAME` | Not tested | Not tested |
-| Two databases in one app | Not tested | Not tested |
+**Nobody tested two databases in one app, or two copies with the same `BACKUP_NAME`.** See [the cases](what-works.md#backup-id).
