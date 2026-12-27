@@ -2,12 +2,19 @@ package host
 
 import "github.com/BunnyWay/magic-postgres/test/platform/base"
 
-// The runner is in the package base. Other tools still use the first three names.
+// These parts are in the package base. Other tools still use the names with a capital letter.
 type (
 	Reply   = base.Reply
 	CLI     = base.CLI
 	Process = base.Process
+	Timing  = base.Timing
+	Shape   = base.Shape
 	fatal   = base.Fatal
+)
+
+var (
+	Normal   = base.Normal
+	Recorded = base.Recorded
 )
 
 // marks is the word of the drill around the output of each script.

@@ -54,7 +54,7 @@ The live tools share these parts. Use them, and do not write a copy:
 | `Plain`: an error with only our own text. The output of the CLI can have secrets, so it never goes into an error or a log. | `test/platform/command.go` |
 | `PublicRepository`, `Shown`, `Digest`: names of images | `test/platform/spec.go` |
 | The runner: starts the CLI with a time limit, looks for secrets, asks the tool if a command is permitted, and sends a long script in parts | `test/platform/base/README.md` |
-| `Ledger`: the names of all resources, on the disk before each creation, for the cleanup | `test/platform/reliability/ledger.go` |
+| `Ledger`: the names of all resources, on the disk before each creation. `Session`: creates and proves them, and does the cleanup. | `test/platform/base/README.md` |
 
 ## Which tests to run
 

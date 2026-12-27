@@ -1,5 +1,5 @@
-// Package base has the parts that the live test tools share. The first part is the runner.
-// README.md says what each part offers, and what it refuses.
+// Package base has the parts that the live test tools share: the runner, the record
+// of a run, its resources, and its cleanup. README.md says what each part offers, and what it refuses.
 package base
 
 import (

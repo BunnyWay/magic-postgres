@@ -53,7 +53,7 @@ type Load struct {
 
 // NewLoad has the journal of the orders in the folder dir, in the form of this package.
 func (d *Driver) NewLoad(dir string, book *Ledger) *Load {
-	d.dir, d.book = dir, book
+	d.open(dir, book)
 	l := &Load{s: &soaking{Driver: d}, layout: scale.Layout{Version: scale.LayoutVersion, Seed: book.Run, Chunks: loadChunks}}
 	l.Follow(*book.App)
 	return l
@@ -72,8 +72,9 @@ type look struct {
 }
 
 func (l *Load) look(ctx context.Context) (x look, err error) {
-	d, book := *l.s.Driver, *l.s.book
-	book.App, d.book = l.app.Load(), &book
+	d, book := *l.s.Driver, *l.s.Book
+	book.App = l.app.Load()
+	d.open(d.dir, &book)
 	ctx, cancel := context.WithTimeout(ctx, lookLimit)
 	defer cancel()
 	got, err := d.ask(ctx, database, "archive", lookScript)
@@ -120,7 +121,7 @@ func longest(looks []look) (delay float64) {
 func (l *Load) Watch(ctx context.Context, work func() error) (map[string]string, error) {
 	var looks []look
 	sure := func() error {
-		return l.s.until(ctx, l.s.Time.Ready, "look at the archive", func() (bool, error) {
+		return l.s.Until(ctx, l.s.Time.Ready, "look at the archive", func() (bool, error) {
 			x, err := l.look(ctx)
 			if err == nil {
 				looks = append(looks, x)
@@ -168,12 +169,12 @@ func (l *Load) Watch(ctx context.Context, work func() error) (map[string]string,
 func (l *Load) Write(ctx context.Context) (map[string]string, error) {
 	text, err := scale.LoadScript(l.layout, 0, 1, loadWaiting)
 	if err != nil {
-		return nil, fatal{err}
+		return nil, fatal{Err: err}
 	}
 	confirmed := 0
 	facts, err := l.Watch(ctx, func() error {
 		// The first bulk rows come with the tables, so the looks begin before them.
-		if err := l.s.until(ctx, l.s.Time.Ready, "tables", func() (bool, error) {
+		if err := l.s.Until(ctx, l.s.Time.Ready, "tables", func() (bool, error) {
 			_, err := l.s.sql(ctx, l.s.Time.Change, "tables", "set client_min_messages = error;\ndrop schema if exists magic_scale cascade;\n"+text)
 			return true, err
 		}); err != nil {
@@ -203,7 +204,7 @@ func (l *Load) Write(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	var got map[string]string
-	if err := l.s.until(ctx, l.s.Time.Ready, "orders beside the bulk rows", func() (bool, error) {
+	if err := l.s.Until(ctx, l.s.Time.Ready, "orders beside the bulk rows", func() (bool, error) {
 		got, err = l.s.ask(ctx, database, "orders beside the bulk rows", besideScript)
 		return true, err
 	}); err != nil {
@@ -220,7 +221,7 @@ func (l *Load) Write(ctx context.Context) (map[string]string, error) {
 func (l *Load) bulk(ctx context.Context) error {
 	text, err := scale.LoadScript(l.layout, 1, l.layout.Chunks, loadWaiting)
 	if err != nil {
-		return fatal{err}
+		return fatal{Err: err}
 	}
 	out, err := l.s.sql(ctx, l.s.Time.Change, "bulk rows", text)
 	if err != nil {
@@ -228,7 +229,7 @@ func (l *Load) bulk(ctx context.Context) error {
 	}
 	scan, err := scale.ParseScan(out)
 	if err == nil {
-		l.sums, err = scan.Manifest(l.s.book.Run, l.layout)
+		l.sums, err = scan.Manifest(l.s.Book.Run, l.layout)
 	}
 	return err
 }
@@ -305,7 +306,7 @@ func (l *Load) Writer(ctx context.Context) (string, error) {
 // Compare reads all rows in the app of the ledger. No confirmed order and no bulk row can be
 // missing or different.
 func (l *Load) Compare(ctx context.Context, book *Ledger) (map[string]string, error) {
-	l.s.book = book
+	l.s.Book = book
 	journal, err := scale.ReadJournal(filepath.Join(l.s.dir, ordersFile))
 	if err != nil {
 		return nil, err
@@ -315,7 +316,7 @@ func (l *Load) Compare(ctx context.Context, book *Ledger) (map[string]string, er
 		return nil, err
 	}
 	var scan scale.Scan
-	if err := l.s.until(ctx, l.s.Time.Ready, "complete list of the rows", func() (bool, error) {
+	if err := l.s.Until(ctx, l.s.Time.Ready, "complete list of the rows", func() (bool, error) {
 		out, err := l.s.sql(ctx, l.s.Time.Change, "check of the rows", text)
 		if err == nil {
 			scan, err = scale.ParseScan(out)
