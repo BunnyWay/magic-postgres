@@ -120,7 +120,7 @@ Checked in region DE, with one small app:
 | Input | None | None |
 | Answers | Deploy, list, show, undeploy, delete, and the 404 of a deleted app have the known form | None |
 
-**A long script goes in parts.** `Process` in [`host/cli.go`](../manualrestore/host/cli.go) packs it, writes the parts into a folder in `/tmp` of the container, compares the sum, and starts it. The log and the rules of a tool see only the complete script. Each part needs 1 to 4 seconds.
+**A long script goes in parts.** The [common base](base/README.md) packs it, writes the parts into a folder in `/tmp` of the container, compares the sum, and starts it. The log and the rules of a tool see only the complete script. Each part needs 1 to 4 seconds.
 
 # The tool `platform`
 

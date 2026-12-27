@@ -42,7 +42,7 @@ const refused = "the command is not permitted at this moment of the run"
 func (g *gate) permit(dir string, args []string) error {
 	l, err := loadLedger(g.dir)
 	if err != nil {
-		return fatal{err}
+		return fatal{Err: err}
 	}
 	is := func(in, words string, more ...string) bool {
 		want := append(strings.Fields(words), more...)
@@ -326,18 +326,8 @@ func (l *Ledger) s3(endpoint string) bool {
 var portNumber = regexp.MustCompile(`^[0-9]{1,5}\z`)
 
 // maxTyped is the limit for one script. The CLI accepts less, so Process sends a long
-// script in parts: see maxLine. This limit keeps the number of the parts small.
+// script in parts. This limit keeps the number of the parts small.
 const maxTyped = 4000
-
-// typed is the length of that line: the CLI quotes each argument, and adds its own
-// marks and an exit.
-func typed(args []string) int {
-	n := 150
-	for _, a := range args {
-		n += len(a) + 3 + 3*strings.Count(a, "'")
-	}
-	return n
-}
 
 // inContainer permits only the scripts of the drill, each one only in its own app.
 func inContainer(l *Ledger, r *Resource, args []string) bool {
@@ -437,12 +427,6 @@ const (
 	// firstScript answers only from the restored database, and never from a temporary one.
 	firstScript = `psql -X -Atq -P pager=off -U postgres -d postgres -c "select 42 where current_setting('data_directory') = '$PGDATA' and not pg_is_in_recovery()"`
 )
-
-// framed adds the marks. The CLI gives a terminal to the command, so the script
-// itself prints where its output starts, and its exit code.
-func framed(script string) string {
-	return fmt.Sprintf(`echo "%s"; (set -euo pipefail; %s); echo "@drill exit=$?"`, begin, script)
-}
 
 func partScript(name, part, to string) string {
 	return fmt.Sprintf("umask 077; mkdir -p %[1]s; printf %%s %[2]s %[3]s %[1]s/%[4]s.b64", Inside, part, to, name)

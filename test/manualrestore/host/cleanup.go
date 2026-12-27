@@ -26,7 +26,8 @@ func (d *Driver) Cleanup(ctx context.Context) error {
 	if d.book.Simulated != d.Simulated {
 		return platform.Plain("a rehearsal and a real run must stay apart")
 	}
-	d.Config, d.gate = d.book.Config, newGate(d.Dir, true)
+	d.Config = d.book.Config
+	d.connect(true)
 	os.RemoveAll(filepath.Join(d.Dir, privateDir)) // Also with a wrong CLI. cleanup reports an error.
 	if err := d.version(ctx); err != nil {
 		return err

@@ -365,3 +365,12 @@ esac`)
 		t.Error("the last step started")
 	}
 }
+
+// dead is also true for a process that only waits for its parent.
+func dead(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return true
+	}
+	text, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	return err == nil && strings.Contains(string(text), ") Z ")
+}

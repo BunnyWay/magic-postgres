@@ -232,7 +232,7 @@ func (d *Driver) steady(ctx context.Context, limit time.Duration, what string, l
 		if err == nil {
 			bad = 0
 		} else if bad++; bad >= misses && ctx.Err() == nil {
-			return false, fatal{err}
+			return false, fatal{Err: err}
 		}
 		return done, err
 	})
