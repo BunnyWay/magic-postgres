@@ -132,7 +132,9 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 **The image gets its certificate from Let's Encrypt, and accepts the terms of Let's Encrypt for you.** You set nothing for this. The endpoint has port 80 only for the checks. Keep public port 5432: with a different one, [set your own certificate](outside.md#what-the-certificate-needs). A renewal with Let's Encrypt, and a domain with its production directory, have [no live proof yet](outside.md#certificate).
 
-1. Set `ALLOWED_IPS` to the IPv4 addresses of your clients. `check.sh` refuses `/0`.
+**Without `ALLOWED_IPS`, everybody with the password can connect.** A weak password is then the only protection. This template restricts the access to your clients. The default has [no test on Magic Containers yet](outside.md#what-the-tests-showed).
+
+1. Set `ALLOWED_IPS` to the IPv4 addresses or ranges of your clients, see [Restrict the access](outside.md#restrict-the-access). `check.sh` needs a list, and refuses `/0`.
 2. Deploy the new app. Then find the address:
 
    ```sh
@@ -334,7 +336,7 @@ More: [Backups](backups.md).
 
 ## What is not proven
 
-These parts passed on Magic Containers: the pull of the image from Docker Hub, the steps for the first two templates, changed settings with `env set` and `env push`, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), the [first automatic certificate](outside.md#certificate) for the address, the [deletion of old backups](backups.md#what-is-tested), and [an update and the way back](#the-image). See [What works](what-works.md).
+These parts passed on Magic Containers: the pull of the image from Docker Hub, the steps for the first two templates, changed settings with `env set` and `env push`, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#who-can-connect), the [first automatic certificate](outside.md#certificate) for the address, the [deletion of old backups](backups.md#what-is-tested), and [an update and the way back](#the-image). See [What works](what-works.md).
 
 Postgres also stopped cleanly during writes, in 2.3 seconds. An earlier build needed 3.3 and 5.4 seconds, with 50 updates each second. The platform gives 30 seconds.
 

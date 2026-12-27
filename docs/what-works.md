@@ -47,6 +47,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Subject | What is open |
 |---|---|
 | Deletion of old backups after a restore, and after an interruption by a crash | The same by the image on the platform. With the code of the image on a local computer and real Bunny Storage, an early interruption gave [`MP318`](backups.md#when-old-backups-stay-mp318), and the old files stayed. |
+| [Access from outside](outside.md#who-can-connect) without a list: everybody with TLS and the password | The same with an Anycast address on the platform |
 | [Unclear place in S3](backups.md#the-place-in-s3-is-not-clear-mp307), `MP307` | The same on Bunny Storage |
 | Update and rollback during the first full backup | The same on the platform |
 | The events `backups_kept` and `deletion_wrong` of the [webhook](webhook.md) | The same on the platform |

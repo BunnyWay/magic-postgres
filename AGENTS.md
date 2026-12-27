@@ -15,7 +15,7 @@ Magic Postgres is a container image with one PostgreSQL database for bunny.net M
 | Schedule and upload of the backups | `internal/backup/runner.go` | `internal/backup/service.go` |
 | Deletion of old backups | `internal/backup/expire.go` | `test/platform/retention/README.md` |
 | The automatic certificate | `internal/acmecert/README.md` | `internal/supervisor/renewal.go` |
-| Own and self-signed certificates, and `ALLOWED_IPS` | `internal/supervisor/outside.go` | `internal/tlsconfig/manager.go`, `internal/access/outside.go` |
+| Own and self-signed certificates, and `ALLOWED_IPS`. `Outside` in `internal/settings/load.go` has the rule that opens the database. | `internal/supervisor/outside.go` | `internal/tlsconfig/manager.go`, `internal/access/outside.go` |
 | `magic-postgres status` | `internal/control/status.go` | `internal/operations/snapshot.go` has the values, `cmd/magic-postgres/command.go` the text |
 | Events of the webhook | `internal/supervisor/operations.go` | `docs/webhook.md` |
 | Options of Postgres | `internal/server/server.go` | |

@@ -278,8 +278,8 @@ func TestPauseSurvivesACrash(t *testing.T) {
 }
 
 // TestCertificateWithoutTheList has no ALLOWED_IPS: first with no other setting,
-// then with a domain. The certificate arrives, and nobody
-// outside can connect.
+// then with a domain. The certificate arrives, and everybody can connect with TLS
+// and the password.
 func TestCertificateWithoutTheList(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
@@ -290,17 +290,13 @@ func TestCertificateWithoutTheList(t *testing.T) {
 		"db.example.com": {"TLS_DOMAIN", "db.example.com"},
 	} {
 		s.start(volume, firstAddress, append(more, "ALLOWED_IPS", "")...)
-		contains(t, s.d.Logs(), "- TLS: only inside the app")
+		contains(t, waitForLog(t, s.d, "INFO MP605"), "- TLS: self-signed", openToAll)
 		waitFor(t, s.d, "INFO MP608", 1, longestSpread+20*time.Second)
-		contains(t, s.d.Logs(), "ALLOWED_IPS is not set")
-		s.closed(s.d)
 		s.noDoor("after the certificate")
-		s.d.Put("/tmp/root.crt", string(s.authority.Root), "postgres")
-		out, err := from(s.d.Container, s.d, host, Password, "hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=/tmp/root.crt")
-		works(t, "in the pod, "+host, out, err)
-		if err := inPod(s.d, Password, "sslmode=disable"); err != nil {
-			t.Errorf("in the pod without TLS: %v", err)
-		}
+		s.name = host
+		out, err := s.named(s.host(), "sslmode=verify-full&sslrootcert=/tmp/root.crt")
+		works(t, "with a check of "+host, out, err)
+		s.everybody(s.d)
 		s.quiet()
 		s.d.Stop()
 	}
@@ -355,15 +351,6 @@ func TestNoPort80(t *testing.T) {
 	works(t, "with a copy of the certificate", out, err)
 	s.unverified("without port 80")
 	s.noDoor("without port 80")
-	s.d.Stop()
-
-	// The app in the pod can need TLS, also without the list.
-	s.start(volume, firstAddress, append(only, "ALLOWED_IPS", "")...)
-	contains(t, s.d.Logs(), "WARNING MP614", "- TLS: only inside the app")
-	s.closed(s.d)
-	if err := inPod(s.d, Password, "sslmode=require"); err != nil {
-		t.Errorf("in the pod: %v", err)
-	}
 	s.d.Stop()
 
 	s.start(volume, firstAddress)
@@ -481,7 +468,9 @@ func TestOwnCertificateFirst(t *testing.T) {
 			s.allowed.Put("/tmp/ca.crt", a.pem, "postgres")
 			// ACME_DIRECTORY is not possible together with a certificate. A request
 			// would go to the production directory, and give MP612 here.
-			s.start(volume, firstAddress, "ACME_DIRECTORY", "", "TLS_CERTIFICATE", own.pem, "TLS_KEY", own.key)
+			// The empty volume has no list, so the default applies.
+			list := map[bool]string{true: s.list()}[before]
+			s.start(volume, firstAddress, "ALLOWED_IPS", list, "ACME_DIRECTORY", "", "TLS_CERTIFICATE", own.pem, "TLS_KEY", own.key)
 			contains(t, waitForLog(t, s.d, "INFO MP605"), "- TLS: own authority", own.fingerprint())
 			for _, when := range []string{"at the start", "after the time of the first request"} {
 				s.shows(s.d, own)
