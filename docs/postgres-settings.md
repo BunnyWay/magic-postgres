@@ -1,0 +1,107 @@
+# PostgreSQL settings that this image changes
+
+A database setting is an option of PostgreSQL itself, for example `work_mem`. This page lists each one that has a different value than in PostgreSQL 19. All others keep the value of PostgreSQL.
+
+`POSTGRES_USER`, `BACKUP_INTERVAL`, and the other environment variables are not database settings. They configure the image, and are in the [README](../README.md#settings).
+
+## Change a setting
+
+Write it into the environment variable `POSTGRES_CONFIG`, one setting on each line:
+
+```
+work_mem = 9MB
+maintenance_work_mem = 128MB
+```
+
+Or put it into the command of the container: `postgres -c work_mem=9MB`. Both apply at the next start. On Magic Containers, see [Change something later](magic-containers.md#change-something-later).
+
+If a setting has more than one value, the last one in this list wins:
+
+1. the defaults of this image;
+2. `postgresql.conf` on the volume;
+3. `POSTGRES_CONFIG`;
+4. `ALTER SYSTEM`;
+5. the command of the container;
+6. the fixed settings of this image. In the table, they have "No" in the last column.
+
+To see a value in effect, run `show work_mem;`.
+
+## The settings
+
+- **Upstream** is the value of the packages for Debian from the PostgreSQL project, after `initdb`.
+- **Your value wins** tells if you can change the setting.
+
+| Setting | Upstream | This image | When | Reason | Your value wins |
+|---|---|---|---|---|---|
+| `listen_addresses` | `localhost` | `*` | With `ALLOWED_IPS` | Clients outside the app must reach the database. With a wrong or expired certificate of your own, it stays `localhost`. | No |
+| `ssl` | `off` | `on` | With TLS | Connections from outside need TLS. | No |
+| `ssl_cert_file` | `server.crt` | `/run/magic-postgres/tls/server.pem` | With TLS | The image writes your certificate, or its own one, into this file. | No |
+| `ssl_key_file` | `server.key` | `/run/magic-postgres/tls/server.pem` | With TLS | The key is in the same file as the certificate. | No |
+| `archive_mode` | `off` | `on` | With backups | Backups need each change file (WAL). | No |
+| `archive_command` | Empty | `/usr/local/bin/magic-postgres archive /run/magic-postgres/pgbackrest-archive.json %p` | With backups | Sends the change files to the storage. | No |
+| `archive_timeout` | `0` | `BACKUP_INTERVAL`, by default `30s` | With backups | An idle or slow database also sends its changes. Change `BACKUP_INTERVAL` instead. | No |
+| `config_file` | `/var/lib/postgresql/19/docker/postgresql.conf` | `/run/magic-postgres/postgresql.conf` | Always | The image writes this file at each start. It includes the file on the volume. | No |
+| `hba_file` | `/var/lib/postgresql/19/docker/pg_hba.conf` | `/run/magic-postgres/pg_hba.conf` | Always | The image makes the access rules from `ALLOWED_IPS`. | No |
+| `ident_file` | `/var/lib/postgresql/19/docker/pg_ident.conf` | `/run/magic-postgres/pg_ident.conf` | Always | It belongs to the access rules of the image. | No |
+| `unix_socket_directories` | `/var/run/postgresql` | `/run/postgresql` | Always | The image itself connects there. Both names lead to the same folder. | No |
+| `shared_preload_libraries` | Empty | `pg_cron, pg_stat_statements` | Always | These extensions do not work without it. If the database of pg_cron does not exist, the image leaves `pg_cron` out. | Added to yours |
+| `checkpoint_warning` | `30s` | `0` | Always | During a fast load, PostgreSQL advises a larger `max_wal_size`. The image selects this limit for the volume, so the advice is off. | Yes |
+| `cron.database_name` | `postgres` | `POSTGRES_DB` | Always | pg_cron keeps its jobs in your database. | Yes |
+| `cron.use_background_workers` | `off` | `on` | Always | Jobs run inside PostgreSQL. A connection would need a password. | Yes |
+| `cron.launch_active_jobs` | `on` | `off` | In a copy | The jobs of the original must not run two times. See [Jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). | No |
+| `wal_segment_size` | `16MB` | `1MB` | New database | Larger change files block writes during an upload. | No, fixed at the creation |
+| `wal_buffers` | `4MB` | `1MB` | New database | PostgreSQL calculates it from `shared_buffers`, up to the size of one change file. Your own value can be larger. | Yes |
+| `max_wal_size` | `1GB` | `128MB` | New database, volume of 4 to 100 GB | With 256 MB, the slowest updates needed 2 to 3 times longer on Magic Containers. | Yes |
+| `min_wal_size` | `80MB` | `32MB` | New database, volume of 4 to 100 GB | It is a quarter of `max_wal_size`. | Yes |
+| `max_wal_size` | `1GB` | `64MB` | New database, other volume | `initdb` selects it for change files of 1 MB. | Yes |
+| `min_wal_size` | `80MB` | `5MB` | New database, other volume | `initdb` selects it for change files of 1 MB. | Yes |
+| `lc_messages` | `en_US.utf8` | `C.UTF-8` | New database | The image creates each database with the locale `C.UTF-8`, and not with the one of the system. | Yes |
+| `lc_monetary` | `en_US.utf8` | `C.UTF-8` | New database | As `lc_messages`. | Yes |
+| `lc_numeric` | `en_US.utf8` | `C.UTF-8` | New database | As `lc_messages`. | Yes |
+| `lc_time` | `en_US.utf8` | `C.UTF-8` | New database | As `lc_messages`. | Yes |
+| `restore_command` | Empty | `pgbackrest --config=/run/magic-postgres/backup.conf --pg1-path=/var/lib/postgresql/19/docker.restoring/data --stanza=main archive-get %f "%p"` | After a restore of its own backup | The backup tool writes it for the restore, and it stays. | Only from `ALTER SYSTEM` or the command |
+| `restore_command` | Empty | `pgbackrest --config=/run/magic-postgres/source.conf --pg1-path=/var/lib/postgresql/19/docker.restoring/data --stanza=main archive-get %f "%p"` | In a copy | As the row above. | Only from `ALTER SYSTEM` or the command |
+| `recovery_target_timeline` | `latest` | `current` | After a restore on the timeline of the backup | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
+| `recovery_target_timeline` | `latest` | The number of the timeline, for example `2` | After a restore on a newer timeline | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
+| `recovery_target_time` | Empty | `RESTORE_TO` | After a restore with `RESTORE_TO` | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
+| `recovery_target_action` | `pause` | `promote` | After a restore with `RESTORE_TO` | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
+
+Three more settings have the upstream value, but your value has no effect:
+
+- `data_directory`: always. The environment variable `PGDATA` selects the folder.
+- `archive_library`: with backups.
+- `ssl_sni`: with TLS.
+
+The page leaves out values that PostgreSQL only calculates and nobody can set, for example `shared_memory_size`.
+
+## When a row applies
+
+- **With TLS:** with `ALLOWED_IPS`, or with an Anycast endpoint that has the public port 5432. Without both, your own values for `ssl` and its files apply. See [Connect from outside](outside.md#certificate).
+- **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
+- **In a copy:** in a database that came from `RESTORE_FROM`.
+- **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.
+- **On a newer timeline:** each restore starts a new timeline in the change files. If the next restore uses a backup from before it, `recovery_target_timeline` has the number of the newer timeline.
+- **New database:** this image created it. A restore keeps these values of the original. A volume of the official Docker image keeps its values too: see [Use a volume of the official image](official-image.md#use-a-volume-of-the-official-image).
+
+During a start or a restore, the image runs PostgreSQL for a short time with other values. No client can connect then, and this page does not list them.
+
+## The size of the volume
+
+Only `max_wal_size` and `min_wal_size` depend on it, and only at the creation. A larger volume later does not change them.
+
+- The image reads the size of the file system. This is less than the size that you order: a volume of 1 GB on Magic Containers had 0.9 GB. So a volume of exactly 4 GB can be too small for the rows with "volume of 4 to 100 GB".
+- Without a volume, or above 100 GB, the rows with "other volume" apply.
+- If you set one of the two in `POSTGRES_CONFIG` or in the command before the creation, the other one has its value from "other volume". With an `include` in `POSTGRES_CONFIG`, both have it.
+
+## The official Docker image
+
+The image `postgres:19-trixie` also changes values of PostgreSQL:
+
+- **`listen_addresses` is `*`.** In this image, it is `localhost` without `ALLOWED_IPS`, as upstream.
+- **The four `lc_` settings are `en_US.utf8`.** `initdb` takes them from the system, and this image has the same system. On a different one, the upstream value is different.
+
+The source code of PostgreSQL has `/tmp` for `unix_socket_directories`. The packages for Debian change it.
+
+## What is tested
+
+A test with Docker compares this page with all settings of this image and of `postgres:19-trixie`. It covers each row. It also tries to change each setting, except `wal_segment_size` and the settings that a restore leaves. A different test does this for the jobs of a copy. **It did not run on Magic Containers.**
