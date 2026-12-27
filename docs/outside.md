@@ -6,6 +6,8 @@
 
 `ALLOWED_IPS` has the default `0.0.0.0/0`. An empty value is the default too, also from `ALLOWED_IPS_FILE`.
 
+**The image `19.0-v1` has no default: without `ALLOWED_IPS`, only containers of the app can connect, and they need no TLS.**
+
 | Your app | `ALLOWED_IPS` | Clients outside | Containers of the app |
 |---|---|---|---|
 | Anycast endpoint with public port 5432 | Default | Everybody, with TLS and the password | With TLS and the password |
@@ -13,7 +15,7 @@
 | No public port 5432, or a different public port | Default, also if you write `0.0.0.0/0` | Nobody | With the password. TLS is not necessary. |
 | No public port 5432, or a different public port | Your list | Only addresses on the list, with TLS and the password | With TLS and the password |
 
-`MP605` in the log says if everybody can connect, or only your list.
+`MP605` in the log says if everybody can connect, or only your list. The image `19.0-v1` does not say this.
 
 **An open database changes your app too.** Its containers also need TLS: add `sslmode=require` to the connection text. The list does not apply to them.
 
@@ -39,7 +41,7 @@ With the password of the administrator, a person controls the container and can 
    The app starts again. Write the value into `bunny.jsonc` too.
 
    **Do you use `ALLOWED_IPS_FILE`?** Change the file, and start the container again. Do not set `ALLOWED_IPS` too: with both, the image refuses to start.
-3. Look for `MP605` in the log: `Only computers in ALLOWED_IPS can connect from outside.`
+3. Look for `MP605` in the log: `Only computers in ALLOWED_IPS can connect from outside.` The image `19.0-v1` shows `MP605` without this text.
 4. Connect from an address that is not on the list. Postgres must refuse it.
 
 **To close the app,** remove its public port 5432. Without a list, the containers of the app can then connect without TLS after the next new container.
@@ -47,7 +49,7 @@ With the password of the administrator, a person controls the container and can 
 ### Limits
 
 - **An update can open an app.** In `19.0-v1`, an app with the public port 5432 and without `ALLOWED_IPS` was closed. After the update, everybody with the password can connect. Its own containers then need TLS. Before the update, set a list or remove the port.
-- **Without the public port 5432, `0.0.0.0/0` opens nothing.** The image cannot tell your value from the default. This is so for a published port of Docker, and for a different public port. To permit everybody there, set `0.0.0.0/1, 128.0.0.0/1`.
+- **Without the public port 5432, `0.0.0.0/0` opens nothing.** The image cannot tell your value from the default. This is so for a published port of Docker, and for a different public port. To permit everybody there, set `0.0.0.0/1, 128.0.0.0/1`. **The image `19.0-v1` permits everybody there also with `0.0.0.0/0`,** with TLS and the password.
 
 **The default has only local tests.** Nobody tested it on Magic Containers yet. A list passed there: see [the results](what-works.md#access-from-outside).
 
@@ -61,7 +63,7 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
 |---|---|
 | Anycast endpoint with the public ports 5432 and 80 | From Let's Encrypt, for the address |
 | Also `TLS_DOMAIN` | From Let's Encrypt, for the domain. Its A record must have the address. |
-| `TLS_CERTIFICATE` and `TLS_KEY` | Yours. The image asks no authority. Put the certificates of the authority after your own. The key must not have a passphrase. |
+| `TLS_CERTIFICATE` and `TLS_KEY` | Yours. The image asks no authority. Put the certificates of the authority after your own. The key must not have a passphrase. **The image `19.0-v1` ignores them without `ALLOWED_IPS`:** see [`MP609`](messages.md#access). |
 | None of these, but public port 5432 or your list in `ALLOWED_IPS` | Self-signed. The image creates it one time, and keeps it on the volume next to the database folder. |
 | Nothing of all this | None. Only the containers of the app can connect, without TLS. |
 
