@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
 )
 
 // lateFiles is how many change files wait at the end of the long outage. Postgres ends one in each
@@ -35,15 +36,15 @@ type Crash struct {
 // before that, so it cannot stop cleanly, start again, or send changes. Then no confirmed row
 // may be missing.
 func (d *Driver) crashed(ctx context.Context, name string, now *Revision, next func() error) error {
-	end, err := rpo.CrashScript(now.SystemID)
+	end, err := crash.Script(now.SystemID)
 	if err != nil {
-		return stop("the system ID of the database is not known")
+		return base.Stop("the system ID of the database is not known")
 	}
 	c := Crash{Name: name, At: time.Now().UTC(), Before: *now}
 	// Nobody sends the crash a second time. After a lost answer, the look decides.
 	_, lost := d.ask(ctx, "crash", end)
 	if err := d.until(ctx, d.Time.Ready, "proof of the crash", func() error {
-		got, err := d.ask(ctx, "end of the database", rpo.EndScript)
+		got, err := d.ask(ctx, "end of the database", crash.EndScript)
 		if err != nil {
 			return err
 		}
@@ -52,11 +53,10 @@ func (d *Driver) crashed(ctx context.Context, name string, now *Revision, next f
 			return platform.Plain("the number of the processes is not known")
 		}
 		// After a lost answer, the crash can still go on, so it looks again.
-		look := rpo.Look{Cluster: got["cluster"], Supervisor: got["supervisor"], Alive: alive}
-		if problems := look.Crashed(); len(problems) > 0 {
+		if problems := crash.Problems(got["cluster"], got["supervisor"], alive); len(problems) > 0 {
 			return platform.Plain("this was no crash: " + strings.Join(problems, "; "))
 		}
-		c.Cluster = look.Cluster
+		c.Cluster = got["cluster"]
 		return nil
 	}); err != nil {
 		return errors.Join(lost, err)
@@ -68,7 +68,7 @@ func (d *Driver) crashed(ctx context.Context, name string, now *Revision, next f
 			return err
 		}
 		if c.Confirmed, err = strconv.Atoi(got["confirmed"]); err != nil || c.Confirmed == 0 || !digits.MatchString(got["last"]) {
-			return stop("the app has no confirmed row from before the crash")
+			return base.Stop("the app has no confirmed row from before the crash")
 		}
 		last, sum = got["last"], got["sum"]
 		return nil
@@ -84,7 +84,7 @@ func (d *Driver) crashed(ctx context.Context, name string, now *Revision, next f
 			return err
 		}
 		if c.Kept, err = strconv.Atoi(got["kept"]); err != nil || c.Kept != c.Confirmed || got["sum"] != sum {
-			return stop(fmt.Sprintf("CONFIRMED ROWS OF THE APP ARE LOST OR CHANGED: it had %d, and the database has %d", c.Confirmed, c.Kept))
+			return base.Stop(fmt.Sprintf("CONFIRMED ROWS OF THE APP ARE LOST OR CHANGED: it had %d, and the database has %d", c.Confirmed, c.Kept))
 		}
 		return nil
 	}); err != nil {
@@ -101,7 +101,7 @@ func (d *Driver) restart(ctx context.Context, name string, now Revision, during 
 	before := now
 	err := d.crashed(ctx, name, &now, func() error {
 		// The end of the container also ends this connection, so only the new start is a proof.
-		_, lost := d.ask(ctx, "end of the container", rpo.RestartScript)
+		_, lost := d.ask(ctx, "end of the container", crash.RestartScript)
 		if during != nil {
 			if err := during(); err != nil {
 				return errors.Join(lost, err)
@@ -118,7 +118,7 @@ func (d *Driver) restart(ctx context.Context, name string, now Revision, during 
 			case now.SystemID != before.SystemID || now.Volume != before.Volume:
 				return errOther
 			case now.Build != before.Build:
-				return stop("a different image runs after the crash")
+				return base.Stop("a different image runs after the crash")
 			case now.Started <= before.Started:
 				return platform.Plain("the database did not start again")
 			}
@@ -138,7 +138,7 @@ var waitNeedle = [2]string{"MP305", "[magic] WARNING MP305:"}
 // waiting counts the starts in the present pod that waited for S3.
 func (d *Driver) waiting(ctx context.Context) (n int, err error) {
 	args := d.logArgs(waitNeedle[0])
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, "api GET <log with MP305>")
+	reply, err := d.Call(ctx, base.EmptyDir, d.Time.Call, args, "api GET <log with MP305>")
 	if err != nil {
 		return 0, err
 	}
@@ -147,7 +147,7 @@ func (d *Driver) waiting(ctx context.Context) (n int, err error) {
 		return 0, platform.Plain("the log has no answer")
 	}
 	for _, e := range events(reply.Out, waitNeedle) {
-		if e.Pod == d.book.App.Pod {
+		if e.Pod == d.Book.App.Pod {
 			n++
 		}
 	}

@@ -73,9 +73,8 @@ type Spec struct {
 }
 
 var (
-	runName  = regexp.MustCompile(`^[0-9a-f]{8}\z`)
-	number   = regexp.MustCompile(`^[0-9]{1,18}\z`)
-	systemID = regexp.MustCompile(`^[1-9][0-9]{0,19}\z`)
+	runName = regexp.MustCompile(`^[0-9a-f]{8}\z`)
+	number  = regexp.MustCompile(`^[0-9]{1,18}\z`)
 )
 
 // SourceName, CopyName, and ZoneName are the only resources of a run.

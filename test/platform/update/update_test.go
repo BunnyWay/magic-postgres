@@ -15,9 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const simulated = "simulated"
@@ -37,13 +36,13 @@ func manifestOf(config string) []byte {
 	return []byte(`{"config": {"digest": "sha256:` + contentOf(config) + `"}, "layers": [{}]}`)
 }
 
-// canary is an invented result of the package reliability.
-func canary(i Image, run, class string) reliability.Summary {
-	return reliability.Summary{Result: "pass", Track: reliability.Persistence, Class: class, Cleanup: "complete",
-		Passed: []reliability.Step{{Name: "Write rows"}},
-		Ledger: &reliability.Ledger{Run: run, Class: class, Closed: true,
-			Config: reliability.Config{Track: reliability.Persistence, Profile: "SIMULATED", Registry: "7", Image: i.Name, Minutes: 45, Allowance: 2},
-			App:    &reliability.Resource{Kind: platform.App, State: reliability.Gone, ID: "SIM", Volume: "volume"}}}
+// canary is an invented result of the tool reliability.
+func canary(i Image, run, class string) persistenceRun {
+	return persistenceRun{Result: "pass", Track: persistence, Class: class, Cleanup: "complete",
+		Passed: []base.Step{{Name: "Write rows"}},
+		Ledger: &base.Ledger[Config]{Run: run, Class: class, Closed: true,
+			Config: Config{Track: persistence, Profile: "SIMULATED", Registry: "7", Image: i.Name, Minutes: 45, Allowance: 2},
+			App:    &base.Resource{Kind: platform.App, State: base.Gone, ID: "SIM", Volume: "volume"}}}
 }
 
 func image(t *testing.T, name string, manifest []byte, run string) Image {
@@ -54,7 +53,7 @@ func image(t *testing.T, name string, manifest []byte, run string) Image {
 	return i
 }
 
-func proof(t *testing.T, s reliability.Summary) string {
+func proof(t *testing.T, s persistenceRun) string {
 	t.Helper()
 	text, err := json.Marshal(s)
 	if err != nil {
@@ -90,7 +89,7 @@ func root(t *testing.T) string {
 }
 
 func driver(f *fake) *Driver {
-	fast := host.Normal
+	fast := base.Normal
 	// Ready and Gone are long enough for a busy computer. Only a fault waits for them.
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = 5*time.Millisecond, 100*time.Millisecond, 3*time.Second, 3*time.Second
 	return &Driver{CLI: f, Class: simulated, Time: fast, Log: func(string) {}}
@@ -98,20 +97,18 @@ func driver(f *fake) *Driver {
 
 // safe proves that no secret is in a command or on the disk, and that no command
 // changed a foreign app.
-func safe(t *testing.T, f *fake, dir string, secrets []string) {
+func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
 	all := strings.Join(f.calls, "\n")
-	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
 			text, _ := os.ReadFile(path)
 			all += string(text)
 		}
 		return nil
 	})
-	for _, s := range append([]string{hunter, fakeKey}, secrets...) {
-		if strings.Contains(all, s) {
-			t.Error("a secret is in a command or in the folder")
-		}
+	if strings.Contains(all, hunter) || strings.Contains(all, fakeKey) || d.Leaks(all) {
+		t.Error("a secret is in a command or in the folder")
 	}
 	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|credentials).*(foreign1| 11 ).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign app is in %q", m)
@@ -126,13 +123,15 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	if len(f.zones) != 1 || f.zones["11"] == "" {
 		t.Errorf("left: zones %v", f.zones)
 	}
-	if l, err := loadLedger(d.dir); err != nil || !l.Closed || l.App.State != reliability.Gone && l.App.State != reliability.Planned {
+	if l, err := base.Load[Config](d.dir); err != nil || !l.Closed || l.App.State != base.Gone && l.App.State != base.Planned {
 		t.Errorf("the ledger is open: %v", err)
+	} else if l.Config.Region != d.spec.Region {
+		t.Errorf("the ledger has the region %q", l.Config.Region)
 	}
 	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
 		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
-	safe(t, f, d.dir, d.secrets)
+	safe(t, f, d)
 }
 
 func TestUpdateAndRollback(t *testing.T) { cases(t, updateAndRollback) }
@@ -317,10 +316,10 @@ func TestNotProvenCleanup(t *testing.T) {
 			if err == nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), x.want) {
 				t.Fatalf("%s %v", s.Cleanup, err)
 			}
-			if l, err := loadLedger(d.dir); err != nil || l.Closed {
+			if l, err := base.Load[Config](d.dir); err != nil || l.Closed {
 				t.Errorf("the ledger is closed: %v", err)
 			}
-			safe(t, f, d.dir, d.secrets)
+			safe(t, f, d)
 		})
 	}
 }
@@ -375,6 +374,80 @@ func TestLostAnswers(t *testing.T) {
 	}
 }
 
+// bent changes answers of the stand-in.
+type bent struct {
+	*fake
+	bend func(call string, r *base.Reply)
+}
+
+func (b bent) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
+	r, err := b.fake.Run(ctx, dir, args)
+	b.bend(strings.Join(args, " "), &r)
+	return r, err
+}
+
+// TestOtherVersion replaces the CLI during the test. Nobody knows what the new one does, so the
+// cleanup sends it nothing. It still deletes the secrets on this computer, also after a panic.
+func TestOtherVersion(t *testing.T) {
+	for _, stop := range []string{"nothing", "panic"} {
+		t.Run(stop, func(t *testing.T) {
+			f := newFake()
+			d, c := driver(f), spec(t)
+			c.Case, d.Time.Gone = Backups, 100*time.Millisecond
+			d.CLI = bent{f, func(call string, r *base.Reply) {
+				if call == "--version" && f.deploys > 0 {
+					r.Out = []byte("0.0.1 linux-x64\n")
+				}
+			}}
+			f.hook = func(call string) {
+				if stop == "panic" && strings.HasPrefix(call, "apps console") {
+					f.hook = nil
+					panic("stop")
+				}
+			}
+			func() {
+				defer func() { recover() }()
+				d.Run(t.Context(), root(t), c)
+			}()
+			first := slices.Index(f.calls[1:], "--version") + 1
+			if first == 0 || slices.ContainsFunc(f.calls[first:], func(call string) bool { return call != "--version" }) {
+				t.Errorf("commands for the unknown CLI: %q", f.calls[first:])
+			}
+			var s Summary
+			text, _ := os.ReadFile(filepath.Join(d.dir, ResultFile))
+			if json.Unmarshal(text, &s) != nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(s.Problems, "the CLI does not have the known version, so the cleanup") {
+				t.Errorf("%s", text)
+			}
+			if _, err := os.Stat(filepath.Join(d.dir, base.PrivateDir)); !os.IsNotExist(err) {
+				t.Errorf("the private folder is still there: %v", err)
+			}
+			// With the known version, a new process removes everything.
+			again := driver(f)
+			again.open(d.dir, nil)
+			if err := again.Cleanup(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestFailedLook has a good answer about the app, but the CLI reports a failure.
+func TestFailedLook(t *testing.T) {
+	f := newFake()
+	d := driver(f)
+	d.Time.Ready = 100 * time.Millisecond
+	d.CLI = bent{f, func(call string, r *base.Reply) {
+		if strings.HasPrefix(call, "api GET /mc/apps/SIM1 ") {
+			r.Code = 1
+		}
+	}}
+	if _, err := d.Run(t.Context(), root(t), spec(t)); err == nil || !strings.Contains(err.Error(), "ended with the code 1") {
+		t.Error(err)
+	}
+	clean(t, f, d)
+}
+
 // TestInterrupted stops the run at each command. The cleanup still removes everything.
 func TestInterrupted(t *testing.T) { cases(t, interrupted) }
 
@@ -403,7 +476,7 @@ func interrupted(t *testing.T, c Spec) {
 }
 
 // TestKilled leaves a run directly before and after each change, like SIGKILL. The
-// package reliability cleans up with only the folder, also the zone.
+// cleanup of the base needs only the folder, also for the zone.
 func TestKilled(t *testing.T) { cases(t, killed) }
 
 func killed(t *testing.T, c Spec) {
@@ -432,15 +505,18 @@ func killed(t *testing.T, c Spec) {
 				defer func() { recover() }()
 				// The cleanup of Run cannot happen after SIGKILL, so call the test alone.
 				d.spec, d.result = c, &Summary{}
-				var err error
-				if d.dir, d.book, err = reserve(root(t), d.spec, d.Class); err != nil {
+				dir, book, err := base.Reserve(root(t), c.config(c.Initial), d.Class)
+				if err != nil {
 					t.Error(err)
 				}
+				d.open(dir, book)
 				d.test(t.Context())
 			}()
 			f.hook = nil
-			again := reliability.Driver{CLI: f, Class: simulated, Time: d.Time, Shape: host.Recorded, Log: func(string) {}}
-			if err := again.Cleanup(t.Context(), d.dir); err != nil {
+			// The new process knows only the folder.
+			again := driver(f)
+			again.open(d.dir, nil)
+			if err := again.Cleanup(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			clean(t, f, d)
@@ -454,7 +530,7 @@ func TestRefusedProofs(t *testing.T) {
 	if err := good.Check(simulated, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	with := func(change func(*reliability.Summary)) func(*Spec) {
+	with := func(change func(*persistenceRun)) func(*Spec) {
 		return func(s *Spec) {
 			c := canary(s.Target, "00000002", simulated)
 			change(&c)
@@ -485,6 +561,7 @@ func TestRefusedProofs(t *testing.T) {
 		"tag only":        {func(s *Spec) { s.Target.Name = platform.PublicRepository + ":two" }, "target"},
 		"other package":   {func(s *Spec) { s.Target.Name = strings.Replace(s.Target.Name, "bunnyway", "other", 1) }, "target"},
 		"empty image":     {func(s *Spec) { s.Target = image(t, "two", []byte(`{"config": {"digest": "a"}}`), "00000002") }, "exactly one image"},
+		"region":          {func(s *Spec) { s.Region = "UK" }, "the region must be one of"},
 		"registry name":   {func(s *Spec) { s.Registry = "github" }, "the registry needs its number"},
 		"previous, login": {func(s *Spec) { s.Initial.Anonymous = 401 }, "initial: there is no proof that a reader without a login"},
 		"login":           {func(s *Spec) { s.Target.Anonymous = 401 }, "target: there is no proof that a reader without a login"},
@@ -493,12 +570,12 @@ func TestRefusedProofs(t *testing.T) {
 		"old privacy":     {func(s *Spec) { s.Target.Checked = time.Now().Add(-25 * time.Hour) }, "24 hours"},
 		"no canary":       {func(s *Spec) { s.Target.Canary = "" }, "no result"},
 		"other canary":    {func(s *Spec) { s.Target.Canary = s.Initial.Canary }, "different image"},
-		"same run":        {with(func(c *reliability.Summary) { c.Ledger.Run = "00000001" }), "same persistence run"},
-		"failed canary":   {with(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
-		"open canary":     {with(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
-		"other track":     {with(func(c *reliability.Summary) { c.Track = reliability.Sidecar }), "not from a persistence run"},
-		"other registry":  {with(func(c *reliability.Summary) { c.Ledger.Config.Registry = "42" }), "registry"},
-		"other class":     {with(func(c *reliability.Summary) { c.Class = "local-image" }), "class"},
+		"same run":        {with(func(c *persistenceRun) { c.Ledger.Run = "00000001" }), "same persistence run"},
+		"failed canary":   {with(func(c *persistenceRun) { c.Result = "fail" }), "did not pass"},
+		"open canary":     {with(func(c *persistenceRun) { c.Ledger.Closed = false }), "complete cleanup"},
+		"other track":     {with(func(c *persistenceRun) { c.Track = "sidecar" }), "not from a persistence run"},
+		"other registry":  {with(func(c *persistenceRun) { c.Ledger.Config.Registry = "42" }), "registry"},
+		"other class":     {with(func(c *persistenceRun) { c.Class = "local-image" }), "class"},
 		"option as value": {func(s *Spec) { s.Profile = "--api-key" }, "target"},
 	} {
 		s := good
@@ -510,7 +587,7 @@ func TestRefusedProofs(t *testing.T) {
 	// A simulation is no proof for the platform, and starts no command there.
 	f := newFake()
 	d := driver(f)
-	d.Class = reliability.ClassPlatform
+	d.Class = base.ClassPlatform
 	if _, err := d.Run(t.Context(), root(t), good); err == nil || !strings.Contains(err.Error(), "class simulated") || len(f.calls) > 0 {
 		t.Errorf("%v, %d commands", err, len(f.calls))
 	}
@@ -518,26 +595,54 @@ func TestRefusedProofs(t *testing.T) {
 
 func TestOpenRuns(t *testing.T) {
 	dir, s := root(t), spec(t)
-	for range maxOpen {
-		if _, _, err := reserve(dir, s, simulated); err != nil {
+	for range 3 {
+		if _, _, err := base.Reserve(dir, s.config(s.Initial), simulated); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := reserve(dir, s, simulated); err == nil || !strings.Contains(err.Error(), "open") {
+	if _, _, err := base.Reserve(dir, s.config(s.Initial), simulated); err == nil || !strings.Contains(err.Error(), "open") {
 		t.Errorf("a run too many: %v", err)
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if l, err := loadLedger(filepath.Join(dir, e.Name())); err == nil {
+		if l, err := base.Load[Config](filepath.Join(dir, e.Name())); err == nil {
 			l.Closed = true
-			save(filepath.Join(dir, e.Name(), ledgerFile), l)
+			l.Save(filepath.Join(dir, e.Name()))
 		}
 	}
-	if _, _, err := reserve(dir, s, simulated); err != nil {
+	if _, _, err := base.Reserve(dir, s.config(s.Initial), simulated); err != nil {
 		t.Errorf("after closed runs: %v", err)
 	}
+	// One run is open now. Runs of a different tool count too, also with other settings.
+	for _, run := range []string{"4cb69fba", "4cb69fbb"} {
+		text, err := os.ReadFile("../reliability/testdata/old/open/ledger.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, run), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, run, ledgerFile)
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(text), "4cb69fba", run)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := base.Reserve(dir, s.config(s.Initial), simulated); err == nil || !strings.Contains(err.Error(), "open") {
+		t.Errorf("a run too many, with runs of a different tool: %v", err)
+	}
+	// These names are not from the run, and this kind is wrong, so nobody knows what the run has.
+	path := filepath.Join(dir, "4cb69fba", ledgerFile)
+	text, _ := os.ReadFile(path)
+	for old, wrong := range map[string]string{"mpg-rel-4cb69fba-": "mpg-rel-4cb69fbb-", `"kind": "zone"`: `"kind": "volume"`} {
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(text), old, wrong)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := base.Reserve(dir, s.config(s.Initial), simulated); err == nil || !strings.Contains(err.Error(), "damaged: 4cb69fba") {
+			t.Errorf("%s: %v", wrong, err)
+		}
+	}
 	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
-	if safeRoot(dir, reliability.ClassPlatform) == nil {
+	if base.SafeRoot(dir, base.ClassPlatform) == nil {
 		t.Error("a folder below .env")
 	}
 }
@@ -546,18 +651,19 @@ func TestOpenRuns(t *testing.T) {
 func TestPermitted(t *testing.T) {
 	d := driver(newFake())
 	d.spec = spec(t)
-	d.book = &reliability.Ledger{App: &reliability.Resource{State: reliability.Owned, ID: "SIM1", Pod: "pod-1"}}
+	d.open(root(t), base.NewLedger(d.spec.config(d.spec.Initial), "0123abcd", simulated))
+	d.Book.App = &base.Resource{State: base.Owned, ID: "SIM1", Pod: "pod-1"}
 	for _, call := range []string{"apps delete --id SIM1 --force", "apps undeploy --id SIM1 --force", "apps show --id foreign1", "api GET /mc/apps/foreign1",
 		"api GET /mc/apps/foreign1/logs?search=MP201&limit=100", "api GET /mc/apps/SIM1/logs", "api GET /mc/apps/SIM1/logs?search=password&limit=100",
 		"api DELETE /mc/apps/SIM1", "apps env list --id SIM1", "storage zones list"} {
-		if d.permitted(emptyDir, append(strings.Fields(call), "--profile", "SIMULATED", "--output", "json")) {
+		if d.permitted(base.EmptyDir, append(strings.Fields(call), "--profile", "SIMULATED", "--output", "json")) {
 			t.Errorf("permitted: %s", call)
 		}
 	}
-	if d.permitted(appDir, d.deployArgs()) {
+	if d.permitted(base.AppDir, d.deployArgs()) {
 		t.Error("a deployment without a saved intent")
 	}
-	if !d.permitted(emptyDir, d.logArgs("MP201")) || d.permitted(appDir, d.logArgs("MP201")) {
+	if !d.permitted(base.EmptyDir, d.logArgs("MP201")) || d.permitted(base.AppDir, d.logArgs("MP201")) {
 		t.Error("the exact request for the log")
 	}
 }

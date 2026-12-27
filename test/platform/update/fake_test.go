@@ -15,9 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
 )
 
 const (
@@ -74,13 +75,13 @@ func newFake() *fake {
 
 func (f *fake) broken(fault string) bool { return f.fault == fault && f.deploys >= f.at }
 
-func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *fake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
 	if f.hook != nil {
 		f.hook(call)
 	}
 	if ctx.Err() != nil {
-		return host.Reply{}, ctx.Err()
+		return base.Reply{}, ctx.Err()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -88,9 +89,9 @@ func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, 
 	out, code := f.answer(dir, args, call)
 	if f.lose != "" && strings.Contains(call, f.lose) {
 		f.lose = ""
-		return host.Reply{}, errors.New("no answer")
+		return base.Reply{}, errors.New("no answer")
 	}
-	return host.Reply{Out: []byte(out), Code: code}, nil
+	return base.Reply{Out: []byte(out), Code: code}, nil
 }
 
 func text(v any) (string, int) {
@@ -162,7 +163,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
 	case is("storage zones credentials"):
-		s := host.Recorded
+		s := base.Recorded
 		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=de\n",
 			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, f.endpoint, s.Region), 0o600)
 		return fakeKey, 0
@@ -389,9 +390,9 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 	case strings.Contains(script, "kill -STOP"):
 		a.crashed = !f.broken("no crash")
 		out = "killed=yes\n"
-	case strings.Contains(script, rpo.EndScript):
+	case strings.Contains(script, crash.EndScript):
 		out = "cluster=in_production\nsupervisor=" + map[bool]string{true: "T\nalive=0\n", false: "S\nalive=9\n"}[a.crashed]
-	case strings.Contains(script, rpo.RestartScript):
+	case strings.Contains(script, crash.RestartScript):
 		if f.broken("no new start") {
 			a.crashed = false
 			break
@@ -446,10 +447,10 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		}
 		out = fmt.Sprintf("container=%d\nbuild=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", fakeStart.Unix()+int64(60*starts), contentOf(running),
 			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, Sum(a.run, a.rows))
-		for _, name := range extensions {
+		for _, name := range facts.Extensions {
 			out += name + "=" + pick("extension version", "2.0", "1.0") + "\n"
 		}
-		for name, answer := range answers {
+		for name, answer := range facts.Answers {
 			out += name + "=" + cmp.Or(pick("extension answer", "1", ""), answer) + "\n"
 		}
 		out += "indexes=170\n"

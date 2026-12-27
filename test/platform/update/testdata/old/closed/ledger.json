@@ -1,0 +1,32 @@
+{
+  "run": "ffa3cb47",
+  "class": "simulated",
+  "config": {
+    "track": "s3-outage",
+    "profile": "SIMULATED",
+    "image": "bunnyway/magic-postgres:one@sha256:ec944a2b8443c879c2ffc504c6b9ed2f26913b8d5ce2d4988d141f5456a23280",
+    "registry": "7",
+    "minutes": 5,
+    "allowance_usd": 2
+  },
+  "began": "2026-12-27T17:49:21.409664575Z",
+  "app": {
+    "kind": "app",
+    "name": "mpg-rel-ffa3cb47-s3-outage",
+    "state": "gone",
+    "id": "SIM2",
+    "volume": "volume-SIM2",
+    "pod": "pod-SIM2-3",
+    "began": "2026-12-27T17:49:21.410305307Z"
+  },
+  "zone": {
+    "kind": "zone",
+    "name": "mpg-rel-ffa3cb47-s3",
+    "state": "gone",
+    "id": "5001",
+    "began": "2026-12-27T17:49:21.409824417Z"
+  },
+  "start_asked": "2026-12-27T17:49:21.464388338Z",
+  "started": true,
+  "closed": true
+}

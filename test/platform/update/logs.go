@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // logLimit is the most lines that one request asks for.
@@ -50,7 +51,7 @@ func events(answer []byte, needle [2]string) (list []Event) {
 		return nil
 	}
 	for _, x := range page.Items {
-		if strings.Contains(x.Message.Log, needle[1]) && !x.Message.Time.IsZero() && identity.MatchString(x.Labels.Pod) {
+		if strings.Contains(x.Message.Log, needle[1]) && !x.Message.Time.IsZero() && platform.IsWord(x.Labels.Pod) {
 			list = append(list, Event{x.Message.Time, x.Labels.Pod, x.Timestamp.Sub(x.Message.Time).Seconds(), needle[0]})
 		}
 	}
@@ -120,7 +121,7 @@ func lines(v any, text string) (n int) {
 }
 
 func (d *Driver) logArgs(word string) []string {
-	return []string{"api", "GET", "/mc/apps/" + d.book.App.ID + "/logs?search=" + word + "&limit=" + logLimit,
+	return []string{"api", "GET", "/mc/apps/" + d.Book.App.ID + "/logs?search=" + word + "&limit=" + logLimit,
 		"--profile", d.spec.Profile, "--output", "json"}
 }
 
@@ -139,7 +140,7 @@ func (d *Driver) logs(ctx context.Context, after string, starts int) {
 		var list []Event
 		for i, into := range []*int{&c.Starts, &c.Stops, &c.Repairs, &c.Refusals} {
 			args := d.logArgs(needles[i][0])
-			reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+			reply, err := d.Call(ctx, base.EmptyDir, d.Time.Call, args, strings.Join(args, " "))
 			if err != nil || reply.Code != 0 {
 				c.State = "no answer"
 				break

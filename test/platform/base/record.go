@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -165,25 +166,16 @@ func (l *Ledger[C]) Save(dir string) error { return WriteJSON(filepath.Join(dir,
 
 // Load reads a ledger, also one of an older tool. It refuses each value that the run cannot have.
 func Load[C Setup](dir string) (*Ledger[C], error) {
-	damaged := platform.Plain("the ledger is missing or damaged: " + filepath.Base(dir))
-	text, err := os.ReadFile(filepath.Join(dir, LedgerFile))
+	l, err := read[C](dir)
 	if err != nil {
-		return nil, damaged
-	}
-	var l Ledger[C]
-	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || !runName.MatchString(l.Run) || l.App == nil || l.Config.Check() != nil {
-		return nil, damaged
+		return nil, err
 	}
 	// The names come only from the run, so a changed file selects no other resource.
 	want := NewLedger(l.Config, l.Run, l.Class)
 	if (want.Zone == nil) != (l.Zone == nil) || (want.Hook == nil) != (l.Hook == nil) || (want.Bare == nil) != (l.Bare == nil) || len(l.Extra) > 0 && l.StartAsked.IsZero() {
-		return nil, damaged
+		return nil, damaged(dir)
 	}
-	word := func(s string) bool { return s == "" || platform.IsWord(s) }
 	for _, r := range l.All() {
-		if r == nil {
-			return nil, damaged
-		}
 		plan := want.App
 		switch r {
 		case l.Zone:
@@ -193,10 +185,52 @@ func Load[C Setup](dir string) (*Ledger[C], error) {
 		case l.Bare:
 			plan = want.Bare
 		}
-		if !slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State) || r.Name != plan.Name || r.Kind != plan.Kind ||
+		if r.Name != plan.Name {
+			return nil, damaged(dir)
+		}
+	}
+	return l, nil
+}
+
+// anySetup is the configuration of a different tool. Nobody here knows its fields.
+type anySetup map[string]any
+
+func (c anySetup) Check() error {
+	if len(c) == 0 {
+		return platform.Plain("there is no configuration")
+	}
+	return nil
+}
+func (anySetup) Account() string { return "" }
+func (anySetup) Parts() Parts    { return Parts{} }
+
+func damaged(dir string) error {
+	return platform.Plain("the ledger is missing or damaged: " + filepath.Base(dir))
+}
+
+// read checks everything that does not need the plan of the tool.
+func read[C Setup](dir string) (*Ledger[C], error) {
+	text, err := os.ReadFile(filepath.Join(dir, LedgerFile))
+	if err != nil {
+		return nil, damaged(dir)
+	}
+	var l Ledger[C]
+	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || !runName.MatchString(l.Run) || l.App == nil || l.Config.Check() != nil {
+		return nil, damaged(dir)
+	}
+	word := func(s string) bool { return s == "" || platform.IsWord(s) }
+	for _, r := range l.All() {
+		if r == nil {
+			return nil, damaged(dir)
+		}
+		kind := platform.App
+		if r == l.Zone {
+			kind = platform.Zone
+		}
+		if r.Kind != kind || !slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State) || !strings.HasPrefix(r.Name, prefix+l.Run+"-") ||
 			r.ID != "" && !r.usable(r.ID) || r.State == Owned && r.ID == "" || (r.State == Planned || r.State == Creating) && r.ID != "" ||
 			!word(r.Volume) || !word(r.Other) || !word(r.Pod) {
-			return nil, damaged
+			return nil, damaged(dir)
 		}
 	}
 	return &l, nil
@@ -222,7 +256,7 @@ func Reserve[C Setup](root string, c C, class string) (dir string, l *Ledger[C],
 		if e.Name() == lockFile || !e.IsDir() && !runName.MatchString(e.Name()) {
 			continue
 		}
-		old, err := Load[C](filepath.Join(root, e.Name()))
+		old, err := read[anySetup](filepath.Join(root, e.Name()))
 		if err != nil {
 			return "", nil, err // An unknown run can be open.
 		}
