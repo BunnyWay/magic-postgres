@@ -327,14 +327,14 @@ func (s *Session) RecordImage(c ImageCheck) error {
 			return errors.New("image: wrong time")
 		}
 		r.Image = &c
-		if bad = c.Private == Public(r.Spec.Image) || c.Digest != r.Spec.Digest(); bad {
+		if bad = c.Digest != r.Spec.Digest(); bad {
 			r.Image = nil
-			r.problem(now, "the image has the wrong access for its registry, or a different digest")
+			r.problem(now, "the image has a different digest")
 		}
 		return nil
 	})
 	if err == nil && bad {
-		err = errors.New("image: it has the wrong access for its registry, or a different digest")
+		err = errors.New("image: it has a different digest")
 	}
 	return err
 }

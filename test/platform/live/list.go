@@ -77,7 +77,7 @@ type Value struct {
 func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "profile", "registry", "previous_registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme"}
+	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme"}
 	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 
@@ -289,11 +289,8 @@ func digest(image string) string {
 	return platform.Spec{Image: name + ":none@" + sum}.Digest()
 }
 
-// same compares the digests. A result for the private package is no result for the public one,
-// because its pull is different.
-func same(a, b string) bool {
-	return digest(a) != "" && digest(a) == digest(b) && platform.Public(a) == platform.Public(b)
-}
+// same compares the digests. An image from a different place has none here.
+func same(a, b string) bool { return digest(a) != "" && digest(a) == digest(b) }
 
 // public tells if the run uses the text of the README.
 func (r *Run) public() bool { return strings.Contains(r.Command, "{readme}") }

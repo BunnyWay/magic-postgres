@@ -70,7 +70,7 @@ func spec(t *testing.T) string {
 	}
 	v := 0.001
 	s.Profile, s.Disposable = "magic-test", true
-	s.Image = fmt.Sprintf("%s:v1@sha256:%x", platform.Repository, sha256.Sum256([]byte(manifest)))
+	s.Image = fmt.Sprintf("%s:v1@sha256:%x", platform.PublicRepository, sha256.Sum256([]byte(manifest)))
 	s.Allowance = nil
 	s.Prices = platform.Prices{Read: time.Now(), Source: "invented", VolumeGBHour: &v, StorageGBHour: &v, ComputeHour: &v, TransferGB: &v, EndpointHour: &v}
 	return file(t, "spec.json", s)
@@ -111,10 +111,10 @@ func TestRecord(t *testing.T) {
 	r.refused("open", append([]string{"start", "-spec", s}, spend()...)...)
 
 	m := file(t, "manifest.json", []byte(manifest))
-	r.refused("public", "image", "-manifest", m, "-anonymous-status", "200", "-source", "test")
-	r.refused("private", "image", "-manifest", m, "-anonymous-status", "500", "-source", "test")
-	r.refused("private", "image", "-manifest", m, "-source", "test")
-	r.ok("image", "-manifest", m, "-anonymous-status", "401", "-source", "test")
+	r.refused("does not get the image", "image", "-manifest", m, "-anonymous-status", "401", "-source", "test")
+	r.refused("no clear answer", "image", "-manifest", m, "-anonymous-status", "500", "-source", "test")
+	r.refused("no clear answer", "image", "-manifest", m, "-source", "test")
+	r.ok("image", "-manifest", m, "-anonymous-status", "200", "-source", "test")
 
 	list := func(kind platform.Kind, app string, found ...platform.Resource) string {
 		return file(t, "list.json", platform.Listing{Kind: kind, App: app, At: time.Now(), Complete: true, Source: "test", Resources: found})
@@ -204,7 +204,7 @@ func practical(t *testing.T) string {
 		t.Fatal(err)
 	}
 	s.Profile, s.Disposable = "default", true
-	s.Image = fmt.Sprintf("%s:v1@sha256:%x", platform.Repository, sha256.Sum256([]byte(manifest)))
+	s.Image = fmt.Sprintf("%s:v1@sha256:%x", platform.PublicRepository, sha256.Sum256([]byte(manifest)))
 	s.Allowance.USD, s.Allowance.Source = 6, "twice a similar app"
 	return file(t, "spec.json", s)
 }

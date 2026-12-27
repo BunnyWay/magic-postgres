@@ -17,11 +17,11 @@ import (
 )
 
 const usage = `quickstart run -dir FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TAG@sha256:DIGEST
-               -registry ID -public-registry ID [-template sidecar|standalone] [-region DE] [-repo .]
+               -public-registry ID [-template sidecar|standalone] [-region DE] [-repo .]
       Creates one zone and one app for each template, and removes them. This costs money.
 quickstart cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile P
       Removes what a dead run left. It creates nothing.
--registry can read an older private image. The image on Docker Hub needs only -public-registry.
+-public-registry is Docker Hub without a login.
 `
 
 func main() {
@@ -45,7 +45,6 @@ func run(args []string, out, problems io.Writer) int {
 	template := ""
 	if args[0] == "run" {
 		flags.StringVar(&c.Image, "image", "", "")
-		flags.StringVar(&c.Registry, "registry", "", "")
 		flags.StringVar(&c.PublicRegistry, "public-registry", "", "")
 		flags.StringVar(&c.Region, "region", "DE", "")
 		flags.StringVar(&c.Repo, "repo", ".", "")

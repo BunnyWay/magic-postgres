@@ -13,8 +13,8 @@ func TestCodes(t *testing.T) {
 	root, commit := filepath.Join(t.TempDir(), "root"), strings.Repeat("1", 40)
 	image := platform.PublicRepository + ":19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	with := func(command string, more ...string) []string {
-		return append([]string{command, "-image", image, "-previous", platform.Repository + ":19.0-v1@sha256:" + strings.Repeat("cd", 32),
-			"-commit", commit, "-root", root, "-profile", "test", "-registry", "7", "-previous-registry", "42", "-public-registry", "7"}, more...)
+		return append([]string{command, "-image", image, "-previous", platform.PublicRepository + ":19.0-v1@sha256:" + strings.Repeat("cd", 32),
+			"-commit", commit, "-root", root, "-profile", "test", "-registry", "7", "-public-registry", "7"}, more...)
 	}
 	for name, x := range map[string]struct {
 		args []string
@@ -29,8 +29,10 @@ func TestCodes(t *testing.T) {
 		"no such test":      {with("plan", "-only", "x"), 1, "no test has the name"},
 		"no digest":         {with("run", "-image", platform.PublicRepository+":19.0-v2.rc1"), 1, "DIGEST"},
 		"no profile":        {with("run", "-profile", ""), 1, "the profile needs a name"},
-		"no registry":       {with("run", "-registry", "ghcr"), 1, "each registry a number"},
-		"no old registry":   {with("run", "-previous-registry", ""), 1, "each registry a number"},
+		"no registry":       {with("run", "-registry", "docker"), 1, "each registry a number"},
+		"other previous":    {with("run", "-previous", "registry.example/"+image), 1, "DIGEST"},
+		"no previous":       {with("run", "-previous", ""), 1, "Give it with -previous"},
+		"plan without it":   {with("plan", "-previous", "", "-only", "quick-start"), 0, "| quick-start/readme |"},
 		"no production":     {with("run", "-accept-production-terms"), 2, "live plan"},
 		"no results":        {with("table"), 3, "verdict=open"},
 		"record, no run":    {with("record", "-result", "pass"), 1, "needs -only"},

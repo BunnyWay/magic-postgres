@@ -56,7 +56,7 @@ var rules = []rule{
 	// run. The CLI needs the version of its file format, and Go writes a format as 2006-01-02.
 	{name: "date of a run", found: regexp.MustCompile(`\b[0-9]{1,2}\.? ` + months + `\b|\b` + months + `\.? [0-9]{1,4}\b|(?:"version": ")?\b20[0-9]{2}-[0-9]{2}-[0-9]{2}|\b20[0-9]{6}[-T][0-9]{4,6}`),
 		allowed: regexp.MustCompile(`^"version"|^2025-01-31$|^2006-?01-?02`)},
-	{name: "private image", found: regexp.MustCompile(`(?i)\bghcr\.io/bunnyway/[\w./-]+|\bmagic-postgres-candidate\b|\bprivate\s+(?:test|candidate)|\bcandidate\s+image|\bthe\s+candidate\b`)},
+	{name: "private image", found: regexp.MustCompile(`(?i)\bghcr\.io/bunnyway/[\w./-]+|\bmagic-postgres-cand\w*|\bprivate\s+(?:test|candidate)|\bcandidate\s+image|\bthe\s+candidate\b`)},
 	// The test tools have options and fields with the next names.
 	{name: "old test image", found: regexp.MustCompile(`(?i)\bold(?:er)?\s+test\s+image|\bcanary\b=?`), allowed: regexp.MustCompile(`^canary=$`)},
 	{name: "budget", found: regexp.MustCompile(`(?i)[-"]?\b(?:budgets?|allowances?)\b(?:-usd|")?|\b[0-9]+ USD\b`), allowed: regexp.MustCompile(`^-allowance-usd$|^"(?:budget|allowance)"$`)},
@@ -216,9 +216,9 @@ func TestForbiddenTexts(t *testing.T) {
 		{"templates/a/env.template", "private image", "# For a private\ttest"},
 		{"README.md", "private image", "This is for the Private candidate."},
 		{"docs/a.md", "private image", "It passed with the candidate image."},
-		{"docs/a.md", "private image", "docker pull ghcr.io/bunnyway/magic-postgres-candidate:19.0-v1.rc1"},
-		{"docs/a.md", "private image", "Use the package `magic-postgres-candidate`."},
-		{"templates/a/app.template.jsonc", "private image", `"image": "ghcr.io/bunnyway/magic-postgres-candidate:REPLACE_TAG",`},
+		{"docs/a.md", "private image", "docker pull ghcr.io/bunnyway/magic-postgres:19.0-v1.rc1"},
+		{"docs/a.md", "private image", "Use the package `magic-postgres-" + "candidate`."},
+		{"templates/a/app.template.jsonc", "private image", `"image": "ghcr.io/bunnyway/magic-postgres:REPLACE_TAG",`},
 		{"docs/a.md", "old test image", "The old test image cannot restore."},
 		{"docs/a.md", "old test image", "Use the tag canary."},
 		{"docs/a.md", "date of a run", "Test passed at 2026-12-25T10:00:00Z."},

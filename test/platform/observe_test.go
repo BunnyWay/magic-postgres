@@ -108,7 +108,7 @@ func TestCompare(t *testing.T) {
 		"name in capitals":   {"show", `"run-db"`, `"Run-DB"`, "the app does not have this ID"},
 		"not active":         {"show", `"active"`, `"progressing"`, "not active"},
 		"other digest":       {"show", digest, other, "digest"},
-		"other image":        {"show", "bunnyway/magic-postgres@", "bunnyway/magic-postgres-candidate@", "name of the image"},
+		"other image":        {"show", "bunnyway/magic-postgres@", "bunnyway/other@", "name of the image"},
 		"no digest":          {"show", "imageDigest", "digest", "digest"},
 		"digest in capitals": {"show", digest, strings.ToUpper(digest), "digest"},
 		"other registry":     {"show", `"42"`, `"43"`, "registry"},

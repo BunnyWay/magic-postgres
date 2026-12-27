@@ -610,7 +610,7 @@ func (d *Driver) change(ctx context.Context, name string, to Image, before Revis
 	if err := d.live(ctx); err != nil {
 		return Revision{}, err
 	}
-	if err := d.relink(to); err != nil {
+	if err := d.relink(); err != nil {
 		return Revision{}, err
 	}
 	if err := d.configure(to); err != nil {
@@ -679,11 +679,11 @@ func follows(before, after Revision, build string) error {
 	return nil
 }
 
-// relink writes the registry of the image into the file that the CLI saved. For an existing
+// relink writes the registry into the file that the CLI saved. For an existing
 // container, the CLI reads only this file: with the registry in bunny.jsonc alone, it ends
-// well, but the app keeps the old registry. The exact ID in the file also proves that a
+// well, but the app keeps the registry from before. The exact ID in the file also proves that a
 // deployment cannot create a second app.
-func (d *Driver) relink(i Image) error {
+func (d *Driver) relink() error {
 	path := filepath.Join(d.dir, appDir, ".bunny", "app.json")
 	var link map[string]any
 	text, err := os.ReadFile(path)
@@ -695,7 +695,7 @@ func (d *Driver) relink(i Image) error {
 	if db == nil {
 		return stop("BLOCKED: the CLI did not save the container of the database in its folder, so a deployment could use the wrong registry")
 	}
-	db["registry"] = i.Registry
+	db["registry"] = d.spec.Registry
 	if text, err = json.Marshal(link); err != nil {
 		return err
 	}

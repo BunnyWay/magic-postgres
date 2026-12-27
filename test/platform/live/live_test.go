@@ -110,7 +110,7 @@ func TestComplete(t *testing.T) {
 	must(0, os.Remove(old))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
 	must(0, os.WriteFile(old, evidence, 0o600))
-	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-"+digest(r.Image)[7:19]+"-public.md"))))
+	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-"+digest(r.Image)[7:19]+".md"))))
 	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "archive_delay_s 14.2", "| yes, evidence |"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the table does not have %q:\n%s", want, text)
@@ -121,7 +121,7 @@ func TestComplete(t *testing.T) {
 	}
 
 	// The same folder with a different image: nothing counts.
-	r.Image, r.Commit = name("19.0-v2.rc2", "d"), strings.Repeat("2", 40)
+	r.Image, r.Commit = hub("19.0-v2.rc2"), strings.Repeat("2", 40)
 	report, err := r.Table(must(List()))
 	if err != nil {
 		t.Fatal(err)
@@ -198,48 +198,59 @@ func TestDifferentDigest(t *testing.T) {
 	}
 }
 
-// TestPlaces uses the same digest from both places. A result from one place does not count for
-// the other one, because the pull is different.
-func TestPlaces(t *testing.T) {
-	r := newRig(t)
-	r.Only = []string{"retention/default-days", "restore/interrupted"}
-	results := map[string]string{"retention/default-days": passed, "restore/interrupted": passed}
-	r.want(r.start(t.Context()), "open", results)
-	r.calls()
-	public := r.Image
-	r.Image, r.Registry = strings.Replace(public, platform.PublicRepository, platform.Repository, 1), "42"
-	r.want(r.start(t.Context()), "open", results)
-	calls := r.calls()
-	for _, want := range []string{"start retention-default-days", "start restore-interrupted"} {
-		if !slices.Contains(calls, want) {
-			t.Errorf("%q is missing in %q", want, calls)
-		}
-	}
-	for _, image := range []string{public, r.Image} { // The retention tool leaves out the tag.
-		if short := strings.Replace(image, ":19.0-v2.rc1", "", 1); !same(short, image) || same(short, public) == same(short, r.Image) {
-			t.Errorf("%s is not only the same as its own image", short)
-		}
-	}
-
+// TestCheck has wrong options. Nothing starts with them.
+func TestCheck(t *testing.T) {
+	good := newRig(t).Config
 	for name, x := range map[string]struct {
 		change func(*Config)
 		want   string
 	}{
-		"both from Docker Hub": {func(c *Config) {
-			c.Previous, c.PreviousRegistry = strings.Replace(c.Previous, platform.Repository, platform.PublicRepository, 1), "7"
-		}, ""},
-		"no registry for the previous image":    {func(c *Config) { c.PreviousRegistry = "" }, "each registry a number"},
-		"a private registry for Docker Hub":     {func(c *Config) { c.Registry = "42" }, "needs the public registry"},
-		"the public registry for the older one": {func(c *Config) { c.PreviousRegistry = "7" }, "needs a different one"},
-		"a different repository":                {func(c *Config) { c.Image = strings.Replace(c.Image, "bunnyway", "other", 1) }, "need the form"},
-		"no tag":                                {func(c *Config) { c.Image = strings.Replace(c.Image, ":19.0-v2.rc1", "", 1) }, "need the form"},
-		"a different host":                      {func(c *Config) { c.Image = "ghcr.io/" + c.Image }, "need the form"},
+		"all options":                      {func(c *Config) {}, ""},
+		"no previous image":                {func(c *Config) { c.Previous = "" }, ""},
+		"no registry":                      {func(c *Config) { c.Registry = "" }, "each registry a number"},
+		"a different registry":             {func(c *Config) { c.Registry = "42" }, "needs the public registry"},
+		"a different repository":           {func(c *Config) { c.Image = strings.Replace(c.Image, "bunnyway", "other", 1) }, "need the form"},
+		"no tag":                           {func(c *Config) { c.Image = strings.Replace(c.Image, ":"+testedTag, "", 1) }, "need the form"},
+		"a different host":                 {func(c *Config) { c.Image = "registry.example/" + c.Image }, "need the form"},
+		"previous, a different host":       {func(c *Config) { c.Previous = "registry.example/" + c.Previous }, "need the form"},
+		"previous, a different repository": {func(c *Config) { c.Previous = strings.Replace(c.Previous, "magic-postgres", "other", 1) }, "need the form"},
+		"previous, no digest":              {func(c *Config) { c.Previous, _, _ = strings.Cut(c.Previous, "@") }, "need the form"},
+		"previous is the image":            {func(c *Config) { c.Previous = c.Image }, "the same digest"},
 	} {
-		c := newRig(t).Config
+		c := good
 		x.change(&c)
 		if err := c.Check(); x.want == "" && err != nil || x.want != "" && (err == nil || !strings.Contains(err.Error(), x.want)) {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+	// The retention tool leaves out the tag.
+	if short := strings.Replace(good.Image, ":"+testedTag, "", 1); !same(short, good.Image) || same(short, good.Previous) {
+		t.Errorf("%s is not only the same as its own image", short)
+	}
+}
+
+// TestNoPrevious starts without the previous image. Only the runs with an update need it.
+func TestNoPrevious(t *testing.T) {
+	r := newRig(t)
+	r.Previous, r.Only = "", []string{"quick-start", "update/persistence"}
+	report := r.start(t.Context())
+	r.want(report, "open", map[string]string{"quick-start/readme": passed, "update/persistence": passed, "update/plain": "missing"})
+	if !strings.Contains(report.Text(), "-previous is not there") {
+		t.Errorf("the table does not tell the reason:\n%s", report.Text())
+	}
+	r.calls()
+	for _, only := range [][]string{nil, {"update/plain"}, {"long-outage"}, {"crash-restart"}} {
+		r.Only = only
+		_, start := r.Start(t.Context(), must(List()))
+		_, plan := r.Plan(must(List()))
+		for _, err := range []error{start, plan} {
+			if err == nil || !strings.Contains(err.Error(), "needs the previous image") {
+				t.Errorf("%q: got %v", only, err)
+			}
+		}
+	}
+	if calls := r.calls(); calls[0] != "" {
+		t.Errorf("started %q", calls)
 	}
 }
 
@@ -247,42 +258,42 @@ func TestPlaces(t *testing.T) {
 // tool does not ask. The cleanup of an earlier attempt does not wait for a good answer.
 func TestAccess(t *testing.T) {
 	r := newRig(t)
-	r.Only = []string{"restore/interrupted"}
-	for mode, want := range map[string]string{"registry with a login": "without a login", "private image": "wrong answer for bunnyway/",
-		"other digest": "different digest", "public package": "wrong answer for ghcr.io/"} {
+	r.Only = []string{"restore/interrupted", "update/plain"}
+	for mode, want := range map[string]string{"registry with a login": "not the one of Docker Hub without a login",
+		"private image " + testedTag: "does not get " + r.Image, "private image " + previousTag: "does not get " + r.Previous,
+		"other digest " + testedTag: "different digest for " + r.Image, "other digest " + previousTag: "different digest for " + r.Previous} {
 		r.out.Reset()
 		r.mode("access", mode)
-		r.want(r.start(t.Context()), "open", map[string]string{"restore/interrupted": "missing"})
+		r.want(r.start(t.Context()), "open", map[string]string{"restore/interrupted": "missing", "update/plain": "missing", "update/persistence-previous": "missing"})
 		if calls := r.calls(); calls[0] != "" || !strings.Contains(r.out.String(), want) {
 			t.Errorf("%s: started %q\n%s", mode, calls, r.out)
 		}
 	}
+	r.Only = []string{"restore/interrupted"}
 	r.mode("access", "")
 	r.mode("restore-interrupted", "left")
 	r.start(t.Context())
 	r.calls()
-	r.mode("access", "private image")
+	r.mode("access", "private image "+testedTag)
 	r.mode("restore-interrupted", "")
 	if report := r.start(t.Context()); len(report.Left) != 0 || !slices.Equal(r.calls(), []string{"cleanup restore-interrupted"}) {
 		t.Errorf("left: %q\n%s", report.Left, r.out)
 	}
 }
 
-// TestOtherRegistry changes the registry of the previous image, and then the profile. Only the
-// runs that used the old one start again.
-func TestOtherRegistry(t *testing.T) {
+// TestOtherPrevious changes the previous image, and then the account. Only the results with the
+// old value stop counting.
+func TestOtherPrevious(t *testing.T) {
 	r := newRig(t)
 	r.Only = []string{"update/plain"}
 	r.want(r.start(t.Context()), "open", map[string]string{"update/plain": passed})
-	r.calls()
-	t.Setenv("STANDIN_PRIVATE", "43")
-	r.PreviousRegistry = "43"
+	good := r.Config
+	r.Previous = hub("19.0-v1.rc1")
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"update/plain": "missing", "update/persistence-previous": "missing", "update/persistence": passed})
-	r.want(r.start(t.Context()), "open", map[string]string{"update/plain": passed})
-	want := []string{"start update-persistence-previous", "end update-persistence-previous", "start update-plain", "end update-plain"}
-	if calls := r.calls(); !slices.Equal(calls, want) {
-		t.Errorf("got %q", calls)
-	}
+	r.Config = good
+	r.Registry, r.PublicRegistry = "8", "8"
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"update/persistence": "missing"})
+	r.Config = good
 	r.Profile = "other"
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"update/persistence": "missing"})
 }
@@ -436,7 +447,7 @@ func TestLiteralRoot(t *testing.T) {
 func TestCost(t *testing.T) {
 	r := newRig(t)
 	runs := must(List())
-	earlier := Attempt{Key: "crash/fast", Image: name("19.0-v1.rc1", "e"), Commit: strings.Repeat("3", 40), Result: failed, Gone: "evidence", USD: 5000}
+	earlier := Attempt{Key: "crash/fast", Image: hub("19.0-v1.rc1"), PreviousRegistry: "42", Commit: strings.Repeat("3", 40), Result: failed, Gone: "evidence", USD: 5000}
 	put(filepath.Join(r.Root, "crash-fast", "1", attemptFile), string(must(json.Marshal(earlier))))
 	open := must(r.Table(runs)).open(runs)
 	sidecar := runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == "basic/sidecar" })]

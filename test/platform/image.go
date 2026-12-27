@@ -11,8 +11,7 @@ import (
 	"time"
 )
 
-// Registry reads the package of the image. For the private one, an implementation uses a
-// login that can only read, and never puts it into an error.
+// Registry reads the image from Docker Hub.
 type Registry interface {
 	// Manifest returns the exact bytes that the registry has for the digest, and
 	// not for the tag.
@@ -28,10 +27,7 @@ type ImageCheck struct {
 	// Digest is the sum of the manifest that we read, and not the wanted one.
 	Digest    string   `json:"digest"`
 	Platforms []string `json:"platforms,omitempty"`
-	// Private tells that a reader without a login was refused. It must be false for the
-	// image on Docker Hub, and true for the older ones.
-	Private bool   `json:"private"`
-	Source  string `json:"source"`
+	Source    string   `json:"source"`
 }
 
 const maxManifest = 4 << 20
@@ -51,10 +47,8 @@ func checkImage(ctx context.Context, r Registry, image, source string, now time.
 	public, err := r.Anonymous(ctx, image)
 	switch {
 	case err != nil:
-		return none, errors.New("image: the registry does not say if the package is private")
-	case public && !Public(image):
-		return none, errors.New("image: the package is public. Stop, and see docs/maintainers/publishing.md")
-	case !public && Public(image):
+		return none, errors.New("image: the registry gives no clear answer to a reader without a login")
+	case !public:
 		return none, errors.New("image: a reader without a login does not get the image from Docker Hub")
 	}
 	text, err := r.Manifest(ctx, image)
@@ -64,7 +58,7 @@ func checkImage(ctx context.Context, r Registry, image, source string, now time.
 	if len(text) > maxManifest {
 		return none, errors.New("image: the manifest is too large")
 	}
-	c := ImageCheck{At: now, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(text)), Private: !public, Source: source}
+	c := ImageCheck{At: now, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(text)), Source: source}
 	if c.Digest != want {
 		return none, fmt.Errorf("image: the manifest has the digest %s, and not %s", c.Digest, want)
 	}

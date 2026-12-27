@@ -55,7 +55,7 @@ func run(args []string, out, problems io.Writer) int {
 	switch args[0] {
 	case "plan", "run":
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
-		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
+		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.IntVar(&c.Minutes, "minutes", 30, "time limit of the test, without the cleanup")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")

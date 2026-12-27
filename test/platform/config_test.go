@@ -60,8 +60,8 @@ func TestTemplates(t *testing.T) {
 				"other region":     {`["DE"]`, `["NY"]`, "region"},
 				"two regions":      {`["DE"]`, `["DE", "NY"]`, "region"},
 				"two instances":    {`"max": 1`, `"max": 2`, "instance"},
-				"other tag":        {"magic-postgres-candidate:19.0-v2.rc1@", "magic-postgres-candidate:19.0-v2.rc2@", "image"},
-				"no digest":        {"magic-postgres-candidate:19.0-v2.rc1@sha256:0123456789abcdef", "magic-postgres-candidate:19.0-v2.rc1", "image"},
+				"other tag":        {"magic-postgres:19.0-v2.rc1@", "magic-postgres:19.0-v2.rc2@", "image"},
+				"no digest":        {"magic-postgres:19.0-v2.rc1@sha256:0123456789abcdef", "magic-postgres:19.0-v2.rc1", "image"},
 				"no registry":      {`"registry": "11"`, `"registry": ""`, "registry"},
 				"larger volume":    {`"size": 5`, `"size": 6`, "volume"},
 				"size as text":     {`"size": 5`, `"size": "5"`, "form"},
@@ -159,7 +159,7 @@ func TestSimulatedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &rig{Session: s, t: t, clock: c}
-	r.ok(r.RecordImage(ImageCheck{At: c.Now(), Digest: testSpec(Sidecar).Digest(), Private: true, Source: "test"}))
+	r.ok(r.RecordImage(ImageCheck{At: c.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 	r.empty()
 	name, err := r.Plan(App, "db")
 	r.ok(err)

@@ -58,7 +58,7 @@ func run(args []string, out, problems io.Writer) int {
 	specification := func() { flags.StringVar(&spec, "spec", "", "file with the specification of the large run") }
 	config := func() {
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
-		flags.StringVar(&c.Image, "image", "", "private image with a tag and a digest")
+		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.IntVar(&c.GB, "gb", 2, "size of each volume")
 		specification()

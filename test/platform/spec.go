@@ -30,13 +30,11 @@ const (
 	// The command live compares the sum of a round with it, and each run its own cost.
 	RoundLimit = scale.RoundLimit
 
-	// A run accepts an image from these two places only. PublicRepository is on Docker Hub, and
-	// a reader without a login must get the image. Repository has the older images. It is
-	// private, and such a reader must be refused.
+	// PublicRepository is on Docker Hub. A run accepts an image from this place only, and a reader
+	// without a login must get it.
 	PublicRepository = "bunnyway/magic-postgres"
-	Repository       = "ghcr.io/bunnyway/magic-postgres-candidate"
 	// ImageForm is the name of an image, for an error.
-	ImageForm = PublicRepository + ":TAG@sha256:DIGEST or " + Repository + ":TAG@sha256:DIGEST"
+	ImageForm = PublicRepository + ":TAG@sha256:DIGEST"
 
 	// stored and sent are multiples of the data, from the package scale.
 	stored = 4
@@ -177,9 +175,9 @@ var (
 	word = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\z`)
 	// imageName has a tag too, because the CLI always sends one. Only the digest
 	// selects the image.
-	imageName = regexp.MustCompile(`^(?:` + PublicRepository + `|` + regexp.QuoteMeta(Repository) + `):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@(sha256:[0-9a-f]{64})\z`)
-	// reported is a name from the platform. It can be without the tag and the host.
-	reported = regexp.MustCompile(`^(?:` + PublicRepository + `|(?:ghcr\.io/)?bunnyway/magic-postgres-candidate)(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@(sha256:[0-9a-f]{64})\z`)
+	imageName = regexp.MustCompile(`^` + PublicRepository + `:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@(sha256:[0-9a-f]{64})\z`)
+	// reported is a name from the platform. It can be without the tag.
+	reported = regexp.MustCompile(`^` + PublicRepository + `(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@(sha256:[0-9a-f]{64})\z`)
 	secret   = regexp.MustCompile(`(?i)://[^/\s]*@|(password|passwd|secret|token|access_?key|api[_-]?key)["']?\s*[:=]|bearer\s|gh[a-z]_[a-z0-9]{10}|github_pat_|eyJ[a-z0-9_-]{10}|-----BEGIN|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[0-9a-f]{8}-`)
 )
 
@@ -202,11 +200,6 @@ func (s Spec) Digest() string {
 		return m[1]
 	}
 	return ""
-}
-
-// Public tells if the image is the one on Docker Hub. The name can be without the tag.
-func Public(image string) bool {
-	return strings.HasPrefix(image, PublicRepository+":") || strings.HasPrefix(image, PublicRepository+"@")
 }
 
 // Shown is the name that the platform shows for an image: without the host and the tag. An
