@@ -26,6 +26,7 @@ const (
 // Find looks in the complete account for exactly this resource, and learns its ID.
 // The name is random, and no resource had it before the run.
 func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
+	fit := Stop(r.Name + ": the name and the ID do not belong together, so nothing is changed")
 	op := platform.ListApps
 	if r.Kind == platform.Zone {
 		op = platform.ListZones
@@ -41,7 +42,7 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 	var found []string
 	for _, x := range list {
 		if r.ID != "" && (x.ID == r.ID && x.Name != r.Name || x.Name == r.ID) {
-			return false, Stop(r.Name + ": the ID and the name do not belong together, so nothing is changed")
+			return false, fit
 		}
 		if x.Name != r.Name {
 			continue
@@ -51,13 +52,13 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 		}
 		found = append(found, x.ID)
 	}
-	several := Stop(r.Name + ": more than one resource has this name. A person must look at them")
 	if r.ID == "" {
 		if len(found) == 0 || r.State != Creating {
 			return len(found) > 0, nil // Before the creation, true means that the name is not free.
 		}
 		if len(found) > 1 {
-			return false, several // Nobody knows which one is from this run.
+			// Nobody knows which one is from this run.
+			return false, Stop(r.Name + ": more than one app or zone has this name. A person must look at them")
 		}
 		r.ID, r.State = found[0], Owned
 		return true, s.Save()
@@ -67,8 +68,8 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 		switch {
 		case id == r.ID:
 			there = true
-		case slices.ContainsFunc(s.Book.All(), func(o *Resource) bool { return o.ID == id }):
-		case r.Name == s.Book.App.Name && !s.Book.StartAsked.IsZero():
+		case slices.ContainsFunc(s.all(), func(o *Resource) bool { return o.ID == id }):
+		case !s.Book.StartAsked.IsZero() && r.Name == s.Book.App.Name:
 			s.Book.Extra = append(s.Book.Extra, &Resource{Kind: platform.App, Name: r.Name, State: Owned, ID: id, Began: s.Book.StartAsked})
 			if err := s.Save(); err != nil {
 				return false, err
@@ -77,22 +78,27 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 				return false, Stop(r.Name + ": the start created a second app. The cleanup removes both")
 			}
 		default:
-			return false, several
+			return false, fit
 		}
 	}
 	return there, nil
 }
 
-// Create proves that the name is free, and saves the intent. After an error, the
-// resource can still exist, so the test stops, and the cleanup looks for it.
-func (s *Session[C]) Create(ctx context.Context, r *Resource, dir string, args []string) error {
+// Begin proves that the name is free, and saves the intent. After it, the resource can exist.
+func (s *Session[C]) Begin(ctx context.Context, r *Resource) error {
 	if there, err := s.Find(ctx, r); err != nil {
 		return err
 	} else if there {
 		return Stop("a resource already has the name " + r.Name)
 	}
 	r.State, r.Began = Creating, time.Now().UTC()
-	if err := s.Save(); err != nil {
+	return s.Save()
+}
+
+// Create begins, and creates the resource. After an error, it can still exist, so the test
+// stops, and the cleanup looks for it.
+func (s *Session[C]) Create(ctx context.Context, r *Resource, dir string, args []string) error {
+	if err := s.Begin(ctx, r); err != nil {
 		return err
 	}
 	if err := s.change(ctx, dir, args); err != nil {
@@ -303,14 +309,14 @@ func (s *Session[C]) NewZone(ctx context.Context) (endpoint, key string, err err
 	if err := s.Create(ctx, s.Book.Zone, EmptyDir, args); err != nil {
 		return "", "", err
 	}
-	if err := s.isolated(ctx); err != nil {
+	if err := s.Isolated(ctx, s.Book.Zone, Region); err != nil {
 		return "", "", err
 	}
 	return s.credentials(ctx)
 }
 
-// isolated proves the region of the zone, and that it has no pull zone.
-func (s *Session[C]) isolated(ctx context.Context) error {
+// Isolated proves the region of the zone, and that it has no pull zone.
+func (s *Session[C]) Isolated(ctx context.Context, r *Resource, region string) error {
 	reply, err := s.Read(ctx, platform.ListZones, &Resource{})
 	if err != nil {
 		return err
@@ -324,8 +330,8 @@ func (s *Session[C]) isolated(ctx context.Context) error {
 		return platform.Plain("the list of the zones does not have the known form")
 	}
 	for _, z := range zones {
-		if strings.Trim(string(z.ID), `"`) == s.Book.Zone.ID {
-			if z.Region != Region || z.PullZones == nil || len(*z.PullZones) > 0 {
+		if strings.Trim(string(z.ID), `"`) == r.ID {
+			if z.Region != region || z.PullZones == nil || len(*z.PullZones) > 0 {
 				return platform.Plain("the zone has a different region, or there is no proof that it has no pull zone")
 			}
 			return nil

@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
 )
 
 // The stand-ins are this test program with a different name. A tool gives the evidence in
@@ -203,7 +203,7 @@ func tool(name string, args []string) int {
 	}
 	source := recorded(name, args)
 	put(filepath.Join(os.Getenv("STANDIN"), "used", filepath.Base(filepath.Dir(source))), "")
-	sum, _ := quickstart.Sum(option("-repo"))
+	sum, _ := guides.Sum(option("-repo"))
 	if mode(key) == "text" {
 		sum = strings.Repeat("0", 64)
 	}

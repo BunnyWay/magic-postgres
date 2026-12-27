@@ -22,7 +22,7 @@ import (
 	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
 )
 
 // Config is what the operator selects. It has no field for a secret.
@@ -232,7 +232,7 @@ func (c Config) text(r *Run) (string, error) {
 	if !r.public() {
 		return "", nil
 	}
-	sum, err := quickstart.Sum(c.Repo)
+	sum, err := guides.Sum(c.Repo)
 	if err != nil {
 		return "", errors.New("the README and its files are not readable. Select the repository with -repo")
 	}

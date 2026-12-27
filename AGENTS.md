@@ -55,6 +55,7 @@ The live tools share these parts. Use them, and do not write a copy:
 | `PublicRepository`, `Shown`, `Digest`: names of images | `test/platform/spec.go` |
 | The runner: starts the CLI with a time limit, looks for secrets, asks the tool if a command is permitted, and sends a long script in parts | `test/platform/base/README.md` |
 | `Ledger`: the names of all resources, on the disk before each creation. `Session`: creates and proves them, and does the cleanup. | `test/platform/base/README.md` |
+| `Sum`: the sum of the texts with the commands for a customer. Each shared check is one folder in `test/platform/checks`. | `test/platform/checks/guides/guides.go` |
 
 ## Which tests to run
 

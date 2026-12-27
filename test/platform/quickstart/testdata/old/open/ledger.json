@@ -1,0 +1,19 @@
+{
+  "run": "86b0d392",
+  "profile": "test",
+  "resources": [
+    {
+      "kind": "zone",
+      "name": "mpg-qs-86b0d392-sidecar",
+      "began": "2026-12-27T16:08:30.276133592Z",
+      "id": "123",
+      "gone": false
+    },
+    {
+      "kind": "app",
+      "name": "mpg-qs-86b0d392-sidecar",
+      "began": "2026-12-27T16:08:30.352825761Z",
+      "gone": false
+    }
+  ]
+}

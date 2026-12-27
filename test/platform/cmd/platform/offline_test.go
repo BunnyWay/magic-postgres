@@ -264,7 +264,6 @@ var noTools = []string{tree + "/bunny", planner, plans, tree + "/fake", liveList
 // oldImports has the imports of a tool that must go away. The list only gets shorter:
 // move what two tools need to the base or to the shared checks.
 var oldImports = map[string][]string{
-	liveList:                {tree + "/quickstart"},
 	tree + "/recoveryguard": {drill, tree + "/reliability", tree + "/retention", tree + "/update"},
 	tree + "/reliability":   {drill},
 	tree + "/retention":     {drill},
@@ -405,6 +404,7 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 		{checks + "/facts/facts.go", tree + "/update", "a shared check must not need " + tree + "/update"},
 		{checks + "/facts/facts.go", tree + "/fake", "a shared check must not need " + tree + "/fake"},
 		{liveList + "/run.go", tree + "/tls", "the list only starts it"},
+		{liveList + "/run.go", tree + "/quickstart", "the list only starts it"},
 		{liveList + "/run.go", plans, "imports the planning tool"},
 		{tree + "/tls/driver.go", plans, "imports the planning tool"},
 		{tree + "/tls/driver_test.go", tree + "/fake", "imports the planning tool"},

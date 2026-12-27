@@ -3,8 +3,6 @@ package quickstart
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -23,6 +21,8 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
 )
 
 // Config is what the operator selects. It has no field for a secret.
@@ -48,11 +48,13 @@ type Timing struct {
 	Query, Ready time.Duration
 	// Late is how long an app can appear after a creation without an answer.
 	Late, Gone time.Duration
+	// Work ends the test, but not the cleanup.
+	Work time.Duration
 }
 
 // Normal is for a real run.
 var Normal = Timing{Poll: 2 * time.Second, Call: time.Minute, Change: 5 * time.Minute, Prompt: 30 * time.Second,
-	Query: 15 * time.Minute, Ready: 10 * time.Minute, Late: 15 * time.Minute, Gone: 10 * time.Minute}
+	Query: 15 * time.Minute, Ready: 10 * time.Minute, Late: 15 * time.Minute, Gone: 10 * time.Minute, Work: base.Normal.Work}
 
 // The app beside the database is a web client for PostgreSQL. It has psql, and uses DATABASE_URL.
 const (
@@ -66,14 +68,41 @@ const psqlImage = "postgres:19-trixie"
 
 // Resource is an app or a zone of this run. Its name is on the disk before its creation.
 type Resource struct {
-	Kind   platform.Kind `json:"kind"`
-	Name   string        `json:"name"`
-	Began  time.Time     `json:"began"`
-	ID     string        `json:"id,omitzero"`
-	Volume string        `json:"volume,omitzero"`
+	base.Resource
 	// Address is the public address of an app, or "none". It is empty if nobody could read it.
-	Address string `json:"address,omitzero"`
-	Gone    bool   `json:"gone"`
+	Address string
+}
+
+// saved is the form of a resource in the ledger and in the evidence. Old runs have it, so it never changes.
+type saved struct {
+	Kind    platform.Kind `json:"kind"`
+	Name    string        `json:"name"`
+	Began   time.Time     `json:"began"`
+	ID      string        `json:"id,omitzero"`
+	Volume  string        `json:"volume,omitzero"`
+	Address string        `json:"address,omitzero"`
+	Gone    bool          `json:"gone"`
+}
+
+// MarshalJSONTo writes the form saved.
+func (x *Resource) MarshalJSONTo(to *jsontext.Encoder) error {
+	return json.MarshalEncode(to, saved{x.Kind, x.Name, x.Began, x.ID, x.Volume, x.Address, x.State == base.Gone})
+}
+
+// UnmarshalJSONFrom reads the form saved. Each resource in a ledger can exist until the proof of its end.
+func (x *Resource) UnmarshalJSONFrom(from *jsontext.Decoder) error {
+	var y saved
+	if err := json.UnmarshalDecode(from, &y); err != nil {
+		return err
+	}
+	state := base.Owned
+	if y.Gone {
+		state = base.Gone
+	} else if y.ID == "" {
+		state = base.Creating
+	}
+	*x = Resource{base.Resource{Kind: y.Kind, Name: y.Name, State: state, ID: y.ID, Volume: y.Volume, Began: y.Began}, y.Address}
+	return nil
 }
 
 // Ledger is enough for a cleanup by a different process. It has no secret.
@@ -125,12 +154,13 @@ type run struct {
 	text    *Text
 	book    Ledger
 	secrets []string
+	shared  *base.Session[setup]
 }
 
 // Run does the quick start one time with each template, and always the cleanup. The end of
 // ctx stops the test, but not the cleanup.
 func Run(ctx context.Context, c Config) (s Summary, err error) {
-	r := &run{Config: c, book: Ledger{Run: random(4), Profile: c.Profile}}
+	r := &run{Config: c, book: Ledger{Run: base.RandomHex(4), Profile: c.Profile}}
 	if (platform.Spec{Image: c.Image}).Digest() == "" {
 		return s, errors.New("the image needs the form " + platform.ImageForm)
 	}
@@ -147,7 +177,7 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 			return s, fmt.Errorf("the template %q is unknown", name)
 		}
 	}
-	sum, err := Sum(c.Repo)
+	sum, err := guides.Sum(c.Repo)
 	if err != nil {
 		return s, err
 	}
@@ -175,52 +205,38 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 	if s.Revision, s.Uncommitted, err = revision(ctx, c.Repo); err != nil {
 		return s, err
 	}
-	if err := errors.Join(os.MkdirAll(filepath.Dir(r.Dir), 0o700), os.Mkdir(r.Dir, 0o700)); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(r.Dir), 0o700), os.Mkdir(r.Dir, 0o700), os.Mkdir(filepath.Join(r.Dir, base.EvidenceDir), 0o700)); err != nil {
 		return s, err
 	}
-	unlock, err := r.lock()
-	if err != nil {
-		return s, err
-	}
-	defer unlock()
-	if err := errors.Join(r.save(), r.command(), r.client(ctx)); err != nil {
-		return s, err
-	}
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("the script stopped: %v", p)
+	var changed error
+	err = r.session().Frame(ctx, r.Time.Work, "summary.json", func(ctx context.Context) error {
+		// Only below the lock: a cleanup at this time must not find a ledger that is free.
+		if err := errors.Join(r.Save(), r.command(), r.client(ctx)); err != nil {
+			return err
 		}
-		left := r.cleanup(ctx)
-		if s.Cleanup = "complete"; left != nil {
-			s.Cleanup = "incomplete"
+		var problems []error
+		for _, name := range c.Templates {
+			a := &App{Result: "fail", Commands: []string{}, Proofs: []string{}}
+			s.Apps[name] = a
+			if err := r.template(ctx, name, a); err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", name, err))
+				continue
+			}
+			a.Result = "pass"
 		}
-		err = errors.Join(err, left)
-		if now, bad := Sum(c.Repo); bad != nil || now != sum {
-			err = errors.Join(err, errors.New("the text changed during the run"))
+		return errors.Join(problems...)
+	}, func(end base.End) any {
+		s.Result, s.Cleanup, s.Ended, s.Resources = end.Result, end.Cleanup, end.At, r.book.Resources
+		if end.Problems != "" {
+			s.Problems = strings.Split(r.redact(end.Problems), "\n")
 		}
-		if s.Result, s.Ended, s.Resources = "pass", time.Now().UTC(), r.book.Resources; err != nil {
-			s.Result, s.Problems = "fail", strings.Split(r.redact(err.Error()), "\n")
+		if now, bad := guides.Sum(c.Repo); bad != nil || now != sum {
+			changed = errors.New("the text changed during the run")
+			s.Result, s.Problems = "fail", append(s.Problems, changed.Error())
 		}
-		text, bad := json.Marshal(s, jsontext.WithIndent("  "), json.Deterministic(true))
-		if bad == nil && r.redact(string(text)) != string(text) {
-			bad = errors.New("a secret is in the evidence, so it is not saved")
-		}
-		if bad == nil {
-			bad = errors.Join(os.Mkdir(filepath.Join(r.Dir, "evidence"), 0o700), os.WriteFile(filepath.Join(r.Dir, "evidence", "summary.json"), append(text, '\n'), 0o600))
-		}
-		err = errors.Join(err, bad)
-	}()
-	var problems []error
-	for _, name := range c.Templates {
-		a := &App{Result: "fail", Commands: []string{}, Proofs: []string{}}
-		s.Apps[name] = a
-		if err := r.template(ctx, name, a); err != nil {
-			problems = append(problems, fmt.Errorf("%s: %w", name, err))
-			continue
-		}
-		a.Result = "pass"
-	}
-	return s, errors.Join(problems...)
+		return s
+	})
+	return s, errors.Join(err, changed)
 }
 
 var number = regexp.MustCompile(`^[0-9]{1,18}\z`)
@@ -246,20 +262,14 @@ func outside(dir string) (string, error) {
 	if err != nil {
 		return "", errors.New("the folder of the run has a link that leads to nothing")
 	}
-	for up := there; ; up = filepath.Dir(up) {
-		for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
-			if _, err := os.Lstat(filepath.Join(up, name)); !errors.Is(err, os.ErrNotExist) {
-				return "", fmt.Errorf("the folder of the run must not be in a repository, or below settings of the CLI: %s has %s", up, name)
-			}
-		}
-		if up == filepath.Dir(up) {
-			dir = filepath.Join(there, rest)
-			if strings.Contains(dir, ":") {
-				return "", fmt.Errorf("the folder of the run must not have a colon, because it is in PATH: %s", dir)
-			}
-			return dir, nil
-		}
+	if err := base.Apart(there); err != nil {
+		return "", fmt.Errorf("the folder of the run must not be in a repository, or below settings of the CLI: %w", err)
 	}
+	dir = filepath.Join(there, rest)
+	if strings.Contains(dir, ":") {
+		return "", fmt.Errorf("the folder of the run must not have a colon, because it is in PATH: %s", dir)
+	}
+	return dir, nil
 }
 
 func revision(ctx context.Context, repo string) (string, bool, error) {
@@ -271,44 +281,78 @@ func revision(ctx context.Context, repo string) (string, bool, error) {
 	return strings.TrimSpace(string(head)), len(changes) > 0, err
 }
 
-// lock stops a cleanup during the run, and a second cleanup.
-func (r *run) lock() (func(), error) {
-	f, err := os.OpenFile(filepath.Join(r.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
+// setup is the profile of the CLI. The base needs nothing more, because the text makes the apps.
+type setup string
+
+func (setup) Check() error      { return nil }
+func (s setup) Account() string { return string(s) }
+func (setup) Parts() base.Parts { return base.Parts{Volume: "postgres-data"} }
+
+// session has the shared parts for this run.
+func (r *run) session() *base.Session[setup] {
+	if r.shared == nil {
+		os.Mkdir(filepath.Join(r.Dir, base.EmptyDir), 0o700) // A run of an older build has none. Without it, no command starts.
+		t := base.Normal
+		t.Poll, t.Call, t.Change, t.Ready, t.Gone, t.Late = r.Time.Poll, r.Time.Call, r.Time.Change, r.Time.Ready, r.Time.Gone, r.Time.Late
+		r.shared = &base.Session[setup]{Runner: r.runner(r.Dir), Book: &base.Ledger[setup]{Config: setup(r.Profile)}, Class: base.ClassPlatform, Time: t, Own: r}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, errors.New("a different process uses this run")
-	}
-	return func() {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // A child between fork and exec has the file too.
-		f.Close()
-	}, nil
+	return r.shared
 }
 
-func (r *run) save() error {
-	text, err := json.Marshal(r.book, jsontext.WithIndent("  "))
-	if err != nil {
-		return err
+func (r *run) runner(dir string) base.Runner {
+	return base.Runner{CLI: base.Process{Program: r.CLI, Home: r.Home}, Dir: dir, Permit: r.permit, Log: func(line string) { r.log("%s", line) }}
+}
+
+// permit has all commands that are not in the text. Only the cleanup deletes, and only an ID of the ledger.
+func (r *run) permit(_ string, args []string) error {
+	is := func(words string, more ...string) bool {
+		return slices.Equal(args, slices.Concat(strings.Fields(words), more, []string{"--profile", r.Profile, "--output", "json"}))
 	}
-	path := filepath.Join(r.Dir, "ledger.json")
-	return errors.Join(os.WriteFile(path+".new", append(text, '\n'), 0o600), os.Rename(path+".new", path))
+	ok := slices.Equal(args, []string{"--version"}) || is("apps registries list") || is("apps list") || is("storage zones list")
+	for _, x := range r.book.Resources {
+		closing := r.shared != nil && r.shared.Closing
+		if x.State != base.Owned {
+			continue
+		}
+		if x.Kind == platform.Zone {
+			ok = ok || closing && is("storage zones delete", x.ID, "--force")
+			continue
+		}
+		ok = ok || is("apps volumes list --id", x.ID) || is("apps endpoints list --id", x.ID) || is("api GET", "/mc/apps/"+x.ID) || closing && is("apps delete --id", x.ID, "--force")
+	}
+	if !ok {
+		return base.Stop("the command is not permitted at this moment of the run")
+	}
+	return nil
+}
+
+// Save writes the ledger.
+func (r *run) Save() error { return base.WriteJSON(filepath.Join(r.Dir, base.LedgerFile), r.book) }
+
+// All returns the apps, and then the zones.
+func (r *run) All() (list []*base.Resource) {
+	for _, kind := range []platform.Kind{platform.App, platform.Zone} {
+		for _, x := range r.book.Resources {
+			if x.Kind == kind {
+				list = append(list, &x.Resource)
+			}
+		}
+	}
+	return list
 }
 
 // private has all files with secrets, and is the home folder of the commands.
-func (r *run) private() string { return filepath.Join(r.Dir, "private") }
-
-func random(bytes int) string {
-	b := make([]byte, bytes)
-	rand.Read(b)
-	return hex.EncodeToString(b)
-}
+func (r *run) private() string { return filepath.Join(r.Dir, base.PrivateDir) }
 
 func (r *run) secret() string {
-	s := random(24)
-	r.secrets = append(r.secrets, s)
+	s := base.RandomHex(24)
+	r.hide(s)
 	return s
+}
+
+func (r *run) hide(secret string) {
+	r.secrets = append(r.secrets, secret)
+	r.session().Hide(secret)
 }
 
 func (r *run) redact(text string) string {
@@ -341,6 +385,7 @@ func (r *run) client(ctx context.Context) error {
 	if !slices.Contains(r.Templates, Standalone) {
 		return nil
 	}
+	r.log("# Download psql")
 	ctx, cancel := context.WithTimeout(ctx, r.Time.Change)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", "pull", "-q", psqlImage)
@@ -357,25 +402,10 @@ func (r *run) environment(home string) []string {
 	return []string{"HOME=" + home, "PATH=" + filepath.Join(r.Dir, "path") + ":" + os.Getenv("PATH"), "NO_COLOR=1", "TERM=xterm", "LC_ALL=C.UTF-8"}
 }
 
-// read starts the CLI for a command that is not in the text. It returns only stdout.
-func (r *run) read(ctx context.Context, args ...string) (out []byte, code int, err error) {
-	ctx, cancel := context.WithTimeout(ctx, r.Time.Call)
-	defer cancel()
-	if args[0] != "--version" {
-		args = append(args, "--profile", r.Profile, "--output", "json")
-	}
-	r.log("bunny %s", strings.Join(args, " "))
-	cmd := exec.CommandContext(ctx, r.CLI, args...)
-	cmd.Dir, cmd.Env, cmd.WaitDelay = "/", r.environment(r.Home), time.Second
-	group(cmd)
-	out, err = cmd.Output()
-	if e, ok := errors.AsType[*exec.ExitError](err); ok && e.Exited() {
-		return out, e.ExitCode(), nil
-	}
-	if err != nil {
-		err = fmt.Errorf("bunny %s did not end normally", args[0])
-	}
-	return out, 0, err
+// early starts a command before the run has a folder.
+func (r *run) early(ctx context.Context, args ...string) (base.Reply, error) {
+	runner := r.runner("/")
+	return runner.Call(ctx, "", r.Time.Call, args, strings.Join(args, " "))
 }
 
 // group stops a command together with its children. Ctrl-C does not reach it.
@@ -385,9 +415,9 @@ func group(cmd *exec.Cmd) {
 }
 
 func (r *run) version(ctx context.Context) (string, error) {
-	out, code, err := r.read(ctx, "--version")
-	words := strings.Fields(string(out))
-	if err != nil || code != 0 || len(words) == 0 {
+	reply, err := r.early(ctx, "--version")
+	words := strings.Fields(string(reply.Out))
+	if err != nil || reply.Code != 0 || len(words) == 0 {
 		return "", errors.New("the CLI does not show its version")
 	}
 	return words[0], nil
@@ -395,7 +425,7 @@ func (r *run) version(ctx context.Context) (string, error) {
 
 // noCredential proves that the pull of the image uses no login.
 func (r *run) noCredential(ctx context.Context) error {
-	out, _, err := r.read(ctx, "apps", "registries", "list")
+	reply, err := r.early(ctx, "apps", "registries", "list", "--profile", r.Profile, "--output", "json")
 	if err != nil {
 		return err
 	}
@@ -405,7 +435,7 @@ func (r *run) noCredential(ctx context.Context) error {
 		User   *string `json:"username"`
 		Public bool    `json:"public"`
 	}
-	if json.Unmarshal(out, &list) != nil {
+	if json.Unmarshal(reply.Out, &list) != nil {
 		return errors.New("the list of the registries is not readable")
 	}
 	for _, x := range list {
@@ -416,96 +446,31 @@ func (r *run) noCredential(ctx context.Context) error {
 	return errors.New("the image needs the registry of Docker Hub without a login. Nothing started")
 }
 
-var errTwice = errors.New("more than one app or zone has this name. A person must look at it")
-
-// find returns the ID of a resource in the complete list, or nothing. With two of the same name,
-// nobody knows which one is from this run, so it selects none.
-func (r *run) find(ctx context.Context, x *Resource) (string, error) {
-	op, args := platform.ListApps, []string{"apps", "list"}
-	if x.Kind == platform.Zone {
-		op, args = platform.ListZones, []string{"storage", "zones", "list"}
-	}
-	out, code, err := r.read(ctx, args...)
-	if err != nil || code != 0 {
-		return "", errors.Join(err, errors.New("the list of the account is not readable"))
-	}
-	list, err := platform.ParseList(op, out)
-	if err != nil {
-		return "", err
-	}
-	found := ""
-	for _, y := range list {
-		if y.Name == x.Name || x.ID != "" && y.ID == x.ID {
-			if y.Name != x.Name || x.ID != "" && y.ID != x.ID {
-				return "", fmt.Errorf("%s: the name and the ID do not belong together. A person must look at it", x.Name)
-			}
-			if found != "" {
-				return "", fmt.Errorf("%s: %w", x.Name, errTwice)
-			}
-			found = y.ID
-		}
-	}
-	return found, nil
-}
-
-func (r *run) volumes(ctx context.Context, x *Resource) (ids []string, err error) {
-	out, code, err := r.read(ctx, "apps", "volumes", "list", "--id", x.ID)
-	var list []struct {
-		ID string `json:"id"`
-	}
-	if err != nil || code != 0 || json.Unmarshal(out, &list) != nil || list == nil {
-		return nil, errors.Join(err, errors.New("the list of the volumes is not readable"))
-	}
-	for _, v := range list {
-		ids = append(ids, v.ID)
-	}
-	return ids, nil
-}
-
 // address reads the public address of an app. An endpoint without one is an error, and "none" is
 // an app without an endpoint.
 func (r *run) address(ctx context.Context, x *Resource) error {
-	out, code, err := r.read(ctx, "apps", "endpoints", "list", "--id", x.ID)
+	reply, err := r.session().Read(ctx, platform.ListEndpoints, &x.Resource)
 	var list []struct {
 		Host string `json:"host"`
 	}
-	if err != nil || code != 0 || json.Unmarshal(out, &list) != nil || list == nil {
+	if err != nil || json.Unmarshal(reply.Out, &list) != nil || list == nil {
 		return errors.Join(err, errors.New("the list of the endpoints is not readable"))
 	}
 	if len(list) == 0 {
 		x.Address = "none"
-		return r.save()
+		return r.Save()
 	}
 	m := publicAddress.FindStringSubmatch(list[0].Host)
 	if len(list) > 1 || m == nil {
 		return errors.New("the app does not have exactly one public address with the port 5432")
 	}
 	x.Address = m[1]
-	return r.save()
+	return r.Save()
 }
 
-// until looks again until look is true. The error is the one of the last look. A second resource
-// with the same name does not go away, so it stops at once.
+// until is the wait of the base.
 func (r *run) until(ctx context.Context, limit time.Duration, what string, look func() (bool, error)) error {
-	for end := time.Now().Add(limit); ; {
-		ok, err := look()
-		if ok && err == nil {
-			return nil
-		}
-		if errors.Is(err, errTwice) {
-			return err
-		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("stopped during the wait for %s", what)
-		}
-		if time.Now().After(end) {
-			return errors.Join(fmt.Errorf("no %s in %s", what, limit.Round(time.Second)), err)
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(r.Time.Poll):
-		}
-	}
+	return r.session().Until(ctx, limit, what, look)
 }
 
 // One template ----------------------------------------------------------------
@@ -586,30 +551,29 @@ func (p *person) all(ctx context.Context, lines ...string) error {
 // begin proves that the name is free, and writes it on the disk before the creation. So each
 // name in the ledger belongs to this run.
 func (r *run) begin(ctx context.Context, kind platform.Kind, name string) (*Resource, error) {
-	x := &Resource{Kind: kind, Name: name}
-	if id, err := r.find(ctx, x); err != nil {
-		return nil, err
-	} else if id != "" {
-		return nil, fmt.Errorf("a different %s already has the name %s", kind, name)
-	}
-	x.Began = time.Now().UTC()
+	x := &Resource{Resource: base.Resource{Kind: kind, Name: name, State: base.Planned}}
 	r.book.Resources = append(r.book.Resources, x)
-	return x, r.save()
+	err := r.session().Begin(ctx, &x.Resource)
+	if x.State == base.Planned { // The name is not free, or nobody knows it.
+		r.book.Resources = r.book.Resources[:len(r.book.Resources)-1]
+	}
+	return x, err
 }
 
+// created waits for the ID, and for the volume of an app.
 func (r *run) created(ctx context.Context, x *Resource) error {
-	return r.until(ctx, r.Time.Ready, "sign of "+x.Name, func() (_ bool, err error) {
-		if x.ID, err = r.find(ctx, x); err != nil || x.ID == "" {
-			return false, err
+	s := r.session()
+	return s.Until(ctx, s.Time.Ready, "sign of "+x.Name, func() (bool, error) {
+		there, err := s.Find(ctx, &x.Resource)
+		if err != nil || !there || x.Kind == platform.Zone {
+			return there, err
 		}
-		if x.Kind == platform.App {
-			ids, err := r.volumes(ctx, x)
-			if err != nil || len(ids) != 1 {
-				return false, errors.Join(err, fmt.Errorf("the app has %d volumes, and not one", len(ids)))
-			}
-			x.Volume = ids[0]
+		list, _, err := s.Volumes(ctx, &x.Resource)
+		if err != nil || len(list) != 1 {
+			return false, errors.Join(err, fmt.Errorf("the app has %d volumes, and not one", len(list)))
 		}
-		return true, r.save()
+		x.Volume = list[0].ID
+		return true, r.Save()
 	})
 }
 
@@ -638,11 +602,12 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 	if err := p.protected(ctx, began); err != nil {
 		return err
 	}
-	if err := errors.Join(p.address(ctx, x), os.Remove(filepath.Join(p.dir, ".env"))); err != nil { // The guide says: then delete .env.
+	if _, err := p.session().NoEndpoint(ctx, &x.Resource); err != nil {
 		return err
 	}
-	if x.Address != "none" {
-		return errors.New("the app of the guide has a public endpoint")
+	x.Address = "none"
+	if err := errors.Join(p.Save(), os.Remove(filepath.Join(p.dir, ".env"))); err != nil { // The guide says: then delete .env.
+		return err
 	}
 	return p.connect(ctx, secrets["SECRET_DATABASE_URL"])
 }
@@ -734,7 +699,7 @@ func (p *person) ownComputer(ctx context.Context, x *Resource, password string) 
 			return false, err
 		}
 		x.Address = m[1]
-		return true, p.save()
+		return true, p.Save()
 	}); err != nil {
 		return err
 	}
@@ -774,6 +739,9 @@ func (p *person) newZone(ctx context.Context, name string) (map[string]string, e
 	if err := p.created(ctx, x); err != nil {
 		return nil, err
 	}
+	if err := p.session().Isolated(ctx, &x.Resource, words[slices.Index(words, "--region")+1]); err != nil {
+		return nil, err
+	}
 	out, err := p.must(ctx, line(1), true)
 	if err != nil {
 		return nil, err
@@ -786,7 +754,7 @@ func (p *person) newZone(ctx context.Context, name string) (map[string]string, e
 		}
 		values[value] = m[1]
 	}
-	p.secrets = append(p.secrets, values["REPLACE_S3_SECRET_KEY"])
+	p.hide(values["REPLACE_S3_SECRET_KEY"])
 	return values, nil
 }
 
@@ -807,7 +775,7 @@ func (p *person) complete(path, image string, values map[string]string) (map[str
 	secrets := map[string]string{}
 	for _, m := range secretLine.FindAllStringSubmatch(full, -1) {
 		secrets[m[1]] = m[2]
-		p.secrets = append(p.secrets, m[2])
+		p.hide(m[2])
 	}
 	return secrets, os.WriteFile(path, []byte(full), 0o600)
 }
@@ -855,7 +823,7 @@ func (p *person) deploy(ctx context.Context, name, resource, query string, value
 		return nil, nil, err
 	}
 	if m := urlPassword.FindStringSubmatch(secrets["SECRET_DATABASE_URL"]); m != nil {
-		p.secrets = append(p.secrets, m[1])
+		p.hide(m[1])
 	}
 	if err := onlyMine(env); err != nil {
 		return nil, nil, err
@@ -1151,7 +1119,11 @@ func (l *Ledger) check() error {
 // Cleanup removes what a dead run left. It creates nothing.
 func Cleanup(ctx context.Context, c Config) error {
 	r := &run{Config: c}
-	text, err := os.ReadFile(filepath.Join(c.Dir, "ledger.json"))
+	return r.session().CleanupWith(ctx, r.load)
+}
+
+func (r *run) load() error {
+	text, err := os.ReadFile(filepath.Join(r.Dir, base.LedgerFile))
 	if err != nil {
 		return err
 	}
@@ -1161,112 +1133,38 @@ func Cleanup(ctx context.Context, c Config) error {
 	if err := r.book.check(); err != nil {
 		return err
 	}
-	if r.book.Profile != c.Profile {
+	if r.book.Profile != r.Profile {
 		return errors.New("the run used a different profile")
 	}
-	unlock, err := r.lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return r.cleanup(ctx)
+	return nil
 }
 
-// cleanup removes the secrets, the apps, and then the zones. The end of ctx does not stop it.
-func (r *run) cleanup(ctx context.Context) error {
-	r.log("# Clean up")
-	ctx = context.WithoutCancel(ctx)
-	problems := []error{}
-	if err := os.RemoveAll(r.private()); err != nil {
-		problems = append(problems, errors.New("delete the folder private yourself: it has secrets"))
-	}
-	for _, kind := range []platform.Kind{platform.App, platform.Zone} {
-		for _, x := range r.book.Resources {
-			if x.Kind != kind || x.Gone {
-				continue
-			}
-			if err := r.remove(ctx, x); err != nil {
-				problems = append(problems, fmt.Errorf("NOT REMOVED: %s %s: %w", x.Kind, x.Name, err))
-			}
-		}
-	}
-	return errors.Join(append(problems, r.save())...)
+// owner returns the resource with its address.
+func (r *run) owner(b *base.Resource) *Resource {
+	return r.book.Resources[slices.IndexFunc(r.book.Resources, func(x *Resource) bool { return &x.Resource == b })]
 }
 
-// remove deletes one resource, and ends only after three looks in a row that prove its end.
-func (r *run) remove(ctx context.Context, x *Resource) error {
-	looks, asked, limit, unknown := 0, 0, r.Time.Gone, false
-	if x.ID == "" { // It can still appear.
-		limit += max(0, time.Until(x.Began.Add(r.Time.Late)))
+// Before reads the address, because the proof needs it. The address can come late, but the app must
+// not stay open for long.
+func (r *run) Before(ctx context.Context, b *base.Resource) {
+	x := r.owner(b)
+	for try := 0; try < 5 && x.Address == ""; try++ {
+		if err := r.address(ctx, x); err != nil {
+			r.log("# %v", err)
+			time.Sleep(r.Time.Poll)
+		}
 	}
-	err := r.until(ctx, limit, "proof that it is gone", func() (bool, error) {
-		looks++
-		id, err := r.find(ctx, x)
-		if err == nil && id != "" {
-			if looks, x.ID = 0, id; x.Kind == platform.Zone {
-				_, _, err = r.read(ctx, "storage", "zones", "delete", id, "--force")
-			} else {
-				// The proof needs the address, which can come late. But the app must not stay open for long.
-				if asked++; x.Address == "" && asked <= 5 {
-					if err := r.address(ctx, x); err != nil {
-						return false, err
-					}
-				}
-				_, _, err = r.read(ctx, "apps", "delete", "--id", id, "--force")
-			}
-			return false, errors.Join(err, r.save())
-		}
-		if err == nil && x.Kind == platform.App && x.ID != "" {
-			err = r.nothingLeft(ctx, x)
-		}
-		if err != nil {
-			looks = 0
-			return false, err
-		}
-		if x.ID == "" && time.Since(x.Began) < r.Time.Late {
-			return false, nil
-		}
-		if looks < 3 {
-			return false, nil
-		}
-		// Not gone in the ledger, so each later cleanup fails too.
-		if unknown = x.Kind == platform.App && x.ID != "" && x.Address == ""; unknown {
-			return true, nil
-		}
-		x.Gone = true
-		r.log("%s %s is gone", x.Kind, x.Name)
-		return true, nil
-	})
-	if unknown {
-		return errors.New("the app is gone, but nobody could read its public address before. So nobody proved that it is closed")
-	}
-	return err
 }
 
-// nothingLeft wants the 404 for exactly this app, an empty list of its volumes, and no answer from
-// its public address. It sends nothing, because the address can belong to a different customer then.
-func (r *run) nothingLeft(ctx context.Context, x *Resource) error {
-	out, code, err := r.read(ctx, "api", "GET", "/mc/apps/"+x.ID)
-	if err != nil {
-		return err
-	}
-	var no struct {
-		Status int `json:"status"`
-		Error  struct {
-			Title    string `json:"title"`
-			Instance string `json:"instance"`
-		} `json:"error"`
-	}
-	if code != platform.NotFoundCode || json.Unmarshal(out, &no) != nil || no.Status != 404 ||
-		no.Error.Title != "Not Found" || no.Error.Instance != "/v3/apps/"+x.ID {
-		return errors.New("the platform does not say that the app is gone")
-	}
-	ids, err := r.volumes(ctx, x)
-	if err == nil && len(ids) > 0 {
-		err = errors.New("the volume still exists")
-	}
-	if err != nil || x.Address == "" || x.Address == "none" {
-		return err
+// Closed wants no answer from the public address. It sends nothing, because the address can belong
+// to a different customer then. Without the address, each later cleanup fails too.
+func (r *run) Closed(ctx context.Context, b *base.Resource) error {
+	x := r.owner(b)
+	switch x.Address {
+	case "":
+		return base.Stop("the app is gone, but nobody could read its public address before. So nobody proved that it is closed")
+	case "none":
+		return nil
 	}
 	dial := r.Dial
 	if dial == nil {

@@ -78,7 +78,7 @@ func TestAuthority(t *testing.T) {
 				}
 			}()
 			var trust []byte
-			for trust == nil && ctx.Err() == nil {
+			for len(trust) == 0 && ctx.Err() == nil { // The file is empty for a moment.
 				time.Sleep(10 * time.Millisecond)
 				trust, _ = os.ReadFile(file)
 			}

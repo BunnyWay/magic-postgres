@@ -52,10 +52,24 @@ type Session[C Setup] struct {
 	Shape Shape
 	// Closing is true from the begin of the cleanup. Only then can Permit accept a deletion.
 	Closing bool
+	// Own is only for a tool with its own form of the record. Then Book has only its configuration.
+	Own Own
 	// Passed has the good steps, and Failed is the step that ended the test. The facts of
 	// Failed can be incomplete.
 	Passed []Step
 	Failed *Step
+}
+
+// Own is the record of a tool with its own form of the ledger, for example with several apps. The
+// cleanup sends no stop before the deletion of such an app.
+type Own interface {
+	Save() error
+	// All returns the resources in the order of the cleanup.
+	All() []*Resource
+	// Before can read the app one last time, directly before its deletion.
+	Before(ctx context.Context, r *Resource)
+	// Closed is one more proof that the app is gone.
+	Closed(ctx context.Context, r *Resource) error
 }
 
 // Step is one part of a test.
@@ -124,7 +138,19 @@ func (s *Session[C]) Frame(ctx context.Context, limit time.Duration, file string
 }
 
 // Save writes the ledger.
-func (s *Session[C]) Save() error { return s.Book.Save(s.Dir) }
+func (s *Session[C]) Save() error {
+	if s.Own != nil {
+		return s.Own.Save()
+	}
+	return s.Book.Save(s.Dir)
+}
+
+func (s *Session[C]) all() []*Resource {
+	if s.Own != nil {
+		return s.Own.All()
+	}
+	return s.Book.All()
+}
 
 // Until looks again until the step is done. The error is the one of the last look. A Fatal
 // ends it at once.

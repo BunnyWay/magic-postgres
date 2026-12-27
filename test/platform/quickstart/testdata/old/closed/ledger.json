@@ -1,0 +1,38 @@
+{
+  "run": "620ef3c8",
+  "profile": "test",
+  "resources": [
+    {
+      "kind": "zone",
+      "name": "mpg-qs-620ef3c8-sidecar",
+      "began": "2026-12-27T16:08:30.413149953Z",
+      "id": "123",
+      "gone": true
+    },
+    {
+      "kind": "app",
+      "name": "mpg-qs-620ef3c8-sidecar",
+      "began": "2026-12-27T16:08:30.490574089Z",
+      "id": "id-mpg-qs-620ef3c8-sidecar",
+      "volume": "v-id-mpg-qs-620ef3c8-sidecar",
+      "address": "none",
+      "gone": true
+    },
+    {
+      "kind": "app",
+      "name": "mpg-qs-620ef3c8-standalone",
+      "began": "2026-12-27T16:08:34.712934761Z",
+      "id": "id-mpg-qs-620ef3c8-standalone",
+      "volume": "v-id-mpg-qs-620ef3c8-standalone",
+      "address": "203.0.113.7",
+      "gone": true
+    },
+    {
+      "kind": "zone",
+      "name": "mpg-qs-620ef3c8-standalone",
+      "began": "2026-12-27T16:08:35.874552704Z",
+      "id": "126",
+      "gone": true
+    }
+  ]
+}
