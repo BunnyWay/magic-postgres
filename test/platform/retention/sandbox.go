@@ -1,40 +1,47 @@
 package retention
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
-	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/history"
 )
 
-// Sandbox is the storage zone that one run creates and removes. All fields are
-// necessary. No error and no log line has text of the CLI, because it can have passwords.
+// Sandbox is the storage zone that one run creates and removes. The base does both. The fields
+// are necessary, except Local. No error and no log line has text of the CLI, because it can have
+// passwords.
 type Sandbox struct {
-	CLI  drill.CLI
-	Time drill.Timing
+	CLI  base.CLI
+	Time base.Timing
 	// Shape has the names in the .env file of the credentials.
-	Shape   drill.Shape
+	Shape   base.Shape
 	Profile string
 	// Dir is the folder of the run. The CLI starts in its folder "empty".
 	Dir string
 	// Log gets each command.
 	Log func(string)
+	// Local removes what a dead run left on this computer.
+	Local func(run string) error
 
 	Book Book
+
+	zone   base.Resource
+	shared *base.Session[setup]
 }
 
-// Book is on the disk before the creation, so a new process can remove the zone.
+// Book is on the disk before the creation, so a new process can remove the zone. Old runs have
+// this form, so it never changes.
 type Book struct {
 	Name  string    `json:"name"`
 	ID    string    `json:"id"`
@@ -53,7 +60,54 @@ const bookFile = "zone.json"
 
 var zoneID = regexp.MustCompile(`^[0-9]{1,18}\z`)
 
-func (s *Sandbox) save() error {
+// setup is the profile of the CLI. The base needs nothing more for one zone.
+type setup string
+
+func (setup) Check() error      { return nil }
+func (s setup) Account() string { return string(s) }
+func (setup) Parts() base.Parts { return base.Parts{Zone: true} }
+
+// session has the shared parts for this run.
+func (s *Sandbox) session() *base.Session[setup] {
+	if s.shared == nil {
+		s.shared = &base.Session[setup]{Runner: base.Runner{CLI: s.CLI, Dir: s.Dir, Permit: s.permit, Log: s.Log},
+			Book: &base.Ledger[setup]{Config: setup(s.Profile), Zone: &s.zone}, Class: base.ClassPlatform, Time: s.Time, Shape: s.Shape, Own: s}
+	}
+	return s.shared
+}
+
+// permit has all commands of the tool. Only the cleanup deletes, and only the zone of the run.
+func (s *Sandbox) permit(dir string, args []string) error {
+	is := func(state base.State, words string) bool {
+		return s.zone.State == state && slices.Equal(args, append(strings.Fields(words), "--profile", s.Profile, "--output", "json"))
+	}
+	z, ok := s.zone, false
+	switch dir {
+	case base.EmptyDir:
+		ok = slices.Equal(args, []string{"--version"}) || is(z.State, "storage zones list") ||
+			is(base.Creating, "storage zones create "+z.Name+" --region "+base.Region+" --tier "+base.Tier+" --s3 --no-link --force") ||
+			s.shared.Closing && is(base.Owned, "storage zones delete "+z.ID+" --force")
+	case base.KeyDir:
+		ok = is(base.Owned, "storage zones credentials "+z.ID+" --connection s3 --save-env")
+	}
+	if !ok {
+		return base.Stop("the command is not permitted at this moment of the run")
+	}
+	return nil
+}
+
+// Save writes the book. Before the creation, there is nothing to write.
+func (s *Sandbox) Save() error {
+	if s.zone.Began.IsZero() {
+		return nil
+	}
+	s.Book.ID, s.Book.Began = s.zone.ID, s.zone.Began
+	if len(s.zone.Absent) > 0 { // It is empty after Load, also if the book has the proof.
+		s.Book.Absent = nil
+		for _, x := range s.zone.Absent {
+			s.Book.Absent = append(s.Book.Absent, Look{x.At, x.Listed})
+		}
+	}
 	text, err := json.Marshal(s.Book, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
@@ -65,184 +119,79 @@ func (s *Sandbox) save() error {
 	return os.Rename(path+".new", path)
 }
 
+// All returns the zone, as soon as it has a name.
+func (s *Sandbox) All() []*base.Resource {
+	if s.zone.Name == "" {
+		return nil
+	}
+	return []*base.Resource{&s.zone}
+}
+
+// Before and Closed are only for an app.
+func (s *Sandbox) Before(context.Context, *base.Resource)       {}
+func (s *Sandbox) Closed(context.Context, *base.Resource) error { return nil }
+
 // Load reads the zone of a run that died.
 func (s *Sandbox) Load() error {
-	text, err := readFile(filepath.Join(s.Dir, bookFile))
+	text, err := history.ReadFile(filepath.Join(s.Dir, bookFile))
 	if err != nil {
 		return err
 	}
-	if json.Unmarshal(text, &s.Book, json.RejectUnknownMembers(true)) != nil || !zonePattern.MatchString(s.Book.Name) ||
-		s.Book.ID != "" && !zoneID.MatchString(s.Book.ID) {
+	b := Book{}
+	if json.Unmarshal(text, &b, json.RejectUnknownMembers(true)) != nil || !zonePattern.MatchString(b.Name) ||
+		b.ID != "" && !zoneID.MatchString(b.ID) {
 		return platform.Plain(bookFile + " is damaged")
+	}
+	s.Book, s.zone = b, base.Resource{Kind: platform.Zone, Name: b.Name, State: base.Creating, ID: b.ID, Began: b.Began}
+	switch {
+	case b.Began.IsZero():
+		s.zone.State = base.Planned
+	case len(b.Absent) > 0:
+		s.zone.State = base.Gone
+	case b.ID != "":
+		s.zone.State = base.Owned
 	}
 	return nil
 }
 
-func (s *Sandbox) call(ctx context.Context, dir string, limit time.Duration, args []string) (drill.Reply, error) {
-	s.Log("bunny " + strings.Join(args, " "))
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	reply, err := s.CLI.Run(ctx, filepath.Join(s.Dir, dir), args)
-	if err == nil && reply.Code != 0 {
-		err = platform.Plain(fmt.Sprintf("%s: the CLI ended with the code %d", strings.Join(args[:min(3, len(args))], " "), reply.Code))
-	}
-	return reply, err
-}
-
-// change starts a command that changes something. The end of ctx does not cut it.
-func (s *Sandbox) change(ctx context.Context, op platform.Op) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	c, err := platform.Spec{Profile: s.Profile, StorageRegion: "DE", StorageTier: "ssd"}.Command(op, platform.Resource{ID: s.Book.ID, Name: s.Book.Name})
-	if err == nil {
-		_, err = s.call(context.WithoutCancel(ctx), "empty", s.Time.Change, c.Args())
-	}
-	return err
-}
-
-// find looks for the zone in the list of the account. After the creation started, it
-// saves the ID. If an ID and a name do not belong together, it changes nothing.
-func (s *Sandbox) find(ctx context.Context) (there bool, look Look, err error) {
-	c, err := platform.Spec{Profile: s.Profile}.Command(platform.ListZones, platform.Resource{})
-	if err != nil {
-		return false, look, err
-	}
-	reply, err := s.call(ctx, "empty", s.Time.Call, c.Args())
-	if err != nil {
-		return false, look, err
-	}
-	zones, err := platform.ParseList(platform.ListZones, reply.Out)
-	if err != nil {
-		return false, look, err
-	}
-	for _, z := range zones {
-		switch b := &s.Book; {
-		case b.ID == "" && z.Name == b.Name && zoneID.MatchString(z.ID) && !there:
-			there = true
-			if !b.Began.IsZero() {
-				b.ID = z.ID
-				if err := s.save(); err != nil {
-					return true, look, err
-				}
-			}
-		case z.ID == b.ID && z.Name == b.Name && !there:
-			there = true
-		case z.ID == b.ID || z.Name == b.Name || z.Name == b.ID:
-			return false, look, platform.Plain("the ID and the name of the zone do not belong together. A person must look at " + b.Name)
-		}
-	}
-	return there, Look{time.Now().UTC(), len(zones)}, nil
-}
-
-// until looks again until the step is done. The error is the one of the last look.
-func (s *Sandbox) until(ctx context.Context, limit time.Duration, what string, step func() (bool, error)) error {
-	for end := time.Now().Add(limit); ; {
-		done, err := step()
-		if done && err == nil {
-			return nil
-		}
-		if ctx.Err() != nil || time.Now().After(end) {
-			return errors.Join(platform.Plain("no "+what), err, ctx.Err())
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(s.Time.Poll):
-		}
-	}
+// Frame does the test of a new run, and always removes the zone after it. Then it saves the
+// evidence that summary returns.
+func (s *Sandbox) Frame(ctx context.Context, test func(context.Context) error, summary func(base.End) any) error {
+	return s.session().Frame(ctx, s.Time.Work, "summary.json", test, summary)
 }
 
 // Create makes the zone, and returns its password. Its ID is on the disk before anybody
-// can write a file. After an error, the zone can exist: always call Remove.
+// can write a file. After an error, the zone can exist: Frame and Remove look for it.
 func (s *Sandbox) Create(ctx context.Context) (key string, err error) {
 	s.Book = Book{Name: "mpg-ret-" + strings.ToLower(rand.Text()[:12])}
-	reply, err := s.call(ctx, "empty", s.Time.Call, []string{"--version"})
-	if err != nil {
+	if err := s.session().Version(ctx); err != nil {
 		return "", err
 	}
-	if words := strings.Fields(string(reply.Out)); len(words) < 2 || words[0] != platform.HelpVersion {
-		return "", platform.Plain("the CLI does not have the version " + platform.HelpVersion)
-	}
-	if there, _, err := s.find(ctx); err != nil || there {
-		return "", cmp.Or[error](err, platform.Plain("the zone exists already"))
-	}
-	s.Book.Began = time.Now().UTC()
-	if err := s.save(); err != nil {
+	s.zone = base.Resource{Kind: platform.Zone, Name: s.Book.Name, State: base.Planned}
+	private := filepath.Join(s.Dir, base.PrivateDir)
+	defer os.RemoveAll(private)
+	if err := os.Mkdir(private, 0o700); err != nil {
 		return "", err
 	}
-	if err := s.change(ctx, platform.CreateZone); err != nil {
-		return "", err
-	}
-	if err := s.until(ctx, s.Time.Ready, "sign of the new zone", func() (bool, error) {
-		there, _, err := s.find(ctx)
-		return there, err
-	}); err != nil {
-		return "", err
-	}
-	return s.password(ctx)
+	_, key, err = s.session().NewZone(ctx)
+	return key, err
 }
 
-// password lets the CLI save the password in a private folder, reads it, and deletes it.
-func (s *Sandbox) password(ctx context.Context) (string, error) {
-	dir := filepath.Join(s.Dir, "private")
-	file := filepath.Join(dir, ".env")
-	defer os.RemoveAll(dir)
-	// The CLI keeps the mode of a file that exists.
-	if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(file, nil, 0o600)); err != nil {
-		return "", err
-	}
-	if _, err := s.call(ctx, "private", s.Time.Change, []string{"storage", "zones", "credentials", s.Book.ID, "--connection", "s3", "--save-env",
-		"--profile", s.Profile, "--output", "json"}); err != nil {
-		return "", err
-	}
-	text, err := readFile(file)
-	if err != nil {
-		return "", platform.Plain("the CLI did not save the password")
-	}
-	values := map[string]string{}
-	for line := range strings.Lines(string(text)) {
-		if name, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			values[name] = strings.Trim(value, `"'`)
-		}
-	}
-	if values[s.Shape.Endpoint] != "https://"+Host || values[s.Shape.Bucket] != s.Book.Name || values[s.Shape.Region] != bunnyRegion || values[s.Shape.Secret] == "" {
-		return "", platform.Plain("the answer about the password does not have the known form for this zone")
-	}
-	return values[s.Shape.Secret], nil
-}
-
-// Remove deletes the zone with its exact ID, and proves with several lists that the ID and
-// the name are gone. The end of ctx does not stop it.
+// Remove is for a run that did not end. It deletes the zone with its exact ID, and proves with
+// several lists that the ID and the name are gone. The end of ctx does not stop it.
 func (s *Sandbox) Remove(ctx context.Context) error {
-	if s.Book.Began.IsZero() || len(s.Book.Absent) > 0 {
-		return nil // No creation started, or the proof exists.
+	if s.Book.Began.IsZero() {
+		return nil // No creation started.
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.Time.Cleanup)
-	defer cancel()
-	if err := os.RemoveAll(filepath.Join(s.Dir, "private")); err != nil {
-		return err
-	}
-	limit := s.Time.Gone
-	if s.Book.ID == "" {
-		// A creation without an answer can have an effect later.
-		limit += max(0, time.Until(s.Book.Began.Add(s.Time.Late)))
-	}
-	var looks []Look
-	err := s.until(ctx, limit, "proof that the zone is gone", func() (bool, error) {
-		there, look, err := s.find(ctx)
-		if err != nil || there {
-			looks = nil
-			if err == nil {
-				err = s.change(ctx, platform.DeleteZone)
-			}
-			return false, err
+	var local error
+	err := s.session().CleanupWith(ctx, func() error {
+		if err := s.Load(); err != nil {
+			return err
 		}
-		looks = append(looks, look)
-		return len(looks) >= s.Time.Looks && (s.Book.ID != "" || time.Since(s.Book.Began) > s.Time.Late), nil
+		if s.Local != nil { // Only below the lock: a run that still works needs its containers.
+			local = s.Local(s.Book.Name)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("NOT REMOVED: zone %s, ID %q: %w", s.Book.Name, s.Book.ID, err)
-	}
-	s.Book.Absent = looks
-	return s.save()
+	return errors.Join(local, err)
 }

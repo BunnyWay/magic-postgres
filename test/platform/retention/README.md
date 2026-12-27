@@ -66,7 +66,7 @@ go run ./test/platform/retention/cmd/retention run -dir /NEW/FOLDER -cli /PATH/b
 
 - `-passphrase` encrypts the backups. Do one run with it, and one without. They can run at the same time.
 - After each death and each next deletion, three moments must restore: the oldest, the first kept hour, and the newest.
-- It creates one zone `mpg-ret-*`. The ID is in `zone.json` before the first file. At the end, three lists must have neither the ID nor the name.
+- It creates one zone `mpg-ret-*`, and stops if this zone has a pull zone. The ID is in `zone.json` before the first file. At the end, three lists must have neither the ID nor the name.
 - The folder must be new, and outside of a repository. The result is in `evidence/summary.json`, without a secret.
 - The deletion is the code of this folder, not of the image. The image has only the backup tool, the archive command, and Postgres. So use the revision of the image.
 - After a signal, the zone, the local containers, and their volumes go too.

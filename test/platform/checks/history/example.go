@@ -1,4 +1,4 @@
-package retention
+package history
 
 import (
 	"fmt"
@@ -14,7 +14,7 @@ func Example(now time.Time) (Fixture, map[string][]byte) {
 	content := map[string][]byte{}
 	add := func(key string) {
 		content[key] = []byte("content of " + key)
-		f.Objects = append(f.Objects, object(key, content[key]))
+		f.Objects = append(f.Objects, NewObject(key, content[key]))
 	}
 	for _, key := range []string{"backup/main/backup.info", "backup/main/backup.info.copy", "archive/main/archive.info", "archive/main/archive.info.copy"} {
 		add(key)

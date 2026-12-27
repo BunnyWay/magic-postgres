@@ -45,15 +45,17 @@ var planned = map[string][]string{
 var liveFiles = map[string][]string{
 	tree + "/base/process.go":          {"os/exec"},
 	tree + "/bunny/bunny.go":           {"os/exec"},
+	tree + "/checks/files/files.go":    {"net", "net/http", "net/url"},
+	tree + "/checks/gotest/gotest.go":  {"os/exec"},
 	tree + "/live/cmd/live/main.go":    {"os/exec"},
 	tree + "/live/run.go":              {"os/exec"},
 	tree + "/quickstart/console.go":    {"os/exec", "unsafe"},
 	tree + "/quickstart/driver.go":     {"net", "os/exec"},
 	tree + "/recoveryguard/zone.go":    {"net/http", "net/url"},
 	tree + "/retention/gate.go":        {"net", "net/http"},
-	tree + "/retention/gotest.go":      {"os/exec"},
 	tree + "/retention/inside/main.go": {"os/exec"},
-	tree + "/retention/zone.go":        {"net", "net/http", "net/url"},
+	tree + "/retention/short.go":       {"net/http"},
+	tree + "/retention/zone.go":        {"net/http"},
 	tree + "/tls/acme.go":              {pgx + "/pgproto3", "net"},
 	tree + "/tls/client.go":            {pgx, "net", "net/netip"},
 	tree + "/tls/driver.go":            {"net/netip"},
@@ -266,7 +268,6 @@ var noTools = []string{tree + "/bunny", planner, plans, tree + "/fake", liveList
 var oldImports = map[string][]string{
 	tree + "/recoveryguard": {drill, tree + "/reliability", tree + "/retention", tree + "/update"},
 	tree + "/reliability":   {drill},
-	tree + "/retention":     {drill},
 	tree + "/tls":           {drill, tree + "/reliability"},
 	tree + "/update":        {drill, tree + "/reliability", tree + "/rpo"},
 }
@@ -358,7 +359,7 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 				if f := brings(files, to, notForBase...); f != "" {
 					problems = append(problems, file+" imports "+to+": the base must not need "+f)
 				}
-			case from == checks:
+			case from == checks && to != base && to != tree: // Both have a stricter rule of their own.
 				if f := brings(files, to, notForChecks...); f != "" {
 					problems = append(problems, file+" imports "+to+": a shared check must not need "+f)
 				}

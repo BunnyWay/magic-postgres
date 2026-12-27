@@ -1,10 +1,6 @@
-// Package retention proves the deletion of old backups on one isolated place in
-// Bunny Storage. The program in the folder inside turns the deletion on for exactly
-// one fixture. TestProduct uses the normal program of the image.
-//
-// The local tests use the S3 stand-in. README.md has the state of the tests on Bunny
-// Storage.
-package retention
+// Package history has real backups from past days, and the rule for which of their files are old.
+// The same rule is in the documentation. It is not the code of the product.
+package history
 
 import (
 	"crypto/sha256"
@@ -26,14 +22,16 @@ const (
 	day = 24 * time.Hour
 	// clocks is the difference between two clocks that the product permits.
 	clocks = 5 * time.Minute
-	// spare is the time that a run needs before the fixture is too old.
-	spare = time.Hour
+	// Spare is the time that a run needs before the fixture is too old.
+	Spare = time.Hour
 	// longest is the longest time between two needed backups.
 	longest = 3 * day
 
-	backups = "backup/main/"
-	archive = "archive/main/"
-	maxFile = 64 << 20
+	// Backups and Archive are the two parts of a repository.
+	Backups = "backup/main/"
+	Archive = "archive/main/"
+	// MaxFile is larger than each file of a fixture.
+	MaxFile = 64 << 20
 )
 
 // Fixture is a real repository of the backup tool with backups from past days. A
@@ -74,6 +72,9 @@ type Moment struct {
 // MomentNames are the moments that must restore after a deletion.
 var MomentNames = []string{"oldest", "first kept", "newest"}
 
+// VolumeKey is the name of the volume with the database of a fixture.
+const VolumeKey = "volume.tgz"
+
 // Object is one file. Its key starts below the root of the repository.
 type Object struct {
 	Key    string `json:"key"`
@@ -81,7 +82,8 @@ type Object struct {
 	SHA256 string `json:"sha256"`
 }
 
-func object(key string, data []byte) Object {
+// NewObject describes a file.
+func NewObject(key string, data []byte) Object {
 	sum := sha256.Sum256(data)
 	return Object{Key: key, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
 }
@@ -142,7 +144,7 @@ func (f Fixture) Select(now time.Time) (s Selection, err error) {
 	}
 	for _, o := range f.Objects {
 		old := false
-		if rest, ok := strings.CutPrefix(o.Key, backups); ok {
+		if rest, ok := strings.CutPrefix(o.Key, Backups); ok {
 			label, _, inFolder := strings.Cut(rest, "/")
 			switch {
 			case rest == "backup.info" || rest == "backup.info.copy":
@@ -154,7 +156,7 @@ func (f Fixture) Select(now time.Time) (s Selection, err error) {
 			default:
 				return s, fmt.Errorf("nobody knows the file %s", o.Key)
 			}
-		} else if rest, ok := strings.CutPrefix(o.Key, archive); ok {
+		} else if rest, ok := strings.CutPrefix(o.Key, Archive); ok {
 			if m := walFile.FindStringSubmatch(rest); m != nil {
 				old = m[1] < s.Base.First
 			} else if !keptArchive.MatchString(rest) {
@@ -175,6 +177,27 @@ func (f Fixture) Select(now time.Time) (s Selection, err error) {
 	return s, nil
 }
 
+// Permits tells if the image can write this new file. An old backup or an old change file must
+// not come back.
+func (s Selection) Permits(f Fixture, key string) bool {
+	name, ok := strings.CutPrefix(key, f.Root())
+	if !ok {
+		return strings.HasPrefix(key, strings.TrimSuffix(f.Root(), "repo/"))
+	}
+	if m := walFile.FindStringSubmatch(strings.TrimPrefix(name, Archive)); m != nil && m[1] < s.Base.First {
+		return false
+	}
+	return !slices.ContainsFunc(s.Old, func(label string) bool { return strings.HasPrefix(name, Backups+label+"/") })
+}
+
+// Made tells if a file is from the fixture, or the marker of one of its folders.
+func (f Fixture) Made(key string, size int64) bool {
+	return slices.ContainsFunc(f.Objects, func(o Object) bool {
+		full := f.Root() + o.Key
+		return key == full || size == 0 && strings.HasSuffix(key, "/") && strings.HasPrefix(full, key)
+	})
+}
+
 // Deadline is when the product wants a new backup. After it, the fixture is too old.
 func (f Fixture) Deadline() time.Time {
 	return f.Backups[len(f.Backups)-1].Start.Add(day)
@@ -190,7 +213,7 @@ func (f Fixture) Check(now time.Time) error {
 	}
 	seen := map[string]bool{}
 	for _, o := range f.Objects {
-		if !keyPattern.MatchString(o.Key) || o.Size < 0 || o.Size > maxFile || !hashPattern.MatchString(o.SHA256) || seen[o.Key] {
+		if !keyPattern.MatchString(o.Key) || o.Size < 0 || o.Size > MaxFile || !hashPattern.MatchString(o.SHA256) || seen[o.Key] {
 			return fmt.Errorf("the entry of the file %q is not correct", o.Key)
 		}
 		seen[o.Key] = true
@@ -201,8 +224,8 @@ func (f Fixture) Check(now time.Time) error {
 			return fmt.Errorf("the backup %q is not correct, or from the future", b.Label)
 		}
 	}
-	if left := f.Deadline().Sub(now); left < spare {
-		return fmt.Errorf("the fixture is too old: it was usable until %s, and a run needs %s", f.Deadline().UTC().Format(time.RFC3339), spare)
+	if left := f.Deadline().Sub(now); left < Spare {
+		return fmt.Errorf("the fixture is too old: it was usable until %s, and a run needs %s", f.Deadline().UTC().Format(time.RFC3339), Spare)
 	}
 	s, err := f.Select(now)
 	if err != nil {
@@ -239,7 +262,7 @@ func (f Fixture) Save(dir string, content map[string][]byte) error {
 	}
 	for _, o := range f.Objects {
 		data, ok := content[o.Key]
-		if !ok || object(o.Key, data) != o {
+		if !ok || NewObject(o.Key, data) != o {
 			return fmt.Errorf("the content of %s is different", o.Key)
 		}
 		if err := os.WriteFile(filepath.Join(dir, o.SHA256), data, 0o600); err != nil {
@@ -255,7 +278,7 @@ func (f Fixture) Save(dir string, content map[string][]byte) error {
 
 // Load reads a fixture, and compares each file with its checksum.
 func Load(dir string) (f Fixture, content map[string][]byte, err error) {
-	text, err := readFile(filepath.Join(dir, "fixture.json"))
+	text, err := ReadFile(filepath.Join(dir, "fixture.json"))
 	if err != nil {
 		return f, nil, err
 	}
@@ -267,11 +290,11 @@ func Load(dir string) (f Fixture, content map[string][]byte, err error) {
 		if !hashPattern.MatchString(o.SHA256) {
 			return f, nil, fmt.Errorf("the entry of the file %q is not correct", o.Key)
 		}
-		data, err := readFile(filepath.Join(dir, o.SHA256))
+		data, err := ReadFile(filepath.Join(dir, o.SHA256))
 		if err != nil {
 			return f, nil, err
 		}
-		if object(o.Key, data) != o {
+		if NewObject(o.Key, data) != o {
 			return f, nil, fmt.Errorf("the content of %s is different", o.Key)
 		}
 		content[o.Key] = data
@@ -279,13 +302,14 @@ func Load(dir string) (f Fixture, content map[string][]byte, err error) {
 	return f, content, nil
 }
 
-func readFile(path string) ([]byte, error) {
+// ReadFile reads a normal file that is not too large.
+func ReadFile(path string) ([]byte, error) {
 	// A pipe or a device could block without an end.
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxFile {
+	if !info.Mode().IsRegular() || info.Size() > MaxFile {
 		return nil, fmt.Errorf("%s is not a normal file, or too large", path)
 	}
 	file, err := os.Open(path)
@@ -293,5 +317,5 @@ func readFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, maxFile+1))
+	return io.ReadAll(io.LimitReader(file, MaxFile+1))
 }

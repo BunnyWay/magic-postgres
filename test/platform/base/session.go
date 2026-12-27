@@ -58,6 +58,8 @@ type Session[C Setup] struct {
 	// Failed can be incomplete.
 	Passed []Step
 	Failed *Step
+
+	look Look // The last good list of Find.
 }
 
 // Own is the record of a tool with its own form of the ledger, for example with several apps. The
@@ -94,6 +96,9 @@ func (s *Session[C]) Step(name string, do func() (map[string]string, error)) err
 	return nil
 }
 
+// Leaked fails a run with a secret in its evidence.
+const Leaked = platform.Plain("a secret is in the evidence, so nothing is saved")
+
 // End is how a run ended.
 type End struct {
 	Result   string // pass or fail
@@ -123,7 +128,7 @@ func (s *Session[C]) Frame(ctx context.Context, limit time.Duration, file string
 		result := summary(end)
 		text, bad := json.Marshal(result)
 		if bad == nil && s.Leaks(string(text)) {
-			bad = platform.Plain("a secret is in the evidence, so nothing is saved")
+			bad = Leaked
 		}
 		if bad == nil {
 			bad = WriteJSON(filepath.Join(s.Dir, EvidenceDir, file), result)

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // account is a CLI in memory. It has one zone of somebody else.
@@ -32,56 +32,66 @@ type account struct {
 	// version and password change an answer of the CLI.
 	version  string
 	password func(string) string
-	calls    []string
+	// list changes the list of the zones, and before sees each command.
+	list   func(string) string
+	before func(line string)
+	calls  []string
 }
 
-func (a *account) Run(_ context.Context, dir string, args []string) (drill.Reply, error) {
+func (a *account) Run(_ context.Context, dir string, args []string) (base.Reply, error) {
 	line := strings.Join(args, " ")
 	a.calls = append(a.calls, line)
+	if a.before != nil {
+		a.before(line)
+	}
 	switch {
 	case line == "--version":
-		return drill.Reply{Out: []byte(cmp.Or(a.version, platform.HelpVersion) + " linux\n")}, nil
+		return base.Reply{Out: []byte(cmp.Or(a.version, platform.HelpVersion) + " linux\n")}, nil
 	case strings.HasPrefix(line, "storage zones list "):
 		var items []string
 		for id, name := range a.zones {
-			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":"DE","Password":"secret-of-%s"}`, id, name, id))
+			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":"DE","Password":"secret-of-%s","PullZones":[]}`, id, name, id))
 		}
-		return drill.Reply{Out: []byte("[" + strings.Join(items, ",") + "]")}, nil
+		out := "[" + strings.Join(items, ",") + "]"
+		if a.list != nil {
+			out = a.list(out)
+		}
+		return base.Reply{Out: []byte(out)}, nil
 	case strings.HasPrefix(line, "storage zones create "):
 		a.created = args[3]
 		a.zones["77"] = a.created
 		if a.lost {
-			return drill.Reply{}, errors.New("no answer")
+			return base.Reply{}, errors.New("no answer")
 		}
 	case strings.HasPrefix(line, "storage zones credentials 77 "):
 		// Before this, nobody can write a file. So the ID must be on the disk now.
 		if text, err := os.ReadFile(filepath.Join(a.dir, bookFile)); err != nil || !strings.Contains(string(text), `"id": "77"`) {
 			a.t.Errorf("the ID is not on the disk: %s", text)
 		}
-		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=\"key-77\"\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=de\n", a.created, Host)
+		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=\"key-of-zone-77\"\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=de\n", a.created, Host)
 		if a.password != nil {
 			text = a.password(text)
 		}
-		return drill.Reply{}, os.WriteFile(filepath.Join(dir, ".env"), []byte(text), 0o600)
+		return base.Reply{}, os.WriteFile(filepath.Join(dir, ".env"), []byte(text), 0o600)
 	case strings.HasPrefix(line, "storage zones delete 77 --force "):
 		if a.refuse > 0 {
 			a.refuse--
-			return drill.Reply{Code: 1}, nil
+			return base.Reply{Code: 1}, nil
 		}
 		if !a.idle {
 			delete(a.zones, "77")
 		}
 		if a.silent > 0 {
 			a.silent--
-			return drill.Reply{}, errors.New("no answer")
+			return base.Reply{}, errors.New("no answer")
 		}
 	default:
 		a.t.Errorf("a command that is not planned: %s", line)
 	}
-	return drill.Reply{}, nil
+	return base.Reply{}, nil
 }
 
-var limits = drill.Timing{Poll: time.Millisecond, Cleanup: time.Minute, Call: time.Second, Change: time.Second,
+var limits = base.Timing{Poll: time.Millisecond, Cleanup: time.Minute, Call: time.Second, Change: time.Second,
 	Ready: 500 * time.Millisecond, Gone: 500 * time.Millisecond, Late: 20 * time.Millisecond, Looks: 3}
 
 func TestSandbox(t *testing.T) {
@@ -107,16 +117,16 @@ func TestSandbox(t *testing.T) {
 			a := &account{t: t, dir: dir, zones: map[string]string{"5": "customer-files"}}
 			x.change(a)
 			var log strings.Builder
-			s := Sandbox{CLI: a, Time: limits, Shape: drill.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
+			s := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
 			key, err := s.Create(t.Context())
-			if (err == nil && key == "key-77") != x.created {
+			if (err == nil && key == "key-of-zone-77") != x.created {
 				t.Fatalf("creation: %q %v", key, err)
 			}
 			x.later(a)
 			// A new process removes the zone, only with the folder, and after a signal.
 			dead, cancel := context.WithCancel(t.Context())
 			cancel()
-			next := Sandbox{CLI: a, Time: limits, Shape: drill.Recorded, Profile: "default", Dir: dir, Log: s.Log}
+			next := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Dir: dir, Log: s.Log}
 			if err := next.Load(); err != nil {
 				t.Fatal(err)
 			}
@@ -127,7 +137,7 @@ func TestSandbox(t *testing.T) {
 			if !x.remove && !strings.Contains(fmt.Sprint(err), "NOT REMOVED: zone "+a.created+", ID \"77\"") {
 				t.Errorf("the error does not name the zone that stays: %v", err)
 			}
-			if strings.Contains(log.String()+fmt.Sprint(err), "key-77") || strings.Contains(log.String()+fmt.Sprint(err), "secret-of") {
+			if strings.Contains(log.String()+fmt.Sprint(err), "key-of-zone-77") || strings.Contains(log.String()+fmt.Sprint(err), "secret-of") {
 				t.Error("a password is in the log")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "private")); !os.IsNotExist(err) {
@@ -161,7 +171,7 @@ func TestOtherAnswers(t *testing.T) {
 		{"password for another zone", replace("ID=mpg-ret-", "ID=customer-"), form, true},
 		{"password for another region", replace("REGION=de", "REGION=ny"), form, true},
 		{"password with another name", replace("AWS_SECRET_ACCESS_KEY", "SECRET"), form, true},
-		{"empty password", replace("key-77", ""), form, true},
+		{"empty password", replace("key-of-zone-77", ""), form, true},
 		{"empty file", func(a *account) { a.password = func(string) string { return "" } }, form, true},
 	} {
 		t.Run(x.name, func(t *testing.T) {
@@ -172,12 +182,12 @@ func TestOtherAnswers(t *testing.T) {
 			a := &account{t: t, dir: dir, zones: map[string]string{"5": "customer-files"}}
 			x.change(a)
 			var log strings.Builder
-			s := Sandbox{CLI: a, Time: limits, Shape: drill.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
+			s := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
 			key, err := s.Create(t.Context())
 			if err == nil || err.Error() != x.want || key != "" {
 				t.Errorf("creation: %q, %v", key, err)
 			}
-			if strings.Contains(log.String()+fmt.Sprint(err), "key-77") {
+			if strings.Contains(log.String()+fmt.Sprint(err), "key-of-zone-77") {
 				t.Error("a password is in the log")
 			}
 			if (a.zones["77"] != "") != x.zone || !x.zone && len(a.calls) != 1 {

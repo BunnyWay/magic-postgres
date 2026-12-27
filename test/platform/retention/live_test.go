@@ -102,16 +102,16 @@ func listsAfterDeletion(t *testing.T, z *Zone) (l Lists) {
 	for ; l.Total < 20; l.Total++ {
 		folder := fmt.Sprintf("behaviour/list-%d/", l.Total)
 		for _, name := range []string{"1", "2"} {
-			if _, err := z.do(t.Context(), http.StatusOK, http.MethodPut, folder+name, nil, []byte("x")); err != nil {
+			if _, err := z.Do(t.Context(), http.StatusOK, http.MethodPut, folder+name, nil, []byte("x")); err != nil {
 				t.Fatal(err)
 			}
 		}
 		body := deletion(folder+"1", folder+"2")
 		sum := md5.Sum(body)
-		if _, err := z.do(t.Context(), http.StatusOK, http.MethodPost, "", url.Values{"delete": {""}}, body, "Content-MD5", base64.StdEncoding.EncodeToString(sum[:])); err != nil {
+		if _, err := z.Do(t.Context(), http.StatusOK, http.MethodPost, "", url.Values{"delete": {""}}, body, "Content-MD5", base64.StdEncoding.EncodeToString(sum[:])); err != nil {
 			t.Fatal(err)
 		}
-		found, err := z.list(t.Context())
+		found, err := z.List(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}

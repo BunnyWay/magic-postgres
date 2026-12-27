@@ -39,6 +39,7 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.look = Look{time.Now().UTC(), len(list)}
 	var found []string
 	for _, x := range list {
 		if r.ID != "" && (x.ID == r.ID && x.Name != r.Name || x.Name == r.ID) {
@@ -370,7 +371,7 @@ func (s *Session[C]) credentials(ctx context.Context) (endpoint, key string, err
 		"--profile", s.Book.Config.Account(), "--output", "json"}); err != nil {
 		return "", "", err
 	}
-	unknown := platform.Plain("the file .env does not have the known form for this zone")
+	unknown := platform.Plain("the answer about the password does not have the known form for this zone")
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 64<<10 {
 		return "", "", unknown
