@@ -21,5 +21,10 @@
    "command": "{repo}/test/platform/live/start.sh acme {start} case=no-port-80 canary={evidence:update/persistence}",
    "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
    "file": "*/evidence/acme.json",
-   "expect": {"result": "pass", "class": "platform", "case": "no-port-80", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"}
+   "expect": {"result": "pass", "class": "platform", "case": "no-port-80", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "renewal", "about": "A test authority in a second app, with certificates of 5 minutes: a renewal, a failed renewal with its alert, and the next one", "cases": ["MC-ACME-RENEWAL", "MC-ACME-RENEWAL-FAILED", "MC-ACME-RENEWAL-BACK"], "minutes": 35, "usd": 1, "needs": ["update/persistence"],
+   "command": "{repo}/test/platform/live/start.sh acme {start} case=renewal canary={evidence:update/persistence}",
+   "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
+   "file": "*/evidence/acme.json",
+   "expect": {"result": "pass", "class": "platform", "case": "renewal", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete", "authority.closed": "true"}, "gone": "cleanup"}
 ]}

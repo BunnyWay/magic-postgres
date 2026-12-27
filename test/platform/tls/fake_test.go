@@ -182,6 +182,8 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return f.logs(args[2])
 	case is("api GET"):
 		return text(object{"id": a.id, "name": a.name, "env": hunter})
+	case is("apps volumes list") && a.volume == "":
+		return "[]", 0
 	case is("apps volumes list"):
 		return text([]object{{"id": a.volume, "name": volumeName, "size": volumeGB, "attachedInstancesCount": 1,
 			"volumeInstances": []object{{"region": region, "status": "attached"}}}})
@@ -411,7 +413,7 @@ func (f *fake) dial(source string) Dial {
 			return nil, refused
 		}
 		// After the deletion, the last app can stay reachable by a fault.
-		i := slices.IndexFunc(f.apps, func(a *fakeApp) bool { return a.id != "foreign1" && len(a.endpoints) > 0 })
+		i := slices.IndexFunc(f.apps, func(a *fakeApp) bool { return a.id != "foreign1" && a.id != issuerID && len(a.endpoints) > 0 })
 		if i >= 0 {
 			f.open = f.apps[i]
 		} else if f.fault != "address stays" || f.open == nil {

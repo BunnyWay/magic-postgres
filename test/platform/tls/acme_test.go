@@ -11,10 +11,12 @@ import (
 	"maps"
 	"math/big"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,6 +30,13 @@ const publicName = "1-1-1-1.sslip.io"
 
 // issue returns a self-signed certificate for the name, or one of an authority.
 func issue(t *testing.T, signed bool, host string) (root, certificate, key string) {
+	root, sign := newAuthority(t)
+	certificate, key = sign(signed, host, 159*time.Hour)
+	return root, certificate, key
+}
+
+// newAuthority returns the certificate of an authority, and a function for the others.
+func newAuthority(t *testing.T) (root string, sign func(signed bool, host string, life time.Duration) (certificate, key string)) {
 	t.Helper()
 	make := func(c, parent *x509.Certificate, signer *ecdsa.PrivateKey) ([]byte, *ecdsa.PrivateKey) {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -43,28 +52,30 @@ func issue(t *testing.T, signed bool, host string) (root, certificate, key strin
 		}
 		return der, k
 	}
-	name := func(n int64, c x509.Certificate) *x509.Certificate {
+	name := func(n int64, life time.Duration, c x509.Certificate) *x509.Certificate {
 		c.SerialNumber, c.Subject = big.NewInt(n), pkix.Name{CommonName: "SIMULATED"}
-		c.NotBefore, c.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(159*time.Hour)
+		c.NotBefore, c.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(life)
 		return &c
 	}
-	leaf := name(2, x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
-	if ip := net.ParseIP(host); ip != nil {
-		leaf.IPAddresses = []net.IP{ip.To4()}
-	} else {
-		leaf.DNSNames = []string{host}
-	}
-	parent := name(1, x509.Certificate{IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign})
+	parent := name(1, 159*time.Hour, x509.Certificate{IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign})
 	authority, signer := make(parent, nil, nil)
-	if !signed {
-		signer = nil
+	return block("CERTIFICATE", authority), func(signed bool, host string, life time.Duration) (string, string) {
+		leaf, by := name(2, life, x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}), signer
+		if ip := net.ParseIP(host); ip != nil {
+			leaf.IPAddresses = []net.IP{ip.To4()}
+		} else {
+			leaf.DNSNames = []string{host}
+		}
+		if !signed {
+			by = nil
+		}
+		der, k := make(leaf, parent, by)
+		private, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return block("CERTIFICATE", der), block("PRIVATE KEY", private)
 	}
-	der, k := make(leaf, parent, signer)
-	private, err := x509.MarshalPKCS8PrivateKey(k)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return block("CERTIFICATE", authority), block("CERTIFICATE", der), block("PRIVATE KEY", private)
 }
 
 // acmeFake adds the automatic certificate, port 80, and new starts to fake.
@@ -104,6 +115,9 @@ func (f *acmeFake) use(certificate, key string) {
 // start is a new start of the container with the settings of the app.
 func (f *acmeFake) start() {
 	a := f.app()
+	if directory := a.env["ACME_DIRECTORY"]; !f.production && strings.Contains(a.ports, "80\u219280") && (directory == "" || strings.HasPrefix(directory, "https://acme-v02.")) {
+		f.t.Error("the app starts with the production directory")
+	}
 	f.clock++
 	f.begin(f.clock)
 	f.asks = f.issued == 0 && strings.Contains(a.ports, "80\u219280") && a.env["ACME_DIRECTORY"] != noDirectory
@@ -138,6 +152,21 @@ func (f *acmeFake) arrive() {
 	case "port 80 stays open":
 		f.listens = "open"
 	}
+}
+
+// logged is the answer of the platform for the log, from the newest line.
+func logged(address string, lines []string) []object {
+	u, _ := url.Parse(address)
+	list := []object{}
+	for i, l := range lines {
+		if strings.Contains(l, u.Query().Get("search")) {
+			list = append(list, object{"logId": strconv.Itoa(i), "message": object{"log": l}})
+		}
+	}
+	limit, _ := strconv.Atoi(u.Query().Get("limit"))
+	offset, _ := strconv.Atoi(u.Query().Get("offset"))
+	offset = min(offset, len(list))
+	return list[offset:min(offset+limit, len(list))]
 }
 
 func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
@@ -190,13 +219,10 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 		if !strings.Contains(f.app().ports, "80\u219280") && f.fault != "silent log" {
 			lines = append(lines, "[magic] WARNING MP614: SIMULATED", "[magic] - Add port 80 to the Anycast endpoint. SIMULATED")
 		}
-		list := []object{}
-		for _, l := range lines {
-			if word, _, _ := strings.Cut(call[strings.Index(call, "search=")+len("search="):], "&"); strings.Contains(l, word) {
-				list = append(list, object{"message": l})
-			}
+		if f.fault == "no renewal" { // Postgres has the last line of the second page.
+			lines = append(append(lines, slices.Repeat([]string{"LOG:  SIMULATED"}, 1500)...), "LOG:  could not load the certificate of "+first)
 		}
-		out, _ := text(object{"items": list})
+		out, _ := text(object{"items": logged(args[2], lines)})
 		return reply(out)
 	case is("apps console"):
 		script, out := args[len(args)-1], ""
@@ -291,6 +317,9 @@ func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 	case "port 80 of a different app", "port 80 stays open", "port 80 stays open in the container", "silent log":
 		d.Time.Ready = 3 * time.Second
 	}
+	if c == Renewal {
+		withAuthority(t, f, d)
+	}
 	return f, d
 }
 
@@ -302,6 +331,8 @@ func TestACME(t *testing.T) {
 	maps.Copy(staging, start)
 	domain := map[string]string{"TLS_DOMAIN": publicName}
 	maps.Copy(domain, staging)
+	renewal := map[string]string{"ACME_DIRECTORY": "https://" + issuerIP + ":14000/dir", "SSL_CERT_DIR": rootsDir}
+	maps.Copy(renewal, start)
 	for _, x := range []struct {
 		is    Case
 		steps int
@@ -336,6 +367,18 @@ func TestACME(t *testing.T) {
 			"asks without port 80": "asked an authority without port 80",
 			"silent log":           "the log does not have",
 		}},
+		{Renewal, 11, renewal, both, map[string]string{
+			"no certificate":                 "no certificate of the authority in 2.4s", // 24 minutes, after the pause of the image.
+			"no plan files":                  "plans.txt is not complete",
+			"no way to the authority":        "no way from the database",
+			"no renewal":                     "no new certificate of the authority",
+			"Postgres stops for the renewal": "from before the renewal ended",
+			"no alert":                       "no alert",
+			"only an old alert":              "no alert",
+			"alert of an own certificate":    "no alert",
+			"self-signed after the restart":  "does not use the certificate",
+			"no request after the return":    "no new certificate of the authority",
+		}},
 	} {
 		for _, fault := range append([]string{""}, slices.Sorted(maps.Keys(x.faults))...) {
 			t.Run(string(x.is)+"/"+fault, func(t *testing.T) {
@@ -350,11 +393,24 @@ func TestACME(t *testing.T) {
 					t.Errorf("cleanup %q, endpoint %q", s.Cleanup, s.Endpoint)
 				}
 				clean(t, f.fake, d)
+				gone(t, d, s)
+				if fault == "no way to the authority" && f.asked > 0 {
+					t.Error("the run asked the authority without a way to it")
+				}
 				if fault != "" {
 					if fault == "port 80 of a different app" && f.asked > 0 {
 						t.Error("the run asked the authority without a proof of port 80")
 					}
 					return
+				}
+				if x.is == Renewal {
+					if f.open.env["WEBHOOK_URL"] != "https://"+issuerIP+":14001/"+hookSecret {
+						t.Errorf("the webhook is %q", f.open.env["WEBHOOK_URL"])
+					}
+					if strings.Contains(strings.Join(f.calls, "\n"), hookSecret) {
+						t.Error("a command has the path of the webhook")
+					}
+					delete(f.open.env, "WEBHOOK_URL")
 				}
 				if !maps.Equal(f.open.env, x.env) || f.open.ports != x.ports {
 					t.Errorf("the app has %v and %s", f.open.env, f.open.ports)
@@ -376,7 +432,11 @@ func TestACME(t *testing.T) {
 // TestACMEStop ends the run at different moments. The cleanup must always finish.
 func TestACMEStop(t *testing.T) {
 	for _, is := range slices.Sorted(maps.Keys(notProvenACME)) {
-		for _, at := range []string{"apps deploy", "first look", "apps console"} {
+		moments := []string{"bunny apps deploy", "first look", "bunny apps console"}
+		if is == Renewal {
+			moments = append(moments, "# Deploy the app with its endpoint", "# Start the authority", "# The certificate renews", "# The authority stops", "# The authority comes back")
+		}
+		for _, at := range moments {
 			t.Run(string(is)+"/"+at, func(t *testing.T) {
 				t.Parallel()
 				f, d := newACME(t, is, "")
@@ -386,7 +446,7 @@ func TestACMEStop(t *testing.T) {
 					f.atLook = cancel
 				}
 				d.Log = func(line string) {
-					if strings.HasPrefix(line, "bunny "+at) {
+					if strings.HasPrefix(line, at) {
 						cancel()
 					}
 				}
@@ -395,6 +455,7 @@ func TestACMEStop(t *testing.T) {
 					t.Fatalf("%+v %v", s, err)
 				}
 				clean(t, f.fake, d)
+				gone(t, d, s)
 			})
 		}
 	}

@@ -55,6 +55,7 @@ var liveFiles = map[string][]string{
 	tree + "/tls/client.go":            {pgx, pgx + "/pgconn", pgx + "/pgproto3", "net", "net/netip"},
 	tree + "/tls/driver.go":            {"net/netip"},
 	tree + "/tls/endpoint.go":          {"net/netip"},
+	tree + "/tls/renewal.go":           {"net"},
 	tree + "/tls/spec.go":              {"net/netip"},
 	tree + "/tls/store.go":             {"net/netip"},
 	tree + "/tls/witness.go":           {"net/netip"},

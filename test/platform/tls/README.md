@@ -5,7 +5,7 @@ One disposable app gets a public Anycast address for a short time. The run prove
 The package has two commands:
 
 - `tls run` proves `ALLOWED_IPS` with an own certificate and a second computer, and then the [change of this certificate](#change-of-the-own-certificate). **It passed on Magic Containers with earlier images.** A new digest needs its own run.
-- `tls acme` proves the [automatic certificate](#automatic-certificate) in four cases. **State: tested with stand-ins only.**
+- `tls acme` proves the [automatic certificate](#automatic-certificate) in five cases. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
 
 ## What it proves
 
@@ -103,7 +103,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 
 ## Automatic certificate
 
-`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. No second computer is necessary. Each case is one run of the list, with its own evidence:
+`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. No second computer is necessary. Only `renewal` has a second app. Each case is one run of the list, with its own evidence:
 
 | Case | Settings for TLS | Proof |
 |---|---|---|
@@ -111,6 +111,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 | `domain` | The same, and `TLS_DOMAIN` | The certificate for the domain arrives without `ALLOWED_IPS`, and port 5432 stays closed. After the list, a client gets this same certificate. |
 | `production` | None | The app of a customer gets a certificate from the production directory. The client uses the root certificates of its system. |
 | `no-port-80` | None, and only port 5432 | Postgres uses the self-signed certificate. The log says how to add port 80. The volume shows no request to an authority. |
+| `renewal` | `ACME_DIRECTORY` of a test authority, and `WEBHOOK_URL` | See [Renewal](#renewal) |
 
 The first three cases also prove:
 
@@ -135,7 +136,24 @@ The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json
 - **No request:** a request changes the time of the account folder. The run compares it after one minute, which is longer than the random delay of the image.
 - **After a failure**, do not start a new run at once. Read the reason first. The production directory gives 5 certificates for one address in 7 days, and different apps can get the same address.
 
-**Not proven:** a renewal. The image renews after half of the 160 hours, and no setting makes this shorter.
+### Renewal
+
+With Let's Encrypt, a renewal comes after about 80 hours, and no setting makes this shorter. So this case has a second app with a [test authority](authority/README.md). Its certificates live 5 minutes. The case takes about 30 minutes, or 50 after a failed first request.
+
+| Step | Proof |
+|---|---|
+| Renewal | A client gets a new certificate. Postgres did not stop, and a connection from before continues. |
+| Failed renewal | The directory of the authority closes. The event `certificate_failed` with `MP612` arrives at the webhook. |
+| End of the certificate | Postgres shows the same certificate. A client that ignores only the end logs in, so `sslmode=require` works too. `verify-full` refuses. |
+| Restart | The same |
+| The authority comes back | The next request of the image gets a new certificate. After a failed renewal, the image waits 15 to 19 minutes. |
+
+- **The database never asks a different authority.** `ACME_DIRECTORY` is in the first deploy, and leads to nobody until the test authority is ready.
+- **The first request** can fail. The image then asks again after 2 minutes, or after 15 to 19 minutes. The case accepts both: its limit for the first certificate is 24 minutes, and not 15.
+- **After a failure,** the tool saves three files before the cleanup: `evidence/plans.txt`, `evidence/image-log.json` with all lines of the image and of Postgres, and `evidence/authority-log.txt`. They have no key, no password, and no address of this computer.
+- **Two apps, two ledgers:** `authority` in the result is the ledger of the second app. Its ports are 14000 and 14001. The cleanup removes both apps, and proves that nobody answers on these ports.
+
+**Not proven:** the real time of a renewal with Let's Encrypt.
 
 ## Rules
 
@@ -161,13 +179,14 @@ From earlier runs. The times are examples, and not limits.
 | How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In a different run, the first login worked 20 seconds after the first look. **One time it did not answer in 10 minutes,** and the run failed. The same command then passed with a new app. |
 | How long does it need to close? | 3 to 4 seconds after the start of the removal |
 | Can one app have two Anycast endpoints? | No: `Only one Anycast endpoint is allowed per application.` One endpoint can have several ports, but only from `bunny.jsonc`. `apps endpoints add` knows one port. |
+| Does the log have each line? | At a normal speed, yes: 2400 of 2400 in 48 seconds. From 2400 lines in one moment, 900 arrived. One answer has 1000 lines at most, and `offset` gives the next ones. |
 | Does the address lead to a new pod at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |
 
 Three different apps got the same address, one after the other. So an address does not identify an app.
 
 ## What a pass does not prove
 
-A renewal, a domain of a customer, CDN endpoints, other regions, load, and attacks.
+A renewal with Let's Encrypt, a domain of a customer, CDN endpoints, other regions, load, and attacks.
 
 ## Tests
 
@@ -179,4 +198,11 @@ The stand-in for Postgres has real TLS and a real login, but its rules and its l
 The stand-in for the list has the recorded form.
 `TestOwnFaults` breaks the change of the certificate, one fact at a time. The scripts for the files really run, with `bash` and `openssl` of this computer.
 `TestACME` does each case, and breaks one fact at a time. `TestACMEStop` interrupts each case.
+In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production`.
+
+`TestRealRenewal` does the case `renewal` with real containers of one computer: complete, with a failed first request, and without a renewal. Only the CLI is a stand-in. It takes about 45 minutes, so it runs only with this variable:
+
+```sh
+TLS_REAL_IMAGE=IMAGE go test -run TestRealRenewal -timeout 80m -v ./test/platform/tls
+```
 The test `old simulated form` keeps the form from before the preflight, and the run refuses it.

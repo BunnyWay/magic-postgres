@@ -39,6 +39,8 @@ const (
 	Production Case = "production"
 	// NoPort80 has only port 5432, so the image must not ask an authority.
 	NoPort80 Case = "no-port-80"
+	// Renewal has a test authority in a second app, in renewal.go.
+	Renewal Case = "renewal"
 )
 
 const (
@@ -78,10 +80,11 @@ var notProvenACME = map[Case][]string{
 	Domain:     {notRenewed, "The production directory and its limits.", "A domain of a customer: the name is from a public name service.", notDenied},
 	Production: {notRenewed, "The access before the certificate, and a restart. The case staging proves them.", "A domain.", notDenied},
 	NoPort80:   {"A certificate of an authority.", notDenied},
+	Renewal:    {"Let's Encrypt, its limits, and the real time of a renewal: the certificates of the test authority live 5 minutes.", "A domain.", notDenied},
 }
 
 const (
-	notRenewed = "A renewal: the image renews after half of the 160 hours, and no setting makes this shorter."
+	notRenewed = "A renewal: the image renews after half of the 160 hours, and no setting makes this shorter. The case renewal has a test authority."
 	notDenied  = "The refusal of a second computer. The command run of this package proves it."
 )
 
@@ -99,6 +102,8 @@ func (d *Driver) testACME(ctx context.Context) error {
 		began = d.book.App.Began
 		return nil, err
 	}}
+	var held own
+	defer held.close()
 	prepare := task{"The app without an authority, and the staging roots on the volume", func() (map[string]string, error) {
 		got, err := d.inside(ctx, func(got map[string]string) error {
 			if got["port80"] != "closed" {
@@ -110,6 +115,9 @@ func (d *Driver) testACME(ctx context.Context) error {
 			return nil, err
 		}
 		system = got["system_id"]
+		if d.Case == Renewal { // Its authority has no certificates yet.
+			return map[string]string{"system_id": system}, nil
+		}
 		return map[string]string{"system_id": system}, d.sendRoots(ctx)
 	}}
 	way := task{"Port 80 leads to this container, and is closed before the request. Port 5432 leads to nothing", func() (map[string]string, error) {
@@ -160,6 +168,24 @@ func (d *Driver) testACME(ctx context.Context) error {
 	refuse := task{"The client refuses a different authority and a different name", func() (map[string]string, error) {
 		return nil, d.controls(ctx)
 	}}
+	// restart starts the container again. Postgres must have the same certificate.
+	restart := func() (err error) {
+		if before, err = d.settled(ctx, system); err != nil {
+			return err
+		}
+		args := []string{"apps", "restart", "--id", d.book.App.ID, "--profile", d.book.Config.Profile, "--output", "json"}
+		d.planned = [][]string{args}
+		if err := d.change(ctx, emptyDir, args); err != nil {
+			return err
+		}
+		return d.until(ctx, d.Time.Ready, "new start of Postgres", func() error {
+			after, err := d.settled(ctx, system)
+			if err == nil && after["started"] == before["started"] {
+				err = platform.Plain("Postgres did not start again yet")
+			}
+			return err
+		})
+	}
 	// quiet waits for a minute, which is longer than the random delay of the image before a
 	// request. Then the volume must show no new request.
 	quiet := func() (map[string]string, error) {
@@ -187,18 +213,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 			}},
 			closed, login, refuse,
 			{"A restart keeps the certificate, and asks for no new one", func() (map[string]string, error) {
-				args := []string{"apps", "restart", "--id", d.book.App.ID, "--profile", d.book.Config.Profile, "--output", "json"}
-				d.planned = [][]string{args}
-				if err := d.change(ctx, emptyDir, args); err != nil {
-					return nil, err
-				}
-				if err := d.until(ctx, d.Time.Ready, "new start of Postgres", func() error {
-					after, err := d.settled(ctx, system)
-					if err == nil && after["started"] == before["started"] {
-						err = platform.Plain("Postgres did not start again yet")
-					}
-					return err
-				}); err != nil {
+				if err := restart(); err != nil {
 					return nil, err
 				}
 				if _, err := d.enter(ctx, password, system); err != nil {
@@ -257,6 +272,35 @@ func (d *Driver) testACME(ctx context.Context) error {
 			}},
 			login, refuse,
 		})
+	case Renewal:
+		var hook string
+		return d.follow(append([]task{
+			{"Deploy the app for the authority. Nothing listens there yet", func() (map[string]string, error) { return nil, d.startAuthority(ctx) }},
+			deploy, prepare, way,
+			{"Start the authority only for this address. Its certificates are on the volume, and the database reaches it", func() (_ map[string]string, err error) {
+				if hook, d.roots, err = d.openAuthority(ctx); err != nil {
+					return nil, err
+				}
+				if err := d.sendRoots(ctx); err != nil {
+					return nil, err
+				}
+				return map[string]string{"life_minutes": strconv.Itoa(lifeMinutes)}, d.reaches(ctx)
+			}},
+			{"Set the list, the authority, and the webhook. The first certificate arrives", func() (map[string]string, error) {
+				began = time.Now()
+				if err := d.set(ctx, "ALLOWED_IPS="+d.spec.Allow, "ACME_DIRECTORY=https://"+d.authority.at(issuerPorts[0])+"/dir", "SSL_CERT_DIR="+rootsDir, "WEBHOOK_URL="+hook); err != nil {
+					return nil, err
+				}
+				facts, err := arrives(false)
+				if err != nil {
+					return nil, err
+				}
+				return facts, d.until(ctx, d.Time.Ready, "connection before the renewal", func() (err error) {
+					held.held, held.before, _, _, err = d.peer.open(ctx, d.Dial, password)
+					return err
+				})
+			}},
+		}, d.renewal(ctx, &held, &password, &system, restart)...))
 	case Production:
 		return d.follow([]task{deploy,
 			{"The certificate arrives without a TLS setting", func() (map[string]string, error) { return arrives(false) }},
@@ -331,7 +375,11 @@ func (d *Driver) same(ctx context.Context) error {
 	if there, err := d.find(ctx); err != nil || !there {
 		return errors.Join(err, platform.Plain("the app is not in the list"))
 	}
-	err := d.exact(ctx)
+	check := d.exact
+	if len(d.state.Ports) > 0 {
+		check = d.bare
+	}
+	err := check(ctx)
 	if err != nil {
 		d.trace(ctx)
 	}
@@ -442,21 +490,22 @@ func (d *Driver) sendRoots(ctx context.Context) error {
 // endpoint is the only one of the app. The platform permits one Anycast endpoint for each
 // app, and "apps endpoints add" knows only one port, so the file has it from the start. The
 // database is safe without ALLOWED_IPS: Postgres then listens only on localhost.
-func (c Case) endpoint() []map[string]any {
-	ports := []map[string]int{{"public": port, "container": port}, {"public": httpPort, "container": httpPort}}
-	if c == NoPort80 {
-		ports = ports[:1]
+func (d *Driver) endpoint() []map[string]any {
+	var ports []map[string]int
+	for _, p := range d.ports() {
+		ports = append(ports, map[string]int{"public": p, "container": p})
 	}
 	return []map[string]any{{"type": anycast, "name": "outside", "ssl": false, "ports": ports}}
 }
 
-// settings are those of the first start. Only the cases with staging have one for TLS.
+// settings are those of the first start. Without ACME_DIRECTORY, the image asks the
+// production directory, so only the case for it, and the one without port 80, leave it out.
 func (d *Driver) settings() map[string]any {
 	env := map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
-	if d.Case == Staging || d.Case == Domain {
-		env["ACME_DIRECTORY"] = noDirectory
-	} else {
+	if d.Case == Production || d.Case == NoPort80 {
 		env["ALLOWED_IPS"] = d.spec.Allow
+	} else {
+		env["ACME_DIRECTORY"] = noDirectory
 	}
 	return env
 }
@@ -477,7 +526,7 @@ func (d *Driver) address(ctx context.Context) error {
 		if json.Unmarshal(list[0], &x, json.RejectUnknownMembers(true)) != nil || !identity.MatchString(x.ID) {
 			return stop("the endpoint does not have the form of the CLI " + platform.HelpVersion)
 		}
-		address, err := x.address()
+		address, err := x.address(uint16(d.ports()[0]))
 		if err != nil {
 			return errors.Join(d.saveState(), err)
 		}
@@ -487,13 +536,7 @@ func (d *Driver) address(ctx context.Context) error {
 				return err
 			}
 		}
-		if d.Case != NoPort80 {
-			var found bool
-			if x.Ports, found = strings.CutSuffix(x.Ports, fmt.Sprintf(", %d\u2192%d", httpPort, httpPort)); !found {
-				return stop("the endpoint does not have port 80 after port 5432")
-			}
-		}
-		if problems := x.problems(); len(problems) > 0 {
+		if problems := x.problems(d.container(), mapped(d.ports())); len(problems) > 0 {
 			return stop(strings.Join(problems, "; "))
 		}
 		if e.ID != x.ID || e.Address != address {
@@ -624,7 +667,7 @@ func (d *Driver) pin(c *x509.Certificate) peer {
 		name = c.DNSNames[0]
 	}
 	roots.AddCert(c)
-	return peer{d.postgres(), name, fingerprint(c.Raw), roots}
+	return peer{address: d.postgres(), name: name, print: fingerprint(c.Raw), roots: roots}
 }
 
 func selfSigned(c *x509.Certificate) bool {
@@ -687,6 +730,9 @@ func (d *Driver) sight(ctx context.Context) (o Outcome, trusted bool, shown []*x
 // shows. With "self", this login is necessary. The times are seconds after began.
 func (d *Driver) arrive(ctx context.Context, began time.Time, password, system string, self bool) (map[string]string, error) {
 	seen, first, open80, limit, early := map[string]int{}, map[string]int{}, 0, firstMinutes*d.minute(), ""
+	if d.Case == Renewal { // Here the first request is only the start of the test.
+		limit = pauseMinutes * d.minute()
+	}
 	var chain []*x509.Certificate
 	facts := func() map[string]string {
 		f := map[string]string{"port_80_answered": strconv.Itoa(open80), "login_with_self_signed": strconv.FormatBool(early != "")}
@@ -795,7 +841,7 @@ func (d *Driver) accept(chain []*x509.Certificate) (map[string]string, error) {
 		public = append(public, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
 	}
 	life := leaf.NotAfter.Sub(leaf.NotBefore)
-	d.peer = peer{d.postgres(), d.host(), fingerprint(leaf.Raw), roots}
+	d.peer = peer{address: d.postgres(), name: d.host(), print: fingerprint(leaf.Raw), roots: roots}
 	return map[string]string{"issuer": leaf.Issuer.CommonName, "fingerprint": d.peer.print, "valid_hours": fmt.Sprintf("%.0f", life.Hours()),
 		"renewal_not_before": leaf.NotAfter.Add(-life / 2).UTC().Format(time.RFC3339)}, os.WriteFile(filepath.Join(d.dir, "evidence/chain.pem"), public, 0o600)
 }

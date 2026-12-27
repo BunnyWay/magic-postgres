@@ -28,7 +28,7 @@ func (d *Driver) removeArgs(id string) []string {
 
 // onlyPorts is how the CLI writes one mapping: PUBLIC→CONTAINER. It writes several ones
 // with ", " between them, and only the port of the container if there is no public one.
-var onlyPorts = fmt.Sprintf("%d\u2192%d", port, port)
+var onlyPorts = mapped([]int{port})
 
 // listed is one entry of "apps endpoints list" with --output json. A preflight on the
 // platform with the CLI 0.22.0 confirmed the fields and their kinds. The form of Ports
@@ -49,13 +49,13 @@ type listed struct {
 
 // problems lists all differences to the only correct endpoint, without the host. So one
 // run shows each unknown value.
-func (x listed) problems() (list []string) {
+func (x listed) problems(container, ports string) (list []string) {
 	add := func(bad bool, text string) {
 		if bad {
 			list = append(list, text)
 		}
 	}
-	add(x.Container != database, "the endpoint does not belong to the container "+database)
+	add(x.Container != container, "the endpoint does not belong to the container "+container)
 	add(x.Name == "", "the endpoint has no name")
 	if strings.EqualFold(x.Type, anycast) {
 		add(x.Type != anycast, fmt.Sprintf("the type is %q, and only %q is known", x.Type, anycast))
@@ -64,13 +64,13 @@ func (x listed) problems() (list []string) {
 	}
 	add(string(x.SSL) == "true", "the platform ends TLS, so this is no raw TCP")
 	add(string(x.SSL) != "true" && string(x.SSL) != "null", "ssl is not null, so nobody knows if this is raw TCP")
-	add(x.Ports != onlyPorts, "the endpoint does not have exactly the port "+onlyPorts)
+	add(x.Ports != ports, "the endpoint does not have exactly the port "+ports)
 	return list
 }
 
 // address accepts only a public IPv4 address with the public port. The error tells the
 // form of a different host, but not the host.
-func (x listed) address() (string, error) {
+func (x listed) address(port uint16) (string, error) {
 	to, err := netip.ParseAddrPort(x.Host)
 	_, alone := netip.ParseAddr(x.Host)
 	form := "a name or an unknown text"
@@ -145,8 +145,8 @@ func (d *Driver) inspect(ctx context.Context) error {
 	if !identity.MatchString(x.ID) || e.ID != "" && e.ID != x.ID {
 		return stop("the endpoint does not have a usable ID, or a different one")
 	}
-	problems := x.problems()
-	address, waiting := x.address()
+	problems := x.problems(d.container(), mapped(d.ports()))
+	address, waiting := x.address(uint16(d.ports()[0]))
 	if e.Address != "" && e.Address != address {
 		problems = append(problems, "the endpoint has a different address than before")
 	}
@@ -255,6 +255,9 @@ func (d *Driver) unpublish(ctx context.Context) error {
 // the run any more. The address can belong to a different customer then, so the test
 // sends no password, and stops before the login.
 func (d *Driver) silent(ctx context.Context) error {
+	if len(d.state.Ports) > 0 {
+		return d.shutPorts(ctx)
+	}
 	if d.state.ACME || len(d.state.Shown) > 0 { // The server showed more than one certificate.
 		return d.silentACME(ctx)
 	}
