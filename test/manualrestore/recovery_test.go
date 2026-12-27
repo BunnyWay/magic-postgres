@@ -83,9 +83,9 @@ func ok(t *testing.T) func(out string, err error) string {
 	}
 }
 
-// makeSource follows the guide on the source, and stops it. It returns the
-// manifest and the content of the zone.
-func makeSource(t *testing.T, image string) (manifest string, objects map[string][]byte) {
+// makeSource follows the guide on the source, and stops it. More can add changes
+// before the stop. It returns the manifest and the content of the zone.
+func makeSource(t *testing.T, image string, more ...func(*docker.Container)) (manifest string, objects map[string][]byte) {
 	t.Helper()
 	s := zoneOf(t, nil)
 	c := docker.Start(t, docker.Options{Image: image, Ports: []string{}, Hosts: []string{host},
@@ -101,6 +101,8 @@ func makeSource(t *testing.T, image string) (manifest string, objects map[string
 	if _, err := sql("seed.sql"); err == nil {
 		t.Error("seed.sql works two times")
 	}
+	// The backup has these values. The image and the drill do not use them.
+	ok(t)(c.Exec("psql", "-X", "-U", "postgres", "-c", "alter system set max_logical_replication_workers = 8", "-c", "alter system set listen_addresses = '*'"))
 	ok(t)(c.ExecRoot("magic-postgres", "backup", "now"))
 	until(t, time.Minute, "requested backup", func() bool {
 		out, _ := c.ExecRoot("magic-postgres", "status")
@@ -109,6 +111,9 @@ func makeSource(t *testing.T, image string) (manifest string, objects map[string
 	manifest = ok(t)(sql("after-backup.sql")) + "\n"
 	if _, err := sql("after-backup.sql"); err == nil {
 		t.Error("after-backup.sql works two times")
+	}
+	for _, change := range more {
+		change(c)
 	}
 	c.Stop()
 	if code := c.Wait(time.Second); code != 0 {

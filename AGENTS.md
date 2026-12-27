@@ -39,7 +39,7 @@ Magic Postgres is a container image with one PostgreSQL database for bunny.net M
 | `test/imports` | Which parts of the product can import each other | `test/imports/imports_test.go` |
 | `test/scale` | Backup and restore of a large database | `test/scale/README.md` |
 | `test/tuning` | Compares limits for the change files. It measures only. | `test/tuning/README.md` |
-| `test/manualrestore` | A restore by hand with a script. Its folder `host` has the live tool `drill`, also for the big restore by the image. | `test/manualrestore/host/README.md` |
+| `test/manualrestore` | A restore by hand with a script, and the commands of `docs/own-server.md`. Its folder `host` has the live tool `drill`, also for the big restore by the image. | `test/manualrestore/host/README.md` |
 | `test/platform` | All live tests on Magic Containers | `test/platform/README.md` |
 
 **A new live test:** read [Add a test](test/platform/README.md#add-a-test) first. Each test is one file in `test/platform/live/tests`, and starts an existing tool. The README of each tool has its rules and its local tests. A restore on Magic Containers is in `test/platform/recoveryguard/NATIVE.md`.
@@ -68,6 +68,7 @@ Run the tests of the package that you change, and these:
 | `internal/collation` | `go test ./test/collation` | Docker |
 | `Dockerfile` | `make test-image` | Docker, slow |
 | A live tool | `go test -short ./test/platform/...`, and the test with Docker from its README | Go, then Docker |
+| `docs/own-server.md` | `go test -run TestOwnServer ./test/manualrestore` | Docker, some minutes |
 | `test/manualrestore/host`, or a package that it imports | Only the test functions that the change can affect: `DRILL_TESTS=1 go test -short -run 'TestGate' ./test/manualrestore/host`. All of them need 3 minutes and much CPU. Without the variable, `-short` skips its slow tests. `TestJobIgnores` runs only without `-short`. | Go |
 | A text, a template, or a workflow | `go test ./test/docs`, and `.github/scripts/test.sh` for a workflow | Go |
 

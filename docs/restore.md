@@ -4,6 +4,8 @@ The image restores a lost volume from the backups in S3, after a one-time approv
 
 **Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The backups were encrypted, but not for the interrupted restore. The old app stopped cleanly. The largest of these restores had 2 GB of data: see [How long it takes](#how-long-it-takes). **Not tested there:** a larger database with the restore of the image, and a sudden loss of the old volume. A separate test script restored 10 GB and 80 GB. This proves those backups, and not the restore of the image.
 
+To restore to a PostgreSQL server outside Magic Containers, see [Restore on your own PostgreSQL server](own-server.md).
+
 ## A lost volume (RESTORE_APPROVAL)
 
 1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
@@ -16,7 +18,7 @@ The image restores a lost volume from the backups in S3, after a one-time approv
 
 **With the approval, you say that the old instance stopped, and that only this volume restores.** Without it, the image changes nothing in S3. It writes only the ID of the approval to the volume.
 
-**Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you.
+**Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you. On a server of your own, follow [these steps](own-server.md): they prevent this.
 
 ### Change a setting on Magic Containers
 

@@ -162,6 +162,7 @@ The database needs some seconds to start. Use one terminal for all commands, bec
 - [Backups](docs/backups.md): is my data safe now?
 - [Backup ID](docs/backup-identity.md): what do I do with a new app, or a copy?
 - [Restore](docs/restore.md): how do I get a lost volume back?
+- [Restore on your own PostgreSQL server](docs/own-server.md): how do I use a backup without Magic Containers?
 - [Messages](docs/messages.md): what does this `MP` code mean?
 - [Connect from outside](docs/outside.md): how do TLS and the allowed addresses work?
 - [Webhook](docs/webhook.md): how do I get alerts?
