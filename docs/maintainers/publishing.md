@@ -64,6 +64,10 @@ It pushes nothing, and changes nothing.
 
 ## Make a candidate
 
+**The commit must already name the release, and not the last one.** The README, `docs/magic-containers.md` and the templates have the tag without `.rc`, for example `19.0-v2`, and the [changelog](../../CHANGELOG.md) starts with it. A test compares them. Nobody can change this after the push, because the release is the same commit. So change the tag in the first change of a new release, and again if the version of PostgreSQL changes.
+
+**Until the release, this tag does not exist on Docker Hub.** So a deploy from the files of `main` cannot pull its image. The README of `main` sends its reader to [the page](#the-page-on-docker-hub), which has the text of the newest release. This also has an effect on the README of `19.0-v1` on GitHub: its quick start copies the newest files of `main`, and nobody can change its commit. Until `19.0-v2` is on Docker Hub, a deploy from this copy cannot pull its image. No data is lost. The [changelog](../../CHANGELOG.md#190-v1) and the page have the command for the files of `19.0-v1`.
+
 1. Run the full suite on one commit of `main`, or of [the branch of the release](#the-branch-of-a-release).
 2. Write the result as a commit status. Use `state=failure` if the suite is red.
 
@@ -96,6 +100,7 @@ The workflow refuses the tag in these cases:
 - Its number is not the next one after the tags on Docker Hub. In an empty repository, only the first candidate of `v1` is the next one.
 - Docker Hub and the registry do not show the same versions. Then one list is old: start the run again later.
 - The image has a different version of PostgreSQL.
+- [The README](#the-page-on-docker-hub) of the commit is not for this release.
 
 The branch can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
 
@@ -150,7 +155,7 @@ gh api --method POST repos/BunnyWay/magic-postgres/git/refs -f ref=refs/heads/re
 - All other conditions are the same as for a commit of `main`.
 - Start the workflows with `--ref main`, also for a release branch.
 
-**Keep the branch until the release has its tags.** "Release" checks it again.
+**Keep the branch, also after the release.** "Release" checks it again, and a reader of the page on Docker Hub gets the commit of the release from a clone.
 
 ## Make a release
 
@@ -164,7 +169,7 @@ gh workflow run release.yml --ref main -f commit=FULL_SHA -f digest=sha256:DIGES
 
 | Job | Work |
 |---|---|
-| Check | Checks the conditions below, downloads the digest without a login, and compares the commit and the PostgreSQL version with the image |
+| Check | Checks the conditions below and the text of [the page](#the-page-on-docker-hub), downloads the digest without a login, and compares the commit and the PostgreSQL version with the image |
 | Tag | Checks the conditions again. Writes the release tag, and compares its digest. Then writes the moving tag of the major version, for example `19`. |
 | Verify | Reads both tags without a login, and compares their digests |
 | Page | Writes [the page on Docker Hub](#the-page-on-docker-hub) |
@@ -187,10 +192,22 @@ An error or an unclear answer is a refusal. The workflow builds nothing, runs no
 
 | Text | Source | Limit |
 |---|---|---|
-| Page | [`docs/docker-hub.md`](../docker-hub.md). `make generate` writes its settings. | 25,000 characters |
+| Page | The [README](../../README.md). `make generate` writes its tables of the settings, and Magic Containers reads them from the page. | 25,000 characters, with the complete links |
 | Short text | The label `org.opencontainers.image.description` in the `Dockerfile` | 100 characters |
 
-The job "Page" takes both texts from the commit of the image, so the page shows the settings of this image. It writes only if the repository is public, and both tags have the digest of the release. Then it reads the page without a login, and compares the texts.
+The script `page-text.sh` makes both texts from the commit of the image, so the page describes this image. Each link to a file gets the address of the file in this commit, and an image gets its raw address. A link inside the README stays. A `git clone` of this repository also gets this commit, because the templates of `main` can already name the next image.
+
+The script refuses:
+
+- a README that names no tag, or a different tag than the one of the release, also in a sentence;
+- a README without the table of the settings;
+- a copy of the repository in a different form than `git clone https://github.com/BunnyWay/magic-postgres`;
+- a link that is not a file, a heading, or an `https` address, and each form that it does not know;
+- a text over its limit.
+
+"Candidate" with a tag and the job "Check" of "Release" run the same script, so these refusals come before a tag exists. **A candidate never changes the page.** It keeps the README of the last release.
+
+The job "Page" writes only if the repository is public, and both tags have the digest of the release. Then it reads the page without a login, and compares the texts.
 
 If only "Page" failed, correct the cause, for example the scope of the token. Then repeat only this job:
 
@@ -203,8 +220,19 @@ gh run rerun RUN_ID --failed
 **By hand:** if the job cannot write the page, the owner of the organization on Docker Hub does this:
 
 1. Open the [repository on Docker Hub](https://hub.docker.com/r/bunnyway/magic-postgres), and sign in.
-2. Copy `docs/docker-hub.md` from the commit of the image into the repository overview.
-3. Copy the text of the label into the short description.
+2. In a checkout of `main`, make the page with the script of `main`. The commit of the release can be older than the script, so `SOURCE` is a second checkout, of this commit:
+
+   ```sh
+   source=$(mktemp -d) && git worktree add --detach "$source" FULL_SHA
+   SOURCE=$source COMMIT=FULL_SHA TAG=TAG bash .github/scripts/page-text.sh | jq -r .full_description
+   git worktree remove "$source"
+   ```
+
+3. Copy the page into the repository overview, and the text of the label into the short description.
+
+### The link to the README of a release
+
+The summary of "Page" links the README on GitHub at the commit of the release. A commit cannot contain its own name, so the [changelog](../../CHANGELOG.md) of a release has no such link for itself. Add it to `main` after the release. A test permits only the newest entry without this link.
 
 ## What the workflows cannot prevent
 

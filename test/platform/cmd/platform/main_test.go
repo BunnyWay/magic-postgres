@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,9 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/plan"
 )
+
+// releaseImage is the image in the templates. Its tag changes with each release.
+var releaseImage = regexp.MustCompile(`bunnyway/magic-postgres:[^"]+`)
 
 type rig struct {
 	t   *testing.T
@@ -94,12 +98,11 @@ func completed(t *testing.T, specFile, name, zone string) string {
 		t.Fatal(err)
 	}
 	return strings.NewReplacer(
-		"bunnyway/magic-postgres:19.0-v1", s.Image,
 		"REPLACE_APP_NAME", name, "REPLACE_REGION", s.Region,
 		"REPLACE_DOCKERHUB_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
 		"REPLACE_S3_ENDPOINT", "https://s3.example.com", "REPLACE_STORAGE_ZONE", zone, `"REPLACE_SIZE_GB"`, "5",
 		"REPLACE_APP_IMAGE", "ghcr.io/example/app", "REPLACE_APP_TAG", "v2", "REPLACE_APP_DIGEST", strings.Repeat("ab", 32),
-	).Replace(string(text))
+	).Replace(releaseImage.ReplaceAllLiteralString(string(text), s.Image))
 }
 
 // TestRecord does a complete run by hand. All IDs are invented by this test.

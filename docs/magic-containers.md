@@ -16,9 +16,9 @@ The app, the volume, and the storage cost money.
 
 ### The tags of the image
 
-The templates use `bunnyway/magic-postgres:19.0-v1` from Docker Hub. It is public, and needs no login.
+The templates use `bunnyway/magic-postgres:19.0-v2` from Docker Hub. It is public, and needs no login.
 
-[Tags](docker-hub.md#tags) has the meaning of each tag. `check.sh` refuses the tag `19`, because it moves.
+[Tags](../README.md#tags) has the meaning of each tag. `check.sh` refuses the tag `19`, because it moves.
 
 ### Storage zone
 
@@ -64,7 +64,7 @@ Save this as `bunny.jsonc` in the same folder:
     "scaling": { "min": 1, "max": 1 },
     "containers": {
       "db": {
-        "image": "bunnyway/magic-postgres:19.0-v1",
+        "image": "bunnyway/magic-postgres:19.0-v2",
         "registry": "REPLACE_DOCKERHUB_REGISTRY_ID",
         "env": {
           "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
@@ -203,7 +203,13 @@ The first two templates passed the steps of this guide on Magic Containers. **No
 
 All of them have one region, one instance, and a volume at `/var/lib/postgresql`. **Do not change these.** Each other instance gets its own empty volume.
 
-These steps need a copy of this repository: `git clone https://github.com/BunnyWay/magic-postgres`.
+These steps need a copy of this repository, **in the same revision as this guide.** The newest templates can name an image that does not exist yet.
+
+```sh
+git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres checkout REVISION
+```
+
+`REVISION` is in the address of this page on GitHub, between `/blob/` and `/docs/`. The links on [Docker Hub](https://hub.docker.com/r/bunnyway/magic-postgres) open the guide of the newest release.
 
 1. In the copy of this repository, make a folder outside Git, and copy the two files of one template:
 

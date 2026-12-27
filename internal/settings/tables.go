@@ -37,7 +37,7 @@ func table(title string) *strings.Builder {
 	return b
 }
 
-// UpdateTables replaces the generated tables in the text of the page on Docker Hub.
+// UpdateTables replaces the generated tables in the text of the README.
 func UpdateTables(text string) (string, error) {
 	return replace(text, tableStart, "\n"+Tables()+"\n", tableEnd)
 }

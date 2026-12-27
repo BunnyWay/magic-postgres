@@ -14,7 +14,7 @@
     "containers": {
       "db": {
         // A public image on Docker Hub. This tag never moves.
-        "image": "bunnyway/magic-postgres:19.0-v1",
+        "image": "bunnyway/magic-postgres:19.0-v2",
         // The ID of "DockerHub Public": bunny apps registries list
         "registry": "REPLACE_DOCKERHUB_REGISTRY_ID",
         "env": {
