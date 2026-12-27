@@ -309,6 +309,8 @@ For about 30 seconds, the old and the new instance exist. `apps console` then en
 
 ### The image
 
+**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update.
+
 1. Look at the status. With backups, it must show `Protected`:
 
    ```sh
@@ -350,15 +352,13 @@ A deploy does not add a volume to an existing app, and does not move one to a di
 | Problem | Log | Correction |
 |---|---|---|
 | The volume is in a folder below `/var/lib/postgresql` | `MP207`, and the database does not start | **...**, **Manage mounts**: set the path to `/var/lib/postgresql` |
-| The only volume is in a folder outside `/var/lib/postgresql`. It is empty, or it has a database. | `MP207` with the folder, and the database does not start. **The image `19.0-v1` shows only `MP206`, and starts without the volume.** | **For the database:** set its path to `/var/lib/postgresql`. **For a different purpose:** keep it, and use **Add Volume** with the path `/var/lib/postgresql` |
+| The only volume is in a folder outside `/var/lib/postgresql`. It is empty, or it has a database. | `MP207` with the folder, and the database does not start. | **For the database:** set its path to `/var/lib/postgresql`. **For a different purpose:** keep it, and use **Add Volume** with the path `/var/lib/postgresql` |
 | The same, but the volume has other files, or its size is not clear | `MP206` with the folder, and the database starts **without a volume** | The same |
 | The same, but the container already has a database | `MP206` with the folder, and the database starts **without a volume** | The same |
 | The size of the volume at `/var/lib/postgresql` is not clear | `MP223`, and the database starts | Make sure that the app has a volume at `/var/lib/postgresql` |
 | The app has no volume | `MP206`, and the database starts | **Add Volume**, with the path `/var/lib/postgresql` |
 
-The image `19.0-v1` never names the folder in `MP206`.
-
-**With `MP206`, the change deletes the database,** because its data is only in the container. Copy the data with `pg_dump` first.
+**With `MP206`, the change deletes the database,** because its data is only in the container. First read [the rules for a copy](#copy-a-database-without-a-volume-mp206).
 
 **Before you change the path of a volume,** look for a setting or a configuration file that names a path in it, for example `POSTGRES_PASSWORD_FILE`. Correct that path too. If not, the database does not start.
 
@@ -367,6 +367,15 @@ The image `19.0-v1` never names the folder in `MP206`.
 With a volume at `/var/lib/postgresql`, a second volume in a different folder gives no message.
 
 The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. **Nobody tested them with this image, or the refusal for a folder outside `/var/lib/postgresql` on Magic Containers.** See [What works](what-works.md). Correct `bunny.jsonc` too, for a new app.
+
+### Copy a database without a volume (MP206)
+
+**With `MP206`, the database is only in the container.** Each new container deletes it, for example after a change of a setting, the image, or the volume. So change nothing in the app before a complete copy is outside the container. **This guide has no tested steps for this copy.**
+
+- **First stop all that writes,** and wait until the running writers are finished: the containers of your app, other clients, and the scheduled jobs of `pg_cron`. The image cannot do this for you, and you can lose a write after the copy.
+- **Copy all databases and users.** `pg_dumpall` does this, but `pg_dump` copies one database, and no users.
+- **If backups are already on,** a complete [backup](backups.md#make-a-backup-now) is such a copy too. The empty volume then needs [an approval](restore.md#a-lost-volume-restore_approval). Do not turn on backups for this: a new setting starts a new container.
+- **Check the copy before the change.** It has the scheduled jobs, and a database that imports it [starts them too](restore.md#the-jobs-of-a-copy-stay-off).
 
 ### A setting that is not a secret
 

@@ -64,7 +64,7 @@ Each call is a `POST` with JSON:
 | `volume_almost_full` | `MP316` | The volume is almost full. |
 | `backups_kept`, `deletion_wrong` | `MP318`, `MP319` | Old backups stay, or S3 is not as expected after a deletion. See [Old backups](backups.md#old-backups). |
 | `certificate_failed` | `MP607`, `MP612` | Your new certificate is wrong, or the authority gave none. The old one stays in use. |
-| `outside_closed` | `MP606` | There is no usable certificate, so nobody outside can connect. The image `19.0-v1` sends this event only with `ALLOWED_IPS`. |
+| `outside_closed` | `MP606` | There is no usable certificate, so nobody outside can connect. |
 | `certificate_new` | `MP608` | The webhook gets it only after `certificate_failed` or `outside_closed`. |
 
 ### Events in the log
