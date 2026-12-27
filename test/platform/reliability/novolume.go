@@ -25,7 +25,7 @@ func bareSettings(l *Ledger) ([]byte, []string, error) {
 	if l.Config.Track == WrongFolder {
 		db["volumes"] = []object{otherVolume}
 	}
-	text, err := File(l.Bare.Name, object{database: db})
+	text, err := File(l.Bare.Name, l.Config.Region, object{database: db})
 	return text, []string{"SECRET_POSTGRES_PASSWORD"}, err
 }
 

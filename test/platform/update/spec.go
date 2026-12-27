@@ -19,11 +19,11 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
 const (
-	region     = "DE"
 	database   = "db"
 	client     = "app"
 	volumeName = "postgres-data"
@@ -37,11 +37,13 @@ const (
 type Spec struct {
 	Profile string `json:"profile"`
 	// Registry is the ID of Docker Hub without a login, in the account. Both images use it.
-	Registry  string  `json:"registry"`
-	Minutes   int     `json:"minutes"`
-	Allowance float64 `json:"allowance_usd"`
-	Initial   Image   `json:"initial"`
-	Target    Image   `json:"target"`
+	Registry string `json:"registry"`
+	// Region has all apps of the run.
+	Region    base.Place `json:"region,omitzero"`
+	Minutes   int        `json:"minutes"`
+	Allowance float64    `json:"allowance_usd"`
+	Initial   Image      `json:"initial"`
+	Target    Image      `json:"target"`
 	// Rollback must be the complete name of the initial image. It has no default.
 	Rollback string `json:"rollback"`
 	// Case is an option of the command, so all cases can use one file.
@@ -116,7 +118,7 @@ func (s Spec) config(i Image) reliability.Config {
 	if s.backups() {
 		track = reliability.S3Outage // The one with a zone.
 	}
-	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
+	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry, Region: s.Region,
 		Minutes: s.Minutes, Allowance: s.Allowance}
 }
 
@@ -262,7 +264,7 @@ func (s Spec) settings(l *reliability.Ledger, i Image, endpoint string) ([]byte,
 	if s.Case == Outages {
 		containers[database].(object)["command"] = reliability.OutageCommand(endpoint)
 	}
-	return reliability.File(l.App.Name, containers)
+	return reliability.File(l.App.Name, s.Region, containers)
 }
 
 // containers are the exact containers that must run with this image of the database.

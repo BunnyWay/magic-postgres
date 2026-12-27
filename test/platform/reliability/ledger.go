@@ -43,6 +43,8 @@ type Config struct {
 	Registry string `json:"registry"`
 	// PublicRegistry is the ID of Docker Hub in the account. Moves and Events need it for official images.
 	PublicRegistry string `json:"public_registry,omitzero"`
+	// Region has all apps of the run.
+	Region base.Place `json:"region,omitzero"`
 	// Minutes limits the test. The cleanup has its own time.
 	Minutes int `json:"minutes"`
 	// Load is how many minutes the soak writes. It is a part of Minutes, and zero for
@@ -88,6 +90,9 @@ func (c Config) Check() error {
 	case !(c.Allowance > 0 && c.Allowance <= maxAllowance):
 		return platform.Plain(fmt.Sprintf("the allowance must be above 0, and %d USD at most", maxAllowance))
 	}
+	if err := c.Region.Check(); err != nil {
+		return err
+	}
 	return c.target(Resource{ID: "check", Name: "check"}, true).Check()
 }
 
@@ -108,7 +113,7 @@ func (c Config) hook() bool { return c.Track == Soak || c.Track == Events }
 
 // target is the wanted app. ours is only false for Moves before its change of the image.
 func (c Config) target(r Resource, ours bool) platform.Target {
-	t := platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: region, Pod: r.Pod,
+	t := platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.Region.Code(), Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: c.volumeGB()}}
 	if c.Track == Sidecar {
@@ -233,7 +238,7 @@ func settings(l *Ledger, endpoint string) ([]byte, []string, error) {
 			"CLIENT_PASSWORD": "SECRET_POSTGRES_PASSWORD"}}
 		secrets = append(secrets, "SECRET_OWN_PASSWORD")
 	}
-	text, err := File(l.App.Name, containers)
+	text, err := File(l.App.Name, c.Region, containers)
 	return text, secrets, err
 }
 

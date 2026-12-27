@@ -42,6 +42,7 @@ type object = map[string]any
 
 type fakeApp struct {
 	id, name, volume, image, registry string
+	region                            string
 	secrets                           map[string]string
 	allow                             string
 	endpoints                         []string
@@ -61,6 +62,8 @@ type fake struct {
 	apps   []*fakeApp
 	number int
 	calls  []string
+	// regions has the region of each deployment.
+	regions []string
 	// fault breaks one thing. lose is a part of a command that works, but has no answer,
 	// one time.
 	fault, lose string
@@ -191,7 +194,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return "[]", 0
 	case is("apps volumes list"):
 		return text([]object{{"id": a.volume, "name": volumeName, "size": volumeGB, "attachedInstancesCount": 1,
-			"volumeInstances": []object{{"region": region, "status": "attached"}}}})
+			"volumeInstances": []object{{"region": a.region, "status": "attached"}}}})
 	case is("apps endpoints list"):
 		list := []object{}
 		for _, id := range a.endpoints {
@@ -341,6 +344,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	var file struct {
 		App struct {
 			Name       string
+			Regions    []string
 			Containers map[string]struct {
 				Image, Registry string
 				Env             map[string]string
@@ -367,8 +371,9 @@ func (f *fake) deploy(dir string) (string, int) {
 		// The image would ask the production directory of Let's Encrypt.
 		return hunter, 1
 	}
+	f.regions = append(f.regions, file.App.Regions...)
 	f.number++
-	a := &fakeApp{env: db.Env, ports: strings.Join(ports, ", "), id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, started: "1",
+	a := &fakeApp{env: db.Env, ports: strings.Join(ports, ", "), id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, region: file.App.Regions[0], image: db.Image, registry: db.Registry, started: "1",
 		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}}
 	a.volume = "volume-" + a.id
 	for n := range db.Endpoints {

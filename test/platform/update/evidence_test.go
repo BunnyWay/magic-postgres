@@ -97,6 +97,7 @@ func TestEvidence(t *testing.T) {
 			t.Error("the live list has no recorded run of this case")
 		}
 		d := driver(newFake())
+		c.Region = "" // The recorded runs did not select a region.
 		if _, err := d.Run(t.Context(), root(t), c); err != nil {
 			t.Fatal(err)
 		}

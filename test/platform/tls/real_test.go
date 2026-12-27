@@ -24,11 +24,11 @@ import (
 
 // localApp is one container that has the public addresses of the platform.
 type localApp struct {
-	id, name, container, image, registry, address, volume string
-	ports                                                 []int
-	args                                                  []string
-	env                                                   map[string]string
-	pod                                                   int
+	id, name, region, container, image, registry, address, volume string
+	ports                                                         []int
+	args                                                          []string
+	env                                                           map[string]string
+	pod                                                           int
 }
 
 // local is the platform with real containers. Their network has no way to the internet, and
@@ -100,7 +100,8 @@ func (l *local) directory(signal string) {
 func (l *local) deploy(dir string) {
 	var file struct {
 		App struct {
-			Name       string `json:"name"`
+			Name       string   `json:"name"`
+			Regions    []string `json:"regions"`
 			Containers map[string]struct {
 				Image     string            `json:"image"`
 				Registry  string            `json:"registry"`
@@ -120,7 +121,7 @@ func (l *local) deploy(dir string) {
 		l.Error(err)
 	}
 	for name, c := range file.App.Containers {
-		a := &localApp{id: fmt.Sprintf("local%d", len(l.apps)+1), name: file.App.Name, container: name, image: c.Image, registry: c.Registry, args: c.Command,
+		a := &localApp{id: fmt.Sprintf("local%d", len(l.apps)+1), name: file.App.Name, region: file.App.Regions[0], container: name, image: c.Image, registry: c.Registry, args: c.Command,
 			address: fmt.Sprintf("%s.%d", strings.TrimPrefix(l.subnet, "magic-test-"), len(l.apps)+10), env: map[string]string{}}
 		maps.Copy(a.env, c.Env)
 		for _, p := range c.Endpoints[0].Ports {
@@ -172,13 +173,15 @@ func (l *local) Run(ctx context.Context, dir string, args []string) (host.Reply,
 	case is("apps show"):
 		_, digest, _ := strings.Cut(a.image, "@")
 		return reply(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.podName()}},
-			"containerTemplates": []object{{"name": a.container, "image": platform.Shown(a.image), "imageDigest": digest, "imageRegistryId": a.registry}}})
+			"containerTemplates": []object{{"name": a.container, "image": platform.Shown(a.image), "imageDigest": digest, "imageRegistryId": a.registry}},
+			"regionSettings":     object{"allowedRegionIds": []string{a.region}, "requiredRegionIds": []string{a.region}},
+			"overview":           object{"regions": []object{{"region": a.region, "pods": []object{{"name": a.podName()}}}}}})
 	case is("apps volumes list"):
 		if a.volume == "" {
 			return reply([]object{})
 		}
 		return reply([]object{{"id": a.volume, "name": volumeName, "size": volumeGB, "attachedInstancesCount": 1,
-			"volumeInstances": []object{{"region": region, "status": "attached"}}}})
+			"volumeInstances": []object{{"region": a.region, "status": "attached"}}}})
 	case is("apps endpoints list"):
 		if len(a.ports) == 0 {
 			return reply([]object{})

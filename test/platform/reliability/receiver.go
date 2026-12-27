@@ -72,7 +72,7 @@ while (1) {
 // hookSettings returns bunny.jsonc of the receiver. In this file, ssl is about the way
 // from the CDN to the container, and not about the public address.
 func hookSettings(l *Ledger) ([]byte, []string, error) {
-	text, err := File(l.Hook.Name, object{receiver: object{"image": l.Config.Image, "registry": l.Config.Registry,
+	text, err := File(l.Hook.Name, l.Config.Region, object{receiver: object{"image": l.Config.Image, "registry": l.Config.Registry,
 		"command":   []string{"tini", "--", "gosu", "postgres", "perl", "-e", listen},
 		"env":       map[string]string{"HOOK_PATH": "SECRET_HOOK_PATH"},
 		"endpoints": []object{{"type": "cdn", "ssl": false, "ports": []object{{"public": 443, "container": hookPort}}}}}})
@@ -113,24 +113,27 @@ func (d *Driver) receive(ctx context.Context) (url string, err error) {
 }
 
 // bare proves an exact app with one container and only its planned volumes: ID, name, digest,
-// registry, and one pod. It returns the pod.
+// registry, region, and one pod. It returns the pod.
 func (d *Driver) bare(ctx context.Context, r *Resource, container string) (pod string, err error) {
-	status, pod, err := d.shown(ctx, r, container)
+	status, pod, show, err := d.shown(ctx, r, container)
 	if err == nil && (status != "active" || pod == "") {
 		err = platform.Plain(r.Name + " does not run as planned")
+	}
+	if err == nil {
+		err = d.Book.Config.Region.Proves(show, pod)
 	}
 	return pod, err
 }
 
 // shown is bare for an app with any status and any number of instances. Without exactly one
-// pod, the pod is empty.
-func (d *Driver) shown(ctx context.Context, r *Resource, container string) (status, pod string, err error) {
+// pod, the pod is empty. show is the answer, for the proof of the region.
+func (d *Driver) shown(ctx context.Context, r *Resource, container string) (status, pod string, show []byte, err error) {
 	if there, err := d.Find(ctx, r); err != nil || !there {
-		return "", "", errors.Join(err, platform.Plain(r.Name+" is not in the list"))
+		return "", "", nil, errors.Join(err, platform.Plain(r.Name+" is not in the list"))
 	}
 	reply, err := d.Read(ctx, platform.ShowApp, r)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	var app struct {
 		ID         string `json:"id"`
@@ -146,20 +149,20 @@ func (d *Driver) shown(ctx context.Context, r *Resource, container string) (stat
 		} `json:"containerInstances"`
 	}
 	if json.Unmarshal(reply.Out, &app) != nil {
-		return "", "", platform.Plain("apps show does not have the known form")
+		return "", "", nil, platform.Plain("apps show does not have the known form")
 	}
 	if app.ID != r.ID || app.Name != r.Name {
-		return "", "", stop("the platform shows a different app")
+		return "", "", nil, stop("the platform shows a different app")
 	}
 	_, digest, _ := strings.Cut(d.Book.Config.Image, "@")
 	if len(app.Containers) != 1 || app.Containers[0].Name != container || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.Book.Config.Registry {
-		return "", "", platform.Plain(r.Name + " does not run as planned")
+		return "", "", nil, platform.Plain(r.Name + " does not run as planned")
 	}
 	if len(app.Instances) == 1 && platform.IsWord(app.Instances[0].Pod) {
 		pod = app.Instances[0].Pod
 	}
 	_, _, err = d.Volumes(ctx, r)
-	return app.Status, pod, err
+	return app.Status, pod, reply.Out, err
 }
 
 // hooked proves the exact receiver, with one endpoint of the CDN. It returns the public

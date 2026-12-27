@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // TestRealTools gives each command of the list to the real tool. A tool first checks its
@@ -18,6 +20,7 @@ func TestRealTools(t *testing.T) {
 	}
 	r := newRig(t)
 	runs := must(List())
+	r.Regions = base.Places // Each tool must know its option or its field.
 	r.Only = []string{"update/persistence", "update/persistence-previous", "restore-size/2gb", "certificate/staging"}
 	r.start(t.Context())
 

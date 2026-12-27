@@ -106,12 +106,23 @@ func (f *renewalFake) Run(ctx context.Context, dir string, args []string) (host.
 		if name == nil || !strings.Contains(string(settings), simulatedGo) || strings.Contains(string(settings), "volumes") {
 			return answer(hunter, 1)
 		}
-		f.apps = append(f.apps, &fakeApp{id: issuerID, name: string(name[1]), endpoints: []string{"endpoint-issuer"}})
+		region := regexp.MustCompile(`"regions": \[\s*"([A-Z]+)"\s*\]`).FindSubmatch(settings)
+		if region == nil {
+			return answer(hunter, 1)
+		}
+		f.regions = append(f.regions, string(region[1]))
+		f.apps = append(f.apps, &fakeApp{id: issuerID, region: string(region[1]), name: string(name[1]), endpoints: []string{"endpoint-issuer"}})
 		return answer(hunter, 0)
 	case mine && is("apps show"):
 		_, digest, _ := strings.Cut(simulatedGo, "@")
+		runs := f.apps[1].region
+		if f.fault == "the authority runs elsewhere" {
+			runs = "DE"
+		}
 		return answer(text(object{"id": issuerID, "name": f.apps[1].name, "containerInstances": []object{{"podId": "pod-issuer"}},
-			"containerTemplates": []object{{"name": issuer, "imageDigest": digest, "imageRegistryId": "7"}}}))
+			"containerTemplates": []object{{"name": issuer, "imageDigest": digest, "imageRegistryId": "7"}},
+			"regionSettings":     object{"allowedRegionIds": []string{f.apps[1].region}, "requiredRegionIds": []string{f.apps[1].region}},
+			"overview":           object{"regions": []object{{"region": runs, "pods": []object{{"name": "pod-issuer"}}}}}}))
 	case mine && is("apps endpoints list") && f.issuerThere() && len(f.apps[1].endpoints) > 0:
 		return answer(text([]object{{"id": "endpoint-issuer", "container": issuer, "name": issuer, "type": anycast, "ssl": nil,
 			"host": issuerIP + ":14000", "ports": "14000\u219214000, 14001\u219214001"}}))
@@ -226,6 +237,16 @@ func TestRenewalKeeps(t *testing.T) {
 		if text, err := os.ReadFile(filepath.Join(d.dir, "evidence", name)); err != nil || !strings.Contains(string(text), want) {
 			t.Errorf("%s: %q %v", name, text, err)
 		}
+	}
+	clean(t, f.fake, d)
+}
+
+// TestAuthorityElsewhere has an authority in a different region than the one of the run.
+func TestAuthorityElsewhere(t *testing.T) {
+	f, d := newACME(t, Renewal, "the authority runs elsewhere")
+	d.Time.Ready = time.Second
+	if s, err := d.Run(t.Context(), root(t), spec(t)); err == nil || !strings.Contains(err.Error(), "runs in a different region than ES") || s.Cleanup != "complete" {
+		t.Fatalf("%+v %v", s, err)
 	}
 	clean(t, f.fake, d)
 }

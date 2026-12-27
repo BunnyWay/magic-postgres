@@ -1,5 +1,6 @@
 {"name": "load", "gate": 4, "about": "Write load: orders between the first and the last bulk transaction, archive delay, a clean stop, and all rows after a restart and a restore", "runs": [
   {"name": "load-and-replay", "cases": ["MC-LOAD-REPLAY"], "minutes": 15, "usd": 2,
+   "regions": ["DE", "PL", "ES"], "region_in": ["apps.*.config.region"],
    "command": "{bin}/nativestart restore -group load {common} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "load/*/evidence/restore.json",

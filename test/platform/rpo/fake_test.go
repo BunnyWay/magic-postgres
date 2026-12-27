@@ -48,7 +48,7 @@ func (w *world) at(seconds float64) time.Time {
 func newWorld(class Class) *world {
 	w := &world{zero: time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second), missing: map[int64]bool{}, wrong: "0 0",
 		copyLine: "2|" + fakeSystem + "|19.0", copyChunk: fakeChunk, manifestRun: "0123abcd"}
-	w.spec = Spec{Run: "0123abcd", Class: class, Profile: "default", Registry: "42",
+	w.spec = Spec{Run: "0123abcd", Class: class, Profile: "default", Registry: "42", Region: "PL",
 		Image:   platform.PublicRepository + ":test@sha256:" + strings.Repeat("a", 64),
 		Minutes: 45, Cleanup: 60, Allowance: 2}
 	for n := int64(1); n <= 135; n++ {

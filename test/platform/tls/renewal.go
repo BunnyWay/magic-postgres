@@ -111,7 +111,7 @@ func (d *Driver) startAuthority(ctx context.Context) error {
 	for _, p := range issuerPorts {
 		ports = append(ports, object{"public": p, "container": p})
 	}
-	settings, err := reliability.File(a.book.App.Name, object{issuer: object{"image": d.spec.Authority.Image, "registry": d.spec.Authority.Registry,
+	settings, err := reliability.File(a.book.App.Name, d.spec.Region, object{issuer: object{"image": d.spec.Authority.Image, "registry": d.spec.Authority.Registry,
 		"command": []string{"sleep", "infinity"}, "endpoints": []object{{"type": anycast, "name": issuer, "ssl": false, "ports": ports}}}})
 	if err != nil {
 		return err
@@ -148,6 +148,9 @@ func (d *Driver) bare(ctx context.Context) error {
 	if len(app.Containers) != 1 || app.Containers[0].Name != issuer || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.spec.Authority.Registry ||
 		len(app.Pods) != 1 || !identity.MatchString(app.Pods[0].ID) {
 		return platform.Plain("the app of the authority does not run as planned")
+	}
+	if err := d.spec.Region.Proves(out, app.Pods[0].ID); err != nil {
+		return err
 	}
 	a.Pod = app.Pods[0].ID
 	return d.save()

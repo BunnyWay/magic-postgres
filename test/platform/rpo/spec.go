@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -27,7 +28,6 @@ const VolumeGB = 2
 
 // The hard limits. No specification can change them.
 const (
-	region       = "DE"
 	database     = "db"
 	volumeName   = "postgres-data"
 	maxData      = scale.Bytes(100e6)
@@ -57,6 +57,8 @@ type Spec struct {
 	Profile  string `json:"profile"`
 	Registry string `json:"registry"`
 	Image    string `json:"image"`
+	// Region has all apps of the run.
+	Region base.Place `json:"region,omitzero"`
 	// Minutes limits the test, and Cleanup the time after it.
 	Minutes int `json:"minutes"`
 	Cleanup int `json:"cleanup_minutes"`
@@ -91,7 +93,7 @@ func (s Spec) Hold() time.Duration { return time.Duration(s.HoldS) * time.Second
 
 // target is the only accepted form of an app of this run.
 func (s Spec) target(name, id, pod, volume string) platform.Target {
-	return platform.Target{Profile: s.Profile, App: id, Name: name, Region: region, Pod: pod,
+	return platform.Target{Profile: s.Profile, App: id, Name: name, Region: s.Region.Code(), Pod: pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: s.Image, Registry: s.Registry}},
 		Volume:     platform.TargetVolume{ID: volume, Name: volumeName, GB: VolumeGB}}
 }
@@ -111,6 +113,9 @@ func (s Spec) Check() (problems []string) {
 	need(s.PauseMS == 0 || s.PauseMS >= minPause && s.PauseMS <= maxPause, "pause_ms: use %d to %d", minPause, maxPause)
 	need(s.HoldS >= 0 && s.HoldS <= maxHold, "hold_seconds: use 0 to %d", maxHold)
 	need(s.Allowance > 0 && s.Allowance <= maxAllowance, "allowance_usd: use more than 0, and %d at most", maxAllowance)
+	if err := s.Region.Check(); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if err := s.target("check", "check", "", "").Check(); err != nil {
 		problems = append(problems, err.Error())
 	}

@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 //go:embed tests/*.json
@@ -61,6 +62,12 @@ type Run struct {
 	Missing string `json:"missing,omitzero"`
 
 	Values []Value `json:"values,omitzero"`
+
+	// Regions are the regions that the run permits. RegionLimit is the reason if one is not there.
+	Regions     []base.Place `json:"regions"`
+	RegionLimit string       `json:"region_limit,omitzero"`
+	// RegionIn has the paths in the evidence that name the region of the apps.
+	RegionIn []string `json:"region_in,omitzero"`
 }
 
 // Value is one measured number. It is Path * Factor. A star in Path takes the largest of
@@ -77,7 +84,7 @@ type Value struct {
 func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme"}
+	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme", "region"}
 	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 
@@ -148,6 +155,9 @@ func (r *Run) problem(known map[string]*Run) string {
 		if known[key] == nil || known[key].Command == "" {
 			return key + " must be a run with a command"
 		}
+	}
+	if problem := r.regionProblem(); problem != "" {
+		return problem
 	}
 	switch {
 	case (r.Command == "") == (len(r.ByHand) == 0):

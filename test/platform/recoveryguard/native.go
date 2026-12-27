@@ -194,7 +194,7 @@ func (d *Driver) start(ctx context.Context, u *unit) (map[string]string, error) 
 	return facts, nil
 }
 
-// exact proves an app: ID, name, digest, registry, one volume that no other app of the run
+// exact proves an app: ID, name, digest, registry, region, one volume that no other app of the run
 // has, and no endpoint. The image ends again and again, so the
 // status and the number of instances are only facts.
 func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) {
@@ -231,6 +231,9 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	if len(app.Containers) != 1 || app.Containers[0].Name != database || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.config.Registry {
 		return nil, platform.Plain("the app does not have exactly the image and the registry of the run")
 	}
+	if err := d.config.Region.Proves(out, ""); err != nil { // At some moments, it has no pod.
+		return nil, err
+	}
 	if out, err = d.read(ctx, u, platform.ListVolumes); err != nil {
 		return nil, err
 	}
@@ -240,6 +243,9 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	}
 	if len(list) != 1 || !identity.MatchString(list[0].ID) {
 		return nil, platform.Plain("the app has no volume with a known ID yet")
+	}
+	if err := d.config.Region.Holds(list[0].Instances); err != nil {
+		return nil, err
 	}
 	if u != d.source && list[0].ID == d.source.book.App.Volume {
 		return nil, stop("the second app has the volume of the source")

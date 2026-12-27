@@ -15,8 +15,9 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
-// All tests run in one region, with one kind of zone.
+// All tests have one kind of zone.
 const (
+	// Region has all zones, and the apps of a run without a Place.
 	Region = "DE"
 	Tier   = "ssd"
 	// S3Host is the address of the zones in Region.
@@ -176,6 +177,8 @@ type Volume struct {
 		Container string `json:"containerName"`
 		Folder    string `json:"mountPath"`
 	} `json:"mounts"`
+	// Instances have the region. A free volume can have none.
+	Instances []Instance `json:"volumeInstances"`
 }
 
 // Volumes returns the volumes of the app, and the answer. It refuses a volume that is not planned.

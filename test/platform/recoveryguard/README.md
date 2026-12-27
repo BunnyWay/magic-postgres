@@ -46,6 +46,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 
 - The run needs two of the three places for open runs in the root folder.
 - The test has 30 minutes. The cleanup has up to 60 more for each app. Ctrl-C starts the cleanup.
+- `-region` has the apps: `DE` (the default), `PL`, or `ES`. The zone is always in `DE`.
 - Exit code 0 is a pass, 1 a failure, and 2 a wrong option.
 - The result is `evidence/recoveryguard.json` in the folder of the source.
 

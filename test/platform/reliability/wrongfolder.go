@@ -111,8 +111,11 @@ func (d *Driver) names(ctx context.Context, facts map[string]string) error {
 // The image ends again and again, so at some moments no instance exists.
 func (d *Driver) planned(ctx context.Context) (status string, err error) {
 	r := d.Book.Bare
-	status, _, err = d.shown(ctx, r, database)
+	status, _, show, err := d.shown(ctx, r, database)
 	if err != nil {
+		return "", err
+	}
+	if err := d.Book.Config.Region.Proves(show, ""); err != nil { // At some moments, it has no pod.
 		return "", err
 	}
 	if _, err := d.NoEndpoint(ctx, r); err != nil {
@@ -141,6 +144,9 @@ func (d *Driver) elsewhere(r *Resource, list []base.Volume, text []byte) (rest [
 		}
 		if v.Attached == nil || *v.Attached != 1 && r != d.Book.Bare || v.Size != volumeGB || len(v.Mounts) != 1 || v.Mounts[0].Container != database || v.Mounts[0].Folder != otherFolder {
 			break
+		}
+		if err := d.Book.Config.Region.Holds(v.Instances); err != nil {
+			return nil, err
 		}
 		r.Other = v.ID
 		return json.Marshal(append(raw[:i:i], raw[i+1:]...))

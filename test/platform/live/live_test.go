@@ -42,7 +42,7 @@ func TestList(t *testing.T) {
 		return err
 	}
 	entry := func(rest string) error {
-		return file("a", `{"name": "a", "gate": 3, "runs": [{"name": "b", "minutes": 1, "usd": 1, `+rest+`}]}`)
+		return file("a", `{"name": "a", "gate": 3, "runs": [{"name": "b", "minutes": 1, "usd": 1, "regions": ["DE"], "region_limit": "x", `+rest+`}]}`)
 	}
 	if err := entry(`"by_hand": ["step"], "missing": "a tool"`); err != nil {
 		t.Error(err)
@@ -72,6 +72,7 @@ func TestComplete(t *testing.T) {
 	r := newRig(t)
 	report := r.start(t.Context())
 	r.want(report, passed, nil)
+	noRegions(t, r)
 	calls := r.calls()
 	open, witnesses := 0, 0
 	for _, call := range calls {

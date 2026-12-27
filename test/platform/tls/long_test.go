@@ -226,7 +226,7 @@ func TestLongContinues(t *testing.T) {
 					t.Error(err)
 				}
 				moved := same
-				moved.Allow = second
+				moved.Allow, moved.Region = second, "" // The record has the region.
 				s, bad = next.Run(t.Context(), dead, moved)
 			}
 			_, err := d.Run(ctx, dir, same)
@@ -276,6 +276,11 @@ func TestLongEnds(t *testing.T) {
 	next := again(d)
 	if _, _, err := next.resume(dir, &other); err == nil || !strings.Contains(err.Error(), "different class, image") {
 		t.Errorf("a different registry: %v", err)
+	}
+	other = s
+	other.Region = "DE"
+	if _, _, err := again(d).resume(dir, &other); err == nil || !strings.Contains(err.Error(), "or region. End it first") {
+		t.Errorf("a different region: %v", err)
 	}
 	if err := next.Cleanup(t.Context(), d.dir); err != nil {
 		t.Fatal(err)

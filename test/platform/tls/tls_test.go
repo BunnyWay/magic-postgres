@@ -67,7 +67,7 @@ func canary(s Spec, class string) reliability.Summary {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Profile: "SIMULATED", Registry: "42", Minutes: 30, Allowance: 2,
+	s := Spec{Profile: "SIMULATED", Registry: "42", Region: "ES", Minutes: 30, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32),
 		Allow: first, Publish: anycast, Witness: 10, WitnessKey: witnessKey, Help: Help{write(t, addHelp), write(t, removeHelp)},
 		Authority: Authority{Image: simulatedGo, Registry: "7", Source: write(t, "source")}}
@@ -174,6 +174,9 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	}
 	if l, err := loadLedger(d.dir); err != nil || !l.Closed {
 		t.Errorf("the ledger is open: %v", err)
+	}
+	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
 	safe(t, f, d)
 }

@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
 )
 
@@ -38,7 +39,9 @@ type Config struct {
 	// Only has names of tests or runs. Empty means all.
 	Only []string
 	// Restore80GB selects the run with 80 GB, or not. Nil is no answer, and never a "no".
-	Restore80GB     *Answer
+	Restore80GB *Answer
+	// Regions are the regions of the round. Empty means the ones of the root folder, or DE.
+	Regions         []base.Place
 	CLI, Home, Repo string
 	Out             io.Writer `json:"-"`
 	// Bin has the tools. Without it, Run builds them.
@@ -100,6 +103,8 @@ type Attempt struct {
 	// The cleanup must look in the same account.
 	Profile  string `json:"profile"`
 	Registry string `json:"registry"`
+	// Region has all apps of the attempt. Empty is DE.
+	Region base.Place `json:"region,omitzero"`
 	// PreviousRegistry is only in older attempts. Without it, their files are not readable.
 	PreviousRegistry string    `json:"previous_registry,omitzero"`
 	Began            time.Time `json:"began"`
@@ -150,7 +155,7 @@ func (c Config) Check() error {
 	case c.Restore80GB != nil && !c.Restore80GB.good():
 		return errors.New("the answer about 80 GB needs a reason in one line")
 	}
-	return nil
+	return checkRegions(c.Regions)
 }
 
 // selected returns the named runs, and all that they need. named has only the first ones. With
@@ -264,7 +269,7 @@ func (c Config) latest(r *Run, list []*Attempt) *Attempt {
 			// A newer list can want more than the evidence of an old pass has. Without a file, there is no pass.
 			if a.Result == passed && strings.HasPrefix(a.Evidence, filepath.Join(a.dir, "runs")) {
 				text, err := os.ReadFile(a.Evidence)
-				if _, _, problems := r.read(text, a.Image, a.Previous, a.Text); err != nil || len(problems) > 0 {
+				if _, _, problems := r.read(text, a.Image, a.Previous, a.Text); err != nil || len(problems) > 0 || len(r.placed(text, a.Region)) > 0 {
 					return nil
 				}
 			}
@@ -383,7 +388,14 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	if sum := before.USD + before.open(chosen); sum > platform.RoundLimit {
+	regions, err := c.choose(runs)
+	if err != nil {
+		return Report{}, err
+	}
+	if err := before.possible(chosen, regions); err != nil {
+		return Report{}, err
+	}
+	if sum := before.USD + before.open(chosen) + before.repeated(chosen, regions); sum > platform.RoundLimit {
 		return Report{}, fmt.Errorf("nothing started: this round needs up to %.2f USD with its earlier attempts, and the limit is %d", sum, platform.RoundLimit)
 	}
 	if c.Bin == "" {
@@ -393,6 +405,9 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 		if s.Bin, err = build(ctx, c.Root, c.Repo, s.tools); err != nil {
 			return Report{}, err
 		}
+	}
+	if err := c.keep(runs); err != nil {
+		return Report{}, err
 	}
 	s.all(ctx, chosen)
 	report, err := c.Table(runs)
@@ -530,8 +545,16 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	regions, err := s.choose(s.runs)
+	if err != nil {
+		return false, err
+	}
+	place := regions[r]
 	for _, a := range list {
 		if s.continues(r, a) {
+			if place.problem != nil { // It keeps its region and its resources, also after a wait for a different process.
+				return false, fmt.Errorf("not started: %w", place.problem)
+			}
 			return s.resume(ctx, r, a, held)
 		}
 		if a.Result == running { // Its process died, and nobody knows how its tool ended.
@@ -553,7 +576,7 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 		}
 	}
 	switch last := s.latest(r, list); {
-	case last == nil || last.Result == interrupted:
+	case last == nil || last.Result == interrupted || place.again:
 	case last.Result == passed:
 		s.log(r.Key, "passed before with this digest")
 		return true, nil
@@ -562,6 +585,9 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 	}
 	if !s.selects(r) {
 		return false, errors.New("not started: not selected")
+	}
+	if place.problem != nil {
+		return false, fmt.Errorf("not started: %w", place.problem)
 	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()
@@ -573,7 +599,7 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a := &Attempt{Key: r.Key, Text: text, Image: s.Image, Commit: s.Commit, Tools: s.tools, Profile: s.Profile, Registry: s.Registry, Began: time.Now().UTC(), USD: r.USD, Result: running}
+	a := &Attempt{Key: r.Key, Text: text, Image: s.Image, Commit: s.Commit, Tools: s.tools, Profile: s.Profile, Registry: s.Registry, Region: place.region, Began: time.Now().UTC(), USD: r.USD, Result: running}
 	if r.previous() {
 		a.Previous = s.Previous
 	}
@@ -682,7 +708,7 @@ func (s *session) judge(r *Run, a *Attempt) error {
 	if a.Values, gone, problems = r.read(text, a.Image, a.Previous, a.Text); gone && a.Gone == "" {
 		a.Gone = "evidence"
 	}
-	if len(problems) > 0 {
+	if problems = append(problems, r.placed(text, a.Region)...); len(problems) > 0 {
 		return errors.New(strings.Join(problems, "\n"))
 	}
 	return nil
@@ -714,11 +740,16 @@ func (s *session) expand(command string, a *Attempt, dir string) (args []string,
 	values := map[string]string{"image": a.Image, "previous": a.Previous, "profile": a.Profile, "registry": a.Registry, "public_registry": s.PublicRegistry,
 		"usd": strconv.FormatFloat(a.USD, 'f', -1, 64), "bin": s.Bin, "repo": s.Repo,
 		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
+	option, value := "", ""
+	if a.Region != "" { // Without it, the commands stay the same.
+		option, value = " -region "+a.Region.Code(), " region="+a.Region.Code()
+	}
 	command = strings.NewReplacer(
-		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}",
+		"{region}", option,
+		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}"+option,
 		"{program}", "-cli {cli} -home {home}",
 		"{readme}", "-cli {cli} -home {home} -profile {profile} -image {image} -public-registry {public_registry} -repo {repo}",
-		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
+		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}"+value).Replace(command)
 	for _, word := range strings.Fields(command) {
 		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {
 			m := place.FindStringSubmatch(name)
@@ -730,6 +761,10 @@ func (s *session) expand(command string, a *Attempt, dir string) (args []string,
 			need := s.latest(s.runs[i], list)
 			if bad != nil || need == nil || need.Result != passed {
 				err = errors.New("the evidence of " + m[2] + " is not there")
+				return ""
+			}
+			if need.Region.Code() != a.Region.Code() {
+				err = errors.New("the evidence of " + m[2] + " is from a different region")
 				return ""
 			}
 			return need.Evidence

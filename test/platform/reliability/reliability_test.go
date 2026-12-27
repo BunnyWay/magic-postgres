@@ -22,7 +22,7 @@ import (
 var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
-	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Minutes: 5, Allowance: 2,
+	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Region: "PL", Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 	switch t {
 	case Soak:
@@ -86,6 +86,9 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	}
 	if l, err := loadLedger(d.dir); err != nil || !l.Closed {
 		t.Errorf("the ledger is open: %v", err)
+	}
+	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.Book.Config.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
 	safe(t, f, d)
 }
@@ -158,6 +161,12 @@ func TestFaults(t *testing.T) {
 		{Events, "no gap_closed", "gap_closed MP315"},
 		{Events, "no restore_failed", "restore_failed MP408"},
 		{Events, "open password", "generated password"},
+		{NoVolume, "runs elsewhere", "runs in a different region than PL"},
+		{NoVolume, "allowed elsewhere", "can run in a different region than PL"},
+		{Events, "runs elsewhere", "runs in a different region than PL"},
+		{WrongFolder, "runs elsewhere", "runs in a different region than PL"},
+		{WrongFolder, "volume elsewhere", "a volume is in a different region than PL"},
+		{WrongFolder, "second volume elsewhere", "a volume is in a different region than PL"},
 		{Moves, "new files", "change files of the official image"},
 		{Moves, "different copy", "COPY OF THE DATABASE"},
 		{Moves, "two warnings", "more than 1 time"},
@@ -395,6 +404,7 @@ func TestRefusedConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"track":              func(c *Config) { c.Track = "failover" },
 		"minutes":            func(c *Config) { c.Minutes = 61 },
+		"region":             func(c *Config) { c.Region = "UK" },
 		"load":               func(c *Config) { c.Load = 1 },
 		"no load":            func(c *Config) { c.Track = Soak },
 		"long load":          func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },

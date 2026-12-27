@@ -18,8 +18,9 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
   -registry REGISTRY_ID                                                        # Docker Hub without a login, from "bunny apps registries list"
   -public-registry REGISTRY_ID                                                 # the same ID
   -restore-80gb "no: REASON")                                                  # or "yes: REASON", see "Sizes of the restore"
+# options+=(-regions DE,PL,ES)                                                 # spreads the runs, see "Regions"
 
-/tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
+/tmp/live plan "${options[@]}"     # shows order, time, cost, and region. Starts nothing.
 /tmp/live run "${options[@]}"
 /tmp/live table "${options[@]}"    # shows the results. Starts nothing.
 ```
@@ -38,6 +39,36 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 **Both images come from Docker Hub, and need no login.** Before the first new run, `run` asks Docker Hub for the tag of each image without a login, and compares the answer with the digest. It also proves that the registry of the account has no login. A result counts only for the same registry.
 
 **Only the runs with an update need `-previous`.** These are `update/persistence-previous`, `update/plain`, `update/backups`, `long-outage`, and `crash-restart`. All others start without it, for example with `-only quick-start`. Without `-only`, the option is necessary.
+
+### Regions
+
+`-regions DE,PL,ES` spreads the runs over these regions, in turn. `plan` shows the region of each run. Without the option, each run is in `DE`. **Only stand-ins tested the option.**
+
+- **One run has one region,** from its first deploy to its cleanup. A run that uses the evidence of a different run has its region.
+- **The root folder keeps the regions.** A later start needs no option. It refuses a different list: use a new root folder.
+- **The storage zone is always in `DE`.** So the backups of an app in `PL` or `ES` go to a different region.
+- A region that is not `DE`, `PL`, or `ES` is refused.
+
+These runs permit only `DE`. If the list has no `DE`, select other tests with `-only`.
+
+| Run | Reason |
+|---|---|
+| `restore-size/80gb` | The drill permits 80 GB only in `DE` |
+| `quick-start/readme`, `retention/default-days` | They prove the text of the README, and it names `DE` |
+| `retention/plain`, `retention/passphrase` | They have no app. Their containers run on your computer. |
+
+**If the platform refuses a deploy,** no tool waits or changes the region. Start a new attempt of this run in a different region:
+
+```sh
+/tmp/live run "${options[@]}" -only basic/guard -regions PL
+```
+
+- `-only` needs `TEST/RUN`, and `-regions` exactly one region. This value replaces the one in `options`.
+- The folder of the earlier attempt stays. The table shows the regions of all attempts.
+- The runs that give the evidence start again in this region too, also after a pass. `plan` shows them with their cost.
+- **A run that can still have resources refuses a different region.** After a dead start, use the command one time without `-regions`: it cleans up, and starts again in the old region. A run of `restore-size` [continues](#after-a-restart-of-the-computer) in the old region instead: Ctrl-C ends it, and cleans up. After a failed cleanup, no new attempt starts before the cleanup works.
+- Later starts keep this region for the run. All other runs keep theirs. So a run can have a different region than the evidence that it uses. Then it refuses to start: use `-only` with this run and one region.
+- If the new attempt does not start, this command never reports `pass`. The earlier result stays in the table.
 
 ### Sizes of the restore
 
@@ -81,7 +112,7 @@ After a "no", the answer can change to "yes" for the same digest. Then only 80 G
 |---|---|---|
 | `pass` | 0 | Each selected test of the list passed with exactly this digest, the runs with the commands of the README also with exactly this text, and all resources are gone |
 | `fail` | 1 | The last result of a test is a failure |
-| `open` | 3 | A result is missing, or resources can be left. The table names each one. `not selected` is no missing result. |
+| `open` | 3 | A result is missing, a run did not start in its new region, or resources can be left. The table names each one. `not selected` is no missing result. |
 
 The code 1 also means that the command refused to start. The table is in `ROOT/table-DIGEST.md`. The log of each attempt is in `ROOT/TEST-RUN/NUMBER/log.txt`.
 
@@ -143,6 +174,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 - `needs` has the runs that must pass first. All others can run at the same time.
 - **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, 60 seconds for the archive, and 900 seconds for the first certificate.
 - Make a run as short as its check permits.
+- **`regions` has the regions that the run permits,** always with `DE`. If one is missing, `region_limit` has the reason. With more than one, the command has `{common}`, `{start}`, or `{region}`, and `region_in` has each path in the evidence that names the region of an app.
 - Write no profile, no ID, and no other data of an account. `{common}` and `{start}` have the options of the command.
 
 ## Tools

@@ -73,10 +73,12 @@ func TestEvidence(t *testing.T) {
 	if err := json.Unmarshal(text, &live); err != nil {
 		t.Fatal(err)
 	}
+	c := config()
+	c.Region = "" // The recorded runs did not select a region.
 	group := func(name string) func(*testing.T) (*Driver, error) {
 		return func(t *testing.T) (*Driver, error) {
 			r := restore(newRestoreFake(""), name)
-			_, err := r.Run(t.Context(), root(t), config())
+			_, err := r.Run(t.Context(), root(t), c)
 			return r.Driver, err
 		}
 	}
@@ -86,12 +88,12 @@ func TestEvidence(t *testing.T) {
 	}{
 		"recoveryguard": {ResultFile, func(t *testing.T) (*Driver, error) {
 			d := driver(newFake())
-			_, err := d.Run(t.Context(), root(t), config())
+			_, err := d.Run(t.Context(), root(t), c)
 			return d, err
 		}},
 		"nativestart-run": {NativeResultFile, func(t *testing.T) (*Driver, error) {
 			n := native(newNativeFake(""))
-			_, err := n.Run(t.Context(), root(t), config())
+			_, err := n.Run(t.Context(), root(t), c)
 			return n.Driver, err
 		}},
 		"nativestart-lost":        {RestoreResultFile, group(groupLost)},
@@ -100,7 +102,7 @@ func TestEvidence(t *testing.T) {
 		"nativestart-load":        {RestoreResultFile, group(groupLoad)},
 		"nativestart-deletion": {RestoreResultFile, func(t *testing.T) (*Driver, error) {
 			_, r := deletionRun(t, "")
-			_, err := r.Run(t.Context(), root(t), config())
+			_, err := r.Run(t.Context(), root(t), c)
 			return r.Driver, err
 		}},
 	} {

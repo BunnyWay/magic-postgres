@@ -76,7 +76,7 @@ It can need 29 hours: 24 for the load, 3 for the start, the end, and slow answer
 - **Load:** a little less than 5 orders each second, in batches of 2 minutes. Between two batches is a pause of some seconds.
 - **Lost answer:** its orders are unknown, and the load continues. It ends early only if no order is confirmed for 30 minutes, or if the app is not the planned one.
 - **Receiver:** a second app with the same image and a small Perl program. It accepts only a secret path. Its address is in no evidence.
-- **Region:** always `DE`. It is a constant of the tool.
+- **Region:** `-region` has the apps: `DE`, `PL`, or `ES`. The default is `DE`. The zone is always in `DE`.
 - **Real event:** after the first sample, the run closes S3 in the container until `changes_wait` arrives. Then it opens S3, and waits for `changes_arrive`. The limit is 1 hour, and then the run opens S3 again. Without the events the load still ends normally, but the run fails.
 
 | File in `evidence` | Content |

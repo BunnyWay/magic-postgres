@@ -32,6 +32,7 @@ type fakeContainer struct {
 
 type fakeApp struct {
 	id, name, volume string
+	region           string
 	db               fakeContainer
 	stopped, closed  bool
 	entries, tickets int
@@ -39,11 +40,13 @@ type fakeApp struct {
 
 // fake is bunny.net in memory. It proves nothing about the platform.
 type fake struct {
-	mu       sync.Mutex
-	apps     []*fakeApp
-	zones    map[string]string
-	number   int
-	calls    []string
+	mu     sync.Mutex
+	apps   []*fakeApp
+	zones  map[string]string
+	number int
+	calls  []string
+	// regions has the region of each deployment.
+	regions  []string
 	endpoint string
 	// old and new are the numbers of files in the two places in S3.
 	old, new int
@@ -129,6 +132,9 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		return text(list)
 	case is("storage zones create"):
+		if !strings.Contains(call, " --region DE --tier ssd ") { // Also for apps in a different region.
+			return hunter, 1
+		}
 		f.number++
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
@@ -175,7 +181,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 	case is("api GET"):
 		return text(object{"id": a.id, "name": a.name, "env": hunter})
 	case is("apps volumes list"):
-		attached, instances := 1, []object{{"region": region, "status": "attached"}}
+		attached, instances := 1, []object{{"region": a.region, "status": "attached"}}
 		if a.stopped && f.fault != "attached" {
 			attached, instances = 0, []object{}
 		}
@@ -186,13 +192,15 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		return "[]", 0
 	case is("apps show"):
-		status, instances := "active", []object{{"podId": "pod-" + a.id}}
+		status, instances, pods := "active", []object{{"podId": "pod-" + a.id}}, []object{{"name": "pod-" + a.id}}
 		if a.stopped {
-			status, instances = "inactive", []object{}
+			status, instances, pods = "inactive", []object{}, []object{}
 		}
 		_, digest, _ := strings.Cut(a.db.Image, "@")
 		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances,
-			"containerTemplates": []object{{"name": database, "image": platform.Shown(a.db.Image), "imageDigest": digest, "imageRegistryId": a.db.Registry, "env": hunter}}})
+			"containerTemplates": []object{{"name": database, "image": platform.Shown(a.db.Image), "imageDigest": digest, "imageRegistryId": a.db.Registry, "env": hunter}},
+			"regionSettings":     object{"allowedRegionIds": []string{a.region}, "requiredRegionIds": []string{a.region}},
+			"overview":           object{"regions": []object{{"region": a.region, "pods": pods}}}})
 	case is("apps undeploy"):
 		a.stopped = true
 		if f.stopped != nil {
@@ -233,6 +241,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	var file struct {
 		App struct {
 			Name       string
+			Regions    []string
 			Containers map[string]fakeContainer
 		}
 	}
@@ -241,8 +250,9 @@ func (f *fake) deploy(dir string) (string, int) {
 	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
 		return hunter, 1
 	}
+	f.regions = append(f.regions, file.App.Regions...)
 	f.number++
-	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, db: file.App.Containers[database]}
+	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, region: file.App.Regions[0], db: file.App.Containers[database]}
 	a.volume = "volume-" + a.id
 	if f.fault == "same volume" {
 		a.volume = "volume-1"

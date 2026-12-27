@@ -20,12 +20,15 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
 	Profile, Image, Registry string
+	// Region has all apps of the run.
+	Region base.Place
 	// Minutes limits the test. The cleanup has its own time.
 	Minutes int
 	// Allowance is a careful guess for this run, and never a measured cost.
@@ -33,7 +36,7 @@ type Config struct {
 }
 
 const (
-	region     = "DE"
+	region     = "DE" // Of the zone.
 	tier       = "ssd"
 	s3Host     = "de-s3.storage.bunnycdn.com"
 	database   = "db"
@@ -72,7 +75,7 @@ var NotProven = []string{
 func (c Config) parts(apps int) []reliability.Config {
 	list := make([]reliability.Config, apps)
 	for i := range list {
-		list[i] = reliability.Config{Track: reliability.Persistence, Profile: c.Profile, Image: c.Image, Registry: c.Registry,
+		list[i] = reliability.Config{Track: reliability.Persistence, Profile: c.Profile, Image: c.Image, Registry: c.Registry, Region: c.Region,
 			Minutes: c.Minutes, Allowance: c.Allowance / float64(apps)}
 	}
 	list[0].Track = reliability.S3Outage
@@ -88,7 +91,7 @@ func (c Config) Check() error {
 }
 
 func (c Config) target(r reliability.Resource) platform.Target {
-	return platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: region, Pod: r.Pod,
+	return platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.Region.Code(), Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: volumeGB}}
 }
@@ -288,7 +291,7 @@ func (c Config) settings(app, endpoint, zone string, more map[string]string, com
 		Scaling    object   `json:"scaling"`
 		Containers object   `json:"containers"`
 	}
-	return json.Marshal(object{"version": "2026-05-11", "app": body{app, []string{region}, object{"min": 1, "max": 1}, object{database: container}}},
+	return json.Marshal(object{"version": "2026-05-11", "app": body{app, []string{c.Region.Code()}, object{"min": 1, "max": 1}, object{database: container}}},
 		jsontext.WithIndent("  "), json.Deterministic(true))
 }
 

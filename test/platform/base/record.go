@@ -317,9 +317,9 @@ func WriteJSON(path string, v any) error {
 	return errors.Join(folder.Sync(), folder.Close())
 }
 
-// Settings returns bunny.jsonc for one app in Region. The name comes first, so that a check
+// Settings returns bunny.jsonc for one app in this region. The name comes first, so that a check
 // of the file can read it there.
-func Settings(name string, containers map[string]any) ([]byte, error) {
+func Settings(name string, place Place, containers map[string]any) ([]byte, error) {
 	type object = map[string]any
 	type app struct {
 		Name       string   `json:"name"`
@@ -327,6 +327,6 @@ func Settings(name string, containers map[string]any) ([]byte, error) {
 		Scaling    object   `json:"scaling"`
 		Containers object   `json:"containers"`
 	}
-	return json.Marshal(object{"version": "2026-05-11", "app": app{name, []string{Region}, object{"min": 1, "max": 1}, containers}},
+	return json.Marshal(object{"version": "2026-05-11", "app": app{name, []string{place.Code()}, object{"min": 1, "max": 1}, containers}},
 		jsontext.WithIndent("  "), json.Deterministic(true))
 }

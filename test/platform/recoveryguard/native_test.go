@@ -73,10 +73,15 @@ func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (host.R
 		var v object
 		json.Unmarshal(reply.Out, &v)
 		v["status"], v["containerInstances"] = "failing", []object{}
+		if f.broken == "runs elsewhere" {
+			v["overview"] = object{"regions": []object{{"region": "DE", "pods": []object{{"name": "pod-" + a.id}}}}}
+		}
 		if f.broken == "other image" {
 			v["containerTemplates"].([]any)[0].(object)["imageDigest"] = "sha256:0"
 		}
 		reply.Out, _ = json.Marshal(v)
+	case strings.HasPrefix(call, "apps volumes list") && f.broken == "volume elsewhere":
+		reply.Out = []byte(strings.Replace(string(reply.Out), `"region":"ES"`, `"region":"DE"`, 1))
 	case strings.HasPrefix(call, "apps endpoints list") && f.broken == "public second app":
 		reply.Out = []byte(`[{"id":"e1"}]`)
 	}
@@ -208,6 +213,8 @@ func TestNativeFaults(t *testing.T) {
 		"other image":           "exactly the image",
 		"public second app":     "no endpoint",
 		"same volume":           "volume of the source",
+		"runs elsewhere":        "runs in a different region than ES",
+		"volume elsewhere":      "a volume is in a different region than ES",
 		"attached":              "still attached",
 		"no backup":             "no first backup",
 	} {
@@ -217,7 +224,7 @@ func TestNativeFaults(t *testing.T) {
 			f.fault = broken // The other fake knows some of them.
 			n := native(f)
 			if slices.Contains([]string{"never", "other refusal", "both refusals", "blind control", "search without effect", "other form", "log fails",
-				"no app", "other image", "attached", "no backup"}, broken) {
+				"no app", "other image", "attached", "no backup", "runs elsewhere", "volume elsewhere"}, broken) {
 				n.Time.Ready = short
 			}
 			s, err := n.Run(t.Context(), root(t), config())
