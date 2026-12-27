@@ -62,6 +62,50 @@ func TestPasswordChange(t *testing.T) {
 	}
 }
 
+// TestPasswordIsName gives the image the name of a secret of the CLI. A new
+// volume stays empty, and an old database keeps its password.
+func TestPasswordIsName(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	name := map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD"}
+	t.Run("new database", func(t *testing.T) {
+		t.Parallel()
+		refusedUnchanged(t, Options{Volume: docker.Volume(t), Env: name}, "REFUSED MP105", "POSTGRES_PASSWORD", ".env")
+	})
+	t.Run("old database", func(t *testing.T) {
+		t.Parallel()
+		volume := docker.Volume(t)
+		Start(t, Options{Volume: volume}).Stop()
+		refusedUnchanged(t, Options{Volume: volume, Env: name}, "REFUSED MP105")
+		// Without the setting, the image does not set the password again.
+		d := Run(t, Options{Volume: volume, Env: map[string]string{}})
+		d.Password = Password
+		d.Wait()
+		StandardCheck(t, d, nil)
+	})
+	// The first version accepted such a password. The advice of the message works.
+	t.Run("real password", func(t *testing.T) {
+		t.Parallel()
+		const real = "SECRET_7P4J9X"
+		o := Options{Volume: docker.Volume(t), Env: map[string]string{"POSTGRES_PASSWORD_FILE": "/password"},
+			Files: map[string][]byte{"/password": []byte(real + "\n")}}
+		first := o
+		first.Image = firstVersion
+		d := Run(t, first)
+		d.Password = real
+		d.Wait()
+		d.Query("create table kept as select 7 as n")
+		d.Stop()
+		refusedUnchanged(t, o, "REFUSED MP105", "remove the setting")
+		d = Run(t, Options{Volume: o.Volume, Env: map[string]string{}})
+		d.Password = real
+		d.Wait()
+		if got := d.Query("select n from kept"); got != "7" {
+			t.Errorf("the table has %q", got)
+		}
+	})
+}
+
 // TestNames uses names that need an escape, and a password from a file.
 func TestNames(t *testing.T) {
 	docker.Need(t)

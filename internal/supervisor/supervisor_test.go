@@ -3,9 +3,11 @@ package supervisor
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
+	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
 )
@@ -30,6 +32,24 @@ func TestIgnoredConfigurationFile(t *testing.T) {
 	}
 	if log, _ := check([]string{folder}, []string{"-c", "work_mem=9MB"}); log != "" {
 		t.Errorf("a good command gives:\n%s", log)
+	}
+}
+
+// TestPasswordIsName: the message stays the same with other problems, and lists
+// only them.
+func TestPasswordIsName(t *testing.T) {
+	const name = "POSTGRES_PASSWORD=SECRET_POSTGRES_PASSWORD"
+	for want, environ := range map[string][]string{
+		"":                                       {folder, name},
+		"BACKUPS must be one of: auto, on, off.": {folder, name, "BACKUPS=yes"},
+		"BACKUP_NAME must have a value, because the image does not know the ID of the app.": {folder, name,
+			"S3_ENDPOINT=de-s3.storage.bunnycdn.com", "S3_BUCKET=my-zone", "S3_SECRET_KEY=x"},
+	} {
+		err := (&supervisor{log: io.Discard}).settings(environ, nil)
+		var p *problem
+		if !errors.As(err, &p) || p.message != message.PasswordIsName || strings.Join(p.details, "\n") != want {
+			t.Errorf("%q: %+v", environ, err)
+		}
 	}
 }
 

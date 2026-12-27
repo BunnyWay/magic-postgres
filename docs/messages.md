@@ -33,6 +33,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP102` | WARNING | A name is unknown, probably a typing error. | Correct or remove it. |
 | `MP103` | WARNING | `TLS_DOMAIN` or `ACME_DIRECTORY` has no effect, because the app has no Anycast address for Postgres. | Add the [endpoint](outside.md#what-the-certificate-needs), or remove the setting. |
 | `MP104` | WARNING | The image ignores options of the official image. | See [Official Postgres image](official-image.md). |
+| `MP105` | REFUSED | `POSTGRES_PASSWORD` is the name of a secret, for example `SECRET_POSTGRES_PASSWORD`, and not its value. The file `.env` did not have this secret at the deploy. If other settings are wrong too, the log lists them. | Send the real password [with a file](magic-containers.md#a-secret). A correction of `.env` alone has no effect. If an existing database really has such a password, remove `POSTGRES_PASSWORD` or `POSTGRES_PASSWORD_FILE`. The database keeps its password. |
 
 ## Start and stop
 

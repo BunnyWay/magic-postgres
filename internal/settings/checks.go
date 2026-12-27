@@ -24,7 +24,22 @@ var (
 	namePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 	hostPattern     = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 	languagePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+	secretPattern   = regexp.MustCompile(`^SECRET_[A-Z0-9_]+$`)
 )
+
+const isName = "is the name of a secret, and not its value"
+
+// PasswordIsName is the problem of a password that is only a name of the file
+// .env. The CLI sends the name if this file does not have it. The supervisor
+// gives this problem its own message.
+const PasswordIsName = Password + " " + isName + "."
+
+func password(v string) string {
+	if secretPattern.MatchString(v) {
+		return isName
+	}
+	return ""
+}
 
 func identifier(v string) string {
 	if len(v) > 63 {
