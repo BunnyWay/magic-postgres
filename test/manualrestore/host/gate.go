@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
+	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 // gate is the strict list of commands, and all commands go through it. It does not
@@ -35,6 +37,29 @@ type gate struct {
 func newGate(dir string, closed bool) *gate {
 	return &gate{dir: dir, closed: closed, seen: map[platform.Kind][]platform.Resource{}, done: map[string]bool{}}
 }
+
+// resume marks everything that can start only one time, and that perhaps started before the
+// death of an earlier driver.
+func (g *gate) resume(l *Ledger, sent scale.Journal) {
+	for _, r := range l.all() {
+		if once := cmp.Or(r.Dir, "zone"); r.State != Planned {
+			g.done[once] = true
+		}
+		for _, job := range r.Jobs {
+			g.done[onceJob(r, job)] = true
+		}
+	}
+	for _, once := range l.Sent {
+		g.done[once] = true
+	}
+	for _, o := range sent.Orders {
+		g.done["order "+strconv.FormatInt(o.N, 10)] = true
+	}
+	g.stopping = !sent.Lost.IsZero()
+}
+
+// onceJob has the name of the app, because both apps can have the same job.
+func onceJob(r *Resource, job string) string { return "job " + r.Name + " " + job }
 
 const refused = "the command is not permitted at this moment of the run"
 
@@ -84,7 +109,7 @@ func (g *gate) permit(dir string, args []string) error {
 			return g.push(l)
 		case r == l.Destination && slices.ContainsFunc(logWords, func(word string) bool { return slices.Equal(args, logArgs(l.Config.Profile, r, word)) }):
 			return nil
-		case r == l.Destination && len(args) > 4 && !g.done[ApprovalName] && slices.Equal(args, approveArgs(l.Config.Profile, r, args[4])):
+		case r == l.Destination && len(args) > 4 && !g.done[ApprovalName] && slices.Contains(l.Sent, ApprovalName) && slices.Equal(args, approveArgs(l.Config.Profile, r, args[4])):
 			code, ok := strings.CutPrefix(args[4], r.ID+"/"+l.Source.ID+"/")
 			if !ok || !approvalCode.MatchString(code) {
 				return stop("the approval is not for this app and this source")
@@ -185,7 +210,7 @@ func (g *gate) launch(l *Ledger, r *Resource, framedScript string) error {
 	if m == nil {
 		return nil
 	}
-	once := "job " + r.Name + " " + m[1] // Both apps can have the same job.
+	once := onceJob(r, m[1])
 	if len(r.Jobs) == 0 || r.Jobs[len(r.Jobs)-1] != m[1] || g.done[once] {
 		return stop("the job " + m[1] + " must not start now")
 	}
@@ -249,7 +274,7 @@ func (g *gate) push(l *Ledger) error {
 	}
 	v, err := parseEnv(string(text))
 	if err != nil || len(v) != 5 || v["BACKUPS"] != "on" || v["S3_BUCKET"] != l.Zone.Name || !l.s3(v["S3_ENDPOINT"]) ||
-		!usable.MatchString(v["S3_SECRET_KEY"]) || !usable.MatchString(v["BACKUP_PASSPHRASE"]) || g.done[backupsDir] {
+		!usable.MatchString(v["S3_SECRET_KEY"]) || !usable.MatchString(v["BACKUP_PASSPHRASE"]) || g.done[backupsDir] || !slices.Contains(l.Sent, backupsDir) {
 		return stop("these are not the settings of the backups for this run")
 	}
 	if err := g.change(l.Source, ""); err != nil {

@@ -217,6 +217,10 @@ type ScaleSummary struct {
 	RPO       string   `json:"rpo"`
 	RPOReason string   `json:"rpo_reason"`
 	Open      []string `json:"not_proven"`
+	// Continued is how many times a new driver continued the run, and ContinuedIn has the step
+	// of each time.
+	Continued   int      `json:"continued"`
+	ContinuedIn []string `json:"continued_in"`
 }
 
 // ScaleSeconds are the times next to each other. Zero is not measured.
@@ -241,80 +245,169 @@ type large struct {
 	manifest scale.Manifest
 	source   scale.Result
 	out      ScaleSummary
+	secrets  secrets
+	// saved is on the disk after each look and each step. See continue.go.
+	saved progress
+	// open has the jobs that started before the death of the last driver.
+	open map[string]bool
 	// writing sends an order at each look.
 	writing bool
-	// uploaded is directly before the last proven upload, and lost before the deletion.
-	uploaded, lost time.Time
-	// approved is directly before the approval, so before the restore.
-	approved time.Time
+	// lost is directly before the deletion. The journal has it too.
+	lost time.Time
+	// failed is the error of a change that perhaps had an effect.
+	failed error
 }
 
-func newLarge(d *Driver) (*large, error) {
+func (d *Driver) newLarge() error {
 	report, err := scale.NewReport(filepath.Join(d.Dir, evidenceDir), *d.Config.Scale)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, line := range report.Costs() {
 		d.say(line)
 	}
-	return &large{d: d, report: report, out: ScaleSummary{Report: report.Run, Costs: report.Costs(), Target: report.Spec.Size,
+	l := d.enlarge(report)
+	l.out = ScaleSummary{Report: report.Run, Costs: report.Costs(), Target: report.Spec.Size,
 		Integrity: "not-proven", RPO: "not-measured",
 		RPOReason: "the platform stops the source before it deletes it. A measurement needs a writer that runs until a sudden loss",
-	}}, nil
+	}
+	l.saved.Began = time.Now().UTC()
+	if l.saved.Start, err = mustStay(d.book, report); err != nil {
+		return err
+	}
+	return l.save()
 }
 
-func (l *large) hours() time.Duration {
-	return time.Duration(l.report.Spec.MaxHours * float64(time.Hour))
+// enlarge sets the limits of a large run. toEnd takes the time limit from the report, so it
+// counts from the first start.
+func (d *Driver) enlarge(report *scale.Report) *large {
+	d.large = &large{d: d, report: report, open: map[string]bool{}}
+	// The run takes hours, so it looks less often.
+	d.Time.Poll *= 3
+	if d.Config.full() {
+		// A deletion can take longer than usual.
+		d.Time.Cleanup, d.Time.Gone = fullCleanup, 3*d.Time.Gone
+	}
+	return d.large
 }
 
 func (l *large) path(name string) string { return filepath.Join(l.d.Dir, evidenceDir, name) }
 
-// run does the complete test after the creation of the zone.
-func (l *large) run(ctx context.Context, s *Summary) error {
-	d, began := l.d, time.Now()
-	source, destination := d.book.Source, d.book.Destination
-	d.say("Save the password of the zone in a private folder")
-	key, err := d.credentials(ctx, d.book.Zone, writeDir)
-	if err != nil {
-		return err
-	}
-	password, passphrase := randomHex(24), randomHex(24)
-	d.runner.Hide(password, passphrase)
+// The steps -------------------------------------------------------------------
 
-	d.say("Deploy the source, still without backups")
-	if err := d.deploy(ctx, source, loadEnv(), map[string]string{"SECRET_POSTGRES_PASSWORD": password}); err != nil {
-		return err
+const (
+	stepZone      = "zone"
+	stepPasswords = "passwords"
+	stepDeploy    = "source"
+	stepLoad      = "load"
+	stepBackups   = "backups on"
+	stepLast      = "last chunks"
+	stepSource    = "check of the source"
+	stepBackup    = "full backup"
+	stepUpload    = "last upload"
+	stepLoss      = "loss"
+	stepNew       = "new app"
+	stepApproval  = "approval"
+	stepRestore   = "restore"
+	stepOne       = "end of the restore"
+	stepCopy      = "check of the copy"
+	stepNext      = "next full backup"
+)
+
+// step is one part of the run. A new driver can start it again, so it first looks at what the
+// last one did.
+type step struct {
+	name string
+	// starts is true if the app can be without a pod now. The step itself proves that it runs.
+	starts bool
+	// writes sends an order at each look.
+	writes bool
+	work   func(context.Context) error
+}
+
+func (l *large) steps() []step {
+	source, destination := l.d.book.Source, l.d.book.Destination
+	on := func(r *Resource, work func(context.Context, *Resource) error) func(context.Context) error {
+		return func(ctx context.Context) error { return work(ctx, r) }
 	}
-	if err := l.load(ctx, source); err != nil {
-		return err
+	return []step{
+		{name: stepZone, work: l.zone},
+		{name: stepPasswords, work: l.passwords},
+		{name: stepDeploy, starts: true, work: on(source, l.deploy)},
+		{name: stepLoad, work: on(source, l.load)},
+		{name: stepBackups, starts: true, work: on(source, l.protect)},
+		{name: stepLast, work: on(source, l.tail)},
+		{name: stepSource, writes: true, work: on(source, l.checkSource)},
+		{name: stepBackup, writes: true, work: on(source, l.backup)},
+		{name: stepUpload, writes: true, work: on(source, l.upload)},
+		{name: stepLoss, work: on(source, l.lose)},
+		{name: stepNew, starts: true, work: on(destination, l.replace)},
+		{name: stepApproval, starts: true, work: on(destination, l.approve)},
+		{name: stepRestore, starts: true, work: on(destination, l.restore)},
+		{name: stepOne, work: on(destination, l.restored)},
+		{name: stepCopy, work: on(destination, l.check)},
+		{name: stepNext, work: on(destination, l.next)},
 	}
-	if err := l.protect(ctx, source, key, passphrase); err != nil {
-		return err
+}
+
+func (l *large) did(name string) bool { return slices.Contains(l.saved.Done, name) }
+
+// run does all steps that have no saved result.
+func (l *large) run(ctx context.Context) error {
+	old := len(l.saved.Done)
+	for i, s := range l.steps() {
+		if i < old {
+			continue
+		}
+		l.writing = s.writes
+		if err := s.work(ctx); err != nil {
+			if l.out.Continued > 0 {
+				return fmt.Errorf("the run continued, but the step %q failed: %w", s.name, err)
+			}
+			return err
+		}
+		l.saved.Done = append(l.saved.Done, s.name)
+		if err := l.save(); err != nil {
+			return err
+		}
 	}
-	if err := l.write(ctx, source); err != nil {
-		return err
+	return nil
+}
+
+func (l *large) zone(ctx context.Context) error {
+	switch zone := l.d.book.Zone; zone.State {
+	case Planned:
+		return l.d.begins(ctx)
+	case Creating:
+		return unanswered(zone)
+	default:
+		return l.d.isolated(ctx, zone)
 	}
-	if err := l.lose(ctx, source); err != nil {
-		return err
-	}
-	s.Stopped = now()
-	err = d.launch(ctx, destination, copyEnv(key.endpoint, d.book.Zone.Name, source.ID), map[string]string{
-		"SECRET_POSTGRES_PASSWORD": password, "SECRET_BACKUP_PASSPHRASE": passphrase, "SECRET_S3_SECRET_KEY": key.secret})
+}
+
+// passwords reads the one of the zone, and invents two more.
+func (l *large) passwords(ctx context.Context) error {
+	l.d.say("Save the password of the zone in a private folder")
+	key, err := l.d.credentials(ctx, l.d.book.Zone, writeDir)
 	if err != nil {
 		return err
 	}
-	if err := l.restore(ctx, destination, source.ID); err != nil {
-		return fmt.Errorf("restore: %w", err)
+	l.secrets = secrets{key.endpoint, key.secret, randomHex(24), randomHex(24)}
+	l.d.runner.Hide(l.secrets.Password, l.secrets.Passphrase)
+	return l.keepSecrets()
+}
+
+func (l *large) deploy(ctx context.Context, r *Resource) error {
+	switch r.State {
+	case Planned:
+		l.d.say("Deploy the source, still without backups")
+		if err := l.d.launch(ctx, r, loadEnv(), map[string]string{"SECRET_POSTGRES_PASSWORD": l.secrets.Password}); err != nil {
+			return err
+		}
+	case Creating:
+		return unanswered(r)
 	}
-	if err := l.check(ctx, destination); err != nil {
-		return fmt.Errorf("check of the copy: %w", err)
-	}
-	if err := l.next(ctx, destination); err != nil {
-		return err
-	}
-	l.out.Seconds.All = time.Since(began).Seconds()
-	s.Passed = append(s.Passed, imageRestore)
-	return nil
+	return l.d.until(ctx, l.d.Time.Ready, "ready app "+r.Name, func() (bool, error) { return l.d.live(ctx, r) })
 }
 
 // The looks -------------------------------------------------------------------
@@ -343,7 +436,7 @@ func (l *large) send(ctx context.Context, r *Resource, count int) error {
 	return err
 }
 
-const journalName = "journal.jsonl"
+const journalName, manifestName = "journal.jsonl", "manifest.json"
 
 // put copies some of the files into a container.
 func (l *large) put(ctx context.Context, r *Resource, names ...string) error {
@@ -422,14 +515,16 @@ func refuse(problems []string) error {
 // load writes the first chunks. The backups are still off, so no change file waits, and
 // the first full backup of the schedule has all of this data.
 func (l *large) load(ctx context.Context, r *Resource) error {
-	if err := l.d.answers(ctx, r); err != nil {
-		return err
-	}
-	if err := l.prove(ctx, r); err != nil {
-		return err
-	}
-	if err := l.put(ctx, r, jobName, partsName, "load.sql"); err != nil {
-		return err
+	if !slices.Contains(r.Jobs, loadPartsJob) {
+		if err := l.d.answers(ctx, r); err != nil {
+			return err
+		}
+		if err := l.prove(ctx, r); err != nil {
+			return err
+		}
+		if err := l.put(ctx, r, jobName, partsName, "load.sql"); err != nil {
+			return err
+		}
 	}
 	l.d.say("Load the data")
 	err := l.measure(scale.PhaseLoad, &l.out.Seconds.Load, func(p *scale.Phase) (func(*scale.Report), error) {
@@ -444,25 +539,19 @@ func (l *large) load(ctx context.Context, r *Resource) error {
 }
 
 // protect gives the S3 settings to the app. The platform then starts a new container on the
-// same volume. The secrets are only in a file, and never an argument.
-func (l *large) protect(ctx context.Context, r *Resource, key credential, passphrase string) error {
+// same volume. After an unknown answer, only the container tells if it has the settings.
+func (l *large) protect(ctx context.Context, r *Resource) error {
 	d := l.d
-	d.say("Turn on the backups. The schedule of the image then makes the full backup")
-	path := filepath.Join(d.Dir, privateDir, backupsDir)
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
+	if !slices.Contains(d.book.Sent, backupsDir) {
+		// The proofs of a new driver accept an app that starts, but the passwords need this one.
+		if err := d.until(ctx, d.Time.Ready, "ready app "+r.Name, func() (bool, error) { return d.live(ctx, r) }); err != nil {
+			return err
+		}
+		d.say("Turn on the backups. The schedule of the image then makes the full backup")
+		if err := l.push(ctx, r); err != nil {
+			return err
+		}
 	}
-	defer os.RemoveAll(path)
-	text := fmt.Sprintf("BACKUPS=on\nBACKUP_PASSPHRASE=%s\nS3_BUCKET=%s\nS3_ENDPOINT=%s\nS3_SECRET_KEY=%s\n", passphrase, d.book.Zone.Name, key.endpoint, key.secret)
-	if err := os.WriteFile(filepath.Join(path, backupsFile), []byte(text), 0o600); err != nil {
-		return err
-	}
-	if there, err := d.mine(ctx, r); err != nil || !there {
-		return cmp.Or[error](err, platform.Plain("the source does not exist now"))
-	}
-	// After an error, only the container tells if it has the settings.
-	failed := d.change(ctx, emptyDir, pushArgs(d.Dir, d.Config.Profile, r))
-	os.RemoveAll(path)
 	err := d.steady(ctx, d.Time.Ready, "start with backups", func() (bool, error) {
 		r.Pod = "" // The old one can still be there.
 		if ok, err := d.live(ctx, r); err != nil || !ok {
@@ -476,26 +565,59 @@ func (l *large) protect(ctx context.Context, r *Resource, key credential, passph
 		return m != nil && m[1] == r.ID, err
 	})
 	if err != nil {
-		return errors.Join(err, failed)
+		return errors.Join(err, l.failed)
 	}
 	return nil
 }
 
-// write sends orders and loads the last chunks while the backup runs, checks the source,
-// and then proves the last upload.
-func (l *large) write(ctx context.Context, r *Resource) error {
-	// The orders come first, because a small backup is fast.
-	if err := l.put(ctx, r, "order.sql"); err != nil {
+// push sends the S3 settings one time. The secrets are only in a file, and never an argument.
+func (l *large) push(ctx context.Context, r *Resource) error {
+	d := l.d
+	path := filepath.Join(d.Dir, privateDir, backupsDir)
+	if err := os.Mkdir(path, 0o700); err != nil {
 		return err
 	}
-	l.d.say("Send orders at each look, and record each answer here")
-	if err := l.send(ctx, r, 2); err != nil {
+	defer os.RemoveAll(path)
+	text := fmt.Sprintf("BACKUPS=on\nBACKUP_PASSPHRASE=%s\nS3_BUCKET=%s\nS3_ENDPOINT=%s\nS3_SECRET_KEY=%s\n", l.secrets.Passphrase, d.book.Zone.Name, l.secrets.Endpoint, l.secrets.Key)
+	if err := os.WriteFile(filepath.Join(path, backupsFile), []byte(text), 0o600); err != nil {
 		return err
+	}
+	if there, err := d.mine(ctx, r); err != nil || !there {
+		return cmp.Or[error](err, platform.Plain("the source does not exist now"))
+	}
+	if err := l.sends(ctx, backupsDir); err != nil {
+		return err
+	}
+	l.failed = d.change(ctx, emptyDir, pushArgs(d.Dir, d.Config.Profile, r))
+	return nil
+}
+
+// sends records a change of the settings directly before it starts.
+func (l *large) sends(ctx context.Context, once string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.d.book.Sent = append(l.d.book.Sent, once)
+	return l.d.book.save(l.d.Dir)
+}
+
+// tail sends the first orders, and loads the last chunks while the backup runs.
+func (l *large) tail(ctx context.Context, r *Resource) error {
+	if !slices.Contains(r.Jobs, tailJob) {
+		// The orders come first, because a small backup is fast.
+		if err := l.put(ctx, r, "order.sql"); err != nil {
+			return err
+		}
+		l.d.say("Send orders at each look, and record each answer here")
+		if err := l.send(ctx, r, 2); err != nil {
+			return err
+		}
+		l.writing = true
+		if err := l.put(ctx, r, jobName, partsName, "tail.sql", "check.sql", "archived.sql"); err != nil {
+			return err
+		}
 	}
 	l.writing = true
-	if err := l.put(ctx, r, jobName, partsName, "tail.sql", "check.sql", "archived.sql"); err != nil {
-		return err
-	}
 	l.d.say("Load the rest of the data")
 	s, _, err := l.d.scan(ctx, r, tailJob)
 	if err != nil {
@@ -506,37 +628,46 @@ func (l *large) write(ctx context.Context, r *Resource) error {
 		err = l.manifest.Check(l.report.Run, l.report.Spec)
 	}
 	if err == nil {
-		err = scale.WriteManifest(l.path("manifest.json"), l.manifest)
+		err = scale.WriteManifest(l.path(manifestName), l.manifest)
 	}
 	if err != nil {
 		return err
 	}
 	l.out.Data = l.manifest.Data
+	return nil
+}
 
+func (l *large) checkSource(ctx context.Context, r *Resource) (err error) {
 	l.d.say("Check all data of the source")
 	_, l.source, err = l.verify(ctx, r, scale.PhaseVerifySource, &l.out.Seconds.CheckSource, nil, func(to *scale.Report, result *scale.Result) {
 		to.Manifest, to.Source = l.manifest.Sum(), result
 	})
-	if err != nil {
-		return err
-	}
+	return err
+}
 
+func (l *large) backup(ctx context.Context, r *Resource) error {
 	l.d.say("Wait for the full backup of the schedule")
-	var began, ended time.Time
-	err = l.measure(scale.PhaseBackup, &l.out.Seconds.Backup, func(p *scale.Phase) (_ func(*scale.Report), err error) {
-		l.out.Label, began, ended, err = l.fullBackup(ctx, r, "")
-		p.Start, p.End, p.Source = began, whole(began, ended), "label of the backup, and status of the image"
+	return l.measure(scale.PhaseBackup, &l.out.Seconds.Backup, func(p *scale.Phase) (_ func(*scale.Report), err error) {
+		began, ended := &l.saved.BackupBegan, &l.saved.BackupEnded
+		l.out.Label, *began, *ended, err = l.fullBackup(ctx, r, "")
+		p.Start, p.End, p.Source = *began, whole(*began, *ended), "label of the backup, and status of the image"
 		return nil, err
 	})
-	if err != nil {
-		return err
-	}
+}
 
-	l.d.say("Send orders after the backup, and prove the last upload")
-	if err := l.send(ctx, r, orders); err != nil {
-		return err
+// upload proves the last upload, and counts the orders of the source.
+func (l *large) upload(ctx context.Context, r *Resource) error {
+	if !slices.Contains(r.Jobs, archivedJob) {
+		l.d.say("Send orders after the backup, and prove the last upload")
+		if err := l.send(ctx, r, orders); err != nil {
+			return err
+		}
+		// The job proves the upload of all orders from before its start.
+		l.saved.Uploaded = time.Now().UTC()
+		if err := l.save(); err != nil {
+			return err
+		}
 	}
-	l.uploaded = time.Now().UTC()
 	if _, _, err := l.d.scan(ctx, r, archivedJob); err != nil {
 		return err
 	}
@@ -553,14 +684,15 @@ func (l *large) write(ctx context.Context, r *Resource) error {
 	if err != nil {
 		return err
 	}
+	l.out.During, l.out.Uploaded = 0, 0
 	for _, o := range j.Orders {
 		if o.Confirmed.IsZero() {
 			continue
 		}
-		if o.Confirmed.After(began) && o.Confirmed.Before(ended) {
+		if o.Confirmed.After(l.saved.BackupBegan) && o.Confirmed.Before(l.saved.BackupEnded) {
 			l.out.During++
 		}
-		if o.Confirmed.After(ended) && o.Confirmed.Before(l.uploaded) {
+		if o.Confirmed.After(l.saved.BackupEnded) && o.Confirmed.Before(l.saved.Uploaded) {
 			l.out.Uploaded++
 		}
 	}
@@ -604,11 +736,20 @@ func (l *large) fullBackup(ctx context.Context, r *Resource, old string) (label 
 // lose deletes the app and its volume, and proves it.
 func (l *large) lose(ctx context.Context, r *Resource) error {
 	l.d.say("Lose the volume: delete the source, and prove it")
-	l.lost = time.Now().UTC()
-	if err := scale.MarkLost(l.path(journalName), l.lost); err != nil {
-		return err
+	if l.lost.IsZero() {
+		lost := time.Now().UTC()
+		if err := scale.MarkLost(l.path(journalName), lost); err != nil {
+			return err
+		}
+		l.lost = lost
 	}
-	return l.d.remove(ctx, r)
+	if r.State != Gone { // The last driver can have the proof already.
+		if err := l.d.remove(ctx, r); err != nil {
+			return err
+		}
+	}
+	l.saved.Stopped = now()
+	return nil
 }
 
 // The restore -----------------------------------------------------------------
@@ -644,13 +785,32 @@ func (l *large) refusedBy(ctx context.Context, r *Resource) error {
 	return nil
 }
 
-// restore waits for the refusal, gives the approval of the log, and waits for the first
-// query. place is the backup name of the source.
-func (l *large) restore(ctx context.Context, r *Resource, place string) error {
+// replace creates the new app. An earlier creation without an answer can still have an
+// effect, and only this run knows its name. If it has none, the run fails.
+func (l *large) replace(ctx context.Context, r *Resource) error {
 	d := l.d
+	switch r.State {
+	case Planned:
+		return d.launch(ctx, r, copyEnv(l.secrets.Endpoint, d.book.Zone.Name, d.book.Source.ID), map[string]string{
+			"SECRET_POSTGRES_PASSWORD": l.secrets.Password, "SECRET_BACKUP_PASSPHRASE": l.secrets.Passphrase, "SECRET_S3_SECRET_KEY": l.secrets.Key})
+	case Creating:
+		d.say("Look for the new app. It must not be created again")
+		return d.until(ctx, d.Time.Late, "sign of "+r.Name, func() (bool, error) { return d.find(ctx, r) })
+	}
+	return nil
+}
+
+// approve waits for the refusal, and gives the approval of the log. The backup name is the ID
+// of the source.
+func (l *large) approve(ctx context.Context, r *Resource) (err error) {
+	defer func() { err = inRestore(err) }()
+	d, place := l.d, l.d.book.Source.ID
+	if slices.Contains(d.book.Sent, ApprovalName) {
+		return nil // The log tells if it arrived.
+	}
 	d.say("The empty volume must refuse, and show the approval")
 	value := ""
-	err := d.steady(ctx, d.Time.Ready, "approval in the log", func() (bool, error) {
+	err = d.steady(ctx, d.Time.Ready, "approval in the log", func() (bool, error) {
 		for _, code := range []string{codeCreating, codeReady, codeBegins} {
 			if found, err := d.search(ctx, r, code); err != nil {
 				return false, err
@@ -686,11 +846,32 @@ func (l *large) restore(ctx context.Context, r *Resource, place string) error {
 	if there, err := d.mine(ctx, r); err != nil || !there {
 		return cmp.Or[error](err, platform.Plain("the new app does not exist now"))
 	}
-	l.approved = time.Now().UTC()
-	failed := d.change(ctx, emptyDir, approveArgs(d.Config.Profile, r, value))
-	if failed != nil {
+	// The digest too: after a creation without an answer, only the name told that this is the app.
+	err = d.until(ctx, d.Time.Ready, "proof of the new app", func() (bool, error) { return true, l.starting(ctx, r) })
+	if err != nil {
+		return err
+	}
+	l.saved.Approved = time.Now().UTC()
+	if err := errors.Join(l.save(), l.sends(ctx, ApprovalName)); err != nil {
+		return err
+	}
+	if l.failed = d.change(ctx, emptyDir, approveArgs(d.Config.Profile, r, value)); l.failed != nil {
 		d.say("No good answer. The log decides")
 	}
+	return nil
+}
+
+func inRestore(err error) error {
+	if err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	return nil
+}
+
+// restore waits for the first query of the restored database.
+func (l *large) restore(ctx context.Context, r *Resource) (err error) {
+	defer func() { err = inRestore(err) }()
+	d := l.d
 	look := func() (bool, error) {
 		r.Pod = "" // The approval makes a new one.
 		if ok, err := d.live(ctx, r); err != nil || !ok {
@@ -712,7 +893,7 @@ func (l *large) restore(ctx context.Context, r *Resource, place string) error {
 		return found[codeBegins] > 0, err
 	})
 	if err != nil {
-		return errors.Join(err, failed)
+		return errors.Join(err, l.failed)
 	}
 	var first time.Time
 	err = d.until(ctx, d.Config.limit(approved), "first query", func() (bool, error) {
@@ -729,7 +910,7 @@ func (l *large) restore(ctx context.Context, r *Resource, place string) error {
 	if err != nil {
 		return err
 	}
-	l.out.Seconds.Restore = first.Sub(l.approved).Seconds()
+	l.out.Seconds.Restore = first.Sub(l.saved.Approved).Seconds()
 	err = l.measure(scale.PhaseReady, &l.out.Seconds.Ready, func(p *scale.Phase) (func(*scale.Report), error) {
 		p.Start, p.End, p.Source = l.lost, first, "clock of the driver, from the command to delete the source to the first query"
 		return nil, nil
@@ -742,19 +923,33 @@ func (l *large) restore(ctx context.Context, r *Resource, place string) error {
 			return err
 		}
 	}
-	return d.steady(ctx, d.Time.Ready, "end of one restore in the log", func() (bool, error) {
+	return nil
+}
+
+// restored proves in the log that the image restored exactly one time.
+func (l *large) restored(ctx context.Context, r *Resource) error {
+	d := l.d
+	err := d.steady(ctx, d.Time.Ready, "end of one restore in the log", func() (bool, error) {
 		found, err := d.search(ctx, r, codeRestored)
 		if found[codeRestored] > 1 {
 			return false, stop("the image restored the database two times")
 		}
 		return found[codeRestored] == 1, err
 	})
+	return inRestore(err)
 }
 
 // check compares the restored database with the manifest and the journal.
-func (l *large) check(ctx context.Context, r *Resource) error {
-	if err := l.put(ctx, r, jobName, partsName, "check.sql"); err != nil {
-		return err
+func (l *large) check(ctx context.Context, r *Resource) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("check of the copy: %w", err)
+		}
+	}()
+	if !slices.Contains(r.Jobs, checkPartsJob) {
+		if err := l.put(ctx, r, jobName, partsName, "check.sql"); err != nil {
+			return err
+		}
 	}
 	l.d.say("Check all data of the restored database")
 	s, _, err := l.verify(ctx, r, scale.PhaseVerifyRestored, &l.out.Seconds.CheckCopy, &l.source, func(to *scale.Report, result *scale.Result) {
@@ -768,7 +963,7 @@ func (l *large) check(ctx context.Context, r *Resource) error {
 		return err
 	}
 	loss := s.Orders(j, time.Time{})
-	missing := s.Lacks(j, l.uploaded)
+	missing := s.Lacks(j, l.saved.Uploaded)
 	l.out.Confirmed, l.out.Uncertain, l.out.Missing, l.out.Late = loss.Confirmed, loss.Uncertain, len(missing), loss.Missing-len(missing)
 	if len(missing) > 0 {
 		loss.Problems = append(loss.Problems, fmt.Sprintf("%d orders are missing, for example order %d, but they were confirmed before the last upload", len(missing), missing[0]))
@@ -794,6 +989,8 @@ func (l *large) next(ctx context.Context, r *Resource) error {
 	if !l.out.Writes {
 		l.out.Open = append(l.out.Open, "writes during the backup: no order was confirmed while it ran")
 	}
+	l.out.Open = append(l.out.Open, l.notes()...)
 	slices.Sort(l.out.Open)
+	l.out.Seconds.All = time.Since(l.saved.Began).Seconds()
 	return nil
 }

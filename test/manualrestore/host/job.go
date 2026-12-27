@@ -73,11 +73,16 @@ var jobAnswer = regexp.MustCompile(`^(?:state=(absent|running|lost)|state=(ended
 // time at most: the ledger, the gate, and the folder in the container each refuse a
 // second start. If the end is not proven, it stops the job.
 func (d *Driver) job(ctx context.Context, r *Resource, name string, more ...string) (string, error) {
-	if err := d.begin(ctx, r, name, more...); err != nil {
-		return "", err
+	if d.large == nil || !d.large.follows(r, name) {
+		if err := d.begin(ctx, r, name, more...); err != nil {
+			return "", err
+		}
 	}
 	// After an unknown answer, only the folder of the job tells if it started.
 	s, err := d.follow(ctx, r, name)
+	if err != nil && d.suspended(ctx) {
+		return "", err // The job goes on, and the next driver follows it.
+	}
 	if err != nil {
 		return "", errors.Join(err, d.halt(ctx, r, name))
 	}
@@ -139,11 +144,15 @@ func (d *Driver) begin(ctx context.Context, r *Resource, name string, more ...st
 	if slices.Contains(r.Jobs, name) {
 		return stop("the job " + name + " started before")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.Jobs = append(r.Jobs, name)
 	if err := d.book.save(d.Dir); err != nil {
 		return err
 	}
-	_, err := d.inside(ctx, r, d.Time.Call, "start "+name, startScript(d.Config, name, more...))
+	// The end of ctx does not cut the start, because it could still have an effect later.
+	_, err := d.inside(context.WithoutCancel(ctx), r, d.Time.Call, "start "+name, startScript(d.Config, name, more...))
 	if _, ok := errors.AsType[unknown](err); err != nil && !ok {
 		return errors.Join(err, d.halt(ctx, r, name))
 	}

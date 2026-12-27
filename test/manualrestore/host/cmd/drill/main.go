@@ -27,9 +27,15 @@ drill run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TA
       Creates one zone and two private apps, does the drill, and removes them.
       If something blocks a real run, it only shows this, and ends with 1.
       For the large run, plan and run take -spec FILE instead of -image and -gb.
+drill continue -dir FOLDER -cli /PATH/bunny -home /HOME [-repo .]
+      Continues a large run after the death of its driver, with the saved progress.
+      It proves the run, the image, and the resources first, and then does the rest.
 drill cleanup -dir FOLDER -cli /PATH/bunny -home /HOME
       Removes what a run left, for example after SIGKILL. It creates nothing.
 `
+
+// kept is the exit code if a large run stopped and kept its resources.
+const kept = 3
 
 // limits is a variable for the tests.
 var limits = host.Normal
@@ -51,6 +57,9 @@ func run(args []string, out, problems io.Writer) int {
 	flags.SetOutput(problems)
 	fail := func(err error) int {
 		fmt.Fprintln(problems, "drill:", err)
+		if errors.Is(err, host.Suspended) {
+			return kept
+		}
 		return 1
 	}
 	var c host.Config
@@ -136,14 +145,19 @@ func run(args []string, out, problems io.Writer) int {
 		fmt.Fprintf(out, "SIMULATED result=%s modes=%v cleanup=%s left=%v\n", s.Result, s.Passed, s.Cleanup, p.Left())
 		return 0
 
-	case "run":
+	case "run", "continue":
 		if len(host.Blockers) > 0 {
 			fmt.Fprint(problems, "A real run is not possible.\n\n"+host.GapText())
 			return 1
 		}
-		config()
+		about, begin := "new folder", (*host.Driver).Run
+		if args[0] == "continue" { // The folder has the configuration.
+			about, begin = "folder of the run", (*host.Driver).Continue
+		} else {
+			config()
+		}
 		program()
-		dir := flags.String("dir", "", "new folder, with an absolute path")
+		dir := flags.String("dir", "", about+", with an absolute path")
 		repo := flags.String("repo", ".", "this repository")
 		if flags.Parse(args[1:]) != nil || flags.NArg() > 0 {
 			return 2
@@ -152,18 +166,22 @@ func run(args []string, out, problems io.Writer) int {
 			return fail(err)
 		}
 		// The signals stay caught during the cleanup.
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		ctx, stop := host.Signals()
 		defer stop()
-		fmt.Fprintf(out, "If this process dies: drill cleanup -dir %q -cli %q -home %q\n", *dir, cli.Program, cli.Home)
+		rest := fmt.Sprintf("-dir %q -cli %q -home %q", *dir, cli.Program, cli.Home)
+		if c.Scale != nil || args[0] == "continue" {
+			fmt.Fprintf(out, "If this process dies, its resources stay, and cost money. Continue: drill continue %s -repo %q\n", rest, *repo)
+		}
+		fmt.Fprintf(out, "If this process dies: drill cleanup %s\n", rest)
 		d := host.Driver{CLI: cli, Config: c, Dir: *dir, Repo: *repo, Shape: host.Recorded, Time: limits,
 			Class: host.RealClass, Log: log}
-		s, err := d.Run(ctx)
+		s, err := begin(&d, ctx)
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(out, "result=%s class=%s automatic_failover=%s modes=%v cleanup=%s\n", s.Result, s.Class, s.Failover, s.Passed, s.Cleanup)
 		if s.Scale != nil {
-			fmt.Fprintf(out, "data=%v integrity=%s rpo=%s\n", s.Scale.Data, s.Scale.Integrity, s.Scale.RPO)
+			fmt.Fprintf(out, "data=%v integrity=%s rpo=%s continued=%d\n", s.Scale.Data, s.Scale.Integrity, s.Scale.RPO, s.Scale.Continued)
 		}
 		return 0
 

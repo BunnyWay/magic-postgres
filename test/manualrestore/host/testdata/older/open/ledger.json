@@ -1,0 +1,62 @@
+{
+  "run": "3129e877",
+  "simulated": true,
+  "config": {
+    "profile": "SIMULATED",
+    "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+    "registry": "42",
+    "gb": 2,
+    "scale": {
+      "size": "75000000B",
+      "seed": "magic",
+      "allow_large": false,
+      "disposable": true,
+      "region": "DE",
+      "runtime": "magic-containers",
+      "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+      "source_volume": "2000000000B",
+      "restore_volume": "2000000000B",
+      "volume_speed": "10000000B",
+      "max_hours": 1,
+      "budget": {
+        "currency": "USD",
+        "limit": 1,
+        "allowance": {
+          "usd": 1,
+          "source": "Invented for a test"
+        },
+        "volume_gb_hour": null,
+        "storage_gb_hour": null,
+        "compute_hour": null,
+        "transfer_gb": null
+      }
+    }
+  },
+  "zone": {
+    "kind": "zone",
+    "name": "mpg-drill-3129e877-s3",
+    "state": "owned",
+    "id": "5001",
+    "began": "2026-12-27T14:14:59.448322102Z"
+  },
+  "source": {
+    "kind": "app",
+    "name": "mpg-drill-3129e877-src",
+    "dir": "source",
+    "state": "owned",
+    "id": "SIM2",
+    "volume": "volume-SIM2",
+    "pod": "pod-SIM2-2",
+    "began": "2026-12-27T14:14:59.560185253Z",
+    "jobs": [
+      "load-parts",
+      "tail"
+    ]
+  },
+  "destination": {
+    "kind": "app",
+    "name": "mpg-drill-3129e877-dst",
+    "dir": "destination",
+    "state": "planned"
+  }
+}

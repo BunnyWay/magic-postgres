@@ -321,7 +321,8 @@ func TestGateLedger(t *testing.T) {
 		"job twice": func(l *Ledger) {
 			l.Destination.State, l.Destination.ID, l.Destination.Jobs = Owned, "a2", []string{"pitr", "pitr"}
 		},
-		"too much space": func(l *Ledger) { l.Config.GB = 80 },
+		"too much space":        func(l *Ledger) { l.Config.GB = 80 },
+		"sent by a small drill": func(l *Ledger) { l.Sent = []string{backupsDir} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
@@ -413,9 +414,16 @@ func TestGateScale(t *testing.T) {
 			run(true, r, start)
 			run(false, r, start)
 			if job == loadPartsJob {
+				b.book.Sent = []string{backupsDir}
+				b.save()
 				push(false, "S3_BUCKET", "other")
 				push(false, "S3_ENDPOINT", "evil.example")
 				push(false, "BACKUPS", "off")
+				b.book.Sent = nil
+				b.save()
+				push(false, "", "") // Not in the ledger.
+				b.book.Sent = []string{backupsDir}
+				b.save()
 				push(true, "", "")
 				push(false, "", "")
 			}
@@ -443,17 +451,46 @@ func TestGateScale(t *testing.T) {
 		args(false, logArgs("p", r, "password"))
 	}
 	code := strings.Repeat("A", 26)
+	args(false, approveArgs("p", source, "a1/a1/"+code))
+	b.look()
+	args(false, approveArgs("p", destination, "a2/a1/"+code)) // Not in the ledger.
+	b.book.Sent = append(b.book.Sent, ApprovalName)
+	b.save()
 	for _, value := range []string{"a1/a1/" + code, "a2/a2/" + code, "a2/a1/" + code + "A", "a2/a1/" + code + "\n", "x"} {
 		b.look()
 		args(false, approveArgs("p", destination, value))
 	}
-	args(false, approveArgs("p", source, "a1/a1/"+code))
 	b.look()
 	args(true, approveArgs("p", destination, "a2/a1/"+code))
 	b.look()
 	args(false, approveArgs("p", destination, "a2/a1/"+code))
 	b.want(false, emptyDir, "apps undeploy --id a2 --force"+tail)
 	b.want(false, emptyDir, "storage zones delete 50 --force"+tail)
+
+	// The gate of a new driver knows only the ledger and the journal.
+	b.gate = newGate(b.gate.dir, false)
+	b.gate.resume(b.book, scale.Journal{Orders: []scale.Order{{N: 7}}, Lost: time.Now()})
+	run(true, destination, jobScript("status", checkPartsJob))
+	run(false, destination, startScript(b.book.Config, checkPartsJob))
+	b.look()
+	args(false, approveArgs("p", destination, "a2/a1/"+code))
+	b.want(false, b.stage(destination.Dir, map[string]string{".env": "", settingsFile: b.settings(destination, copyEnv(s3Host, zone.Name, "a1"))}), deploy)
+	source.State = Owned
+	b.save()
+	b.gate = newGate(b.gate.dir, false)
+	b.gate.resume(b.book, scale.Journal{Orders: []scale.Order{{N: 7}}})
+	run(true, source, jobScript("status", loadPartsJob))
+	run(true, source, orderScript("8"))
+	run(false, source, orderScript("7"))
+	for _, job := range source.Jobs {
+		run(false, source, startScript(b.book.Config, job))
+	}
+	destination.State, destination.ID, destination.Volume, destination.Pod, destination.Jobs = Planned, "", "", "", nil
+	b.book.Sent = b.book.Sent[:1]
+	source.Jobs = source.Jobs[:1]
+	b.save()
+	push(false, "", "")
+	b.want(false, b.stage(source.Dir, map[string]string{".env": "", settingsFile: b.settings(source, loadEnv())}), deploy)
 }
 
 // TestGateLoss: the source ends one time, by the exact script, and only then it can be

@@ -27,12 +27,14 @@ func (d *Driver) Cleanup(ctx context.Context) error {
 		return platform.Plain("a rehearsal and a real run must stay apart")
 	}
 	d.Config = d.book.Config
+	// From now on, the run cannot continue.
+	closed := closeProgress(d.Dir)
 	d.connect(true)
 	os.RemoveAll(filepath.Join(d.Dir, privateDir)) // Also with a wrong CLI. cleanup reports an error.
 	if err := d.version(ctx); err != nil {
 		return err
 	}
-	return d.cleanup(ctx)
+	return errors.Join(d.cleanup(ctx), closed)
 }
 
 // cleanup removes everything that this run created, or perhaps created. The end of

@@ -56,6 +56,9 @@ type Ledger struct {
 	Destination *Resource `json:"destination"`
 	// SystemID is only for the crash test: the only database that it can end.
 	SystemID string `json:"system_id,omitempty"`
+	// Sent is only for the large run: each change of the settings that perhaps started, as
+	// backupsDir and then ApprovalName. None of them starts again.
+	Sent []string `json:"sent,omitempty"`
 }
 
 const ledgerFile = "ledger.json"
@@ -139,6 +142,9 @@ func loadLedger(dir string) (*Ledger, error) {
 		return nil, platform.Plain("the ledger is damaged")
 	}
 	if !runName.MatchString(l.Run) || l.Config.Loss != nil && l.Config.Loss.Run != l.Run {
+		return nil, platform.Plain("the ledger is damaged")
+	}
+	if sent := []string{backupsDir, ApprovalName}; len(l.Sent) > len(sent) || !slices.Equal(l.Sent, sent[:len(l.Sent)]) || len(l.Sent) > 0 && l.Config.Scale == nil {
 		return nil, platform.Plain("the ledger is damaged")
 	}
 	if _, err := rpo.CrashScript(l.SystemID); l.SystemID != "" && err != nil {
