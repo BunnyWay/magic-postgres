@@ -20,10 +20,10 @@ import (
 // other rules apply to these files too. Remove a kind together with its last text.
 var exceptions = map[string][]string{
 	"test/manualrestore/host/README.md":     {"private image"},
-	"test/platform/README.md":               {"budget", "old test image", "private image"},
-	"test/platform/recoveryguard/NATIVE.md": {"internal ID", "private image"},
-	"test/platform/recoveryguard/README.md": {"commit", "digest", "internal ID", "private image"},
-	"test/platform/reliability/README.md":   {"commit", "date of a run", "digest", "internal ID", "private image"},
+	"test/platform/README.md":               {"private image"},
+	"test/platform/recoveryguard/NATIVE.md": {"private image"},
+	"test/platform/recoveryguard/README.md": {"private image"},
+	"test/platform/reliability/README.md":   {"private image"},
 	"test/platform/rpo/README.md":           {"private image"},
 	"test/platform/update/README.md":        {"private image"},
 }
