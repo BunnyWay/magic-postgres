@@ -21,6 +21,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -528,6 +529,72 @@ func TestOtherIdentity(t *testing.T) {
 				t.Errorf("left: %q", left)
 			}
 			noSecret(t, p, d.Dir)
+		})
+	}
+}
+
+// variants are the small drill, the large run, and the crash test.
+var variants = map[string]func(*testing.T) (*fake.Platform, *host.Driver){
+	"drill": start,
+	"large": func(t *testing.T) (*fake.Platform, *host.Driver) { return startLarge(t, fake.Large()) },
+	"crash": startLoss,
+}
+
+// TestSecondApp has two apps with the name of the source. Nobody knows which one is from this
+// run, so both stay.
+func TestSecondApp(t *testing.T) {
+	host.SkipSlow(t)
+	t.Parallel()
+	try := func(name string, start func(*testing.T) (*fake.Platform, *host.Driver), set func(*fake.Platform), reason string) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, d := start(t)
+			p.Set(set)
+			s, err := d.Run(t.Context())
+			if s.Ledger == nil {
+				t.Fatal(err)
+			}
+			source := s.Ledger.Source.Name
+			// The run and its cleanup both say it.
+			if err == nil || strings.Count(err.Error(), source+": "+reason) != 2 || !strings.Contains(err.Error(), "NOT REMOVED: app "+source) ||
+				s.Result != "fail" || s.Cleanup != "incomplete" {
+				t.Errorf("%+v\n%v", s, err)
+			}
+			if left := p.Left(); !slices.Equal(left, []string{foreign[0], source, source, foreign[1]}) {
+				t.Errorf("left: %q", left)
+			}
+			if n := count(p, "apps undeploy") + count(p, "apps delete"); n > 0 {
+				t.Errorf("%d commands stop or delete an app", n)
+			}
+			noSecret(t, p, d.Dir)
+		})
+	}
+	for name, start := range variants {
+		try(name, start, func(p *fake.Platform) { p.Faults.Second = true }, "more than one resource has this name. A person must look at them")
+	}
+	// Now the run already knows the ID of its app.
+	try("later", start, at("apps console", fake.Faults{Second: true}), "the ID and the name do not belong together, so nothing is changed")
+}
+
+// TestOtherCLI has a CLI with a different version. Neither a run nor a cleanup gives it a second
+// command.
+func TestOtherCLI(t *testing.T) {
+	t.Parallel()
+	for name, start := range variants {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, d := start(t)
+			p.Set(func(p *fake.Platform) { p.Faults.Version = platform.HelpVersion + "0" })
+			const reason = "the CLI does not have the version " + platform.HelpVersion
+			if s, err := d.Run(t.Context()); err == nil || err.Error() != reason || s.Result != "fail" {
+				t.Errorf("%+v\n%v", s, err)
+			}
+			if err := d.Cleanup(t.Context()); err == nil || err.Error() != reason {
+				t.Errorf("the cleanup: %v", err)
+			}
+			if calls := p.Calls(); !slices.Equal(calls, []string{"--version", "--version"}) {
+				t.Errorf("commands %q", calls)
+			}
 		})
 	}
 }

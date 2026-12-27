@@ -210,10 +210,12 @@ func TestLossRealImage(t *testing.T) {
 	_, d := realApps(t, image)
 	d.Time.Write, d.Time.Settle = 75*time.Second, 35*time.Second // BACKUP_INTERVAL is 30 seconds.
 	lossOf(d, rpo.LocalImage)
+	liveOptions(d)
 	s, err := d.Run(t.Context())
 	if err != nil || s.Result != "pass" || s.Loss == nil || s.Loss.Result != string(rpo.LocalImage) {
 		t.Fatalf("%+v\n%+v\n%v", s, s.Loss, err)
 	}
+	sameFields(t, d, crashFolder)
 	v, err := rpo.Check(filepath.Join(d.Dir, "evidence"))
 	if err != nil || len(v.Problems) > 0 {
 		t.Errorf("%+v %v", v, err)

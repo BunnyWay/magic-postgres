@@ -8,6 +8,7 @@ package fake
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
@@ -159,6 +160,10 @@ type Faults struct {
 	OtherImage bool
 	// Renamed gives each new "app" or "zone" a different name after its first list.
 	Renamed string
+	// Second adds one more app with the name of the first new app, at the next list.
+	Second bool
+	// Version is the version of the CLI, instead of the known one.
+	Version string
 	// SameKey gives the write password also as the read-only one.
 	SameKey bool
 	// MoreEnv is one more line in the .env of the credentials.
@@ -193,6 +198,8 @@ type Platform struct {
 	Shape    host.Shape
 	// Class is what the stand-in for recover.sh reports.
 	Class string
+	// Pace is the time between two orders of the writer.
+	Pace time.Duration
 
 	mu   sync.Mutex
 	apps []*App
@@ -226,7 +233,7 @@ func Start() (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Platform{Dir: dir, parts: map[string][]string{}, Endpoint: "de-s3.storage.bunnycdn.com", Shape: Shape, Class: Class,
+	p := &Platform{Dir: dir, parts: map[string][]string{}, Endpoint: "de-s3.storage.bunnycdn.com", Shape: Shape, Class: Class, Pace: 3 * time.Millisecond,
 		apps: []*App{{ID: "foreign1", Name: "production-app"}}, zones: []*zone{{id: "11", name: "production-zone"}}}
 	self, err := os.Executable()
 	if err == nil {
@@ -419,7 +426,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 	args := q.Args
 	broken := response{Out: "password=" + Hunter, Err: Hunter, Code: 1}
 	if len(args) == 1 && args[0] == "--version" {
-		return response{Out: platform.HelpVersion + " linux-x64\nA new version is available\n"}, nil
+		return response{Out: cmp.Or(p.Faults.Version, platform.HelpVersion) + " linux-x64\nA new version is available\n"}, nil
 	}
 	option := func(name string) string {
 		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
@@ -447,6 +454,11 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 
 	switch {
 	case has("apps", "list"):
+		if i := slices.IndexFunc(p.apps, func(a *App) bool { return a.Env != nil }); p.Faults.Second && i >= 0 {
+			second := *p.apps[i]
+			second.ID, p.Faults.Second = "second1", false
+			p.apps = append(p.apps, &second)
+		}
 		list := []object{}
 		for _, a := range p.apps {
 			if a.hidden--; a.hidden >= 0 {
@@ -807,7 +819,7 @@ func (p *Platform) crash(a *App, script string) (string, bool) {
 func (p *Platform) write(a *App, _ []string, out io.Writer) int {
 	fmt.Fprint(out, "login "+Hunter+"\n@drill begin\n")
 	p.mu.Lock()
-	fault := p.Faults.Loss
+	fault, pace := p.Faults.Loss, p.Pace
 	p.mu.Unlock()
 	var open []string
 	for n := 1; ; n++ {
@@ -834,7 +846,7 @@ func (p *Platform) write(a *App, _ []string, out io.Writer) int {
 			f.Close()
 			open = nil
 		}
-		time.Sleep(3 * time.Millisecond)
+		time.Sleep(pace)
 	}
 }
 
