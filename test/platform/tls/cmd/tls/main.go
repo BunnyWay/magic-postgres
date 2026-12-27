@@ -27,7 +27,8 @@ tls acme    -case staging|domain|production|no-port-80|renewal|production-renewa
       Creates one app, OPENS ITS PORTS 80 AND 5432 TO THE INTERNET, and removes all. The
       image orders one certificate, and ACCEPTS THE TERMS OF LET'S ENCRYPT. Only the case
       production uses the production directory, and its specification needs the result of
-      a passed case staging. no-port-80 opens only 5432, and orders nothing. renewal has a
+      a passed case staging. production also has no ALLOWED_IPS, so its app IS OPEN TO
+      EVERYBODY WITH THE PASSWORD, and it needs a second computer. no-port-80 opens only 5432, and orders nothing. renewal has a
       test authority in a second app, and OPENS ITS PORTS 14000 AND 14001.
       production-renewal is production, and then waits about 4 days for the renewal. After
       an interruption its APP STAYS, and the same command continues it.

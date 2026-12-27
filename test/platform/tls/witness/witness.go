@@ -40,7 +40,7 @@ func PublicIPv4(a netip.Addr) bool {
 	return err == nil && a.Is4() && names.Provable(true) == nil
 }
 
-// Request is the file for the second computer. It has no password and no key, and it
+// Request is the file for the second computer. It has no readable password and no key, and it
 // does not have the address of the first computer.
 type Request struct {
 	Run     string    `json:"run"`
@@ -50,6 +50,8 @@ type Request struct {
 	CA      string    `json:"ca"`
 	Print   string    `json:"fingerprint"`
 	Ends    time.Time `json:"ends_at"`
+	// Sealed is the password, only for the default access, and only for the second computer.
+	Sealed string `json:"sealed_password,omitzero"`
 }
 
 // Answer is the file from the second computer. It has no IP address.
@@ -63,7 +65,14 @@ type Answer struct {
 	Plain     Outcome `json:"without_tls"`
 	// Seen tells if the server saw a public address for this computer.
 	Seen string `json:"address_seen_by_server"`
+	// Login is the outcome with the password, and Client is Mark for the address that the
+	// server saw then.
+	Login  Outcome `json:"login,omitzero"`
+	Client string  `json:"client,omitzero"`
 }
+
+// Mark lets the first computer compare an address with its own, without the address in a file.
+func (r Request) Mark(client string) string { return Fingerprint([]byte(r.Nonce + " " + client)) }
 
 // The values of Seen.
 const (
@@ -72,11 +81,13 @@ const (
 	seenNone   = "unknown"
 )
 
-// Try is the work of the second computer. It never sends a password.
-func Try(ctx context.Context, dial Dial, r Request) (Answer, error) {
+// Try is the work of the second computer. Without a password, it
+// never starts a login.
+func Try(ctx context.Context, dial Dial, r Request, password string) (Answer, error) {
 	a := Answer{Run: r.Run, Nonce: r.Nonce, Print: r.Print, Seen: seenNone}
 	to, err := netip.ParseAddrPort(r.Address)
-	if err != nil || !PublicIPv4(to.Addr()) || to.Port() != Port || !RunName.MatchString(r.Run) || r.Name != ServerName(r.Run) {
+	if err != nil || !PublicIPv4(to.Addr()) || to.Port() != Port || !RunName.MatchString(r.Run) ||
+		r.Name != ServerName(r.Run) && r.Name != to.Addr().String() {
 		return a, errors.New("the request does not have the known form")
 	}
 	if !time.Now().Before(r.Ends) {
@@ -89,6 +100,11 @@ func Try(ctx context.Context, dial Dial, r Request) (Answer, error) {
 	var seen netip.Addr
 	a.Encrypted, seen, _ = p.Knock(ctx, dial, true)
 	a.Plain, _, _ = p.Knock(ctx, dial, false)
+	if password != "" {
+		if a.Login, seen = p.login(ctx, dial, password); a.Login == LoggedIn {
+			a.Client = r.Mark(seen.String())
+		}
+	}
 	if seen.IsValid() {
 		if a.Seen = SeenOther; PublicIPv4(seen) {
 			a.Seen = SeenPublic

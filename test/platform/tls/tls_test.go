@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json/v2"
 	"io/fs"
 	"net"
@@ -28,10 +29,18 @@ const simulated = "simulated"
 
 func TestMain(m *testing.M) {
 	ownFolders, _ = os.MkdirTemp("", "")
+	public, err := witness.Key(filepath.Join(ownFolders, "key"))
+	if err != nil {
+		panic(err)
+	}
+	witnessKey = public
 	code := m.Run()
 	os.RemoveAll(ownFolders)
 	os.Exit(code)
 }
+
+// witnessKey is the public key of the second computer. Its own one is in ownFolders.
+var witnessKey string
 
 func write(t *testing.T, text string) string {
 	t.Helper()
@@ -60,7 +69,7 @@ func spec(t *testing.T) Spec {
 	t.Helper()
 	s := Spec{Profile: "SIMULATED", Registry: "42", Minutes: 30, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32),
-		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)},
+		Allow: first, Publish: anycast, Witness: 10, WitnessKey: witnessKey, Help: Help{write(t, addHelp), write(t, removeHelp)},
 		Authority: Authority{Image: simulatedGo, Registry: "7", Source: write(t, "source")}}
 	return staged(t, proven(t, s, canary(s, simulated)), func(*Summary) {})
 }
@@ -115,7 +124,15 @@ func helper(t *testing.T, f *fake, d *Driver, source string, change func(*witnes
 		if err != nil {
 			t.Error(err)
 		}
-		a, err := witness.Try(context.Background(), f.dial(source), r)
+		// Without the key, the program cannot open the password.
+		if strings.Contains(s, "./witness -key key -request request.json") != (r.Sealed != "") {
+			t.Errorf("wrong command for the second computer: %s", s)
+		}
+		password, err := r.Open(filepath.Join(ownFolders, "key"))
+		if err != nil {
+			t.Error(err)
+		}
+		a, err := witness.Try(context.Background(), f.dial(source), r, password)
 		if err != nil {
 			t.Error(err)
 		}
@@ -582,7 +599,7 @@ func TestWitnessRefuses(t *testing.T) {
 		dials++
 		return newFake().dial(second)(ctx, network, address)
 	}
-	if a, err := witness.Try(t.Context(), dial, good); err != nil || a.Encrypted != Unreachable || dials != 2 {
+	if a, err := witness.Try(t.Context(), dial, good, ""); err != nil || a.Encrypted != Unreachable || dials != 2 {
 		t.Fatalf("%+v %v", a, err)
 	}
 	dials = 0
@@ -596,7 +613,7 @@ func TestWitnessRefuses(t *testing.T) {
 	} {
 		r := good
 		change(&r)
-		if _, err := witness.Try(t.Context(), dial, r); err == nil || dials > 0 {
+		if _, err := witness.Try(t.Context(), dial, r, ""); err == nil || dials > 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -623,11 +640,38 @@ func TestWitnessAnswer(t *testing.T) {
 			f := newFake()
 			f.apps = append(f.apps, &fakeApp{id: "SIM1", allow: first, endpoints: []string{"endpoint-1"},
 				secrets: map[string]string{"SECRET_TLS_CERTIFICATE": p.certificate, "SECRET_TLS_KEY": p.key}})
-			a, err := witness.Try(t.Context(), f.dial(x.source), witness.Request{Run: "00000001", Address: public + ":5432", Name: name, CA: p.ca, Print: x.print, Ends: time.Now().Add(time.Minute)})
+			a, err := witness.Try(t.Context(), f.dial(x.source), witness.Request{Run: "00000001", Address: public + ":5432", Name: name, CA: p.ca, Print: x.print, Ends: time.Now().Add(time.Minute)}, "")
 			if err != nil || a.Encrypted != x.encrypted || a.Plain != NeedsTLS || a.Seen != x.seen {
 				t.Errorf("%+v %v", a, err)
 			}
 		})
+	}
+}
+
+// TestSealed shows that only the key of the second computer opens the password, and only for the
+// same server.
+func TestSealed(t *testing.T) {
+	path := filepath.Join(ownFolders, "key")
+	if again, err := witness.Key(path); err != nil || again != witnessKey {
+		t.Errorf("a second call makes a different key: %v", err)
+	}
+	r := witness.Request{Run: "00000001", Nonce: "n", Address: public + ":5432", Name: public, Print: "p"}
+	if err := r.Seal(witnessKey, hunter); err != nil || strings.Contains(r.Sealed, hex.EncodeToString([]byte(hunter))) {
+		t.Fatal(err)
+	}
+	if got, err := r.Open(path); err != nil || got != hunter {
+		t.Errorf("%q %v", got, err)
+	}
+	other := filepath.Join(t.TempDir(), "key")
+	if _, err := witness.Key(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Open(other); err == nil {
+		t.Error("a different key opens the password")
+	}
+	r.Print = "q"
+	if _, err := r.Open(path); err == nil {
+		t.Error("the password opens for a different server")
 	}
 }
 

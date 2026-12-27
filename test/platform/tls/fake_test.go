@@ -46,8 +46,9 @@ type fakeApp struct {
 	allow                             string
 	endpoints                         []string
 	pod                               int
-	// started is the start of Postgres.
+	// started is the start of Postgres. old is a container that a new one replaces now.
 	started string
+	old     bool
 	// env has the settings, and ports is how the list writes those of the file.
 	env   map[string]string
 	ports string
@@ -70,6 +71,9 @@ type fake struct {
 	passwords, logins int
 	// open is the last app that was public.
 	open *fakeApp
+	// before is the app with its old settings. The address leads to it for some more connections.
+	before *fakeApp
+	late   int
 	// own has the files of ownDir. seen is the last pair that the image found there, and said
 	// has its messages about them.
 	own  string
@@ -438,20 +442,24 @@ func (f *fake) dial(source string) Dial {
 		}
 		// A copy, because the certificate and the list can change during the connection.
 		now := *f.open
+		if f.late > 0 {
+			f.late--
+			now = *f.before
+		}
 		now.secrets = maps.Clone(now.secrets)
-		go f.serve(server, &now, source)
+		go f.serve(server, &now, source, f.fault)
 		return client, nil
 	}
 }
 
-func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
+func (f *fake) serve(conn net.Conn, a *fakeApp, source, fault string) {
 	defer func() { conn.Close() }()
 	switch {
-	case f.fault == "hidden address":
+	case fault == "hidden address":
 		source = "10.0.0.1"
-	case f.fault == "loopback proxy":
+	case fault == "loopback proxy":
 		source = "127.0.0.1"
-	case f.fault == "other computer" && source == first:
+	case fault == "other computer" && source == first:
 		source = "9.9.9.10"
 	}
 	b := pgproto3.NewBackend(conn, conn)
@@ -471,12 +479,12 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 	var state *tls.ConnectionState
 	var leaf []byte
 	if _, ok := m.(*pgproto3.SSLRequest); ok {
-		if f.fault == "no tls" {
+		if fault == "no tls" {
 			conn.Write([]byte("N"))
 			return
 		}
 		certificate, key := a.secrets["SECRET_TLS_CERTIFICATE"], a.secrets["SECRET_TLS_KEY"]
-		if f.fault == "other certificate" {
+		if fault == "other certificate" {
 			// The same name, but from a different authority.
 			p, _ := newPair(witness.ServerName(a.name[8:16]), time.Now())
 			certificate, key = p.certificate, p.key
@@ -485,7 +493,7 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 		if err != nil {
 			return
 		}
-		if f.fault == "chain is cut" {
+		if fault == "chain is cut" {
 			own.Certificate = own.Certificate[:1]
 		}
 		conn.Write([]byte("S"))
@@ -503,8 +511,11 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 	if _, ok := m.(*pgproto3.StartupMessage); !ok {
 		return
 	}
-	listed := source == a.allow || source == "127.0.0.1" || f.fault == "list has no effect"
-	if state == nil && f.fault != "plain works" || state != nil && !listed {
+	listed := source == a.allow || a.allow == everybody || source == "127.0.0.1" || fault == "list has no effect"
+	if fault == "only the first computer" {
+		listed = source == first
+	}
+	if state == nil && fault != "plain works" || state != nil && !listed {
 		word := "SSL encryption"
 		if state == nil {
 			word = "no encryption"
@@ -519,6 +530,10 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 		return
 	}
 	if !f.scram(b, send, a.secrets["SECRET_POSTGRES_PASSWORD"], leaf) {
+		if fault == "any password" {
+			send(&pgproto3.AuthenticationOk{}, &pgproto3.ReadyForQuery{TxStatus: 'I'})
+			return
+		}
 		refuse("28P01", `password authentication failed for user "postgres"`)
 		return
 	}
@@ -532,20 +547,26 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 		if err != nil {
 			return
 		}
-		if q, ok := m.(*pgproto3.Query); !ok || q.String != sessionQuery {
+		q, ok := m.(*pgproto3.Query)
+		if ok && q.String == witness.ClientQuery {
+			send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("a"), DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1}}},
+				&pgproto3.DataRow{Values: [][]byte{[]byte(source)}}, &pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")}, &pgproto3.ReadyForQuery{TxStatus: 'I'})
+			continue
+		}
+		if !ok || q.String != sessionQuery {
 			return
 		}
 		// A new start ends each connection from before it.
 		f.mu.Lock()
 		started := f.open.started
 		f.mu.Unlock()
-		if f.fault == "Postgres stops, but a connection continues" {
+		if fault == "Postgres stops, but a connection continues" {
 			a.started = started
-		} else if started != a.started {
+		} else if started != a.started && !a.old {
 			return
 		}
 		id := system
-		if f.fault == "other database" {
+		if fault == "other database" {
 			id = "7"
 		}
 		var fields []pgproto3.FieldDescription

@@ -169,7 +169,11 @@ func tool(name string, args []string) int {
 	case "digest":
 		image = image[:strings.Index(image, "@")] + "@sha256:" + strings.Repeat("b", 64)
 	}
-	if name == "tls" && args[0] == "run" { // The second computer must answer.
+	if key, _ := spec["witness_key"].(string); option("-case") == "production" && !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(key) {
+		note("wrong key of the second computer: " + key)
+		return 1
+	}
+	if name == "tls" && (args[0] == "run" || option("-case") == "production") { // The second computer must answer.
 		put(filepath.Join(dir, "witness", "request.json"), "request")
 		for range 300 {
 			if text, _ := os.ReadFile(filepath.Join(dir, "witness", "answer.json")); string(text) == "answer" {
@@ -224,7 +228,14 @@ const maxConsole = 1024 - 90
 // bunny has only what start.sh needs for the second computer.
 func bunny(args []string) int {
 	home := os.Getenv("STANDIN")
-	app, inside := filepath.Join(home, "witness-app"), filepath.Join(home, "inside")
+	apps, id := filepath.Join(home, "witness"), ""
+	if i := slices.Index(args, "--id"); i >= 0 {
+		id = args[i+1]
+	}
+	known := func(id string) bool {
+		_, err := os.Stat(filepath.Join(apps, id))
+		return strings.HasPrefix(id, "mpg-tls-witness-") && err == nil
+	}
 	switch all := strings.Join(args, " "); {
 	case all == "--version":
 		fmt.Println(cmp.Or(mode("cli"), platform.HelpVersion) + " linux-x64\nA new version is available")
@@ -234,10 +245,14 @@ func bunny(args []string) int {
 	case strings.HasPrefix(all, "apps endpoints "):
 		fmt.Println("bunny apps endpoints " + args[2] + " --id --container --type --public-port --container-port --ssl anycast --force")
 	case strings.HasPrefix(all, "apps deploy "):
-		var file struct{ App struct{ Name string } }
+		var file struct {
+			App struct {
+				Name string `json:"name"`
+			} `json:"app"`
+		}
 		must(0, json.Unmarshal(must(os.ReadFile("bunny.jsonc")), &file))
-		put(app, file.App.Name)
-		put(".bunny/app.json", `{"id": "w1"}`)
+		put(filepath.Join(apps, file.App.Name), "") // The ID is the name.
+		put(".bunny/app.json", `{"id": "`+file.App.Name+`"}`)
 		note("deploy witness")
 	case strings.HasPrefix(all, "apps show "):
 		fmt.Println(`{"containerInstances": [{"podId": "p1"}]}`)
@@ -246,27 +261,30 @@ func bunny(args []string) int {
 		fmt.Printf(`[{"id": 7, "hostname": "docker.io", "username": %s, "public": %t}, {"id": 42, "hostname": "ghcr.io", "username": "robot", "public": false}]`, login, login == "null")
 	case strings.HasPrefix(all, "apps list "):
 		list := []map[string]string{{"id": "foreign", "name": "production"}}
-		if name, err := os.ReadFile(app); err == nil {
-			list = append(list, map[string]string{"id": "w1", "name": string(name)})
+		entries, _ := os.ReadDir(apps)
+		for _, e := range entries {
+			list = append(list, map[string]string{"id": e.Name(), "name": e.Name()})
 		}
 		fmt.Println(string(must(json.Marshal(list))))
-	case strings.HasPrefix(all, "apps delete --id w1 "):
-		must(0, os.Remove(app))
+	case strings.HasPrefix(all, "apps delete ") && known(id):
+		must(0, os.Remove(filepath.Join(apps, id)))
 		note("delete witness")
-	case strings.HasPrefix(all, "api GET /mc/apps/w1 "):
-		if _, err := os.Stat(app); err != nil {
-			fmt.Println(`{"error": {"title": "Not Found"}, "status": 404}`)
-			return 1
+	case strings.HasPrefix(all, "api GET /mc/apps/mpg-tls-witness-"):
+		if id := filepath.Base(args[2]); known(id) {
+			fmt.Println(`{"id": "` + id + `"}`)
+			return 0
 		}
-		fmt.Println(`{"id": "w1"}`)
-	case strings.HasPrefix(all, "apps console --id w1 --pod p1 "):
+		fmt.Println(`{"error": {"title": "Not Found"}, "status": 404}`)
+		return 1
+	case strings.HasPrefix(all, "apps console ") && known(id) && strings.Contains(all, " --pod p1 "):
 		if command := args[len(args)-1]; len(command)+3*strings.Count(command, "'") > maxConsole {
 			note("too long for the CLI: " + all)
 			return 1
 		}
+		inside := filepath.Join(home, "inside", id)
 		must(0, os.MkdirAll(inside, 0o700))
 		command := args[len(args)-1]
-		if strings.Contains(command, "/root/witness -request") {
+		if strings.Contains(command, "/root/witness -key /root/key -request") {
 			put(filepath.Join(inside, "answer.json"), "answer")
 			return 0
 		}
@@ -323,7 +341,7 @@ export STANDIN='`+home+`'
 [ "$HOME" = "$STANDIN/login" ] || { echo "no login in $HOME" >>"$STANDIN/calls"; exit 1; }
 export HOME='`+os.Getenv("HOME")+`' PATH='`+os.Getenv("PATH")+`' # The second computer needs go and its cache.
 script="${!#}"
-[[ "$*" != "apps console --id w1 --pod p1 "*" printf "* || ${#script} -gt `+strconv.Itoa(maxConsole)+` ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/}"
+[[ "$*" != "apps console --id mpg-tls-witness-"*" printf "* || ${#script} -gt `+strconv.Itoa(maxConsole)+` ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/$4/}"
 exec "$STANDIN/bin/bunny" "$@"
 `), 0o700))
 	must(0, os.CopyFS(filepath.Join(home, "testdata"), os.DirFS("testdata")))

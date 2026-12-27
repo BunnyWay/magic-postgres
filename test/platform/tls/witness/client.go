@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
@@ -154,4 +156,61 @@ func (p Peer) Knock(ctx context.Context, dial Dial, encrypted bool) (Outcome, ne
 		return AsksPassword, none, nil // Also for a login without a password.
 	}
 	return Unknown, none, nil
+}
+
+// Open logs in, and the connection stays open. It sends the password only after the check of
+// the certificate. The password is also bound to this certificate, so no computer in the middle
+// can use it. After an error there is no connection, and the error has no text of the server.
+func (p Peer) Open(ctx context.Context, dial Dial, password string) (*pgx.Conn, Outcome, netip.Addr, error) {
+	none := netip.Addr{}
+	host, number, err := net.SplitHostPort(p.Address)
+	if err != nil {
+		return nil, Unknown, none, errors.New("the address of the server is not usable")
+	}
+	// The settings PG... of this computer cannot replace a value from here.
+	c, err := pgx.ParseConfig("host=" + host + " port=" + number + " user=postgres dbname=postgres sslmode=verify-full channel_binding=require")
+	if err != nil {
+		return nil, Unknown, none, errors.New("the client has no usable settings. Look at the variables PG... of this computer")
+	}
+	c.Password, c.TLSConfig, c.Fallbacks, c.ConnectTimeout = password, p.Config(), nil, ConnectTime
+	c.DialFunc = func(ctx context.Context, _, address string) (net.Conn, error) { return dial(ctx, "tcp4", address) }
+	c.LookupFunc = func(context.Context, string) ([]string, error) { return []string{host}, nil }
+	c.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	ctx, cancel := context.WithTimeout(ctx, 2*ConnectTime)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, c)
+	if err == nil {
+		return conn, LoggedIn, none, nil
+	}
+	o, seen := Unknown, none
+	if e, ok := errors.AsType[*pgconn.PgError](err); ok {
+		if o, seen = Refusal(e.Code, e.Message); e.Code == "28P01" {
+			o = WrongPassword
+		}
+	} else if Different(err) {
+		o = WrongPeer
+	} else if e, ok := errors.AsType[*net.OpError](err); ok && e.Op == "dial" {
+		o = Unreachable
+	}
+	return nil, o, seen, errors.New("the login ended with " + string(o))
+}
+
+// ClientQuery asks the server for the address of the client.
+const ClientQuery = "select coalesce(host(inet_client_addr()), '')"
+
+// login is a complete login with a query. The address is the one that the server sees.
+func (p Peer) login(ctx context.Context, dial Dial, password string) (Outcome, netip.Addr) {
+	conn, o, seen, err := p.Open(ctx, dial, password)
+	if err != nil {
+		return o, seen
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	ctx, cancel := context.WithTimeout(ctx, ConnectTime)
+	defer cancel()
+	var client string
+	if conn.QueryRow(ctx, ClientQuery).Scan(&client) != nil {
+		return Unknown, netip.Addr{}
+	}
+	seen, _ = netip.ParseAddr(client)
+	return LoggedIn, seen.Unmap()
 }

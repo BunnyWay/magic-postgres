@@ -69,7 +69,7 @@ func absent(t *testing.T, problem string, want, got map[string][]string) {
 // did at the moment of a look.
 func sameLooks(f *acmeFake, d *Driver) {
 	switch d.Case {
-	case Staging, Renewal: // The new container does not answer at the first look.
+	case Staging, Domain, Renewal: // The new container does not answer at the first look.
 		dial, refused := d.Dial, false
 		d.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 			f.mu.Lock()

@@ -71,19 +71,26 @@ func TestComplete(t *testing.T) {
 	report := r.start(t.Context())
 	r.want(report, passed, nil)
 	calls := r.calls()
-	open := 0
+	open, witnesses := 0, 0
 	for _, call := range calls {
 		switch what, _, _ := strings.Cut(call, " "); what {
 		case "start":
 			open++
 		case "end":
 			open--
+		case "deploy":
+			witnesses++
+		case "delete":
+			witnesses--
 		case "cleanup", "unknown", "wrong":
 			t.Errorf("unexpected: %s", call)
 		}
 		if open > r.Config.Parallel {
 			t.Errorf("%d runs at the same time", open)
 		}
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return c != "deploy witness" })); n != 2 || witnesses != 0 {
+		t.Errorf("%d second computers for tls/outside and certificate/production, and %d stay", n, witnesses)
 	}
 	for _, x := range [][2]string{{"end update-persistence", "start update-plain"}, {"end update-persistence-previous", "start update-backups"},
 		{"end restore-size-2gb", "start restore-size-10gb"}, {"end restore-size-2gb", "start restore-size-80gb"},
@@ -111,13 +118,20 @@ func TestComplete(t *testing.T) {
 	must(0, os.Remove(old))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
 	must(0, os.WriteFile(old, evidence, 0o600))
+	old = must(filepath.Glob(filepath.Join(r.Root, "certificate-production", "*", "runs", "*", "evidence", "acme.json")))[0]
+	evidence = must(os.ReadFile(old))
+	must(0, os.WriteFile(old, []byte(strings.Replace(string(evidence), `"default_access": "proven"`, `"default_access": "not-proven"`, 1)), 0o600))
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"certificate/production": "missing", "certificate/staging": passed})
+	must(0, os.WriteFile(old, evidence, 0o600))
 	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-"+digest(r.Image)[7:19]+".md"))))
 	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "archive_delay_s 14.2", "| yes, evidence |"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the table does not have %q:\n%s", want, text)
 		}
 	}
-	if spec, _ := filepath.Glob(filepath.Join(r.Root, "tls-outside", "*", "spec.json")); len(spec) > 0 {
+	if spec, _ := filepath.Glob(filepath.Join(r.Root, "*", "*", "spec.json")); slices.ContainsFunc(spec, func(s string) bool {
+		return strings.Contains(s, "/tls-outside/") || strings.Contains(s, "/certificate-")
+	}) {
 		t.Error("the address of this computer is still in a file")
 	}
 

@@ -1,6 +1,7 @@
 package tls
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 const publicName = "1-1-1-1.sslip.io"
@@ -98,6 +100,8 @@ type acmeFake struct {
 	door   bool
 	// more has other lines of the log.
 	more []string
+	// unlisted permits an app without ALLOWED_IPS.
+	unlisted bool
 }
 
 func (f *acmeFake) app() *fakeApp { return f.apps[len(f.apps)-1] }
@@ -126,13 +130,20 @@ func (f *acmeFake) start() {
 	f.clock++
 	f.begin(f.clock)
 	f.asks = f.issued == 0 && strings.Contains(a.ports, "80\u219280") && a.env["ACME_DIRECTORY"] != noDirectory
-	if f.fault != "closed before" {
-		a.allow = a.env["ALLOWED_IPS"]
+	list, listed := a.env["ALLOWED_IPS"]
+	if !listed && !f.unlisted {
+		f.t.Error("the app starts without a list, so it is open to everybody")
+	}
+	if list == "" && f.fault != "closed by default" {
+		list = everybody
+	}
+	if a.allow = list; f.fault == "closed before" && f.asks {
+		a.allow = ""
 	}
 	if f.issued == 0 {
 		name := "localhost" // As the image without port 80.
 		if f.asks {
-			name = public
+			name = cmp.Or(a.env["TLS_DOMAIN"], public)
 		}
 		_, certificate, key := issue(f.t, false, name)
 		f.use(certificate, key)
@@ -147,7 +158,9 @@ func (f *acmeFake) arrive() {
 	f.use(f.ready[0], f.ready[1])
 	f.clock += 2
 	f.asked, f.issued, f.asks = f.clock, f.clock, false
-	f.app().allow = f.app().env["ALLOWED_IPS"]
+	if f.fault == "closed before" {
+		f.app().allow = f.app().env["ALLOWED_IPS"]
+	}
 	switch f.fault {
 	case "Postgres stops":
 		f.clock++
@@ -204,6 +217,10 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 		out, _ := text(list)
 		return reply(out)
 	case is("apps env push"):
+		// The address leads to the old container for some time. Two looks and two logins come there.
+		before := *f.app()
+		before.secrets, before.old = maps.Clone(before.secrets), true
+		f.before, f.late = &before, 6
 		file, _ := os.ReadFile(args[3])
 		for line := range strings.Lines(string(file)) {
 			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
@@ -249,10 +266,12 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 			}
 			out = "system_id=" + system + "\nfingerprint=" + f.app().print() + "\nstarted=" + at(f.started) + "\nport80=" + door +
 				"\nasked=" + at(f.asked) + "\nissued=" + at(f.issued) + "\n"
-			if f.app().allow != "" {
-				for k, v := range rules(f.app().allow) {
-					out += k + "=" + v + "\n"
-				}
+			list := rules(f.app().allow)
+			if f.app().allow == "" { // Only the containers of the app, as access.Pod.
+				list = map[string]string{"rule_1": "host_127.0.0.1_255.255.255.255_scram-sha-256"}
+			}
+			for k, v := range list {
+				out += k + "=" + v + "\n"
 			}
 		}
 		return reply(begin + "\n" + out + "@tls exit=0\n")
@@ -282,7 +301,7 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 		f.mu.Unlock()
 		return f.fake.dial(first)(ctx, network, address)
 	}
-	if f.asks || f.app().ports == onlyPorts {
+	if f.late == 0 && (f.asks || f.app().ports == onlyPorts) {
 		if f.looks++; f.looks == 1 && f.atLook != nil {
 			f.atLook()
 		}
@@ -290,7 +309,7 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 			f.arrive()
 		}
 	}
-	open, source := f.app().allow != "" || f.fault == "open without the list" && f.issued > 0, f.source
+	open, source := f.app().allow != "" || f.late > 0, f.source
 	f.mu.Unlock()
 	if !open {
 		return nil, refused
@@ -301,7 +320,7 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 // newACME has the certificate that arrives later, because its authority must be known.
 func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 	f := &acmeFake{fake: newFake(), t: t, source: first}
-	f.fault, f.production = fault, c == Production || c == Long
+	f.fault, f.production, f.unlisted = fault, c == Production || c == Long, c == Production
 	name := public
 	if c == Domain {
 		name = publicName
@@ -313,6 +332,9 @@ func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 	f.ready = [2]string{certificate, key}
 	d := driver(f.fake)
 	d.CLI, d.Dial, d.Case, d.roots = f, f.dial, c, []byte(authority)
+	if c == Production {
+		helper(t, f.fake, d, second, nil)
+	}
 	// A slow computer must not break a run, so only a fault that ends with a limit has a
 	// short one. The first certificate has 15 of these minutes.
 	d.Time.Poll, d.Time.Ready, d.Time.Gone, d.oneMinute = 20*time.Millisecond, 20*time.Second, 20*time.Second, time.Second
@@ -335,6 +357,7 @@ func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 func TestACME(t *testing.T) {
 	const both = "5432\u21925432, 80\u219280"
 	start := map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off", "ALLOWED_IPS": first}
+	open := map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
 	staging := map[string]string{"ACME_DIRECTORY": "https://acme-staging-v02.api.letsencrypt.org/directory", "SSL_CERT_DIR": rootsDir}
 	maps.Copy(staging, start)
 	domain := map[string]string{"TLS_DOMAIN": publicName}
@@ -362,14 +385,17 @@ func TestACME(t *testing.T) {
 			"new request":                         "a new request",
 		}},
 		{Domain, 7, domain, both, map[string]string{
-			"no certificate":        "no certificate of the authority",
-			"open without the list": "somebody answers on port 5432",
-			"Postgres stops":        "started after the certificate",
-			"port 80 stays open":    "no closed port 80",
-		}},
-		{Production, 5, start, both, map[string]string{
 			"no certificate":     "no certificate of the authority",
+			"Postgres stops":     "started after the certificate",
 			"port 80 stays open": "no closed port 80",
+		}},
+		{Production, 9, open, both, map[string]string{
+			"closed by default":       "THE IMAGE IS CLOSED BY DEFAULT",
+			"no certificate":          "no certificate of the authority",
+			"port 80 stays open":      "no closed port 80",
+			"plain works":             "the outcome is asks-password, and not denied-no-tls",
+			"any password":            "the outcome is unknown, and not wrong-password",
+			"only the first computer": "the default of the image refuses the second computer",
 		}},
 		{NoPort80, 6, start, onlyPorts, map[string]string{
 			"asks without port 80": "asked an authority without port 80",
@@ -430,6 +456,9 @@ func TestACME(t *testing.T) {
 						t.Error("the run asked the authority without a proof of port 80")
 					}
 					return
+				}
+				if want := map[bool]string{true: "proven"}[x.is == Production]; s.Default != want {
+					t.Errorf("the default access is %q", s.Default)
 				}
 				if x.is == Renewal {
 					if f.open.env["WEBHOOK_URL"] != "https://"+issuerIP+":14001/"+hookSecret {
@@ -492,6 +521,44 @@ func TestACMEStop(t *testing.T) {
 	}
 }
 
+// TestDefaultPartial shows that only a login from a different public address proves that everybody
+// can connect.
+func TestDefaultPartial(t *testing.T) {
+	for name, x := range map[string]struct {
+		source  string
+		change  func(*witness.Answer)
+		minutes int
+		missing string
+	}{
+		"no second computer": {second, nil, 0, "a second computer"},
+		"the same address":   {first, nil, 10, "the address of the first one"},
+		"private address":    {"10.0.0.1", nil, 10, "no proof of a login"},
+		"no login":           {second, func(a *witness.Answer) { a.Login, a.Client = WrongPassword, "" }, 10, "no proof of a login"},
+		"not reachable":      {second, func(a *witness.Answer) { a.Encrypted = Unreachable }, 10, "no proof of a login"},
+		"other request":      {second, func(a *witness.Answer) { a.Nonce = "x" }, 10, "not for this request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, d := newACME(t, Production, "")
+			helper(t, f.fake, d, x.source, x.change)
+			c := spec(t)
+			c.Witness = x.minutes
+			s, err := d.Run(t.Context(), root(t), c)
+			if err != nil || s.Result != Partial || s.Default != "not-proven" || len(s.Passed) != 8 || !strings.Contains(strings.Join(s.Missing, "\n"), x.missing) {
+				t.Fatalf("%+v %v", s, err)
+			}
+			clean(t, f.fake, d)
+			gone(t, d, s)
+		})
+	}
+	// The second computer has only this proof against a server that accepts it without TLS.
+	d, now := &Driver{spec: Spec{Allow: first}}, time.Now()
+	a := witness.Answer{At: now, Encrypted: AsksPassword, Plain: AsksPassword, Login: LoggedIn, Seen: witness.SeenPublic}
+	if err := d.judgeDefault(a, witness.Request{}, now, now); !isFatal(err) {
+		t.Error(err)
+	}
+}
+
 // TestStagingFirst gives the evidence of a real run with staging to production. Without this
 // proof, production starts nothing.
 func TestStagingFirst(t *testing.T) {
@@ -518,6 +585,18 @@ func TestStagingFirst(t *testing.T) {
 		f, d := newACME(t, Production, "")
 		if _, err := d.Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), want) || len(f.calls) > 0 {
 			t.Errorf("%s: %v and %q", want, err, f.calls)
+		}
+	}
+}
+
+// TestWitnessKey shows that production starts nothing if it cannot seal the password.
+func TestWitnessKey(t *testing.T) {
+	for _, key := range []string{"", "x", witnessKey[2:]} {
+		f, d := newACME(t, Production, "")
+		s := spec(t)
+		s.WitnessKey = key
+		if _, err := d.Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), "witness_key") || len(f.calls) > 0 {
+			t.Errorf("%q: %v and %q", key, err, f.calls)
 		}
 	}
 }

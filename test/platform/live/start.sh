@@ -1,7 +1,7 @@
 #!/bin/bash
 # start.sh update|drill|tls|acme|tls-cleanup|access NAME=VALUE...
-# Makes the specification of one tool, and starts this tool. access only proves who can read the images. For tls, it also makes the second
-# computer, and removes it. The folder tests has the calls. The READMEs of the tools explain each value.
+# Makes the specification of one tool, and starts this tool. access only proves who can read the images. For tls, and for the case production
+# of acme, it also makes the second computer, and removes it. The folder tests has the calls. The READMEs of the tools explain each value.
 set -euo pipefail
 umask 077
 what=$1; shift
@@ -35,6 +35,7 @@ make_witness() {
   tar -C "$repo" -czf "$witness/src.tar.gz" --exclude='*_test.go' go.mod go.sum internal/tlsconfig test/platform/tls/witness test/platform/tls/cmd/witness
   send "$witness/src.tar.gz" /root/src.tar.gz &&
     limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/witness ./test/platform/tls/cmd/witness' >/dev/null &&
+    inside '/root/witness -key /root/key' | grep -oE 'key=[0-9a-f]{64}' | tail -n 1 | cut -c 5- >"$witness/public-key" && [ -s "$witness/public-key" ] &&
     echo "the second computer is ready"
 }
 inside() { # A session can close too early, so it tries three times.
@@ -63,7 +64,7 @@ answer() { # The port is open only for a short time.
     sleep 1
   done
   send "$dir/request.json" /root/request.json
-  inside 'rm -f /root/answer.json; /root/witness -request /root/request.json -out /root/answer.json' >/dev/null
+  inside 'rm -f /root/answer.json; /root/witness -key /root/key -request /root/request.json -out /root/answer.json' >/dev/null
   inside 'base64 -w 0 /root/answer.json' | base64 -d >"$dir/.answer" && mv "$dir/.answer" "$dir/answer.json"
 }
 # Ends well only with a proof: no app has the name or the ID. After a deploy without an answer, the
@@ -105,10 +106,11 @@ public() { # The specification has the address of this computer, so it does not 
   "${bunny[@]}" apps endpoints add --help >"$folder/add.txt"
   "${bunny[@]}" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
-    --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" --argjson limit "$limit" --argjson authority "$authority" '
+    --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" --argjson limit "$limit" --argjson authority "$authority" \
+    --arg key "$(cat "$witness/public-key" 2>/dev/null)" '
     {profile: $profile, registry: $registry, minutes: $limit, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
      allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}} +
-    if $authority then {authority: $authority} else {} end' >"$spec"
+    if $authority then {authority: $authority} else {} end + if $key != "" then {witness_key: $key} else {} end' >"$spec"
 }
 
 # image_of NAME IMAGE CANARY makes the part of the specification for one image, with the answer of
@@ -135,6 +137,29 @@ access() {
     { echo "The public registry is not the one of Docker Hub without a login"; return 1; }
 }
 
+# with_witness MINUTES COMMAND... starts the tool with a second computer, which gets MINUTES for its answer.
+with_witness() {
+  local code helper minutes=$1; shift
+  trap 'stopped=1; [ -z "$tool" ] || { pkill -TERM -P "$tool"; kill -TERM "$tool"; } 2>/dev/null || true' TERM INT HUP
+  trap 'rm -f "$spec"' EXIT
+  code=0
+  make_witness &
+  tool=$!
+  wait_for || code=$?
+  if [ "$code" = 0 ] && [ -z "$stopped" ]; then
+    trap 'stopped=1; kill -TERM "$tool" 2>/dev/null || true' TERM INT HUP
+    public "$minutes"
+    "$bin/tls" "$@" -spec "$spec" -root "$runs" -cli "$cli" -home "$home" &
+    tool=$!
+    answer &
+    helper=$!
+    wait_for || code=$?
+    kill "$helper" 2>/dev/null || true
+  fi
+  remove_witness || code=1
+  exit "$code"
+}
+
 case $what in
 access) access ;;
 update)
@@ -153,6 +178,8 @@ drill)
   exec "$bin/drill" run -dir "$runs/run" -spec "$spec" -cli "$cli" -home "$home" -repo "$repo" -profile "$profile" -registry "$registry"
   ;;
 acme)
+  # Its app is open to everybody, so the wait is short.
+  if [ "$case" = production ]; then with_witness 5 acme -case "$case"; fi
   trap 'stopped=1; [ -z "$tool" ] || kill -TERM "$tool" 2>/dev/null || true' TERM INT HUP
   trap 'rm -f "$spec"' EXIT
   public 0
@@ -160,26 +187,7 @@ acme)
   tool=$!
   wait_for
   ;;
-tls)
-  trap 'stopped=1; [ -z "$tool" ] || { pkill -TERM -P "$tool"; kill -TERM "$tool"; } 2>/dev/null || true' TERM INT HUP
-  trap 'rm -f "$spec"' EXIT
-  code=0
-  make_witness &
-  tool=$!
-  wait_for || code=$?
-  if [ "$code" = 0 ] && [ -z "$stopped" ]; then
-    trap 'stopped=1; kill -TERM "$tool" 2>/dev/null || true' TERM INT HUP
-    public 20
-    "$bin/tls" run -spec "$spec" -root "$runs" -cli "$cli" -home "$home" &
-    tool=$!
-    answer &
-    helper=$!
-    wait_for || code=$?
-    kill "$helper" 2>/dev/null || true
-  fi
-  remove_witness || code=1
-  exit "$code"
-  ;;
+tls) with_witness 20 run ;;
 tls-cleanup)
   code=0
   rm -f "$spec"
