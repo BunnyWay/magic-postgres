@@ -145,6 +145,7 @@ func TestFaults(t *testing.T) {
 		{NoVolume, "volume not clear", "the app with a volume shows MP223"},
 		{WrongFolder, "start in spite of the folder", "only at /data shows MP201"},
 		{WrongFolder, "database before the refusal", "only at /data shows MP202"},
+		{WrongFolder, "warning before the refusal", "only at /data shows MP206"},
 		{WrongFolder, "different folder", "names a different folder than /data"},
 		{WrongFolder, "no folder", "does not name the folder /data"},
 		{WrongFolder, "ready after the refusal", "only at /data is ready"},
