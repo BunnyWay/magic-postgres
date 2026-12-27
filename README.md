@@ -6,6 +6,8 @@ One PostgreSQL 19 database for bunny.net Magic Containers, beside your app or al
 
 ## What the image chooses for you
 
+**The image `19.0-v1` is older than these texts in three points:** [a volume in a wrong folder](docs/magic-containers.md#the-volume), [who can connect](docs/outside.md#who-can-connect), and [a secret name as the password](docs/messages.md#settings).
+
 It works without settings. These are its main choices:
 
 - **One database in one instance.** An app (a pod) is one or more containers that run together, and it can run as many instances. With this image, it must be [one instance](docs/magic-containers.md#parts-that-are-off).
