@@ -16,7 +16,8 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
   -profile PROFILE                                                             # of the CLI
   -registry REGISTRY_ID                                                        # Docker Hub without a login, from "bunny apps registries list"
-  -public-registry REGISTRY_ID)                                                # the same ID
+  -public-registry REGISTRY_ID                                                 # the same ID
+  -restore-80gb "no: REASON")                                                  # or "yes: REASON", see "Sizes of the restore"
 
 /tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
 /tmp/live run "${options[@]}"
@@ -30,7 +31,7 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 | Subject | Value |
 |---|---|
 | Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, so the number of resources stays limited. |
-| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. |
+| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 4 hours, or about 20 with the restore of 80 GB. |
 | Cost | `plan` shows it. It is a careful guess, and never a measured cost. |
 | Limit | One round has a fixed cost limit. `plan` shows it. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
@@ -38,13 +39,49 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 
 **Only the runs with an update need `-previous`.** These are `update/persistence-previous`, `update/plain`, `update/backups`, `long-outage`, and `crash-restart`. All others start without it, for example with `-only quick-start`. Without `-only`, the option is necessary.
 
+### Sizes of the restore
+
+`restore-size` loses a volume, and the image itself restores it. **Each round has 2 GB, and then 10 GB. 80 GB runs only after a material change.** It waits only for 2 GB.
+
+`-restore-80gb` is the answer for this round, with its reason: `"yes: REASON"` or `"no: REASON"`. Without it, `plan` and `run` refuse, if `restore-size` is in their scope. The table shows the reason. It is a public text, so it has no names or IDs of an account.
+
+**To decide,** compare the new image with the last image that has a passed 80 GB restore by the image itself. **Compare the source and the images.** Each build takes the newest base image and Debian packages, so an image can change without a change of the source.
+
+```sh
+git diff OLD_COMMIT COMMIT -- cmd internal Dockerfile go.mod go.sum
+
+inside() {   # the packages, the defaults of Postgres, and the configuration of an image
+  docker run --rm --pull always --network none --entrypoint bash "$1" -c 'dpkg-query -W && cat /usr/share/postgresql/postgresql.conf.sample' &&
+    docker image inspect -f '{{json .Config}}' "$1" | jq .
+}
+out=$(mktemp -d)   # not in the repository: "run" refuses new files there
+inside OLD_IMAGE >"$out/old" && inside IMAGE >"$out/new" && diff "$out/old" "$out/new"
+```
+
+`OLD_IMAGE` and `IMAGE` have a digest. A different label for the commit or the time is no material change. **If the digest of the base image is different, read the changes of the official image too,** also if all packages are the same. For a different version of PostgreSQL, pgBackRest, or a library that they use, read its list of changes.
+
+| Part | A material change is, for example |
+|---|---|
+| Backup | How the image makes, checks, or deletes a backup, or a different version of pgBackRest |
+| Restore | The plan, the download, the replay, or the proof |
+| WAL | The archive, its queue, or the size and number of the change files |
+| Disk I/O | Options of Postgres or pgBackRest that change how much they write or read, or when |
+| Volume layout | The place of the data, the change files, or the temporary files, and the free space that they need |
+
+- One material change in one part, from the source, the base image, or a package: `yes`. Name the part in the reason.
+- No such change in both comparisons: `no`. Name the version that you compared.
+- **No image with such a restore, a comparison that failed, or not sure: `yes`.** A restore by a test script does not count.
+- Each new round and each later release decides again for its own commit.
+
+After a "no", the answer can change to "yes" for the same digest. Then only 80 GB runs. **An attempt with 80 GB and this digest always counts.** A later "no" does not hide it: it only cleans up, and starts no new attempt.
+
 ### Verdict
 
 | Verdict | Code | Meaning |
 |---|---|---|
-| `pass` | 0 | Each test of the list passed with exactly this digest, the runs with the commands of the README also with exactly this text, and all resources are gone |
+| `pass` | 0 | Each selected test of the list passed with exactly this digest, the runs with the commands of the README also with exactly this text, and all resources are gone |
 | `fail` | 1 | The last result of a test is a failure |
-| `open` | 3 | A result is missing, or resources can be left. The table names each one. |
+| `open` | 3 | A result is missing, or resources can be left. The table names each one. `not selected` is no missing result. |
 
 The code 1 also means that the command refused to start. The table is in `ROOT/table-DIGEST.md`. The log of each attempt is in `ROOT/TEST-RUN/NUMBER/log.txt`.
 

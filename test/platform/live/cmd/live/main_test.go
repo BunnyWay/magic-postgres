@@ -14,7 +14,7 @@ func TestCodes(t *testing.T) {
 	image := platform.PublicRepository + ":19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	with := func(command string, more ...string) []string {
 		return append([]string{command, "-image", image, "-previous", platform.PublicRepository + ":19.0-v1@sha256:" + strings.Repeat("cd", 32),
-			"-commit", commit, "-root", root, "-profile", "test", "-registry", "7", "-public-registry", "7"}, more...)
+			"-commit", commit, "-root", root, "-profile", "test", "-registry", "7", "-public-registry", "7", "-restore-80gb", "no: Same product."}, more...)
 	}
 	for name, x := range map[string]struct {
 		args []string
@@ -25,6 +25,9 @@ func TestCodes(t *testing.T) {
 		"unknown":           {[]string{"start"}, 2, "live plan"},
 		"extra word":        {with("plan", "x"), 2, ""},
 		"plan":              {with("plan"), 0, "Starts nothing"},
+		"reason":            {with("plan"), 0, "Restore of 80 GB: **no**. Reason: Same product."},
+		"no reason":         {with("plan", "-restore-80gb", "yes: "), 2, "with a reason"},
+		"no yes or no":      {with("plan", "-restore-80gb", "Same product."), 2, "with a reason"},
 		"plan of one":       {with("plan", "-only", "tls"), 0, "| tls/outside |"},
 		"no such test":      {with("plan", "-only", "x"), 1, "no test has the name"},
 		"no digest":         {with("run", "-image", platform.PublicRepository+":19.0-v2.rc1"), 1, "DIGEST"},

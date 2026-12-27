@@ -20,15 +20,20 @@ type Row struct {
 	Last *Attempt
 	// Tries counts all attempts with these images.
 	Tries int
+	// Skipped is a run that the operator did not select, and that has no attempt with this digest.
+	Skipped bool
 	// Note tells why there is no pass.
 	Note string
 }
 
 func (r Row) result() string {
-	if r.Last == nil {
-		return "missing"
+	switch {
+	case r.Last != nil:
+		return r.Last.Result
+	case r.Skipped:
+		return "not selected"
 	}
-	return r.Last.Result
+	return "missing"
 }
 
 // Report is the table of one image.
@@ -41,7 +46,7 @@ type Report struct {
 	Left []string
 }
 
-// Verdict is pass only if each run passed with exactly this digest, and if
+// Verdict is pass only if each selected run passed with exactly this digest, and if
 // nothing is left. A missing result is never a pass.
 func (r Report) Verdict() string {
 	verdict := passed
@@ -49,7 +54,7 @@ func (r Report) Verdict() string {
 		if row.result() == failed {
 			return failed
 		}
-		if row.result() != passed {
+		if row.result() != passed && !row.Skipped {
 			verdict = "open"
 		}
 	}
@@ -59,10 +64,10 @@ func (r Report) Verdict() string {
 	return verdict
 }
 
-// open is the cost of the runs without a pass.
+// open is the cost of the selected runs without a pass.
 func (r Report) open(chosen []*Run) (sum float64) {
 	for _, row := range r.Rows {
-		if row.result() != passed && slices.Contains(chosen, row.Run) {
+		if row.result() != passed && slices.Contains(chosen, row.Run) && r.Config.selects(row.Run) {
 			sum += row.Run.USD
 		}
 	}
@@ -78,9 +83,11 @@ func (c Config) Table(runs []*Run) (Report, error) {
 			return Report{}, err
 		}
 		row := Row{Run: r, Last: c.latest(r, list)}
+		row.Skipped = c.Restore80GB != nil && !c.selects(r)
 		other := false
 		for _, a := range list {
 			if digest(a.Image) == digest(c.Image) {
+				row.Skipped = false // An attempt counts, also with a later answer "no".
 				report.USD += a.USD
 			}
 			if a.Gone == "" {
@@ -98,6 +105,8 @@ func (c Config) Table(runs []*Run) (Report, error) {
 			row.Note = strings.Join(row.Last.Problems, "; ")
 		case row.Last == nil && r.previous() && c.Previous == "":
 			row.Note = "it needs the previous image, and -previous is not there"
+		case row.Last == nil && r.Key == large && c.Restore80GB == nil:
+			row.Note = "nobody selected it or left it out, and -restore-80gb is not there"
 		case unreadable != nil:
 			row.Note = unreadable.Error()
 		case row.Last == nil && other && r.public():
@@ -110,11 +119,20 @@ func (c Config) Table(runs []*Run) (Report, error) {
 	return report, nil
 }
 
+// answer is the line with the reason for the sizes of the restore.
+func (c Config) answer() string {
+	if c.Restore80GB == nil {
+		return ""
+	}
+	return fmt.Sprintf("Restore of 80 GB: **%s**. Reason: %s\n\n", map[bool]string{true: "yes", false: "no"}[c.Restore80GB.Yes], c.Restore80GB.Reason)
+}
+
 // Text is the table for a person.
 func (r Report) Text() string {
 	r.Rows = slices.SortedStableFunc(slices.Values(r.Rows), func(a, b Row) int { return strings.Compare(a.Run.Key, b.Run.Key) })
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Live tests of %s\n\nCommit `%s`. Verdict: **%s**. Allowance of this round: %s USD.\n\n", digest(r.Config.Image), r.Config.Commit, r.Verdict(), short(r.USD))
+	b.WriteString(r.Config.answer())
 	b.WriteString("| Test | Gate | Result | Measured | Digest | Ended (UTC) | Minutes | Resources gone | Evidence |\n|---|---|---|---|---|---|---|---|---|\n")
 	for _, row := range r.Rows {
 		sum, ended, minutes, gone, evidence, values := "", "", "", "", "", []string{}
@@ -151,7 +169,7 @@ func (r Report) Text() string {
 	}
 	b.WriteString("\n")
 	for _, row := range r.Rows {
-		if row.result() == passed {
+		if row.result() == passed || row.Skipped {
 			continue
 		}
 		fmt.Fprintf(&b, "- **%s: %s.** %s\n", row.Run.Key, row.result(), row.Note)
@@ -176,11 +194,11 @@ func (c Config) Plan(runs []*Run) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	b.WriteString("Starts nothing. The time is the usual one, and the cost is an allowance.\n\n| Test | State | Minutes | USD | After | How |\n|---|---|---|---|---|---|\n")
+	b.WriteString("Starts nothing. The time is the usual one, and the cost is an allowance.\n\n" + c.answer() + "| Test | State | Minutes | USD | After | How |\n|---|---|---|---|---|---|\n")
 	end, longest := map[string]int{}, 0
 	for _, row := range report.Rows {
 		r := row.Run
-		if !slices.Contains(chosen, r) {
+		if !slices.Contains(chosen, r) || !c.selects(r) {
 			continue
 		}
 		how, state := "command", row.result()
