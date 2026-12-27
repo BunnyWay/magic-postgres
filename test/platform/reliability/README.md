@@ -8,7 +8,7 @@ Six small, isolated tests, and one soak of up to 24 hours. Each run creates its 
 |---|---|---|
 | `persistence` | Rows stay after a restart, and after a planned stop and start, on the same volume. The image refuses a second start with `MP208`. | App |
 | `s3-outage` | Closes the name of S3 in the container of its own app. Writes continue, the status shows it, and all change files arrive later. | App, zone |
-| `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the pod are refused. No endpoint. | App with two containers |
+| `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the instance are refused. No endpoint. | App with two containers |
 | `no-volume` | Starts two apps with `BACKUPS=off`. Both logs show the start, `MP201`. Only the app without a volume warns with `MP206`. The app with a volume shows no `MP223`. | Two apps, one volume |
 | `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. The end judges the log, the samples, and the webhook. | App with 10 GB, zone, receiver with a public address |
 | `events` | Causes 21 events of the webhook, and asks each extension its question: after the installation, a crash, and a restore. Also an almost full volume, refusals, and a start without settings. Refuses a database of `postgres:19-alpine` with `MP220`. | App with two containers, zone, receiver with a public address |

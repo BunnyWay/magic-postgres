@@ -92,7 +92,7 @@ Measured in region DE, with the CLI 0.22.0 and an earlier build of the image. Th
 | Question | Command | Result |
 |---|---|---|
 | Do SIGSTOP and SIGKILL work? | `EXEC bash -c "$CrashScript"` | Yes. `killed=yes` after 1 second. `LookScript`: `in_production`, main program `T`, 0 processes of Postgres. |
-| Does the platform keep the frozen container? | `LookScript`, 12 times in 633 s | Yes. Same pod, same start, same checkpoint, same newest change file in S3. The app stays `active`. It has no health probe. |
+| Does the platform keep the frozen container? | `LookScript`, 12 times in 633 s | Yes. Same instance, same start, same checkpoint, same newest change file in S3. The app stays `active`. It has no health probe. |
 | How long does one order need? | 50 times `EXEC bash -c "psql … insert"` | All 50 confirmed. Median 1.97 s, p95 3.27 s, **maximum 5.34 s**. About 0.4 s of this is from the test computer, which was busy. |
 | Can one command stream the orders? | One `EXEC` with a loop into one `psql`, 300 s | Yes. 1,472 orders in the correct order. The longest pause was 0.30 s. An answer needed 0.12 s at most. |
 | Does a command get input? | `EXEC bash -c 'read -t 6 x'` with a pipe | No. Nothing arrived. So the orders must come from the container. |
@@ -100,8 +100,8 @@ Measured in region DE, with the CLI 0.22.0 and an earlier build of the image. Th
 | When does SIGTERM arrive? | Log of Postgres after `apps undeploy` and `apps restart` | 17 to 23 s after the command. Until then, Postgres runs normally. |
 
 - **Always use `psql -P pager=off`.** `apps console` gives a terminal, so `psql` waits for a key. Such a command ended only after about 121 s, 3 times.
-- **App ID:** the platform sets `BUNNYNET_MC_APPID`. Without `BACKUP_NAME`, the log shows `/magic-postgres/APP_ID/repo`. The ID stays the same after `apps restart`, after `apps env set`, and after `apps undeploy` with `apps deploy`. Only the pod gets a new ID.
-- **`apps deploy` changes only the image** of an existing app. It ends with the code 0, but ignores a new variable in `bunny.jsonc`. Use `apps env set`: the new pod was ready after 29 s.
+- **App ID:** the platform sets `BUNNYNET_MC_APPID`. Without `BACKUP_NAME`, the log shows `/magic-postgres/APP_ID/repo`. The ID stays the same after `apps restart`, after `apps env set`, and after `apps undeploy` with `apps deploy`. Only the instance gets a new ID.
+- **`apps deploy` changes only the image** of an existing app. It ends with the code 0, but ignores a new variable in `bunny.jsonc`. Use `apps env set`: the new instance was ready after 29 s.
 
 The help of `apps console` is in [testdata/help](../testdata/help/apps-console.txt). For its limits, see [Bunny CLI](../README.md#bunny-cli).
 

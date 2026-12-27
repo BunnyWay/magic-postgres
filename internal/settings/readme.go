@@ -10,10 +10,10 @@ const (
 	tableEnd   = "<!-- settings: end -->"
 )
 
-// Table returns the settings as a Markdown table.
-func Table() string {
-	var b strings.Builder
-	b.WriteString("| Setting | Default | Description |\n|---|---|---|\n")
+// Tables returns the settings as two Markdown tables: first the ones that people
+// probably change, and then all others.
+func Tables() string {
+	first, others := table("Settings that you probably change"), table("All other settings")
 	for _, s := range customer() {
 		def := s.DefaultText
 		if s.Default != "" {
@@ -22,15 +22,25 @@ func Table() string {
 		if def == "" {
 			def = "None"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", s.Name, def, s.Help)
+		b := others
+		if s.First {
+			b = first
+		}
+		fmt.Fprintf(b, "| `%s` | %s | %s |\n", s.Name, def, s.Help)
 	}
-	return b.String()
+	return first.String() + "\n" + others.String()
 }
 
-// UpdateTable replaces the generated table in the text of the README, or of the page
+func table(title string) *strings.Builder {
+	b := &strings.Builder{}
+	b.WriteString("### " + title + "\n\n| Setting | Default | Description |\n|---|---|---|\n")
+	return b
+}
+
+// UpdateTables replaces the generated tables in the text of the README, or of the page
 // on Docker Hub.
-func UpdateTable(text string) (string, error) {
-	return replace(text, tableStart, "\n"+Table()+"\n", tableEnd)
+func UpdateTables(text string) (string, error) {
+	return replace(text, tableStart, "\n"+Tables()+"\n", tableEnd)
 }
 
 // replace writes a new text between two lines of a file.

@@ -43,14 +43,14 @@ func TestDockerHubPage(t *testing.T) {
 	if !ok || exceptions[hubPage] != nil {
 		t.Fatal("the test for public texts does not read the page, or has an exception for it")
 	}
-	if updated, err := settings.UpdateTable(page); err != nil || updated != page {
-		t.Errorf("the settings table is old: run `make generate` (%v)", err)
+	if updated, err := settings.UpdateTables(page); err != nil || updated != page {
+		t.Errorf("the settings tables are old: run `make generate` (%v)", err)
 	}
 	if len(page) > pageLimit {
 		t.Errorf("the page has %d bytes, and the limit is %d", len(page), pageLimit)
 	}
 	status, _, _ := strings.Cut(strings.TrimPrefix(page, "# Magic Postgres\n\n"), "\n\n")
-	for _, part := range []string{"experiment", "alpha", "not use it for production", "does not commit to support or maintain"} {
+	for _, part := range []string{"not an official bunny.net project at the moment", "tested", "you can use it", "issue", "nobody commits to support, maintenance, or a response time"} {
 		if !strings.Contains(status, part) {
 			t.Errorf("the page does not start with the status %q: %s", part, status)
 		}
@@ -81,8 +81,8 @@ func TestDockerHubShortText(t *testing.T) {
 		t.Fatalf("the Dockerfile has %d descriptions", len(found))
 	}
 	short := found[0][1]
-	if len(short) > shortLimit || !strings.Contains(short, "alpha") || forbidden(short) != nil {
-		t.Errorf("the short text is too long, has no alpha status, or has a forbidden text: %s", short)
+	if len(short) > shortLimit || !strings.Contains(short, "tested. Not an official bunny.net project now. Issues welcome.") || forbidden(short) != nil {
+		t.Errorf("the short text is too long, has no status, or has a forbidden text: %s", short)
 	}
 }
 

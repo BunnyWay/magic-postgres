@@ -1,6 +1,6 @@
 # Contributing
 
-This project is an experiment in the alpha phase. Issues and pull requests are welcome, but nobody promises an answer.
+Magic Postgres is not an official bunny.net project at the moment. It is tested, and you can use it. Issues, questions, and pull requests are welcome, but nobody commits to support, maintenance, or a response time.
 
 **You need no bunny.net account.** All tests of the commands below run on your computer, with stand-ins for the storage and the webhook.
 
@@ -67,7 +67,7 @@ The list in `test/imports/imports_test.go` says which parts can import each othe
 
 ## Add a setting
 
-1. Add one entry in `internal/settings`. A secret needs `Secret: true`, and never has a default. A setting only for tests needs `Test: true`.
+1. Add one entry in `internal/settings`. A secret needs `Secret: true`, and never has a default. A setting only for tests needs `Test: true`. `First: true` puts it into the first table, for what people probably change.
 2. Add a setting only together with the part that uses it. If it can have no effect, give a warning such as `MP103`.
 3. Run `make generate`. It writes the tables of the README and of the [page on Docker Hub](docs/docker-hub.md), and `ENV` of the Dockerfile. A test fails if one is old. Do not edit them by hand.
 

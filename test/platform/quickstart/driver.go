@@ -138,7 +138,7 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 		return s, errors.New("the CLI, the home folder and the repository need absolute paths")
 	}
 	for _, name := range c.Templates {
-		if startParts[name].file == "" {
+		if startParts[name] == nil {
 			return s, fmt.Errorf("the template %q is unknown", name)
 		}
 	}
@@ -565,26 +565,25 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 	if err != nil {
 		return err
 	}
-	password, admin := r.secret(), r.secret()
 	maps.Copy(values, map[string]string{"REPLACE_APP_NAME": resource, "REPLACE_REGION": r.Region, "REPLACE_SIZE_GB": "1",
-		"REPLACE_DOCKERHUB_REGISTRY_ID": r.Registry, "REPLACE_POSTGRES_PASSWORD": admin, "REPLACE_BACKUP_PASSPHRASE": r.secret(), "REPLACE_APP_PASSWORD": password,
+		"REPLACE_DOCKERHUB_REGISTRY_ID": r.Registry, "REPLACE_POSTGRES_PASSWORD": r.secret(), "REPLACE_BACKUP_PASSPHRASE": r.secret(),
 		"REPLACE_APP_IMAGE": appImage, "REPLACE_APP_TAG": appTag, "REPLACE_APP_DIGEST": appDigest, "REPLACE_APP_REGISTRY_ID": r.PublicRegistry})
-	url, err := p.quickStart(ctx, name, resource, values)
+	secrets, err := p.quickStart(ctx, name, resource, values)
 	if err != nil {
 		return err
 	}
 	if name == Standalone {
-		return p.settings(ctx, admin)
+		return p.settings(ctx, secrets["SECRET_POSTGRES_PASSWORD"])
 	}
-	return p.connect(ctx, url, password)
+	return p.connect(ctx, secrets["SECRET_DATABASE_URL"])
 }
 
-// newZone makes the zone with the commands of the guide. The guide says: choose your own name.
+// newZone makes the zone with the commands of the README. It says: choose your own name.
 func (p *person) newZone(ctx context.Context, name string) (map[string]string, error) {
 	words := strings.Fields(p.text.zone[0])
 	example := words[slices.Index(words, "create")+1]
 	if !strings.Contains(p.text.zone[1], " "+example+" ") {
-		return nil, fmt.Errorf("%s, %q: the two commands have different names", guide, zonePart.section)
+		return nil, fmt.Errorf("%s, %q: the two commands have different names", readme, zonePart.section)
 	}
 	line := func(i int) string { return strings.Replace(p.text.zone[i], " "+example+" ", " "+name+" ", 1) }
 	x, err := p.begin(ctx, platform.Zone, name)
@@ -615,54 +614,87 @@ func (p *person) newZone(ctx context.Context, name string) (map[string]string, e
 	return values, nil
 }
 
-// quickStart does the section with the copy of the template, and "Check that it works". It
-// returns the DATABASE_URL of the sidecar.
-func (p *person) quickStart(ctx context.Context, name, resource string, values map[string]string) (string, error) {
+// quickStart does the steps to write the files and to deploy, and "Check that it works". It
+// returns the secrets of .env.
+func (p *person) quickStart(ctx context.Context, name, resource string, values map[string]string) (map[string]string, error) {
 	lines := p.text.start[name]
 	deploy := slices.IndexFunc(lines, func(s string) bool { return strings.Contains(s, "bunny apps deploy --container") })
+	// The first commands make the files, and then a person fills them in.
+	check := slices.IndexFunc(lines, func(s string) bool { return strings.HasPrefix(s, "grep ") || strings.HasPrefix(s, "sh ") })
 	began := time.Now()
-	if err := p.all(ctx, lines[:3]...); err != nil { // The three copy commands.
-		return "", err
+	if err := p.all(ctx, lines[:check]...); err != nil {
+		return nil, err
 	}
 	// Read proved that all commands of the section use this folder.
-	chosen, ok := fits(startParts[name].shapes[0], lines[0])
+	first, _, _ := strings.Cut(lines[0], "\n")
+	chosen, ok := fits(startParts[name][0].shapes[0], first)
 	if !ok || chosen == "" {
-		return "", fmt.Errorf("%q names no folder", lines[0])
+		return nil, fmt.Errorf("%q names no folder", first)
 	}
 	folder := filepath.Join(p.home, strings.TrimPrefix(chosen, "~/"))
-	secrets, url := filepath.Join(folder, ".env"), ""
-	for path, image := range map[string]string{filepath.Join(folder, "bunny.jsonc"): p.Image, secrets: ""} {
+	config, env := filepath.Join(folder, "bunny.jsonc"), filepath.Join(folder, ".env")
+	if name == Sidecar { // The README says: save this.
+		if err := os.WriteFile(config, []byte(p.text.Config), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	secrets := map[string]string{}
+	for path, image := range map[string]string{config: p.Image, env: ""} {
 		text, err := os.ReadFile(path)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		full, err := fill(string(text), image, values)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if strings.Contains(full, "BACKUP_DAYS") {
-			return "", errors.New("the template sets BACKUP_DAYS, so the run cannot show the default")
+			return nil, errors.New("the template sets BACKUP_DAYS, so the run cannot show the default")
 		}
 		if err := os.WriteFile(path, []byte(full), 0o600); err != nil {
-			return "", err
+			return nil, err
 		}
-		if m := regexp.MustCompile(`(?m)^SECRET_DATABASE_URL=(.+)$`).FindStringSubmatch(full); m != nil {
-			url = m[1]
+		for _, m := range secretLine.FindAllStringSubmatch(full, -1) {
+			secrets[m[1]] = m[2]
+			p.secrets = append(p.secrets, m[2])
 		}
 	}
-	if err := p.all(ctx, lines[3:deploy]...); err != nil {
-		return "", err
+	if m := urlPassword.FindStringSubmatch(secrets["SECRET_DATABASE_URL"]); m != nil {
+		p.secrets = append(p.secrets, m[1])
+	}
+	if info, err := os.Stat(env); err != nil || info.Mode().Perm() != 0o600 {
+		return nil, errors.New(".env does not have the mode 600")
+	}
+	for _, line := range lines[check:deploy] {
+		if line == secretCheck || strings.HasPrefix(line, "grep ") { // A person reads the output, and not the code.
+			got, err := p.try(ctx, line, p.Time.Change, false)
+			if err != nil {
+				return nil, err
+			}
+			if got.out != "" {
+				return nil, fmt.Errorf("%q must show nothing, and shows %q", line, got.out)
+			}
+			p.passed(line)
+			continue
+		}
+		out, err := p.must(ctx, line, false)
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(line, "--dry-run") && !strings.Contains(out, "Dry run complete") {
+			return nil, fmt.Errorf("%q does not show \"Dry run complete\"", line)
+		}
 	}
 	// Before begin: the cleanup waits a long time for an app in the ledger that nobody sees.
 	if err := fresh(p.dir, folder); err != nil {
-		return "", err
+		return nil, err
 	}
 	x, err := p.begin(ctx, platform.App, resource)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := p.all(ctx, lines[deploy]); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	status, query := p.text.check[0], p.text.check[1]
@@ -670,34 +702,34 @@ func (p *person) quickStart(ctx context.Context, name, resource string, values m
 		got, err := p.try(ctx, query, p.Time.Call, false)
 		return err == nil && got.code == 0 && strings.Contains(got.out, "PostgreSQL "+p.text.Postgres), err
 	}); err != nil {
-		return "", err
+		return nil, err
 	}
 	p.app.FirstQuery = seconds(began)
 	p.passed(query)
 	good, err := p.status(ctx, "good status with a backup", nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	p.app.FirstBackup = seconds(began)
 	p.passed(status)
 	if err := p.all(ctx, lines[deploy+1:]...); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := p.created(ctx, x); err != nil {
-		return "", err
+		return nil, err
 	}
 	// The README says: write down these lines, delete .env, and keep the rest.
 	for _, line := range []string{"Storage zone", "Backup ID"} {
 		if good[line] == "" || strings.HasPrefix(good[line], "not known") {
-			return "", fmt.Errorf("the status does not show %q", line)
+			return nil, fmt.Errorf("the status does not show %q", line)
 		}
 	}
 	p.app.Deletion, p.app.Days = good["Deletion"], days(good)
 	if p.app.Days != p.text.Days {
-		return "", fmt.Errorf("the line Deletion says %q, and not the default of %s days", good["Deletion"], p.text.Days)
+		return nil, fmt.Errorf("the line Deletion says %q, and not the default of %s days", good["Deletion"], p.text.Days)
 	}
 	p.app.Proofs = append(p.app.Proofs, "The status shows the default days of the backups, and no file has the setting.")
-	return url, os.Remove(secrets)
+	return secrets, os.Remove(env)
 }
 
 // fresh proves that a deploy in the folder dir makes the new app. The CLI changes the app of
@@ -722,6 +754,9 @@ func seconds(began time.Time) float64 {
 }
 
 var (
+	secretLine  = regexp.MustCompile(`(?m)^(SECRET_[A-Z0-9_]+)=(.+)$`)
+	urlPassword = regexp.MustCompile(`://app:([^@]+)@`) // The README says: it is between "app:" and "@".
+
 	statusLine = regexp.MustCompile(`(?m)^(\S.*?)\s{2,}(\S.*?)\s*$`)
 	nameTime   = regexp.MustCompile(`^\S+, from \S+`)
 	activeDays = regexp.MustCompile(`^on, .*\(([0-9]+)\)`)
@@ -834,10 +869,12 @@ func (p *person) console(ctx context.Context, line string, do func(*terminal) er
 }
 
 // connect does "Connect your app", and then "The password of the user app".
-func (p *person) connect(ctx context.Context, url, old string) error {
-	if !strings.Contains(url, old) {
-		return errors.New("SECRET_DATABASE_URL of the template does not have the password of the app")
+func (p *person) connect(ctx context.Context, url string) error {
+	m := urlPassword.FindStringSubmatch(url)
+	if m == nil {
+		return errors.New("SECRET_DATABASE_URL does not have the password of the app")
 	}
+	old := m[1]
 	typed := func(lines []string, password string) error {
 		if err := p.console(ctx, lines[0], func(t *terminal) error { return t.typed(lines[1:], password) }); err != nil {
 			return err

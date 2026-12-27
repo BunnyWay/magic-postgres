@@ -10,7 +10,7 @@ The case [`renewal`](../README.md#renewal) of the live tests uses it. The progra
 
 | Question | Answer |
 |---|---|
-| The way to the authority | **An Anycast endpoint.** The private address of a pod (`BUNNYNET_MC_PODIP`) works only if both pods are on the same computer. From another one in DE: `No route to host`. From UK: no answer. |
+| The way to the authority | **An Anycast endpoint.** The private address of an instance (`BUNNYNET_MC_PODIP`) works only if both instances are on the same computer. From another one in DE: `No route to host`. From UK: no answer. |
 | Trust | The certificates of `-trust` go to a folder on the volume, and `SSL_CERT_DIR` names it. The image reads the folder at its start. |
 | The check | The app of the authority reaches port 80 of the Anycast address of the database. With `ACME_LISTEN` on port 8080, it refuses: `it cannot connect to port 80 of the app`. |
 | The first request | **It failed after 3 of 17 new starts:** the address did not lead to the new container yet, 3 to 5 seconds after the start of the database. That candidate then waits 15 minutes or more. The current source waits 90 seconds after this first failure. A test must expect both cases. |

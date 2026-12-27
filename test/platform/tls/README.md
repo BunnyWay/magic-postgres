@@ -11,7 +11,7 @@ The package has two commands:
 
 | Step | Proof |
 |---|---|
-| Private app | Exact app, image, and volume. No endpoint. Postgres shows the certificate of the run. Its rules have only the pod and one address. |
+| Private app | Exact app, image, and volume. No endpoint. Postgres shows the certificate of the run. Its rules have only the instance and one address. |
 | Files | Two good pairs and a wrong one are on the volume. Nothing uses them yet. |
 | Open the port | Exactly one endpoint of the container `db`: Anycast, `ssl` null, only `5432→5432`, one public IPv4 address |
 | First computer | Login with TLS, `verify-full`, the exact certificate, and the password. Same database as inside the app. The server sees exactly the address on the list. |
@@ -215,14 +215,14 @@ From earlier runs. The times are examples, and not limits.
 
 | Question | Answer |
 |---|---|
-| Does a new endpoint start a new pod? | No. The pod was the same before and after. |
+| Does a new endpoint start a new instance? | No. The instance was the same before and after. |
 | Does a certificate with many lines arrive unchanged in a setting? | Yes, the certificate and its key. A chain is tested only from files, and not in `TLS_CERTIFICATE`. |
 | Does the server see the real address of a client? | Yes, for IPv4 |
 | How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In a different run, the first login worked 20 seconds after the first look. **One time it did not answer in 10 minutes,** and the run failed. The same command then passed with a new app. |
 | How long does it need to close? | 3 to 4 seconds after the start of the removal |
 | Can one app have two Anycast endpoints? | No: `Only one Anycast endpoint is allowed per application.` One endpoint can have several ports, but only from `bunny.jsonc`. `apps endpoints add` knows one port. |
 | Does the log have each line? | At a normal speed, yes: 2400 of 2400 in 48 seconds. From 2400 lines in one moment, 900 arrived. One answer has 1000 lines at most, and `offset` gives the next ones. |
-| Does the address lead to a new pod at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |
+| Does the address lead to a new instance at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |
 
 Three different apps got the same address, one after the other. So an address does not identify an app.
 

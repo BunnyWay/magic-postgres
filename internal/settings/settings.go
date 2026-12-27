@@ -22,6 +22,8 @@ type Setting struct {
 	Help string
 	// Secret values never appear in logs, problems, or documentation.
 	Secret bool
+	// First puts the setting into the first table, for what people probably change.
+	First bool
 	// Test marks a setting that only tests use. The tables and ENV do not
 	// have it.
 	Test bool
@@ -55,31 +57,31 @@ const (
 	PostgresConfig   = "POSTGRES_CONFIG"
 )
 
-// All lists every setting, in the order of the README.
+// All lists every setting, in the order of the tables and of ENV.
 var All = []Setting{
-	{Name: User, Default: "postgres", check: userName,
+	{Name: User, First: true, Default: "postgres", check: userName,
 		Help: "The user that your app connects with."},
-	{Name: Password, DefaultText: "Generated", Secret: true,
+	{Name: Password, First: true, DefaultText: "Generated", Secret: true,
 		Help: "The password of the user. A generated password appears in the logs one time."},
-	{Name: Database, DefaultText: "Same as the user", check: identifier,
+	{Name: Database, First: true, DefaultText: "Same as the user", check: identifier,
 		Help: "The name of the database."},
 
-	{Name: S3Endpoint, check: endpoint,
+	{Name: S3Endpoint, First: true, check: endpoint,
 		Help: "The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`."},
-	{Name: S3Bucket, check: zone,
+	{Name: S3Bucket, First: true, check: zone,
 		Help: "The name of the storage zone. This is also the access key."},
-	{Name: S3SecretKey, Secret: true, check: oneLine,
+	{Name: S3SecretKey, First: true, Secret: true, check: oneLine,
 		Help: "The password of the storage zone."},
 
 	{Name: Backups, Default: "auto", check: oneOf("auto", "on", "off"),
 		Help: "`auto` turns backups on when the three S3 settings exist. `on` and `off` force it."},
-	{Name: BackupDays, Default: "14", check: wholeNumber(1, 365),
+	{Name: BackupDays, First: true, Default: "14", check: wholeNumber(1, 365),
 		Help: "How many days back you can restore."},
 	{Name: BackupInterval, Default: "30s", check: interval,
-		Help: "The longest time before a change goes to S3, from `5s` to `1h`."},
+		Help: "How often an idle or slow database sends its changes to S3, from `5s` to `1h`. A busy one sends them sooner."},
 	{Name: BackupName, DefaultText: "From the app", check: backupName,
 		Help: "The backup ID: the place of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app."},
-	{Name: BackupPassphrase, Secret: true, check: oneLine,
+	{Name: BackupPassphrase, First: true, Secret: true, check: oneLine,
 		Help: "Encrypts the backups. If you lose it, nobody can read them."},
 
 	{Name: AutoRestore, Default: "on", check: oneOf("on", "off"),
@@ -91,7 +93,7 @@ var All = []Setting{
 	{Name: RestoreApproval, check: approved,
 		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
-	{Name: AllowedIPs, DefaultText: "Nobody", check: addresses,
+	{Name: AllowedIPs, First: true, DefaultText: "Nobody", check: addresses,
 		Help: "IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody."},
 	{Name: TLSDomain, check: domain,
 		Help: "A domain name for the automatic certificate, instead of the public address. Its A record must have this address."},
@@ -102,7 +104,7 @@ var All = []Setting{
 	{Name: ACMEDirectory, Default: "https://acme-v02.api.letsencrypt.org/directory", Test: true, check: directory,
 		Help: "The authority for the automatic certificate."},
 
-	{Name: WebhookURL, Secret: true, check: webhook,
+	{Name: WebhookURL, First: true, Secret: true, check: webhook,
 		Help: "Receives the alerts. It must be a public address with `https://`."},
 	{Name: SortOrder, Default: "builtin", check: sortOrder,
 		Help: "The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database."},

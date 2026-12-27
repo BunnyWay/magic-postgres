@@ -33,7 +33,7 @@ Use one storage zone for each database.
 | `MP306`, `MP307`, or `MP413` asks for a new ID | A [random ID](#make-a-random-backup-id) |
 | There is no app ID, for example outside of Magic Containers (`MP101`) | A [random ID](#make-a-random-backup-id) |
 
-Set it in `env` of `bunny.jsonc`, before the first deploy of the app. Then check the file. The check connects to nobody:
+Set it in `env` of `bunny.jsonc`, before the first deploy of the app. A copy of this repository has a check for it, which connects to nobody:
 
 ```sh
 sh templates/check-backup-name.sh ~/my-db

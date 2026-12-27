@@ -1,12 +1,16 @@
 # Deploy on Magic Containers
 
+Magic Postgres is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time. It is tested, and you can use it. For a problem or a question, open an [issue](https://github.com/BunnyWay/magic-postgres/issues).
+
+**For your first deploy, use the [quick start](../README.md#quick-start).** It needs no copy of this repository. This guide has the templates, a public endpoint, and later changes.
+
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
 
-The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven). This is an alpha: use no data that you cannot lose.
+The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven).
 
 | Template | Use it for | Public endpoint |
 |---|---|---|
-| `sidecar/app.template.jsonc` | Your app and Postgres in one pod | None |
+| `sidecar/app.template.jsonc` | Your app and Postgres, as two containers of one app | None |
 | `standalone/app.template.jsonc` | Postgres alone. Only the console can connect. | None |
 | `standalone/external.template.jsonc` | Postgres alone, for clients on a list | Port 5432, and port 80 for the certificate |
 
@@ -16,6 +20,7 @@ All of them have one region, one instance, and a volume at `/var/lib/postgresql`
 
 You need:
 
+- **A copy of this repository,** for the templates and `check.sh`: `git clone https://github.com/BunnyWay/magic-postgres`.
 - **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. The steps for the first two templates passed on Magic Containers with this version.
 - **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
 
@@ -33,18 +38,13 @@ The templates use `bunnyway/magic-postgres:19.0-v1` from Docker Hub. It is publi
 
 ### Storage zone
 
-The first command creates the zone, and it costs money. `--force` skips the questions of the CLI. The second command shows the key on your screen.
-
-```sh
-bunny storage zones create my-db-backups --region DE --tier hdd --s3 --force
-bunny storage zones credentials my-db-backups --connection s3 --show-secret
-```
-
-Choose your own name. `bunny storage regions` lists the regions. The key can read and delete all files in the zone.
+[Step 1 of the quick start](../README.md#1-create-a-storage-zone-for-the-backups) creates the zone, and shows its key. `bunny storage regions` lists the regions. The key can read and delete all files in the zone.
 
 ## Deploy
 
-1. Make a folder outside Git, and copy the two files of one template:
+These steps use the templates.
+
+1. In the copy of this repository, make a folder outside Git, and copy the two files of one template:
 
    ```sh
    mkdir -m 700 ~/my-db
@@ -88,22 +88,16 @@ Choose your own name. `bunny storage regions` lists the regions. The key can rea
 7. **Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app. See [The backup ID](backup-identity.md#write-down-the-backup-id).
 8. Delete `.env`. An update of the image does not need it. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app.
 
-**Do not skip `check.sh`.** If a secret is not in `.env`, the CLI does not stop. It sends the name, for example `SECRET_POSTGRES_PASSWORD`, as the password.
+**Do not skip `check.sh`.** It finds each value that is still missing. If a secret is not in `.env`, the CLI does not stop. It sends the name, for example `SECRET_POSTGRES_PASSWORD`, as the password.
 
 ### The values
 
+The [table of the quick start](../README.md#2-write-two-files) has the other values. These are only in the templates:
+
 | Value | Where you find it |
 |---|---|
-| `REPLACE_APP_NAME` | Your choice |
-| `REPLACE_REGION` | An ID from `bunny apps regions list`, for example `DE` |
-| `REPLACE_DOCKERHUB_REGISTRY_ID` | The ID of `DockerHub Public` in `bunny apps registries list`. Each account has this registry. |
-| `REPLACE_S3_ENDPOINT` | `Endpoint` of the [storage zone](#storage-zone) |
-| `REPLACE_STORAGE_ZONE` | `Access Key ID`. This is the name of the zone. |
-| `REPLACE_S3_SECRET_KEY` | `Secret Access Key` |
-| `REPLACE_SIZE_GB` | A number from 1 to 100, without quotes |
 | `REPLACE_POSTGRES_PASSWORD`, `REPLACE_BACKUP_PASSPHRASE`, `REPLACE_APP_PASSWORD` | Make each one with `openssl rand -hex 24` |
-| `REPLACE_APP_IMAGE`, `REPLACE_APP_TAG`, `REPLACE_APP_DIGEST` | Your app. `docker buildx imagetools inspect IMAGE:TAG` shows the digest. Write only the part after `sha256:`. |
-| `REPLACE_APP_REGISTRY_ID` | The registry of your app in `bunny apps registries list`. For a public image, use the ID of `DockerHub Public` or `GitHub Public`. For a private image, [add the registry](https://bunny.net/docs/magic-containers/image-registries#private-registries) first. |
+| `REPLACE_ALLOWED_IPS` | The IPv4 addresses of your clients, separated by commas |
 
 ## Connect your app (sidecar)
 
@@ -176,13 +170,13 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 **A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env` or `volumes`, and still reports success.
 
-Each change below starts a new container, and the database is not available during this time. In one test with backups, an app in the same pod was without the database for 34 seconds. Without backups, the log had 4 to 5 seconds between the clean stop (`MP215`) and the next `MP201`. **This is not the downtime for clients, which nobody measured.** It can be longer. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
+Each change below starts a new container, and the database is not available during this time. In one test with backups, a second container of the same app was without the database for 34 seconds. Without backups, the log had 4 to 5 seconds between the clean stop (`MP215`) and the next `MP201`. **This is not the downtime for clients, which nobody measured.** It can be longer. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
 
-For about 30 seconds, the old and the new pod exist. `apps console` then ends with `Pass --pod: there's more than one to choose from`, or asks for a pod. Wait, and try again.
+For about 30 seconds, the old and the new instance exist. `apps console` then ends with `Pass --pod: there's more than one to choose from`, or asks which one. Wait, and try again.
 
 ### The image
 
-These steps passed on Magic Containers, from an earlier build to `19.0-v1` and back. One test had no backups. The other one had backups and an app in the same pod.
+These steps passed on Magic Containers, from an earlier build to `19.0-v1` and back. One test had no backups. The other one had backups, and a second container that used the database.
 
 1. Look at the status. With backups, it must show `Protected`:
 
@@ -193,7 +187,7 @@ These steps passed on Magic Containers, from an earlier build to `19.0-v1` and b
 2. **Write down the complete old name of the image,** with its tag. You need it for the way back.
 3. In `bunny.jsonc`, change only `image` of the container `db`. You do not need `.env`.
 
-   **Is the new image in a different registry,** for example Docker Hub and not GHCR? Then also write the ID of the new registry into `.bunny/app.json`, at `containers.db.registry`. For an existing app, the CLI ignores `registry` in `bunny.jsonc`. The deploy then reports success, but the new pod never starts.
+   **Is the new image in a different registry,** for example Docker Hub and not GHCR? Then also write the ID of the new registry into `.bunny/app.json`, at `containers.db.registry`. For an existing app, the CLI ignores `registry` in `bunny.jsonc`. The deploy then reports success, but the new instance never starts.
 4. Check the file, and deploy:
 
    ```sh
@@ -209,7 +203,7 @@ These steps passed on Magic Containers, from an earlier build to `19.0-v1` and b
    bunny apps console --container db -- magic-postgres status
    ```
 
-**During the change,** the platform starts the new pod before the old one stops. The new containers cannot start until the old pod gives the volume back. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
+**During the change,** the platform starts the new instance before the old one stops. The new containers cannot start until the old instance gives the volume back. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
 
 **The way back:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6, also with the old registry. It keeps all data, also the rows from the newer image. Two limits:
 
@@ -304,7 +298,7 @@ Use a file, because the shell keeps each command in its history.
    bunny apps env push changed.env --container app
    ```
 
-5. Delete the file. The pod starts again, also with the database.
+5. Delete the file. The complete app starts again, also with the database.
 
 ### Dangerous commands
 

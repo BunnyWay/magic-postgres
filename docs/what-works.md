@@ -1,6 +1,6 @@
 # What works
 
-This project is an alpha and an experiment. It is not for production, and bunny.net does not support or maintain it. This page shows what the tests proved, and no more.
+Magic Postgres is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time. It is tested, and you can use it. For a problem or a question, open an [issue](https://github.com/BunnyWay/magic-postgres/issues). This page shows what the tests proved, and no more.
 
 | Group | Meaning |
 |---|---|
@@ -16,18 +16,18 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Subject | What the tests showed |
 |---|---|
 | Start without settings, with a generated password | The password from the log works, and a wrong one is refused. |
-| [Quick start](../README.md#quick-start) with the sidecar and the standalone template | Three starts. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
+| First deploy with the [sidecar and the standalone template](magic-containers.md#deploy) | Three starts, with the copied templates. The [quick start](../README.md#quick-start) has the same configuration, but its new steps have no run there yet. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
 | Restart, and stop and start, on the same volume | All rows stay. |
 | Clean stop in the 30 seconds of the platform | 2.3 seconds, during writes. An earlier build in SE: 3.3 and 5.4 seconds, with 50 updates each second. |
 | Crash of Postgres on the same volume | All confirmed rows stay. |
 | Warning about a missing volume, `MP206` | It comes only without a volume. |
-| App and database in one pod, with a password | A wrong password is refused. |
+| Your app and the database as two containers of one app, with a password | A wrong password is refused. |
 | Backups to Bunny Storage, with and without a passphrase | Both could be restored. |
 | Writes continue without S3 | The tests closed S3 only in their own container, for some minutes at most. A real outage of Bunny Storage is not tested. |
 | Refusal of an empty volume if a backup exists | `MP420` |
 | Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | With up to 2 GB of data: see [the times](restore.md#how-long-it-takes). A restore also continued after a stop of the container. |
 | Refusal of the old volume while a restore is open, and after it | `MP409` |
-| Update and rollback with the same major version of Postgres, without load | From an earlier build to this version, and back. With backups, an app in the pod was without the database for 34 seconds. Without backups, the downtime for clients is not known: the log had 4 to 5 seconds between the clean stop and the next start. |
+| Update and rollback with the same major version of Postgres, without load | From an earlier build to this version, and back. With backups, a second container of the app was without the database for 34 seconds. Without backups, the downtime for clients is not known: the log had 4 to 5 seconds between the clean stop and the next start. |
 | Update and rollback after a crash, and an update while S3 is closed | One run each. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
 | All extensions in [the list](extensions.md#list) | Each one gives a correct answer to one question, also after a crash and a restore. `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector` also work after an update and a rollback. |
 | Scheduled jobs are on after a restore, and stay off in a copy | The copy had one run. |
@@ -98,7 +98,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | The public address in the connection text of the log | Copy it from the platform. The image uses it only for the certificate. |
 | Protection of a public address from DDoS attacks. Anycast has none. | Use the sidecar, without a public endpoint. |
 | A volume directly at `PGDATA`. A new database refuses with `MP207`. An existing one starts, but each new container makes a new full backup. | Attach it at `/var/lib/postgresql`. |
-| Release notes, and a private address for security reports | Nothing. This is an experiment. |
+| Release notes, and a private address for security reports | Nothing. There is none yet. |
 
 ### Write times
 
@@ -123,7 +123,7 @@ These can work. Do not depend on them before your own test.
 |---|---|
 | Failure of a real computer of the platform | A test cannot cause one. The platform then gives an empty volume, and you approve a restore. |
 | The largest loss of writes after a crash | The target is 1 minute at most while S3 works. Three crashes of Postgres lost 6.5, 24.0, and 27.9 seconds. This is [no upper limit](restore.md#what-you-can-lose). |
-| Refusal of a second pod on the same volume, `MP208` | The image refused a second start in the same container. In the updates, the platform itself did not start the second container. |
+| Refusal of a second instance on the same volume, `MP208` | The image refused a second start in the same container. In the updates, the platform itself did not start the second container. |
 | Two databases in one app, or two copies with the same `BACKUP_NAME` | Use one app and one storage zone for each database. |
 | Deletion of old backups after 14 real days | Look for `MP317` and `MP318`, and at the size of the storage zone. |
 | Larger volume for an existing database | Make a backup first, and wait for `MP308`. |

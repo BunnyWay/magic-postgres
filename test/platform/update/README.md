@@ -5,7 +5,7 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 | Case | Setup |
 |---|---|
 | `plain` | Only the database, without backups |
-| `backups` | The normal setup: encrypted backups in an own zone, and an app in the same pod |
+| `backups` | The normal setup: encrypted backups in an own zone, and a second container in the app |
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
@@ -23,7 +23,7 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 
 All cases except `plain` also prove this with the first image, after the update, and after the rollback:
 
-- The app in the same pod writes rows with the password.
+- The second container of the app writes rows with the password.
 - A new change file is in S3: Postgres names it as archived.
 - A new backup is complete.
 - The status shows `Protected`, no late change files, and no gap.
@@ -37,7 +37,7 @@ The crash is the one of [rpo](../rpo/README.md): it freezes the main program, an
 - a new image, for the update and for the rollback;
 - the platform, after the end of the frozen program. It starts the same container again.
 
-The app in the same pod keeps its own list of the rows that Postgres confirmed. After the start, the database must have exactly these rows, up to the last confirmed one. A row whose answer was lost in the crash is later, so it cannot replace a lost one.
+The second container of the app keeps its own list of the rows that Postgres confirmed. After the start, the database must have exactly these rows, up to the last confirmed one. A row whose answer was lost in the crash is later, so it cannot replace a lost one.
 
 ### During an outage of S3
 
@@ -102,7 +102,7 @@ done
 - `command_seconds`: the command.
 - `proven_seconds`: from the command to all proofs. A look happens each `poll_seconds`.
 - `start_seconds`: from the start of the container to `MP201` in the log, with an error of one second.
-- `downtime_seconds`, not for `plain`: from the last row of the app in the same pod to its first row after the change. The app opens a new connection each half a second. Its own start counts too, because the platform replaces the complete pod. For `plain`, use the time from `MP215` to the next `MP201` in `log_events`.
+- `downtime_seconds`, not for `plain`: from the last row of the second container to its first row after the change. The app opens a new connection each half a second. Its own start counts too, because the platform replaces the complete instance. For `plain`, use the time from `MP215` to the next `MP201` in `log_events`.
 
 ## Counts from the log
 
@@ -123,7 +123,7 @@ The plan and the result have the complete list for the case. The most important 
 
 Points 1 to 4 are from two runs of `plain` and of `backups`. Point 5 is from two runs of `outage` and of `crash`. All used the same two earlier builds:
 
-1. **The new pod starts before the old one stops, but its containers do not.** While the old pod has the volume, the platform cannot create them: `Failed to create container config`. It tries again after the old pod stopped. So the image never saw a second container, and `MP208` did not appear.
+1. **The new instance starts before the old one stops, but its containers do not.** While the old instance has the volume, the platform cannot create them: `Failed to create container config`. It tries again after the old instance stopped. So the image never saw a second container, and `MP208` did not appear.
 2. **A second deployment with a different image** in `bunny.jsonc` changes only this image, also with two containers. It keeps the volume and all secrets, also without `.env`.
 3. **Times.** The table has the range of all four changes in each case:
 
@@ -134,7 +134,7 @@ Points 1 to 4 are from two runs of `plain` and of `backups`. Point 5 is from two
 
    Most of the time in `backups` is the wait until the platform tries again.
 4. **A line of the log** is `{"timestamp", "message": {"log", "stream", "time"}, "labels": {"pod", "container", "source", "region"}}`. It appears up to 3 seconds after `time`. `System` in `source` is a message of the platform.
-5. **Crash and outage.** The platform started the ended container again on the same volume, in the same pod. A deployment also replaced a container with a frozen main program. No confirmed row of the app was lost in eight crashes. One run of each case compared all rows, and the other one only the number and the last row. After each long outage, S3 had all 6 change files.
+5. **Crash and outage.** The platform started the ended container again on the same volume, in the same instance. A deployment also replaced a container with a frozen main program. No confirmed row of the app was lost in eight crashes. One run of each case compared all rows, and the other one only the number and the last row. After each long outage, S3 had all 6 change files.
 
 ## Tests
 
