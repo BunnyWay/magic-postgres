@@ -33,15 +33,15 @@ To see a value in effect, run `show work_mem;`.
 
 | Setting | Upstream | This image | When | Reason | Your value wins |
 |---|---|---|---|---|---|
-| `listen_addresses` | `localhost` | `*` | With `ALLOWED_IPS` | Clients outside the app must reach the database. With a wrong or expired certificate of your own, it stays `localhost`. | No |
-| `ssl` | `off` | `on` | With TLS | Connections from outside need TLS. | No |
-| `ssl_cert_file` | `server.crt` | `/run/magic-postgres/tls/server.pem` | With TLS | The image writes your certificate, or its own one, into this file. | No |
-| `ssl_key_file` | `server.key` | `/run/magic-postgres/tls/server.pem` | With TLS | The key is in the same file as the certificate. | No |
+| `listen_addresses` | `localhost` | `*` | With access from outside | Clients outside the app must reach the database. With a wrong or expired certificate of your own, it stays `localhost`. | No |
+| `ssl` | `off` | `on` | With access from outside | Connections from outside need TLS. | No |
+| `ssl_cert_file` | `server.crt` | `/run/magic-postgres/tls/server.pem` | With access from outside | The image writes your certificate, or its own one, into this file. | No |
+| `ssl_key_file` | `server.key` | `/run/magic-postgres/tls/server.pem` | With access from outside | The key is in the same file as the certificate. | No |
 | `archive_mode` | `off` | `on` | With backups | Backups need each change file (WAL). | No |
 | `archive_command` | Empty | `/usr/local/bin/magic-postgres archive /run/magic-postgres/pgbackrest-archive.json %p` | With backups | Sends the change files to the storage. | No |
 | `archive_timeout` | `0` | `BACKUP_INTERVAL`, by default `30s` | With backups | An idle or slow database also sends its changes. Change `BACKUP_INTERVAL` instead. | No |
 | `config_file` | `/var/lib/postgresql/19/docker/postgresql.conf` | `/run/magic-postgres/postgresql.conf` | Always | The image writes this file at each start. It includes the file on the volume. | No |
-| `hba_file` | `/var/lib/postgresql/19/docker/pg_hba.conf` | `/run/magic-postgres/pg_hba.conf` | Always | The image makes the access rules from `ALLOWED_IPS`. | No |
+| `hba_file` | `/var/lib/postgresql/19/docker/pg_hba.conf` | `/run/magic-postgres/pg_hba.conf` | Always | The image makes the access rules. With access from outside, they contain the addresses of `ALLOWED_IPS`. | No |
 | `ident_file` | `/var/lib/postgresql/19/docker/pg_ident.conf` | `/run/magic-postgres/pg_ident.conf` | Always | It belongs to the access rules of the image. | No |
 | `unix_socket_directories` | `/var/run/postgresql` | `/run/postgresql` | Always | The image itself connects there. Both names lead to the same folder. | No |
 | `shared_preload_libraries` | Empty | `pg_cron, pg_stat_statements` | Always | These extensions do not work without it. If the database of pg_cron does not exist, the image leaves `pg_cron` out. | Added to yours |
@@ -70,13 +70,13 @@ Three more settings have the upstream value, but your value has no effect:
 
 - `data_directory`: always. The environment variable `PGDATA` selects the folder.
 - `archive_library`: with backups.
-- `ssl_sni`: with TLS.
+- `ssl_sni`: with access from outside.
 
 The page leaves out values that PostgreSQL only calculates and nobody can set, for example `shared_memory_size`.
 
 ## When a row applies
 
-- **With TLS:** with `ALLOWED_IPS`, or with an Anycast endpoint that has the public port 5432. Without both, your own values for `ssl` and its files apply. See [Connect from outside](outside.md#certificate).
+- **With access from outside:** the app has an Anycast endpoint with the public port 5432, or your own list in `ALLOWED_IPS`. See [Who can connect](outside.md#who-can-connect). If not, your own values for `ssl` and its files apply.
 - **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
 - **In a copy:** in a database that came from `RESTORE_FROM`.
 - **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.
@@ -97,7 +97,7 @@ Only `max_wal_size` and `min_wal_size` depend on it, and only at the creation. A
 
 The image `postgres:19-trixie` also changes values of PostgreSQL:
 
-- **`listen_addresses` is `*`.** In this image, it is `localhost` without `ALLOWED_IPS`, as upstream.
+- **`listen_addresses` is `*`.** In this image, it is `localhost` without [access from outside](#when-a-row-applies), as upstream.
 - **The four `lc_` settings are `en_US.utf8`.** `initdb` takes them from the system, and this image has the same system. On a different one, the upstream value is different.
 
 The source code of PostgreSQL has `/tmp` for `unix_socket_directories`. The packages for Debian change it.
