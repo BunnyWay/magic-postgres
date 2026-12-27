@@ -1,6 +1,6 @@
 # Webhook
 
-The image sends its alerts to your address. On Magic Containers, the events `webhook_test`, `changes_wait`, and `changes_arrive` arrived at a public address. **The other events are not tested there.**
+The image sends its alerts to your address. On Magic Containers, `webhook_test` and 20 of the 22 [events](#events) below arrived at a public address. The test did not compare the `facts` in the calls. **`backups_kept` and `deletion_wrong` passed only local tests.**
 
 ## Set it up
 

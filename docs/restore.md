@@ -2,7 +2,7 @@
 
 The image restores a lost volume from the backups in S3, after a one-time approval.
 
-**Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The backups were encrypted, and the old app stopped cleanly. The largest of these restores had 490 MB of data: see [How long it takes](#how-long-it-takes). **Not tested there:** a large database with the restore of the image, and a sudden loss of the old volume. A separate test script restored 10 GB and 80 GB. This proves those backups, and not the restore of the image.
+**Tested on Magic Containers with Bunny Storage:** a lost volume, a used approval, a moment, a copy, and an interrupted restore. The backups were encrypted, but not for the interrupted restore. The old app stopped cleanly. The largest of these restores had 2 GB of data: see [How long it takes](#how-long-it-takes). **Not tested there:** a larger database with the restore of the image, and a sudden loss of the old volume. A separate test script restored 10 GB and 80 GB. This proves those backups, and not the restore of the image.
 
 ## A lost volume (RESTORE_APPROVAL)
 
@@ -86,8 +86,8 @@ A stop or a crash before the last step leaves no database. The next start begins
 **No message proves that you lost nothing.** The image sees only what is in S3.
 
 - Changes that waited on the lost volume are gone. The image cannot count them.
-- **Measured loss:** 0.1, 4.9, and 25.2 seconds of confirmed writes, in three tests on Magic Containers in DE. A test ended Postgres suddenly, and a test script restored the backups into a new volume. S3 worked, the database had about 40 MB, and one order came each 0.2 or 3 seconds.
-- **This is no upper limit.** The loss depends on the moment between two uploads. No test hit the last seconds before an upload, an idle database, a large write load, or the loss of a computer. The target is 1 minute at most while S3 works.
+- **Measured loss:** 6.5, 24.0, and 27.9 seconds of confirmed writes, in three tests on Magic Containers in DE. Three tests of an earlier build lost 0.1, 4.9, and 25.2 seconds. A test ended Postgres suddenly, and a test script restored the backups into a new volume. S3 worked, the database had about 40 MB, and one order came each 0.2 or 3 seconds.
+- **This is no upper limit.** The loss depends on the moment between two uploads. No test had an idle database, a large write load, or the loss of a computer. The target is 1 minute at most while S3 works.
 - `MP407` tells you that Postgres repeated all changes up to the file in the log. It does not tell you that your last commit is in this file.
 - `BACKUP_INTERVAL` is how often an idle or slow database sends its changes. It is not a guarantee for the loss.
 
@@ -166,11 +166,12 @@ The copy has the scheduled jobs of the original, for example "send invoices". So
 
 ## How long it takes
 
-Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The zone was in the region of the app, except for 10 GB.
+Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The first two rows are from `19.0-v1`, and all others from an earlier build. The zone was in the region of the app, except for 10 GB.
 
 | Restore | Region | Change files after the backup | Time |
 |---|---|---|---|
-| Some MB: newest data, a copy, and a moment | DE | Not counted | 50, 65, and 70 seconds from the approval to the first query |
+| Some MB: newest data, a copy, and a moment | DE | Not counted | 75, 45, and 100 seconds from the approval to the first query |
+| 2 GB | DE | Not counted | 309 seconds from the approval to the first query, and 414 seconds from the deletion of the old app |
 | 490 MB | SE | 348 | 168 seconds from the approval. The download needed 55 seconds of them. |
 | An almost empty backup, and then all changes of a load | SE | 3,034, about 3 GB | 11.6 minutes from the approval. The replay needed 10.5 minutes of them. |
 | 10 GB, by the test script | App in AMS, zone in DE | About 700 MB | 24.7 minutes after the stop of the old app. The download needed 16.9 minutes of them, and the replay 3.4. |

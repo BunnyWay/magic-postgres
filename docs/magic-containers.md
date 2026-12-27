@@ -136,7 +136,7 @@ bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 -
 
 Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
-**The image gets its certificate from Let's Encrypt, and accepts the terms of Let's Encrypt for you.** You set nothing for this. The endpoint has port 80 only for the checks. Keep public port 5432: with a different one, [set your own certificate](outside.md#what-the-certificate-needs). The automatic flow and the renewal have [no live proof yet](outside.md#certificate).
+**The image gets its certificate from Let's Encrypt, and accepts the terms of Let's Encrypt for you.** You set nothing for this. The endpoint has port 80 only for the checks. Keep public port 5432: with a different one, [set your own certificate](outside.md#what-the-certificate-needs). A renewal with Let's Encrypt, and a domain with its production directory, have [no live proof yet](outside.md#certificate).
 
 1. Set `ALLOWED_IPS` to the IPv4 addresses of your clients. `check.sh` refuses `/0`.
 2. Deploy the new app. Then find the address:
@@ -176,13 +176,13 @@ Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
 
 **A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env` or `volumes`, and still reports success.
 
-Each change below starts a new container, and the database is not available during this time. In tests on the platform, this was 3 to 5 seconds without backups, and 34 to 36 seconds with backups and an app in the same pod. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
+Each change below starts a new container, and the database is not available during this time. In one test with backups, an app in the same pod was without the database for 34 seconds. Without backups, the log had 4 to 5 seconds between the clean stop (`MP215`) and the next `MP201`. **This is not the downtime for clients, which nobody measured.** It can be longer. The database was small. Do not run `bunny apps restart` too: it can interrupt a restore.
 
 For about 30 seconds, the old and the new pod exist. `apps console` then ends with `Pass --pod: there's more than one to choose from`, or asks for a pod. Wait, and try again.
 
 ### The image
 
-These steps passed on Magic Containers, from an earlier build to a newer one and back. One test had no backups. The other one had backups and an app in the same pod.
+These steps passed on Magic Containers, from an earlier build to `19.0-v1` and back. One test had no backups. The other one had backups and an app in the same pod.
 
 1. Look at the status. With backups, it must show `Protected`:
 
@@ -315,8 +315,8 @@ The templates have `BACKUPS=on`, so the database does not start without S3. To s
 
 - **You do not choose a name for the backups.** The image uses the ID of the app. Only [special cases](backup-identity.md#when-you-need-backup_name) need `BACKUP_NAME`, for example a new app for the same database.
 - **A volume is on one computer.** If its disk fails, the platform gives you an empty volume. The image then finds the backup, and refuses to start with `MP420`. It does not create an empty database.
-- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, restores with up to 490 MB of data passed.
-- **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, an earlier build stopped after the first one. The correction has no run there yet, so watch the size of the storage zone. See [Old backups](backups.md#old-backups).
+- **Do not delete the volume.** If it is lost, the image restores it after your approval. See [A lost volume](restore.md#a-lost-volume-restore_approval). On Magic Containers, restores with up to 2 GB of data passed.
+- **The image deletes old backups** after `BACKUP_DAYS`, 14 by default. Above 100 GB of backups, it deletes nothing, so watch the size of the storage zone. See [Old backups](backups.md#old-backups).
 
 More: [Backups](backups.md).
 
@@ -329,22 +329,21 @@ More: [Backups](backups.md).
 
 ## What is not proven
 
-These parts passed on Magic Containers, with builds from before `19.0-v1`: the steps for the first two templates, changed settings with `env set` and `env push`, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), and [an update and the way back](#the-image). See [What works](what-works.md).
+These parts passed on Magic Containers: the pull of the image from Docker Hub, the steps for the first two templates, changed settings with `env set` and `env push`, a restart on the same volume, the login from a second container, backups, [a restore](restore.md#how-long-it-takes), [access from outside over IPv4](outside.md#open-the-database), the [first automatic certificate](outside.md#certificate) for the address, the [deletion of old backups](backups.md#what-is-tested), and [an update and the way back](#the-image). See [What works](what-works.md).
 
-Postgres also stopped cleanly under load: in 3.3 and 5.4 seconds, with 50 updates each second. The platform gives 30 seconds.
+Postgres also stopped cleanly during writes, in 2.3 seconds. An earlier build needed 3.3 and 5.4 seconds, with 50 updates each second. The platform gives 30 seconds.
 
 Each point below has no proof there yet:
 
-- The pull of `bunnyway/magic-postgres` from Docker Hub. A different public image from there worked.
 - The template with a public endpoint, and the command that adds an endpoint for your app.
-- The automatic certificate from the production directory of Let's Encrypt, its renewal, and a domain name.
+- A renewal with Let's Encrypt, and a domain with its production directory.
 - The steps in the dashboard to [move or add a volume](#the-volume).
-- The image restores a large database after an approval.
-- The image deletes all old backups on Bunny Storage. In a test, an earlier build deleted the first old full backup, and then no more (`MP318`). Above 100 GB of backups, it deletes nothing.
+- The image restores a database of more than 2 GB after an approval.
+- The image deletes old backups after 14 real days. In the test, their age was invented.
 - The lock of the volume stops a second container. The test had two starts in one container. During an update, the platform itself did not start the second container.
 - An update during a load, or during a backup.
 - Postgres stops cleanly in 30 seconds during a large load. The file has no field for this time.
-- A chain of several certificates arrives unchanged.
+- A chain of several certificates directly in `TLS_CERTIFICATE`. The chain from files passed.
 
 **Before you write data, make sure that the app has a volume:** `bunny apps volumes list`. Without a volume, a new container loses all data. The log then shows the warning `MP206`, but the database starts.
 

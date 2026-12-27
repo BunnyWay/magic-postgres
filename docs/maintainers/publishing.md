@@ -208,7 +208,7 @@ gh run rerun RUN_ID --failed
 
 ## What the workflows cannot prevent
 
-- A person with the token, or with the right to push on Docker Hub, can push or move a tag without these workflows. Use a release tag together with its digest.
+- A person with the token, or with the right to push on Docker Hub, can push or move a tag without these workflows. The templates use only the fixed tag, so they do not notice this. The release evidence has the correct digest.
 - An administrator can change the environment `docker-hub`, or permit a different branch.
 - A person who can merge to `main` can change the workflows.
 - A person who can push to `release/v<number>` can add a commit there. The workflows do not check its review.

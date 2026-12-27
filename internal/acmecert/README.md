@@ -8,7 +8,7 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 
 With `TLS_CERTIFICATE`, without the variable, without public port 5432, without port 80, with a private domain, or without a volume, nobody asks an authority. Without port 80 or with a private domain, Postgres uses the self-signed certificate, also if the volume has one of the authority. Without public port 5432, the start is the same as without the variable: the self-signed certificate with `ALLOWED_IPS`, and no TLS without it.
 
-**The automatic flow has no live proof.** On Magic Containers, an earlier version of the image, with other settings, got one certificate from the staging directory. It also renewed certificates of a test authority there.
+**Tested on Magic Containers:** the first certificate for the address, from the production and the staging directory, and for a domain, only from staging. A renewal, and a failed one, passed only with a test authority. A renewal with Let's Encrypt has no proof. See [the results](../../docs/outside.md#certificate).
 
 | Part | Responsibility |
 |---|---|
@@ -63,4 +63,4 @@ Each name has its own plan for each authority, because Let's Encrypt counts in t
 | `TestRefusals`, `TestRetryAfter` | Pebble with changed answers | The rules above |
 | All others | A fake in memory | The guard and the controller, with the clock of `testing/synctest` |
 
-No test connects to a different computer. In each container of the tests, the names of Let's Encrypt lead to `127.0.0.1`.
+No test in this table connects to a different computer. In each container of the tests, the names of Let's Encrypt lead to `127.0.0.1`.

@@ -1,19 +1,98 @@
 # Release gates and test evidence
 
-This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The canary in the [evidence ledger](#evidence-ledger) is an old test image, not a released version.
+This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The images in the [history](#history-of-older-images) are old test images, and not released versions.
 
 ## What must pass
 
 1. **Build and local regression.** Pin the source revision and image digest. Run formatting/diff checks, `go vet ./...`, the full uncached Go and Docker suites, and the release-workflow checks. Cover startup, data safety, backup/replay, fail-closed behavior, access, operational commands, and upgrade compatibility. Investigate intermittent failures instead of rerunning until green. A known failure, skip, or test that ran against a different artifact does not count as a pass.
 2. **Public artifact.** Push the candidate with the workflow "Candidate". Its job "Verify" must download the exact digest from Docker Hub without a login, and find the source revision and the image of the build. Verify that Magic Containers pulls that digest without a registry credential. Record the GitHub run, source and digest; do not promote automatically. A wrong image gets a new version, and never a changed fixed tag.
 3. **Live regression on Magic Containers.** For the candidate, verify standalone startup and same-volume restart/stop/start; a sidecar with password enforcement and no public endpoint by default; a backup on real Bunny Storage; a controlled latest and point-in-time restore with independent data validation; writes during a scoped storage interruption and verified WAL archive recovery afterward; empty-volume refusal when a backup exists without approval or storage cannot be checked; and normal initialization against a conclusively empty repository. Also verify a real update and rollback from the previous image on the same volume, preserving data, indexes and extensions. A simulated or local check is not a platform pass. Every live run must verify deletion of its disposable resources.
-4. **Load, size, and change-specific checks.** The live tests check the logic, and not the speed. A time blocks promotion only if it breaks a promise: a clean stop within 30 s, one minute of lost writes at most, normal archive lag at most 60 s, and the first query of the quick start within 300 s. Measure and distinguish healthy conditions from intentional outage and long restore. Repeat larger scale or stress tests when the backup, restore, WAL, resource, I/O, or volume layout changes materially. The first full-scale baseline is the 80 GB Magic Containers run, not a small local fixture. Completed controlled restores do not measure crash write loss, which needs an external acknowledgement journal and an evidenced abrupt stop with no later archive writes.
-5. **Gates for advertised features.** For operator-approved new-volume recovery, prove the actual product flow, same approval retry and later reuse refusal, and explicit clone source/destination isolation. Keep it gated while ownership safety cannot be established; do not advertise unattended new-volume takeover. External access requires trusted TLS, actual client-IP allowlist proof (including a denied client), and no plaintext. Automated ACME issuance and renewal need their own live evidence before advertising support. The guide must say that the image accepts the terms of the authority. Webhooks need live delivery and safe logs. Automatic retention stays disabled until real Bunny Storage tests show retained oldest and newest targets restore after expiration and interruption, and ownership/multi-timeline behavior is safe. A one-minute crash-loss claim requires a passing live crash test under its stated conditions. Missing evidence cannot silently turn a claim into a pass.
-6. **Soak and release decision.** Run a bounded 24-hour soak on the exact candidate with test-only load, status/log inspection, and cleanup. Longer lifecycle promises such as renewal and retention need direct observation on appropriately authorized bounded tests. Record the decision and remaining disabled or unsupported features, preserve a known-good rollback digest, and document the tested recovery/upgrade paths. Do not mark the project complete while an agreed blocking case is unverified. Scheduled checks must not publish or create open-ended resources.
+4. **Load, size, and change-specific checks.** The live tests check the logic, and not the speed. A time blocks promotion only if it breaks a promise: a clean stop within 30 s, one minute of lost writes at most, normal archive lag at most 60 s, and the first query of the quick start within 300 s. Measure and distinguish healthy conditions from intentional outage and long restore. Each release has one big backup and restore test on its candidate, on Magic Containers: 80 GB, and the image itself restores it. A small local fixture does not replace it. Completed controlled restores do not measure crash write loss, which needs an external acknowledgement journal and an evidenced abrupt stop with no later archive writes.
+5. **Gates for advertised features.** For operator-approved new-volume recovery, prove the actual product flow, same approval retry and later reuse refusal, and explicit clone source/destination isolation. Keep it gated while ownership safety cannot be established; do not advertise unattended new-volume takeover. External access requires trusted TLS, actual client-IP allowlist proof (including a denied client), and no plaintext. Automated ACME issuance and renewal need their own live evidence, and the guide names the authority of each proof. The image accepts the terms of the authority without a setting, and the guide must say so. Webhooks need live delivery and safe logs. The image deletes old backups by default, after 14 days. Tests on real Bunny Storage must show that the oldest and the newest kept moment restore after a deletion and after an interruption. The guide names each case that only local tests cover. A one-minute crash-loss claim requires a passing live crash test under its stated conditions. Missing evidence cannot silently turn a claim into a pass.
+6. **Soak and release decision.** Run a bounded 24-hour soak on the exact candidate with test-only load, status/log inspection, and cleanup. A renewal with the real authority and a deletion after 14 real days need more time than a release test has. The guide shows both as not proven. Record the decision and remaining disabled or unsupported features, preserve a known-good rollback digest, and document the tested recovery/upgrade paths. Do not mark the project complete while an agreed blocking case is unverified. Scheduled checks must not publish or create open-ended resources.
 
-## Evidence ledger
+## Evidence of the candidate
+
+**State: not approved.** All short tests passed. The two rows with the result `running` are open. The owner decides after them.
+
+This table is the only place that names the candidate. A new candidate changes it, and needs a new result for each row below.
+
+| Value | Candidate |
+|---|---|
+| Image | `bunnyway/magic-postgres:19.0-v1.rc1` |
+| Digest | `sha256:e8e23bd4bd6801e7d0dbe5d93c409aaa26aa7679a6f9c0f4cf205cdde39a25e6` |
+| Commit | `428cc99363f4b3a62cda588bc2052958f7fa480b` |
+| Build time | 2026-12-27 03:15:36 UTC |
+| Base image | `sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
+| GitHub run | [52049058923](https://github.com/BunnyWay/magic-postgres/actions/runs/52049058923) |
+| PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
+| Extensions | pg_cron 1.6.8-2.pgdg13+1, pgvector 1.0.0-1.pgdg13+1, PostGIS 3.7.1+dfsg-1.pgdg13+1 |
+| Commit of the live test tools | `8bf825a96f0a6034a9e0f589819b7dcaae462847` |
+| Image for a rollback | The earlier private build from commit `10e3089`, `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`. No release exists before `v1`. |
+
+The live runs were on Magic Containers in DE, on 27 December 2026, between 06:11 and 08:41 UTC. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each short run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
+
+The live tool compares the complete text of the README and the guide for deploys. After a change of only their prose, it does not count `quick-start/readme` and `retention/default-days`. Both runs still cover the same commands. To see them, use `-repo` with a checkout of the commit of the live test tools.
+
+| Gate | Required proof | Entry | Result | Limit |
+|---|---|---|---|---|
+| 1 | Full suite and `go vet` on the commit | Full suite on the test host, exit code 0 | pass | It tests the commit, and not this image file. Three GDAL packages in the image are newer: 3.13.4+dfsg-1 instead of 3.13.3+dfsg-2. |
+| 2 | One build and one push | GitHub run, "Authorize" and "Publish" | pass | |
+| 2 | Download without a login, commit, versions | GitHub run, "Verify", attempt 2 | pass | Attempt 1 failed before the download: Docker Hub showed the new tag, but a count of 0. Only "Verify" ran again. Nothing was built or pushed again. |
+| 2 | Pull by Magic Containers without a login | `quick-start/readme` | pass | With the tag of the candidate and its digest. The tag `19.0-v1` does not exist yet. |
+| 2 | No secret and no internal data in the image | Scan before and after the push | pass | Not the layers of the official base image |
+| 3 | Restart, stop, and start on the same volume | `update/persistence` | pass | `MP208` only for a second start in the same container |
+| 3 | Sidecar with a password, and no endpoint | `basic/sidecar` | pass | The same image stands in for the app |
+| 3 | Quick start with the commands of the README | `quick-start/readme` | pass | First query after 18.5 s and 24.7 s, first backup after 22.9 s and 32.4 s. Not the template with a public endpoint, and not the time of a person. |
+| 3 | Start without settings | `events/all` | pass | A loop in the container starts the image |
+| 3 | Writes while S3 is closed, and all change files later | `basic/s3-outage` | pass | S3 is closed only in the container. No real outage of Bunny Storage. |
+| 3 | Refusal of an empty volume: `MP420`, `MP304`, `MP305`, and a normal start in an empty place | `basic/guard`, `basic/native-guard` | pass | The start by the platform has only `MP420`, and only the log proves it |
+| 3 | Warning without a volume, `MP206` | `basic/no-volume` | pass | Not the loss of the data |
+| 3 | Update and rollback, without and with backups | `update/plain`, `update/backups`, `update/persistence-previous` | pass | One older build, the same PostgreSQL, no load. `update/persistence-previous` tests only this older build. With backups, an app in the pod was without the database for 34 s. Without backups, the log had 4 s and 5 s from `MP215` to `MP201`. This is not the downtime for clients, which is unknown. The run gives only an upper limit from the command: 55 s. |
+| 3 | Crash of Postgres, also with an update and a rollback | `crash-restart/update-and-rollback` | pass | 250 of 250 confirmed rows. SIGKILL of Postgres, and not the loss of a computer. |
+| 3 | Update and crash while S3 is closed | `long-outage/update-and-crash` | pass | 365 of 365 confirmed rows. Not a full volume. |
+| 3 | Official volume, import, export, `MP316` without backups | `moves/all` | pass | Small data, and a clean stop of the official image |
+| 3 | All extensions, after a crash and a restore | `events/all` | pass | 53 extensions, one simple question each. Only 5 of them in the updates. |
+| 3 | Refusals `MP203`, `MP209`, `MP220`, `MP402`, `MP602` | `events/all` | pass | A loop in the container starts the image |
+| 4 | Load, archive delay, clean stop, and all rows later | `load/load-and-replay` | pass | 12.2 s and 2.3 s. 1,774 of 1,774 confirmed orders. About 150 MB, and no large load. |
+| 4 | Restore of 2 GB by the image itself | `restore-size/2gb` | pass | 2.01 GB: backup 91 s, restore 309 s after the approval, first query 414 s after the command to delete the source, next full backup 74 s. No order is missing. |
+| **4** | **Restore of 80 GB by the image itself** | `restore-size/80gb` | **running** | **OPEN: add the result.** The run with 80 GB in the [history](#history-of-older-images) used a test script and an older image. |
+| 5 | Restore of a lost volume, the same approval again, and refusal of a used one | `restore/lost` | pass | First query 74.8 s after the approval. Some MB. The used approval is refused in a different app, and only a local test has the same app. |
+| 5 | Copy, and a moment | `restore/copy` | pass | 45.0 s and 100.4 s after the approval. Some MB. The source was stopped. |
+| 5 | Interrupted restore, and refusal of the old volume | `restore/interrupted` | pass | 900 change files, without a passphrase. No fencing. |
+| 5 | Lost writes after a sudden loss: 60 s at most | `crash/slow`, `crash/slow-later`, `crash/fast` | pass | 24.0 s (8 of 54 orders), 27.9 s (10 of 56), 6.5 s (32 of 849). Three moments, and no upper limit. The backup tool did the restore, and not the image. |
+| 5 | Access from outside: TLS, password, list, denied client | `tls/outside` | pass | IPv4 and Anycast. No load. |
+| 5 | Own certificate: chain from files, change, wrong pair | `tls/outside` | pass | 2 certificates. **Gap: a chain in the setting `TLS_CERTIFICATE` has no test.** |
+| 5 | First certificate of Let's Encrypt | `certificate/production` | pass | 144 s after the deploy, after one failed check of port 80 |
+| 5 | The same with staging, for the address and for a domain | `certificate/staging`, `certificate/domain` | pass | 55 s and 166 s after the change of the setting. The domain also had one failed check of port 80. **Gap: a domain with the production directory.** |
+| 5 | No request without port 80 | `certificate/no-port-80` | pass | `MP614`, and no request in more than a minute |
+| 5 | Renewal, failed renewal, and the way back | `certificate/renewal` | pass | Test authority, certificates of 5 minutes. New certificate 786 s after the authority was back. **Gap: a renewal with Let's Encrypt.** |
+| 5 | Webhook: delivery, and no secret in a call | `events/all`, `certificate/renewal` | pass | 21 events. The run saves the facts in each call, but does not compare them. **Gap: `backups_kept` and `deletion_wrong`.** |
+| 5 | Deletion of old backups by the image | `retention/image` | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
+| 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
+| 5 | Deletion after 14 days without a setting | `retention/default-days` | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** |
+| **6** | **Soak of 24 hours** | `soak/24h` | **running** | **OPEN: add the result.** The 24 hours in the [history](#history-of-older-images) used an older image. |
+
+[What works](../what-works.md) and the [README](../../README.md#what-works) show each gap to the customer.
+
+## History of older images
 
 Record each run as: case ID, source revision and digest, platform/region, time, result (`pass`, `fail`, `running`, `blocked`, or `not run`), scope, relevant measurements, evidence handle, and verified cleanup. A pass is for that artifact and scope. Keep compact sanitized evidence, not credentials or raw logs. A failed run and its follow-up are separate records.
+
+**No entry below is evidence for the candidate.**
+
+### Image from commit `10e3089`
+
+Digest `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`, a private build. The guides call it an earlier build. They still use these values, because the candidate has no newer ones:
+
+- **MC-LOAD-REPLAY — fail for two values:** SE, 900,000 rows, then 50 updates each second. The longest pause was 8.4 s, and 68 of 3,033 change files needed more than 0.5 s in the replay. Archive delay 13.4 s at most. Clean stops in 3.3 s and 5.4 s. The image restored 3,034 change files in 694 s, and 490 MB with 348 files in 168 s. No confirmed update was lost. Gate 4 now checks the logic, and not the speed. The guide shows the write times as a limit.
+- **MC-WAL-SETTINGS — pass:** SE, 12 databases. The reason for the defaults of `wal_compression` and `checkpoint_timeout`, and the source of the write times in the guide.
+- **MC-CRASH-RPO — pass:** DE, three runs. Windows of 0.1 s, 4.9 s, and 25.2 s.
+- **MC-RESTORE-10GB-2 — pass:** app in AMS, zone in DE, by the test script. Copy 1,012 s, replay 205 s, ready 1,479 s after the stop.
+- **MC-SOAK-24H — pass:** DE, 414,600 confirmed orders, none missing. The memory of the programs grew from 92 MB to 187 MB in 20 hours, and then stayed the same. The cause is not known.
+- **MC-PRODUCT-DELETION — fail:** `MP318` after the first old full backup. The candidate has the correction, and passed.
+
+### Image from commit `e8159a0`
 
 The following records use canary source `e8159a0`, published in [GitHub Actions run 51665737636](https://github.com/BunnyWay/magic-postgres/actions/runs/51665737636), digest `sha256:21dd4f0cb9e0898df1d581646bfd10bd584c9658c3b557fdaf7d6ac5b08f3254`. Live runs used Magic Containers and dedicated disposable resources.
 
@@ -29,6 +108,5 @@ The following records use canary source `e8159a0`, published in [GitHub Actions 
 - **MC-EXTERNAL-TLS — blocked:** DE Anycast preflight confirmed creation and removal on an unused container port with exact cleanup. The scoped endpoint API did not report a public address, so neither an external PostgreSQL TLS connection nor an IP allowlist check ran. This was the first attempt. Complete runs of [the TLS test](../../test/platform/tls/README.md) passed later.
 - **MC-80GB-HEADROOM — pass:** 92,779,204,608 available bytes on the configured 100 GB volume. Empty-volume preflight only; app and volume removed.
 - **MC-RESTORE-80GB — pass:** DE, Dec 25, 11:14 to Dec 26, 2026, 06:26 UTC, two 100 GB volumes. 80.41 GB of data, 79.08 GB backup, 1.87 GB of WAL after the backup. Load 7h39m26s for the part before the backup, backup 2h08m56s, copy 2h14m47s, replay 7m43s (1,794 segments, 0.26 s each). PostgreSQL of the copy was ready 2h27m39s after the stop request; `recover.sh` finished its checksum check and released the copy after 4h35m43s. Peak use: 80.50 GB on the source and 81.36 GB on the destination, with at least 11.45 GB free. Integrity good: all data, indexes and checksums. All 30 confirmed post-backup writes present. Both apps, their volumes and the zone verified absent, by the driver and by separate reads. Drill `run-scale80gb`, `evidence/summary.json` and `report.json`. Backup time for each GB is 15% higher than in MC-RESTORE-10GB; copy time is the same. Limits: one `latest` restore with the test script `recover.sh` and the bounded copy of this drill; its usual rule needs free space of twice the backup. The destination disk had one gap of 102 s between two looks, so a short peak there can be missing. Clean stop: crash write loss not measured. No PITR, no automatic failover, and no result for a later image.
-- **Candidate beyond `e8159a0` — not approved:** latest integrated full local suite still requires the detached-job fix and a clean rerun. Live upgrade/rollback needs a second verified private digest. Operator recovery, crash RPO, long WAL backlog, gVisor profile comparison, external TLS and denied-client test, ACME renewal, live webhook, retention, and soak are open or local-only. See the individual plans and test READMEs.
 
-Evidence paths for the drill and reliability runs are relative to the test runner’s private state root. Do not commit credential-bearing run directories. The ledger is a human-readable snapshot; the runners and JSON evidence are the source for measurements and cleanup.
+Evidence paths for the drill and reliability runs are relative to the test runner’s private state root. Do not commit credential-bearing run directories. This page is a human-readable snapshot; the runners and JSON evidence are the source for measurements and cleanup.

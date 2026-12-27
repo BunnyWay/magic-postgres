@@ -4,7 +4,7 @@ This project is an alpha and an experiment. It is not for production, and bunny.
 
 | Group | Meaning |
 |---|---|
-| [Tested on Magic Containers](#tested-on-magic-containers) | It passed there with test data, and most of it also in local tests. These runs used builds from before `19.0-v1`. The region is DE, if the row names no other one. |
+| [Tested on Magic Containers](#tested-on-magic-containers) | It passed there with test data, and most of it also in local tests. The region is DE, if the row names no other one. An "earlier build" is an image from before `19.0-v1`: this version has no newer value. |
 | [Tested only locally](#tested-only-locally) | It passed with the real image on a local computer, with a stand-in for the storage. |
 | [Does not work](#does-not-work) | The image cannot do it, or refuses it. |
 | [Not tested](#not-tested) | It can work, but nobody proved it. |
@@ -15,38 +15,41 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 
 | Subject | What the tests showed |
 |---|---|
-| Start without settings, with a generated password | The password is in the log one time, and works. |
-| [Quick start](../README.md#quick-start) with the sidecar and the standalone template | Seven starts. First query after 19 to 36 seconds, and first backup visible after 26 to 41 seconds. |
+| Start without settings, with a generated password | The password from the log works, and a wrong one is refused. |
+| [Quick start](../README.md#quick-start) with the sidecar and the standalone template | Three starts. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
 | Restart, and stop and start, on the same volume | All rows stay. |
-| Clean stop in the 30 seconds of the platform | In SE: 3.3 and 5.4 seconds, with 50 updates each second |
+| Clean stop in the 30 seconds of the platform | 2.3 seconds, during writes. An earlier build in SE: 3.3 and 5.4 seconds, with 50 updates each second. |
 | Crash of Postgres on the same volume | All confirmed rows stay. |
 | Warning about a missing volume, `MP206` | It comes only without a volume. |
 | App and database in one pod, with a password | A wrong password is refused. |
 | Backups to Bunny Storage, with and without a passphrase | Both could be restored. |
 | Writes continue without S3 | The tests closed S3 only in their own container, for some minutes at most. A real outage of Bunny Storage is not tested. |
 | Refusal of an empty volume if a backup exists | `MP420` |
-| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | With up to 490 MB of data: see [the times](restore.md#how-long-it-takes). |
+| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | With up to 2 GB of data: see [the times](restore.md#how-long-it-takes). A restore also continued after a stop of the container. |
 | Refusal of the old volume while a restore is open, and after it | `MP409` |
-| Update and rollback with the same major version of Postgres, without load | Without the database: 3 to 5 seconds without backups, and 34 to 36 seconds with backups and an app in the pod. |
-| Update and rollback after a crash, and an update while S3 is closed | One or two runs. All confirmed rows stay. |
-| The extensions `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector` | They work after a restore, an update, and a rollback. |
-| Scheduled jobs run again after a restore, and stay off in a copy | One run each |
-| [Access from outside](outside.md) with TLS, a password, and a list of IPv4 addresses | With an own certificate. A client that is not on the list, a wrong password, and a connection without TLS are refused. |
+| Update and rollback with the same major version of Postgres, without load | From an earlier build to this version, and back. With backups, an app in the pod was without the database for 34 seconds. Without backups, the downtime for clients is not known: the log had 4 to 5 seconds between the clean stop and the next start. |
+| Update and rollback after a crash, and an update while S3 is closed | One run each. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
+| All extensions in [the list](extensions.md#list) | Each one gives a correct answer to one question, also after a crash and a restore. `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector` also work after an update and a rollback. |
+| Scheduled jobs are on after a restore, and stay off in a copy | The copy had one run. |
+| [Access from outside](outside.md) with TLS, a password, and a list of IPv4 addresses | A client that is not on the list, a wrong password, and a connection without TLS are refused. |
+| [Your own certificate](outside.md#change-your-certificate) from files, with a chain of 2 certificates | A client got the complete chain. New files replaced the certificate without a stop of Postgres. A wrong pair changed nothing. |
+| [Automatic certificate](outside.md#certificate) from Let's Encrypt for the public address, without a setting | One run got it after 144 seconds. The test directory of Let's Encrypt gave one for the address after 55 seconds, and one for a domain after 166 seconds. In two of these three runs, Let's Encrypt could not connect to port 80 first. |
+| Renewal of the automatic certificate, **only with a test authority** | Postgres did not stop, and an open connection continued. Without the authority, the access stayed open with the old certificate, and an alert arrived. The new certificate came 13 minutes after the authority was back. |
+| Deletion of [old backups](backups.md#old-backups) | One run. The image deleted all old files on Bunny Storage, and all others stayed the same. The age of these backups was invented. |
+| Warning about an almost full volume, `MP316`, also with `BACKUPS=off` | It came with 172 MB of 920 MB free. |
+| Volume of `postgres:19-trixie` | It continues with its rows and settings, after a clean stop. |
+| Import from Postgres 18, and export to a normal Postgres 19, with `pg_dump` | The same data, in a small database |
 | Status command | It shows the state of the database and of the backups. |
-| [Webhook](webhook.md): the events `webhook_test`, `changes_wait`, and `changes_arrive` | They arrived at a public address. |
+| [Webhook](webhook.md): 21 of the 23 events | They arrived at a public address. |
 
 ## Tested only locally
 
 | Subject | What is open |
 |---|---|
-| [Automatic certificate](outside.md#certificate) from Let's Encrypt for the public address, its renewal, and a domain name | **No live proof yet.** The tests used a test authority. No test got a certificate from the production directory. The certificate needs one Anycast endpoint with the public ports 5432 and 80. |
-| Deletion of [old backups](backups.md#old-backups), up to 100 GB of backups | **On Bunny Storage, an earlier build deleted the first old full backup, and then no more (`MP318`).** The backups that must stay did not change. The correction has no run there yet. Watch the size and the cost of the storage zone. |
-| Warning about an almost full volume, `MP316`, also with `BACKUPS=off` | A full volume on the platform |
+| Deletion of old backups after a restore, and after an interruption by a crash | The same by the image on the platform. With the code of the image on a local computer and real Bunny Storage, an early interruption gave [`MP318`](backups.md#when-old-backups-stay-mp318), and the old files stayed. |
+| [Unclear place in S3](backups.md#the-place-in-s3-is-not-clear-mp307), `MP307` | The same on Bunny Storage |
 | Update and rollback during the first full backup | The same on the platform |
-| Volume of `postgres:19-trixie` | The same on the platform |
-| Import from and export to a normal Postgres with `pg_dump` | The export, and the import from version 18, had one manual check. |
-| All other extensions in [the list](extensions.md#list) | The same on the platform. Locally, they also work after a restore of the newest data. |
-| All other events of the [webhook](webhook.md) | The same on the platform |
+| The events `backups_kept` and `deletion_wrong` of the [webhook](webhook.md) | The same on the platform |
 
 ## Does not work
 
@@ -87,7 +90,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Volumes above 100 GB. This is a limit of the platform. | Keep the database smaller, with free space for the changes. |
 | Templates in the dashboard | Use the [templates](magic-containers.md) for the Bunny CLI. |
 | Short write times at each moment. See [Write times](#write-times). | Load data outside of busy hours. In your app, set a timeout of 30 seconds or more for writes. |
-| Fast return after a crash. The platform started the container again after 12 to 62 seconds, in 12 tests in SE. Postgres then needed 2 to 9 seconds. | Your app must connect again itself. |
+| Fast return after a crash. The platform started the container again after 12 to 62 seconds, in 12 tests of an earlier build in SE. Postgres then needed 2 to 9 seconds. | Your app must connect again itself. |
 | Settings that follow the memory and the CPU | Set the values in `POSTGRES_CONFIG`. |
 | Health checks of the platform. They can stop a long restore. | Use no health check. Use the webhook, and a query from your app. |
 | Connection pool in the image | Use the pool of your app. |
@@ -99,7 +102,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 
 ### Write times
 
-A volume writes about 10 MB each second, so a write sometimes waits. A test ran in SE, with 3 new databases and the default settings. Each had a load of 900,000 rows, and then 50 updates each second. The table shows the highest value of the 3 databases:
+A volume writes about 10 MB each second, so a write sometimes waits. A test of an earlier build ran in SE, with 3 new databases and the default settings. Each had a load of 900,000 rows, and then 50 updates each second. The table shows the highest value of the 3 databases:
 
 | Time | 95% of the updates | 99% of the updates | Longest wait |
 |---|---|---|---|
@@ -119,16 +122,18 @@ These can work. Do not depend on them before your own test.
 | Subject | What we know |
 |---|---|
 | Failure of a real computer of the platform | A test cannot cause one. The platform then gives an empty volume, and you approve a restore. |
-| The largest loss of writes after a crash | The target is 1 minute at most while S3 works. Three crashes of Postgres lost 0.1, 4.9, and 25.2 seconds. This is [no upper limit](restore.md#what-you-can-lose). |
+| The largest loss of writes after a crash | The target is 1 minute at most while S3 works. Three crashes of Postgres lost 6.5, 24.0, and 27.9 seconds. This is [no upper limit](restore.md#what-you-can-lose). |
 | Refusal of a second pod on the same volume, `MP208` | The image refused a second start in the same container. In the updates, the platform itself did not start the second container. |
 | Two databases in one app, or two copies with the same `BACKUP_NAME` | Use one app and one storage zone for each database. |
 | Deletion of old backups after 14 real days | Look for `MP317` and `MP318`, and at the size of the storage zone. |
 | Larger volume for an existing database | Make a backup first, and wait for `MP308`. |
-| Restore of a large database by the image itself | A test script restored 10 GB and 80 GB from the backups of the image. |
+| Restore of more than 2 GB by the image itself | A test script restored 10 GB and 80 GB from the backups of earlier builds. |
 | Copy of a database that works at the same time | The test on the platform stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
-| Your own certificate with a chain of several certificates, and the template with a public endpoint | The test on the platform had one certificate, and its own configuration. |
+| Renewal with Let's Encrypt, and a domain with its production directory | The certificate is valid for about 6 days, and no test ran so long. See [Certificate](outside.md#certificate). |
+| A chain of several certificates directly in the setting `TLS_CERTIFICATE` | No test, also no local one. The chain from files passed. |
+| The template with a public endpoint | The tests on the platform had their own configuration. |
 | Update or rollback under load, or during a restore | Stop the writes. Wait until `magic-postgres status` shows no waiting changes and no running backup. |
 | Update to a new minor version of Postgres, and from each older image | The tests compared only two builds, both with Postgres 19.0. Make a backup before an update. |
 | The time until the database returns after an image with a wrong major version | The image refuses with `MP203`. Nobody measured the way back on Magic Containers. |

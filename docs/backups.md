@@ -2,9 +2,9 @@
 
 The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
 
-**Tested on Magic Containers with Bunny Storage:** encrypted backups, and writes while the container could not reach the storage for a little more than 1 minute. All change files arrived later. A long outage, a full volume, and a gap passed only local tests with an S3 stand-in. For the deletion, see [What is tested](#what-is-tested).
+**Tested on Magic Containers with Bunny Storage:** encrypted backups, and writes while the container could not reach the storage for some minutes. All change files arrived later. On an almost full volume, the image gave up the changes with `MP314`, and closed the gap with `MP315`. **Not tested there:** a real outage of Bunny Storage, and an outage of hours. For the deletion, see [What is tested](#what-is-tested).
 
-**Changes reach S3 in some seconds.** In one run in SE, the longest delay was 13.4 seconds during a large load. In 30 minutes with 50 updates each second, it was 8.7 seconds.
+**Changes reach S3 in some seconds.** In one run in DE, the longest delay was 12.2 seconds, during a load of about 150 MB. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
 
 ## Is my data safe now?
 
@@ -94,8 +94,6 @@ You can never restore to a moment inside the gap.
 
 The image deletes backups that nobody needs for the last `BACKUP_DAYS`, 14 by default. No setting is necessary.
 
-**Known problem: on Bunny Storage, the image deletes only one old full backup.** Then it refuses each later deletion with `MP318` and `wants to delete something different`. The database and the new backups continue, but the storage and its cost grow. Watch the size of the storage zone.
-
 - **More than 14 days stay.** Each restore needs a full backup from before its moment, and there is one each week. So S3 has up to about 3 weeks. The two newest full backups always stay.
 - **The image looks after each backup and each start.** With the normal schedule, it finds an old full backup about one time each week.
 - **It first downloads all backups, and checks each file.** A download can have a cost. Then it deletes one full backup, with its small backups and changes, and looks at S3 again.
@@ -112,7 +110,7 @@ If one proof is missing, the image deletes nothing more, and the log shows `MP31
 |---|---|
 | More than 100 GB | **The image never deletes.** It does not check so much. `MP318` comes after each backup and each start. Watch the size of the storage zone. |
 | `did not confirm the backups that stay`, and then the cause | See the next table. The image tries again after the next backup. |
-| `wants to delete something different` | After a deletion that did not end, the next backup corrects the list, and the image then tries again. Some old files can stay until it deletes the next full backup. **On Bunny Storage, this also comes after the first complete deletion, and it stays.** See the known problem in [Old backups](#old-backups). |
+| `wants to delete something different` | After a deletion that did not end, the next backup corrects the list, and the image then tries again. Some old files can stay until it deletes the next full backup. |
 | A gap, or a damaged backup | Old backups stay until a good full backup without a gap after it is older than `BACKUP_DAYS`. |
 | A long time without a backup | The same. The image cannot be sure that its clock is correct. |
 
@@ -139,10 +137,10 @@ After a restore from these backups, the database has a new timeline. **All backu
 | Where | What passed |
 |---|---|
 | Local, with the S3 stand-in | The normal image with the default settings deletes old backups. The first and the last moment of the 14 days can be restored. The same after the container dies during a deletion, and after the next deletion. The deletion after one restore, and after two. |
-| Bunny Storage, one run with a passphrase and one without | **The code of the deletion ran on a local computer, and not in the image.** 13 backups from 34 invented days, and 14 days stay. The files that must stay did not change, also after two interruptions. Three moments could be restored after each step. After the early interruption, the next deletion refused with `MP318`. |
-| Magic Containers with Bunny Storage, two runs | **Failed.** The image deleted the first old full backup, and then refused with `MP318`. 8 of 24 old files stayed. The files that must stay did not change. |
+| Bunny Storage, one run with a passphrase and one without | **The code of the deletion ran on a local computer, and not in the image.** 13 backups from 34 invented days, and 14 days stay. The files that must stay did not change, also after two interruptions. Three moments could be restored after each step. After the early interruption, the next deletion refused with `MP318`, and 22 of 24 old files stayed. |
+| Magic Containers with Bunny Storage, one run | The image deleted all 24 old files in two steps, each with `MP317`. The 88 files that must stay did not change. Three moments could be restored after it, in local containers. The age of the backups was invented. |
 
-Not tested: a restore after a deletion by the image itself on Bunny Storage, 14 real days, and two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
+Not tested: 14 real days, a deletion after a restore on Bunny Storage, an interruption of the image itself there, and two containers that use the same place in S3. Nothing in S3 stops the second one. If the container stops before the image looked at S3 again, it forgets this last look.
 
 ## The place in S3 is not clear (MP307)
 
@@ -153,6 +151,8 @@ The place has files, but no complete backup. This can happen when the first star
 3. **The volume is empty, and you expected data:** attach the volume with the data. Do not continue with a new ID.
 4. **The database is new, and there is no data to lose:** set `BACKUP_NAME` to a random ID, as in step 2.
 5. Look at the files in the old place later. Delete them only if you know what they are.
+
+**After you delete all files of a place, `MP307` can stay.** Bunny Storage keeps the folder of a deleted file. The image starts if `archive/main` and `backup/main` are empty. It refuses with `MP307` if one of them still has an entry, also if this is only an empty folder. Then use a random ID, as in step 2. Only local tests cover these cases, with a stand-in that answers like Bunny Storage.
 
 ## Events for programs
 
