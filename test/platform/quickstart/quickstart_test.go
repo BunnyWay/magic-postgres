@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -155,13 +157,19 @@ func newRig(t *testing.T, mode string) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	cli := filepath.Join(home, "the cli") // Also the quotes in the command "bunny" must be correct.
-	must(0, os.WriteFile(cli, []byte("#!/bin/sh\nSTANDIN='"+home+"' exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
+	// With -race, each process sleeps one second at its end. The stand-in has no goroutines.
+	must(0, os.WriteFile(cli, []byte("#!/bin/sh\nGORACE=atexit_sleep_ms=0 STANDIN='"+home+"' exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
 	must(0, os.WriteFile(filepath.Join(home, "mode"), []byte(mode), 0o600))
-	r.Config = Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: cli, Home: home, Profile: "test",
-		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: "DE",
-		Templates: []string{Sidecar, Standalone}, Log: r.out, Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
-			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute}}
+	r.Config = config(home)
+	r.Log = r.out
 	return r
+}
+
+func config(home string) Config {
+	return Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: filepath.Join(home, "the cli"), Home: home, Profile: "test",
+		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: "DE",
+		Templates: []string{Sidecar, Standalone}, Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
+			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute}}
 }
 
 func (r *rig) account() *account { return change(r.home, func(*account) {}) }
@@ -523,6 +531,158 @@ func TestCleanup(t *testing.T) {
 	r.Time.Gone = limit
 	if err := Cleanup(t.Context(), r.Config); err != nil {
 		t.Errorf("%v\n%s", err, r.out)
+	}
+	r.clean()
+}
+
+// TestNotProvenCleanup has an account that does not prove the end. The run fails, and the ledger
+// stays open for the next cleanup.
+func TestNotProvenCleanup(t *testing.T) {
+	const twice, other = "more than one app or zone has this name", "the name and the ID do not belong together"
+	for _, c := range []struct {
+		mode, kind, problem, app string
+		left                     []string // The IDs after the cleanup, without the name of the app. The run made "id-" and 126.
+	}{
+		// The stand-in keeps the zone while an app is there.
+		{"second app", "app", twice, "fail", []string{"app id-", "app second-", "zone 126"}},
+		{"second app is first", "app", twice, "fail", []string{"app first-", "app id-", "zone 126"}},
+		{"second zone", "zone", twice, "fail", []string{"zone 126", "zone 133"}},
+		{"second zone is first", "zone", twice, "fail", []string{"zone 126", "zone 132"}},
+		{"new app", "app", other, "pass", []string{"app new-", "zone 126"}},
+		{"left", "app", "no proof that it is gone", "pass", []string{"app id-", "zone 126"}},
+		{"zone stays", "zone", "no proof that it is gone", "pass", []string{"zone 126"}},
+		{"volume stays", "app", "the volume still exists", "pass", nil},
+		{"404 for a different app", "app", "the platform does not say that the app is gone", "pass", nil},
+		{"404 with a different title", "app", "the platform does not say that the app is gone", "pass", nil},
+		// The deletion has no good answer, and did nothing.
+		{"fail:apps delete", "app", "no proof that it is gone", "pass", []string{"app id-", "zone 126"}},
+		{"fail:storage zones delete", "zone", "no proof that it is gone", "pass", []string{"zone 126"}},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			r := newRig(t, c.mode)
+			r.Templates = []string{Standalone}
+			limit := r.Time.Gone
+			r.Time.Gone = 100 * time.Millisecond
+			_, err := Run(t.Context(), r.Config)
+			s := r.summary()
+			if len(s.Resources) == 0 {
+				t.Fatalf("the ledger is empty: %v", err)
+			}
+			name := s.Resources[0].Name // The app and the zone have the same name.
+			lost := "NOT REMOVED: " + c.kind + " " + name
+			if err == nil || !strings.Contains(err.Error(), lost) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if s.Result != "fail" || s.Cleanup != "incomplete" || s.Apps[Standalone].Result != c.app {
+				t.Errorf("got %+v", s)
+			}
+			// On a slow computer, the limit can end after the deletion. Then only the next cleanup sees the reason.
+			if err := Cleanup(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), lost) || !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			var left []string
+			a := r.account()
+			for id := range a.Apps {
+				left = append(left, "app "+strings.TrimSuffix(id, name))
+			}
+			for zone := range a.Zones {
+				left = append(left, "zone "+zoneID(zone))
+			}
+			if slices.Sort(left); !slices.Equal(left, c.left) {
+				t.Errorf("%q are left, and not %q", left, c.left)
+			}
+			if t.Failed() { // The last cleanup would only wait for its long limit.
+				return
+			}
+			// A person removes the app or the zone that is not from the run.
+			change(r.home, func(a *account) {
+				maps.DeleteFunc(a.Zones, func(zone, _ string) bool { return zone != name })
+				maps.DeleteFunc(a.Apps, func(id string, _ *fakeApp) bool { return id != "id-"+name })
+			})
+			must(0, os.Remove(filepath.Join(r.home, "mode")))
+			r.Time.Gone = limit
+			if err := Cleanup(t.Context(), r.Config); err != nil {
+				t.Errorf("%v\n%s", err, r.out)
+			}
+			r.clean()
+		})
+	}
+}
+
+// TestLostAnswers has commands without an answer. A lost creation fails the run, and never repeats.
+// A lost deletion does not fail it: the proof is the three looks after the last deletion, and not
+// the answer. A deletion repeats only if the resource is still there. TestNotProvenCleanup has the
+// deletions that never work.
+func TestLostAnswers(t *testing.T) {
+	zoneLooks, appLooks := []string{"storage zones list"}, []string{"apps list", "api GET /mc/apps/id-", "apps volumes list --id id-"}
+	for _, c := range []struct {
+		// With "lose" and "hang", the command works. With "once", only the second one works. A command
+		// that hangs reaches the limit of the tool, so it has no exit code.
+		mode, command, problem string
+		times                  int
+		looks                  []string
+	}{
+		{"lose", "storage zones create", `--force" ended with the code 1`, 1, nil},
+		{"lose", "apps deploy --container", `"bunny apps deploy --container db" ended with the code 1`, 1, nil},
+		{"lose", "storage zones delete", "", 1, zoneLooks},
+		{"lose", "apps delete", "", 1, appLooks},
+		{"fail once", "storage zones delete", "", 2, zoneLooks},
+		{"fail once", "apps delete", "", 2, appLooks},
+		{"hang", "storage zones create", `--force" did not end normally`, 1, nil},
+		{"hang", "apps deploy --container", `"bunny apps deploy --container db" did not end normally`, 1, nil},
+		{"hang", "storage zones delete", "", 1, zoneLooks},
+		{"hang", "apps delete", "", 1, appLooks},
+		{"hang once", "storage zones delete", "", 2, zoneLooks},
+		{"hang once", "apps delete", "", 2, appLooks},
+	} {
+		t.Run(c.mode+":"+c.command, func(t *testing.T) {
+			r := newRig(t, c.mode+":"+c.command)
+			r.Templates = []string{Standalone}
+			if strings.HasPrefix(c.mode, "hang") {
+				r.Time.Call, r.Time.Change = 10*time.Second, 10*time.Second
+			}
+			result := map[bool]string{true: "pass", false: "fail"}[c.problem == ""]
+			if _, err := Run(t.Context(), r.Config); (err == nil) != (c.problem == "") || err != nil && !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if s := r.summary(); s.Result != result || s.Cleanup != "complete" {
+				t.Errorf("got %+v", s)
+			}
+			parts := strings.Split(strings.Join(r.account().Calls, "\n"), c.command+" ")
+			if len(parts) != c.times+1 {
+				t.Errorf("%q started %d times, and not %d", c.command, len(parts)-1, c.times)
+			}
+			for _, look := range c.looks {
+				if n := strings.Count(parts[len(parts)-1], look); n < 3 {
+					t.Errorf("%q after the last deletion: %d times", look, n)
+				}
+			}
+			r.clean()
+		})
+	}
+}
+
+// TestKilled kills the process of the tool after the deploy, and before its answer. A different
+// process then removes everything, only with the files on the disk.
+func TestKilled(t *testing.T) {
+	r := newRig(t, "kill")
+	tool := exec.Command(must(os.Executable()))
+	tool.Env = append(os.Environ(), "QUICKSTART_TOOL="+r.home)
+	out, _ := tool.CombinedOutput()
+	if by, ok := tool.ProcessState.Sys().(syscall.WaitStatus); !ok || by.Signal() != syscall.SIGKILL {
+		t.Fatalf("the tool ended with %v\n%s", tool.ProcessState, out)
+	}
+	a := r.account()
+	if _, err := os.Stat(filepath.Join(r.Dir, "private")); err != nil || len(a.Apps) != 1 || len(a.Zones) != 1 {
+		t.Fatalf("the kill left %v, %v, %v", a.Apps, a.Zones, err)
+	}
+	if err := Cleanup(t.Context(), r.Config); err != nil {
+		t.Errorf("%v\n%s", err, r.out)
+	}
+	for _, call := range r.account().Calls[len(a.Calls):] {
+		if strings.Contains(call, "create") || strings.Contains(call, "deploy") {
+			t.Errorf("the cleanup started %q", call)
+		}
 	}
 	r.clean()
 }
