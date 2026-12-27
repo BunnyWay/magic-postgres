@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -549,7 +548,7 @@ func (d *Driver) live(ctx context.Context) error {
 
 func (d *Driver) configure(i Image) error {
 	d.image = i
-	text, err := d.spec.settings(d.book, i.Name, d.endpoint)
+	text, err := d.spec.settings(d.book, i, d.endpoint)
 	if err != nil {
 		return err
 	}
@@ -611,8 +610,8 @@ func (d *Driver) change(ctx context.Context, name string, to Image, before Revis
 	if err := d.live(ctx); err != nil {
 		return Revision{}, err
 	}
-	if !d.linked() {
-		return Revision{}, stop("BLOCKED: the CLI did not save the ID of the app in its folder, so a deployment could create a second app")
+	if err := d.relink(to); err != nil {
+		return Revision{}, err
 	}
 	if err := d.configure(to); err != nil {
 		return Revision{}, err
@@ -680,17 +679,27 @@ func follows(before, after Revision, build string) error {
 	return nil
 }
 
-// linked looks for the exact ID in the files that the CLI saves.
-func (d *Driver) linked() bool {
-	found, id := false, regexp.MustCompile(`(^|[^A-Za-z0-9_-])`+regexp.QuoteMeta(d.book.App.ID)+`($|[^A-Za-z0-9_-])`)
-	filepath.WalkDir(filepath.Join(d.dir, appDir), func(path string, e fs.DirEntry, err error) error {
-		if err == nil && e.Type().IsRegular() && e.Name() != ".env" {
-			text, _ := os.ReadFile(path)
-			found = found || id.Match(text)
-		}
-		return nil
-	})
-	return found
+// relink writes the registry of the image into the file that the CLI saved. For an existing
+// container, the CLI reads only this file: with the registry in bunny.jsonc alone, it ends
+// well, but the app keeps the old registry. The exact ID in the file also proves that a
+// deployment cannot create a second app.
+func (d *Driver) relink(i Image) error {
+	path := filepath.Join(d.dir, appDir, ".bunny", "app.json")
+	var link map[string]any
+	text, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(text, &link) != nil || link["id"] != d.book.App.ID {
+		return stop("BLOCKED: the CLI did not save the ID of the app in its folder, so a deployment could create a second app")
+	}
+	containers, _ := link["containers"].(map[string]any)
+	db, _ := containers[database].(map[string]any)
+	if db == nil {
+		return stop("BLOCKED: the CLI did not save the container of the database in its folder, so a deployment could use the wrong registry")
+	}
+	db["registry"] = i.Registry
+	if text, err = json.Marshal(link); err != nil {
+		return err
+	}
+	return os.WriteFile(path, text, 0o600)
 }
 
 // zoneDriver has the zone, the checks of the backups, and the cleanup.

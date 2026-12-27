@@ -21,7 +21,7 @@ const usage = `quickstart run -dir FOLDER -cli /PATH/bunny -home /HOME -profile 
       Creates one zone and one app for each template, and removes them. This costs money.
 quickstart cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile P
       Removes what a dead run left. It creates nothing.
--registry can read the private candidate. The public image of Docker Hub needs only -public-registry.
+-registry can read an older private image. The image on Docker Hub needs only -public-registry.
 `
 
 func main() {

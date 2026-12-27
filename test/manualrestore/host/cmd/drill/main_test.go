@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestCommands(t *testing.T) {
-	image := "ghcr.io/bunnyway/magic-postgres-candidate:19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
+	image := "bunnyway/magic-postgres:19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	for _, c := range []struct {
 		args, want string
 		code       int

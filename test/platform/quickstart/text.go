@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // The template names. Each one has its own copy commands in the text.
@@ -254,22 +252,6 @@ func Sum(repo string) (string, error) {
 		fmt.Fprintf(h, "%s %d\n%s", name, len(text), text)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// PublicImage is the name on Docker Hub.
-const PublicImage = "bunnyway/magic-postgres"
-
-var publicName = regexp.MustCompile(`^(?:docker\.io/)?` + PublicImage + `:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\z`)
-
-// Public tells if an image needs no login. It refuses each other name.
-func Public(image string) (bool, error) {
-	switch {
-	case (platform.Spec{Image: image}).Digest() != "":
-		return false, nil
-	case publicName.MatchString(image):
-		return true, nil
-	}
-	return false, fmt.Errorf("the image needs the form %s:TAG@sha256:DIGEST or %s:TAG@sha256:DIGEST", platform.Repository, PublicImage)
 }
 
 var templateImage = regexp.MustCompile(`"image":\s*"[^"]*magic-postgres[^"]*"`)

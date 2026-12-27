@@ -192,9 +192,9 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return "[]", 0
 	case is("apps show"):
 		_, digest, _ := strings.Cut(a.image, "@")
-		templates := []object{{"name": database, "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}
+		templates := []object{{"name": database, "image": platform.Shown(a.image), "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}
 		if _, digest, _ := strings.Cut(a.app, "@"); a.app != "" {
-			templates = append(templates, object{"name": client, "imageDigest": digest, "imageRegistryId": "1249", "env": hunter})
+			templates = append(templates, object{"name": client, "image": platform.Shown(a.app), "imageDigest": digest, "imageRegistryId": "1249", "env": hunter})
 		}
 		return text(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.pod()}},
 			"containerTemplates": templates})
@@ -235,16 +235,27 @@ func (f *fake) deploy(dir string) (string, int) {
 	}
 	f.deploys++
 	db := file.App.Containers[database]
-	link := filepath.Join(dir, ".bunny")
+	link := filepath.Join(dir, ".bunny", "app.json")
 	saved, _ := os.ReadFile(link)
+	var linked struct {
+		Containers map[string]struct{ Registry string }
+	}
+	json.Unmarshal(saved, &linked, json.MatchCaseInsensitiveNames(true))
 	for _, a := range f.apps {
 		if !strings.Contains(string(saved), `"`+a.id+`"`) || f.broken("second app") {
 			continue
+		}
+		if !strings.Contains(string(saved), `-1izd"`) || !strings.Contains(string(saved), `"profile"`) {
+			return hunter, 1 // The tool must keep the other fields.
 		}
 		if f.broken("no effect") {
 			return hunter, 0
 		}
 		a.before, a.image, a.old = a.image, db.Image, 2
+		// Like the CLI, it reads the registry of an existing container only here.
+		if r := linked.Containers[database].Registry; r != "" && !f.broken("old registry") {
+			a.registry = r
+		}
 		if !a.crashed {
 			a.say("[magic] INFO MP215: The database stopped cleanly.")
 		}
@@ -257,7 +268,7 @@ func (f *fake) deploy(dir string) (string, int) {
 			a.rows--
 		}
 		if f.broken("other registry") {
-			a.registry = "7"
+			a.registry = "8"
 		}
 		if f.started != nil {
 			f.started(dir, a)
@@ -270,7 +281,8 @@ func (f *fake) deploy(dir string) (string, int) {
 	f.start(a)
 	f.apps = append(f.apps, a)
 	if f.fault != "no link" {
-		os.WriteFile(link, []byte(`{"app":"`+a.id+`"}`), 0o600)
+		os.Mkdir(filepath.Dir(link), 0o700)
+		os.WriteFile(link, []byte(`{"id":"`+a.id+`","profile":"SIMULATED","containers":{"db":{"id":"`+a.id+`-1izd"}}}`), 0o600)
 	}
 	if f.started != nil {
 		f.started(dir, a)

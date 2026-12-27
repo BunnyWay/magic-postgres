@@ -42,14 +42,18 @@ func canary(i Image, run, class string) reliability.Summary {
 	return reliability.Summary{Result: "pass", Track: reliability.Persistence, Class: class, Cleanup: "complete",
 		Passed: []reliability.Step{{Name: "Write rows"}},
 		Ledger: &reliability.Ledger{Run: run, Class: class, Closed: true,
-			Config: reliability.Config{Track: reliability.Persistence, Profile: "SIMULATED", Registry: "1249", Image: i.Name, Minutes: 45, Allowance: 2},
+			Config: reliability.Config{Track: reliability.Persistence, Profile: "SIMULATED", Registry: i.Registry, Image: i.Name, Minutes: 45, Allowance: 2},
 			App:    &reliability.Resource{Kind: platform.App, State: reliability.Gone, ID: "SIM", Volume: "volume"}}}
 }
 
+// image is on Docker Hub, except the image one: it is an older one from the private registry.
 func image(t *testing.T, name string, manifest []byte, run string) Image {
 	t.Helper()
-	i := Image{Name: fmt.Sprintf("%s:%s@sha256:%x", platform.Repository, name, sha256.Sum256(manifest)),
-		Manifest: write(t, "manifest", manifest), Anonymous: 401, Checked: time.Now().Add(-time.Hour)}
+	i := Image{Name: fmt.Sprintf("%s:%s@sha256:%x", platform.PublicRepository, name, sha256.Sum256(manifest)), Registry: "7",
+		Manifest: write(t, "manifest", manifest), Anonymous: 200, Checked: time.Now().Add(-time.Hour)}
+	if name == "one" {
+		i.Name, i.Registry, i.Anonymous = strings.Replace(i.Name, platform.PublicRepository, platform.Repository, 1), "1249", 401
+	}
 	i.Canary = proof(t, canary(i, run, simulated))
 	return i
 }
@@ -65,7 +69,7 @@ func proof(t *testing.T, s reliability.Summary) string {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Case: Plain, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
+	s := Spec{Case: Plain, Profile: "SIMULATED", Minutes: 5, Allowance: 2,
 		Initial: image(t, "one", manifestOf("one"), "00000001"), Target: image(t, "two", manifestOf("two"), "00000002")}
 	s.Rollback = s.Initial.Name
 	return s
@@ -232,6 +236,8 @@ func faults(t *testing.T, c Spec) {
 		{"same content", 2, "same program"},
 		{"wrong content", 3, "content of the initial image"},
 		{"other registry", 2, "this registry"},
+		{"old registry", 2, "this registry"},
+		{"old registry", 3, "this registry"},
 		{"lost rows", 2, "ROWS ARE LOST"},
 		{"lost rows", 3, "ROWS ARE LOST"},
 		{"extension version", 2, "installed extensions"},
@@ -452,9 +458,9 @@ func TestRefusedProofs(t *testing.T) {
 		t.Fatal(err)
 	}
 	short := good
-	short.Initial.Manifest, short.Target.Manifest = "", ""
+	short.Initial.Manifest = ""
 	if err := short.Check(simulated, time.Now()); err != nil {
-		t.Errorf("without the manifests: %v", err)
+		t.Errorf("without the manifest of the private image: %v", err)
 	}
 	with := func(change func(*reliability.Summary)) func(*Spec) {
 		return func(s *Spec) {
@@ -473,14 +479,19 @@ func TestRefusedProofs(t *testing.T) {
 		"same digest":         {func(s *Spec) { s.Target = s.Initial }, "same digest"},
 		"index of same image": {func(s *Spec) { s.Target = image(t, "two", index, "00000002") }, "lead to the same image"},
 		"placebo digest": {func(s *Spec) {
-			s.Target.Name = platform.Repository + ":two@sha256:" + strings.Repeat("ab", 32)
+			s.Target.Name = platform.PublicRepository + ":two@sha256:" + strings.Repeat("ab", 32)
 			s.Target.Canary = proof(t, canary(s.Target, "00000002", simulated))
 		}, "does not have this digest"},
-		"tag only":        {func(s *Spec) { s.Target.Name = platform.Repository + ":two" }, "target"},
+		"tag only":        {func(s *Spec) { s.Target.Name = platform.PublicRepository + ":two" }, "target"},
 		"other package":   {func(s *Spec) { s.Target.Name = strings.Replace(s.Target.Name, "bunnyway", "other", 1) }, "target"},
 		"empty image":     {func(s *Spec) { s.Target = image(t, "two", []byte(`{"config": {"digest": "a"}}`), "00000002") }, "exactly one image"},
-		"registry name":   {func(s *Spec) { s.Registry = "github" }, "number"},
-		"public":          {func(s *Spec) { s.Target.Anonymous = 200 }, "private"},
+		"registry name":   {func(s *Spec) { s.Target.Registry = "github" }, "target: the registry needs its number"},
+		"no old registry": {func(s *Spec) { s.Initial.Registry = "" }, "initial: the registry needs its number"},
+		"public package":  {func(s *Spec) { s.Initial.Anonymous = 200 }, "initial: there is no proof that the package is private"},
+		"unclear package": {func(s *Spec) { s.Initial.Anonymous = 500 }, "initial: there is no proof that the package is private"},
+		"login":           {func(s *Spec) { s.Target.Anonymous = 401 }, "target: there is no proof that a reader without a login"},
+		"unclear answer":  {func(s *Spec) { s.Target.Anonymous = 429 }, "target: there is no proof that a reader without a login"},
+		"no manifest":     {func(s *Spec) { s.Target.Manifest = "" }, "target: there is no proof that a reader without a login"},
 		"old privacy":     {func(s *Spec) { s.Target.Checked = time.Now().Add(-25 * time.Hour) }, "24 hours"},
 		"no canary":       {func(s *Spec) { s.Target.Canary = "" }, "no result"},
 		"other canary":    {func(s *Spec) { s.Target.Canary = s.Initial.Canary }, "different image"},
@@ -488,7 +499,7 @@ func TestRefusedProofs(t *testing.T) {
 		"failed canary":   {with(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
 		"open canary":     {with(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
 		"other track":     {with(func(c *reliability.Summary) { c.Track = reliability.Sidecar }), "not from a persistence run"},
-		"other registry":  {with(func(c *reliability.Summary) { c.Ledger.Config.Registry = "7" }), "registry"},
+		"other registry":  {with(func(c *reliability.Summary) { c.Ledger.Config.Registry = "1249" }), "registry"},
 		"other class":     {with(func(c *reliability.Summary) { c.Class = "local-image" }), "class"},
 		"option as value": {func(s *Spec) { s.Profile = "--api-key" }, "target"},
 	} {

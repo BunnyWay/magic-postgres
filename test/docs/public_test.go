@@ -18,15 +18,7 @@ import (
 
 // exceptions are the files that still have a forbidden text, with its kinds. All
 // other rules apply to these files too. Remove a kind together with its last text.
-var exceptions = map[string][]string{
-	"test/manualrestore/host/README.md":     {"private image"},
-	"test/platform/README.md":               {"private image"},
-	"test/platform/recoveryguard/NATIVE.md": {"private image"},
-	"test/platform/recoveryguard/README.md": {"private image"},
-	"test/platform/reliability/README.md":   {"private image"},
-	"test/platform/rpo/README.md":           {"private image"},
-	"test/platform/update/README.md":        {"private image"},
-}
+var exceptions = map[string][]string{}
 
 const (
 	maintainers = "docs/maintainers"

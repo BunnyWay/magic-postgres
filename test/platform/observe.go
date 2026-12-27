@@ -109,6 +109,7 @@ type (
 	}
 	containerForm struct {
 		Name     string `json:"name"`
+		Image    string `json:"image"`
 		Digest   string `json:"imageDigest"`
 		Registry string `json:"imageRegistryId"`
 	}
@@ -185,8 +186,8 @@ func (t Target) Compare(a Answers) (Target, error) {
 	need(len(app.Containers) == len(t.Containers), "the app has a different number of containers")
 	for _, want := range t.Containers {
 		_, digest, _ := strings.Cut(want.Image, "@")
-		need(slices.Contains(app.Containers, containerForm{want.Name, digest, want.Registry}),
-			"the container "+want.Name+" does not exist with this digest and this registry")
+		need(slices.Contains(app.Containers, containerForm{want.Name, Shown(want.Image), digest, want.Registry}),
+			"the container "+want.Name+" does not exist with this digest, this name of the image, and this registry")
 	}
 
 	// Two containers of one instance have the same pod.

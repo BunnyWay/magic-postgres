@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -31,7 +32,7 @@ func TestMain(m *testing.M) {
 	case name == "bunny":
 		os.Exit(bunny(args))
 	case name == "curl":
-		fmt.Print(map[bool]string{true: "401", false: "1.1.1.1"}[strings.Contains(strings.Join(args, " "), "ghcr.io")])
+		curl(args)
 		os.Exit(0)
 	case filepath.Base(filepath.Dir(os.Args[0])) == "bin" && os.Getenv("STANDIN") != "":
 		os.Exit(tool(name, args))
@@ -70,6 +71,28 @@ func note(text string) {
 // attemptOf finds TEST-RUN/N in a path of the root folder.
 var attemptOf = regexp.MustCompile(`/([a-z0-9-]+)/[0-9]+/(runs|spec\.json)`)
 
+// manifest is the one of the image on Docker Hub.
+const manifest = `{"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": {"digest": "sha256:01"}, "layers": [{}]}`
+
+// curl answers a reader without a login: Docker Hub gives the image, and GHCR refuses.
+func curl(args []string) {
+	switch url := args[len(args)-1]; {
+	case strings.HasPrefix(url, "https://ghcr.io/"):
+		fmt.Print(map[bool]string{true: "200", false: "401"}[mode("access") == "public package"])
+	case strings.HasPrefix(url, "https://auth.docker.io/"):
+		fmt.Print(`{"token": "reader"}`)
+	case strings.HasPrefix(url, "https://registry-1.docker.io/"):
+		if !strings.HasSuffix(url, "/v2/bunnyway/magic-postgres/manifests/"+digest(hub("x"))) || !slices.Contains(args, "Authorization: Bearer reader") || mode("access") == "private image" {
+			fmt.Print("401")
+			return
+		}
+		put(args[slices.Index(args, "-o")+1], manifest+map[bool]string{true: " "}[mode("access") == "other digest"])
+		fmt.Print("200")
+	default:
+		fmt.Print("1.1.1.1")
+	}
+}
+
 func tool(name string, args []string) int {
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer cancel()
@@ -96,10 +119,22 @@ func tool(name string, args []string) int {
 		must(0, json.Unmarshal(must(os.ReadFile(path)), &spec))
 		image, _ = spec["image"].(string)
 	}
+	registry, _ := spec["registry"].(string)
+	registry = cmp.Or(option("-registry"), registry)
 	previous, _ := spec["rollback"].(string)
 	size, _ := spec["size"].(string)
 	if target, ok := spec["target"].(map[string]any); ok {
 		image, _ = target["image"].(string)
+		registry, _ = target["registry"].(string)
+		initial := spec["initial"].(map[string]any)
+		if got, _ := initial["registry"].(string); got != registryOf(previous) || initial["image"] != previous {
+			note("wrong registry of the previous image: " + key)
+			return 1
+		}
+	}
+	if name == "quickstart" && option("-public-registry") != "7" || registry != registryOf(image) && name != "retention" { // It starts no app.
+		note("wrong registry: " + key)
+		return 1
 	}
 	for _, canary := range regexp.MustCompile(`"[^"]+/(summary|acme)\.json"`).FindAllString(string(must(json.Marshal(spec))), -1) {
 		must(os.Stat(strings.Trim(canary, `"`))) // The proof of an earlier run.
@@ -121,7 +156,7 @@ func tool(name string, args []string) int {
 	case "slow":
 		time.Sleep(time.Second)
 	case "digest":
-		image = strings.Replace(image, "@sha256:a", "@sha256:b", 1)
+		image = image[:strings.Index(image, "@")] + "@sha256:" + strings.Repeat("b", 64)
 	}
 	if name == "tls" && args[0] == "run" { // The second computer must answer.
 		put(filepath.Join(dir, "witness", "request.json"), "request")
@@ -141,7 +176,7 @@ func tool(name string, args []string) int {
 	if mode(key) == "text" {
 		sum = strings.Repeat("0", 64)
 	}
-	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous, "README_SUM", sum, "SIZE", strings.Replace(size, "GB", "000000000B", 1)).Replace(string(must(os.ReadFile(source))))
+	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous, "REGISTRY", registry, "README_SUM", sum, "SIZE", strings.Replace(size, "GB", "000000000B", 1)).Replace(string(must(os.ReadFile(source))))
 	text = regexp.MustCompile(`\{(-[a-z-]+)\}`).ReplaceAllStringFunc(text, func(s string) string { return option(strings.Trim(s, "{}")) })
 	put(filepath.Join(dir, "evidence", filepath.Base(source)), text)
 	return 0
@@ -195,6 +230,9 @@ func bunny(args []string) int {
 		note("deploy witness")
 	case strings.HasPrefix(all, "apps show "):
 		fmt.Println(`{"containerInstances": [{"podId": "p1"}]}`)
+	case strings.HasPrefix(all, "apps registries list "):
+		login := map[bool]string{true: `"robot"`, false: "null"}[mode("access") == "registry with a login"]
+		fmt.Printf(`[{"id": 7, "hostname": "docker.io", "username": %s, "public": %t}, {"id": 42, "hostname": "ghcr.io", "username": "robot", "public": false}]`, login, login == "null")
 	case strings.HasPrefix(all, "apps list "):
 		list := []map[string]string{{"id": "foreign", "name": "production"}}
 		if name, err := os.ReadFile(app); err == nil {
@@ -245,12 +283,23 @@ func name(tag, letter string) string {
 	return "ghcr.io/bunnyway/magic-postgres-candidate:" + tag + "@sha256:" + letter + strings.Repeat("0123456789abcdef", 4)[1:]
 }
 
+// hub is the image on Docker Hub.
+func hub(tag string) string {
+	return fmt.Sprintf("bunnyway/magic-postgres:%s@sha256:%x", tag, sha256.Sum256([]byte(manifest)))
+}
+
+// registryOf has the IDs of the rig.
+func registryOf(image string) string {
+	return map[bool]string{true: "7", false: cmp.Or(os.Getenv("STANDIN_PRIVATE"), "42")}[strings.HasPrefix(image, "bunnyway/magic-postgres:")]
+}
+
+// newRig has the tested image from Docker Hub, and the previous one from GHCR.
 func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
-	r.Config = Config{Image: name("19.0-v2.rc1", "a"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
-		Root: filepath.Join(home, "root"), Profile: "test", Registry: "42", PublicRegistry: "7", Parallel: 4,
-		CLI: filepath.Join(home, "path", "bunny"), Home: home, Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
+	r.Config = Config{Image: hub("19.0-v2.rc1"), Previous: name("19.0-v1", "c"), Commit: strings.Repeat("1", 40),
+		Root: filepath.Join(home, "root"), Profile: "test", Registry: "7", PreviousRegistry: "42", PublicRegistry: "7", Parallel: 4,
+		CLI: filepath.Join(home, "path", "bunny"), Home: filepath.Join(home, "login"), Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())
 	commands := string(must(os.ReadFile("start.sh")))
 	for _, run := range must(List()) {
@@ -267,8 +316,11 @@ func newRig(t *testing.T) *rig {
 	}
 	put(filepath.Join(home, "path", "x"), "")
 	must(0, os.Symlink(self, filepath.Join(home, "path", "curl")))
-	// The upload has more than 200 parts. This test program starts slowly with -race.
+	// Only the folder of -home has the login. The upload has more than 200 parts. This test program starts slowly with -race.
 	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/bash
+export STANDIN='`+home+`'
+[ "$HOME" = "$STANDIN/login" ] || { echo "no login in $HOME" >>"$STANDIN/calls"; exit 1; }
+export HOME='`+os.Getenv("HOME")+`' PATH='`+os.Getenv("PATH")+`' # The second computer needs go and its cache.
 script="${!#}"
 [[ "$*" != "apps console --id w1 --pod p1 "*" printf "* || ${#script} -gt `+strconv.Itoa(maxConsole)+` ]] || exec sh -c "${!#//\/root\//$STANDIN/inside/}"
 exec "$STANDIN/bin/bunny" "$@"

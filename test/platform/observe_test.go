@@ -26,7 +26,7 @@ var (
 func target() Target {
 	return Target{
 		Profile: "magic-test", App: "app1", Name: "run-db", Region: "DE",
-		Containers: []TargetContainer{{container, Repository + ":v1@sha256:" + digest, "1249"}},
+		Containers: []TargetContainer{{container, PublicRepository + ":v1@sha256:" + digest, "1249"}},
 		Volume:     TargetVolume{Name: "postgres-data", GB: 1},
 	}
 }
@@ -108,6 +108,7 @@ func TestCompare(t *testing.T) {
 		"name in capitals":   {"show", `"run-db"`, `"Run-DB"`, "the app does not have this ID"},
 		"not active":         {"show", `"active"`, `"progressing"`, "not active"},
 		"other digest":       {"show", digest, other, "digest"},
+		"other image":        {"show", "bunnyway/magic-postgres@", "bunnyway/magic-postgres-candidate@", "name of the image"},
 		"no digest":          {"show", "imageDigest", "digest", "digest"},
 		"digest in capitals": {"show", digest, strings.ToUpper(digest), "digest"},
 		"other registry":     {"show", `"1249"`, `"1250"`, "registry"},
@@ -163,7 +164,7 @@ func TestCompare(t *testing.T) {
 	a, sidecar := good, target()
 	sidecar.Containers = append(sidecar.Containers, TargetContainer{"app", "ghcr.io/example/app:v2@sha256:" + other, "12"})
 	a.Show = []byte(strings.NewReplacer(pod, pod+`}, {`+pod, `"containerTemplates": [`,
-		`"containerTemplates": [{"name": "app", "imageRegistryId": "12", "imageDigest": "sha256:`+other+`"},`).Replace(string(a.Show)))
+		`"containerTemplates": [{"name": "app", "image": "example/app@sha256:`+other+`", "imageRegistryId": "12", "imageDigest": "sha256:`+other+`"},`).Replace(string(a.Show)))
 	if _, err := sidecar.Compare(a); err != nil {
 		t.Errorf("sidecar: %v", err)
 	}
@@ -198,8 +199,10 @@ func TestTargetRefuses(t *testing.T) {
 		"no database":    func(x *Target) { x.Containers[0].Name = "app" },
 		"twice":          func(x *Target) { x.Containers = append(x.Containers, x.Containers[0]) },
 		"no registry":    func(x *Target) { x.Containers[0].Registry = "" },
-		"only a tag":     func(x *Target) { x.Containers[0].Image = Repository + ":v1" },
-		"other package":  func(x *Target) { x.Containers[0].Image = strings.Replace(image, Repository, "docker.io/strange/db", 1) },
+		"only a tag":     func(x *Target) { x.Containers[0].Image = PublicRepository + ":v1" },
+		"other package": func(x *Target) {
+			x.Containers[0].Image = strings.Replace(image, PublicRepository, "docker.io/strange/db", 1)
+		},
 	} {
 		x := target()
 		change(&x)

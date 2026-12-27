@@ -1,6 +1,7 @@
 All values are invented. A run on Magic Containers with the CLI 0.22.0 recorded these fields, and not the raw text:
 
 - `show.json`: `imageDigest`, `imageRegistryId`, `podId`, and the active status
+- `show.json`, with the CLI 0.25.1: `image` is `OWNER/NAME@sha256:DIGEST`, without the host and the tag
 - `volumes.json`: `attachedInstancesCount`, and `volumeInstances` with the region and the status
 - `endpoints.json`: the empty list
 

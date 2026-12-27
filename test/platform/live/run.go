@@ -27,9 +27,10 @@ type Config struct {
 	Image, Previous string // NAME:TAG@sha256:DIGEST
 	Commit          string // The commit of the image.
 	Root            string
-	// Profile and Registry are of the account. PublicRegistry is the one for Docker Hub.
-	Profile, Registry, PublicRegistry string
-	Parallel                          int
+	// Profile and the registries are of the account. Registry is the one of Image, and
+	// PreviousRegistry the one of Previous. PublicRegistry is Docker Hub without a login.
+	Profile, Registry, PreviousRegistry, PublicRegistry string
+	Parallel                                            int
 	// Only has names of tests or runs. Empty means all.
 	Only            []string
 	CLI, Home, Repo string
@@ -50,12 +51,13 @@ type Attempt struct {
 	// Text is the sum of the README and its files, for a run with their commands.
 	Text string `json:"text_sha256,omitzero"`
 	// The cleanup must look in the same account.
-	Profile  string    `json:"profile"`
-	Registry string    `json:"registry"`
-	Began    time.Time `json:"began"`
-	Ended    time.Time `json:"ended,omitzero"`
-	USD      float64   `json:"allowance_usd"`
-	Result   string    `json:"result"`
+	Profile          string    `json:"profile"`
+	Registry         string    `json:"registry"`
+	PreviousRegistry string    `json:"previous_registry,omitzero"`
+	Began            time.Time `json:"began"`
+	Ended            time.Time `json:"ended,omitzero"`
+	USD              float64   `json:"allowance_usd"`
+	Result           string    `json:"result"`
 	// Gone tells what proved that no resource is left. Empty is no proof.
 	Gone     string     `json:"gone,omitzero"`
 	Evidence string     `json:"evidence,omitzero"`
@@ -81,14 +83,16 @@ var (
 // Check refuses everything that is wrong before the first change.
 func (c Config) Check() error {
 	switch {
-	case digest(c.Image) == "" || digest(c.Previous) == "" || public(c.Previous):
-		return fmt.Errorf("the image and the previous image need the form %s:TAG@sha256:DIGEST. Only the image can also be %s:TAG@sha256:DIGEST", platform.Repository, quickstart.PublicImage)
+	case platform.Spec{Image: c.Image}.Digest() == "" || platform.Spec{Image: c.Previous}.Digest() == "":
+		return errors.New("the image and the previous image need the form " + platform.ImageForm)
 	case digest(c.Image) == digest(c.Previous):
 		return errors.New("both images have the same digest, so there is no update")
 	case len(c.Commit) != 40 || strings.Trim(c.Commit, "0123456789abcdef") != "":
 		return errors.New("the commit needs 40 characters")
-	case !profileName.MatchString(c.Profile) || !registryID.MatchString(c.Registry) || !registryID.MatchString(c.PublicRegistry):
+	case !profileName.MatchString(c.Profile) || !registryID.MatchString(c.Registry) || !registryID.MatchString(c.PreviousRegistry) || !registryID.MatchString(c.PublicRegistry):
 		return errors.New("the profile needs a name, and each registry a number")
+	case platform.Public(c.Image) != (c.Registry == c.PublicRegistry) || platform.Public(c.Previous) != (c.PreviousRegistry == c.PublicRegistry):
+		return errors.New("an image from Docker Hub needs the public registry, and an image from GHCR needs a different one")
 	case c.Parallel < 1 || c.Parallel > 4:
 		return errors.New("1 to 4 runs at the same time")
 	case !filepath.IsAbs(c.Root) || strings.ContainsAny(c.Root+c.Repo, " \n"):
@@ -99,13 +103,6 @@ func (c Config) Check() error {
 
 // selected returns the named runs, and all that they need. named has only the first ones.
 func (c Config) selected(runs []*Run) (chosen, named []*Run, err error) {
-	if public(c.Image) {
-		defer func() {
-			if err == nil && slices.ContainsFunc(chosen, func(r *Run) bool { return !r.public() }) {
-				err = errors.New("only the runs with the commands of the README work with the public image. Select them with -only")
-			}
-		}()
-	}
 	if len(c.Only) == 0 {
 		return runs, nil, nil
 	}
@@ -180,14 +177,20 @@ func (c Config) text(r *Run) (string, error) {
 	return sum, nil
 }
 
-// latest returns the newest attempt with exactly these images, and with the text of today.
+// account tells if an attempt used the account and the registries of today. The evidence of a
+// different registry proves nothing about this one, and the update tool refuses it.
+func (c Config) account(r *Run, a *Attempt) bool {
+	return a.Profile == c.Profile && a.Registry == c.Registry && (!r.previous() || a.PreviousRegistry == c.PreviousRegistry)
+}
+
+// latest returns the newest attempt with exactly these images and registries, and with the text of today.
 func (c Config) latest(r *Run, list []*Attempt) *Attempt {
 	text, err := c.text(r)
 	if err != nil {
 		return nil
 	}
 	for _, a := range slices.Backward(list) {
-		if a.Text == text && same(a.Image, c.Image) && (!r.previous() || digest(a.Previous) == digest(c.Previous)) {
+		if a.Text == text && same(a.Image, c.Image) && (!r.previous() || same(a.Previous, c.Previous)) && c.account(r, a) {
 			// A newer list can want more than the evidence of an old pass has. Without a file, there is no pass.
 			if a.Result == passed && strings.HasPrefix(a.Evidence, filepath.Join(a.dir, "runs")) {
 				text, err := os.ReadFile(a.Evidence)
@@ -262,7 +265,9 @@ type session struct {
 	runs  []*Run
 	named []*Run
 	tools string // The commit of the tools.
-	mu    sync.Mutex
+	// access proves one time, before the first new attempt, who can read the images.
+	access func() error
+	mu     sync.Mutex
 }
 
 func (s *session) log(key, text string) {
@@ -282,6 +287,7 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 		return Report{}, err
 	}
 	s := &session{Config: c, runs: runs, named: named}
+	s.access = sync.OnceValue(func() error { return c.access(ctx) })
 	if err := os.MkdirAll(c.Root, 0o700); err != nil {
 		return Report{}, err
 	}
@@ -303,10 +309,26 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 	s.all(ctx, chosen)
 	report, err := c.Table(runs)
 	if err == nil {
-		path := filepath.Join(c.Root, "table-"+strings.TrimPrefix(digest(c.Image), "sha256:")[:12]+map[bool]string{true: "-public"}[public(c.Image)]+".md")
+		path := filepath.Join(c.Root, "table-"+strings.TrimPrefix(digest(c.Image), "sha256:")[:12]+map[bool]string{true: "-public"}[platform.Public(c.Image)]+".md")
 		err = os.WriteFile(path, []byte(report.Text()), 0o600)
 	}
 	return report, err
+}
+
+// access asks both registries like a reader without a login, and the account for the registry of
+// Docker Hub. All runs need it: with a login, also a private image would start.
+func (c Config) access(ctx context.Context) error {
+	folder, err := os.MkdirTemp(c.Root, ".new-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(folder)
+	cmd := exec.CommandContext(ctx, filepath.Join(c.Repo, "test/platform/live/start.sh"), "access", "image="+c.Image, "previous="+c.Previous,
+		"public_registry="+c.PublicRegistry, "profile="+c.Profile, "cli="+c.CLI, "home="+c.Home, "folder="+folder)
+	if out, err := cmd.Output(); err != nil {
+		return fmt.Errorf("not started: no proof of who can read the images. %s", strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // source refuses changed files, and a product that is not the one of the image. The
@@ -450,13 +472,16 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	if err := s.access(); err != nil {
+		return false, err
+	}
 	text, err := s.text(r)
 	if err != nil {
 		return false, err
 	}
 	a := &Attempt{Key: r.Key, Text: text, Image: s.Image, Commit: s.Commit, Tools: s.tools, Profile: s.Profile, Registry: s.Registry, Began: time.Now().UTC(), USD: r.USD, Result: running}
 	if r.previous() {
-		a.Previous = s.Previous
+		a.Previous, a.PreviousRegistry = s.Previous, s.PreviousRegistry
 	}
 	if err := s.add(s.runs, a); err != nil {
 		return false, err
@@ -534,14 +559,14 @@ func (s *session) clean(r *Run, a *Attempt, held *os.File) error {
 // expand makes the arguments of a command.
 func (s *session) expand(command string, a *Attempt, dir string) (args []string, err error) {
 	// An attempt of a different start keeps its own images and its own account.
-	values := map[string]string{"image": a.Image, "previous": a.Previous, "profile": a.Profile, "registry": a.Registry, "public_registry": s.PublicRegistry,
+	values := map[string]string{"image": a.Image, "previous": a.Previous, "profile": a.Profile, "registry": a.Registry, "previous_registry": a.PreviousRegistry, "public_registry": s.PublicRegistry,
 		"usd": strconv.FormatFloat(a.USD, 'f', -1, 64), "bin": s.Bin, "repo": s.Repo,
 		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
 	command = strings.NewReplacer(
 		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}",
 		"{program}", "-cli {cli} -home {home}",
 		"{readme}", "-cli {cli} -home {home} -profile {profile} -image {image} -registry {registry} -public-registry {public_registry} -repo {repo}",
-		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
+		"{start}", "profile={profile} registry={registry} previous_registry={previous_registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}").Replace(command)
 	for _, word := range strings.Fields(command) {
 		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {
 			m := place.FindStringSubmatch(name)

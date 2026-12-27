@@ -253,7 +253,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		for name, c := range a.containers {
 			_, digest, _ := strings.Cut(c.Image, "@")
-			containers = append(containers, object{"name": name, "imageDigest": digest, "imageRegistryId": c.Registry, "env": hunter})
+			containers = append(containers, object{"name": name, "image": platform.Shown(c.Image), "imageDigest": digest, "imageRegistryId": c.Registry, "env": hunter})
 		}
 		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances, "containerTemplates": containers})
 	case is("apps undeploy"):

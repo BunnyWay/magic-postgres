@@ -27,9 +27,10 @@ live table  OPTIONS   Shows the results. Starts nothing.
 live record OPTIONS -only TEST/RUN -result pass|fail -evidence FILE -gone FILE [-value NAME=NUMBER]...
                       Saves the result of a test by hand.
 OPTIONS: -image NAME:TAG@sha256:DIGEST -previous NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
-         -profile NAME -registry ID -public-registry ID
+         -profile NAME -registry ID -previous-registry ID -public-registry ID
          [-only TEST[/RUN],...] [-parallel 4] [-cli PATH] [-home PATH] [-repo .]
--image can also be bunnyway/magic-postgres:TAG@sha256:DIGEST, but only with -only quick-start,retention/default-days.
+An image is bunnyway/magic-postgres:TAG@sha256:DIGEST, or an older private one. -registry is the one of -image, and
+-previous-registry the one of -previous. For an image from Docker Hub, it is the same as -public-registry: Docker Hub without a login.
 The code is 0 if the verdict is pass, 1 for a failure, 2 for a wrong command, and 3 if a result is missing.
 `
 
@@ -53,6 +54,7 @@ func run(args []string, out, problems io.Writer) int {
 	flags.StringVar(&c.Root, "root", "", "")
 	flags.StringVar(&c.Profile, "profile", "", "")
 	flags.StringVar(&c.Registry, "registry", "", "")
+	flags.StringVar(&c.PreviousRegistry, "previous-registry", "", "")
 	flags.StringVar(&c.PublicRegistry, "public-registry", "", "")
 	flags.IntVar(&c.Parallel, "parallel", 4, "")
 	flags.StringVar(&c.CLI, "cli", "", "")

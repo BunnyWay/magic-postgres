@@ -6,7 +6,7 @@
   "region": "DE",
   "storage_region": "DE",
   "storage_tier": "ssd",
-  "image": "ghcr.io/bunnyway/magic-postgres-candidate:<tag>@sha256:<digest>",
+  "image": "bunnyway/magic-postgres:<tag>@sha256:<digest>",
   "data": "66GB",
   "allow_large": true,
   "volume": "100GB",

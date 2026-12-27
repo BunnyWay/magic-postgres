@@ -1,6 +1,6 @@
 #!/bin/bash
-# start.sh update|drill|tls|acme|tls-cleanup NAME=VALUE...
-# Makes the specification of one tool, and starts this tool. For tls, it also makes the second
+# start.sh update|drill|tls|acme|tls-cleanup|access NAME=VALUE...
+# Makes the specification of one tool, and starts this tool. access only proves who can read the images. For tls, it also makes the second
 # computer, and removes it. The folder tests has the calls. The READMEs of the tools explain each value.
 set -euo pipefail
 umask 077
@@ -9,15 +9,16 @@ for pair in "$@"; do declare "$pair"; done
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 spec=$folder/spec.json runs=$folder/runs witness=$folder/witness pause=${LIVE_PAUSE:-10}
 name=$witness/name pod=$witness/pod
+bunny=(env -i HOME="$home" NO_COLOR=1 PATH=/usr/bin:/bin "$cli") # Like the tools: only the login in the folder home.
 
-json() { timeout 60 "$cli" "$@" --profile "$profile" --output json </dev/null 2>/dev/null; }
+json() { timeout 60 "${bunny[@]}" "$@" --profile "$profile" --output json </dev/null 2>/dev/null; }
 
 # The second computer: an app in UK without an endpoint. Its name is on the disk before the deploy.
 witness_id() { jq -er .id "$witness/.bunny/app.json" 2>/dev/null; }
 make_witness() {
   local want have # The tool compares the version too, but only after this deploy.
   read -r want _ <"$repo/test/platform/testdata/help/version.txt"
-  have=$(timeout 60 "$cli" --version </dev/null 2>/dev/null) && read -r have _ <<<"$have" && [ "$have" = "$want" ] || { echo "the CLI does not have the version $want"; return 1; }
+  have=$(timeout 60 "${bunny[@]}" --version </dev/null 2>/dev/null) && read -r have _ <<<"$have" && [ "$have" = "$want" ] || { echo "the CLI does not have the version $want"; return 1; }
   mkdir "$witness"
   echo "mpg-tls-witness-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ')" >"$name"
   jq -n --arg name "$(<"$name")" --arg registry "$public_registry" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
@@ -40,7 +41,7 @@ make_witness() {
 inside() { # A session can close too early, so it tries three times.
   local try
   for try in 1 2 3; do
-    timeout "${limit:-30}" "$cli" apps console --id "$(witness_id)" --pod "$(<"$pod")" --container go --profile "$profile" -- sh -c "$1" </dev/null 2>/dev/null && return
+    timeout "${limit:-30}" "${bunny[@]}" apps console --id "$(witness_id)" --pod "$(<"$pod")" --container go --profile "$profile" -- sh -c "$1" </dev/null 2>/dev/null && return
   done
   return 1
 }
@@ -96,23 +97,55 @@ wait_for() {
 }
 
 public() { # The specification has the address of this computer, so it does not stay.
-  "$cli" apps endpoints add --help >"$folder/add.txt"
-  "$cli" apps endpoints remove --help >"$folder/remove.txt"
+  "${bunny[@]}" apps endpoints add --help >"$folder/add.txt"
+  "${bunny[@]}" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
     --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" '
     {profile: $profile, registry: $registry, minutes: 45, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
      allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}}' >"$spec"
 }
 
+# image_of NAME IMAGE REGISTRY CANARY makes the part of the specification for one image, with the
+# answer to a reader without a login. Docker Hub must give the exact manifest, and the private
+# registry must refuse. The tool decides.
+image_of() {
+  local code token manifest=''
+  if [[ $2 == bunnyway/magic-postgres:* ]]; then
+    manifest=$folder/$1-manifest.json
+    token=$(curl -q -sS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:bunnyway/magic-postgres:pull" | jq -r .token)
+    code=$(curl -q -sS -o "$manifest" -w '%{http_code}' -H "Authorization: Bearer $token" \
+      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+      "https://registry-1.docker.io/v2/bunnyway/magic-postgres/manifests/${2#*@}")
+  else
+    code=$(curl -q -sS -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:bunnyway/magic-postgres-candidate:pull")
+  fi
+  jq -n --arg image "$2" --arg registry "$3" --arg canary "$4" --arg manifest "$manifest" --argjson code "$code" --arg now "$(date -u +%FT%TZ)" \
+    '{image: $image, registry: $registry, manifest: $manifest, anonymous_status: $code, checked_at: $now, canary: $canary}'
+}
+
+access() {
+  local one
+  for one in "$image" "$previous"; do
+    case $one:$(image_of access "$one" '' '' | jq .anonymous_status) in
+    bunnyway/magic-postgres:*:200)
+      [ "$(sha256sum <"$folder/access-manifest.json")" = "${one#*@sha256:}  -" ] || { echo "Docker Hub has a different digest for $one"; return 1; }
+      json apps registries list | jq -e --arg id "$public_registry" \
+        'any(.[]; (.id | tostring) == $id and .public and .username == null and .hostname == "docker.io")' >/dev/null ||
+        { echo "The public registry is not the one of Docker Hub without a login"; return 1; }
+      ;;
+    ghcr.io/*:401 | ghcr.io/*:403) ;;
+    *) echo "A reader without a login gets the wrong answer for $one"; return 1 ;;
+    esac
+  done
+}
+
 case $what in
+access) access ;;
 update)
-  # The answer to a reader without a login. The tool wants 401 or 403.
-  code=$(curl -q -sS -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:bunnyway/magic-postgres-candidate:pull")
-  jq -n --arg initial "$previous" --arg target "$image" --argjson code "$code" --arg now "$(date -u +%FT%TZ)" \
-    --arg one "$previous_canary" --arg two "$canary" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" '
-    {profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial,
-     initial: {image: $initial, manifest: "", anonymous_status: $code, checked_at: $now, canary: $one},
-     target: {image: $target, manifest: "", anonymous_status: $code, checked_at: $now, canary: $two}}' >"$spec"
+  initial=$(image_of initial "$previous" "$previous_registry" "$previous_canary")
+  target=$(image_of target "$image" "$registry" "$canary")
+  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --argjson usd "$usd" \
+    '{profile: $profile, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target}' >"$spec"
   exec "$bin/update" run -case "$case" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
   ;;
 drill)

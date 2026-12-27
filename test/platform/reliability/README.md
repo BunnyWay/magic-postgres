@@ -22,7 +22,7 @@ Start it in the root of the repository:
 up=$HOME/.local/state/magic-postgres-reliability    # not in a repository, and not below a .env
 mkdir -p -m 700 "$up/runs"
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 track=persistence    # or s3-outage, sidecar, no-volume, events. For events and moves, add -public-registry with the ID of DockerHub Public
 
 "$up/reliability" plan -track $track -profile default -registry REGISTRY_ID -image $image -allowance-usd 2
@@ -62,7 +62,7 @@ A second container has `postgres:19-alpine`. `pg_basebackup` copies its files to
 Set `image` to the image that you want to test. Look at the plan first: use `plan` with the options before `-root`.
 
 ```sh
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 "$up/reliability" run -track soak -profile default -registry REGISTRY_ID -image $image -allowance-usd 5 \
   -load-minutes 1440 -minutes 1620 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" -cleanup-minutes 120
 

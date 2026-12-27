@@ -26,7 +26,7 @@ go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the e
 
 ## The live run
 
-`IMAGE` is the private candidate, `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST`.
+`IMAGE` is `bunnyway/magic-postgres:TAG@sha256:DIGEST`.
 
 ```sh
 up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1"    # a new folder for each run

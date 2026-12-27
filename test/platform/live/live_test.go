@@ -78,7 +78,7 @@ func TestComplete(t *testing.T) {
 			open++
 		case "end":
 			open--
-		case "cleanup", "unknown":
+		case "cleanup", "unknown", "wrong":
 			t.Errorf("unexpected: %s", call)
 		}
 		if open > r.Config.Parallel {
@@ -110,7 +110,7 @@ func TestComplete(t *testing.T) {
 	must(0, os.Remove(old))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
 	must(0, os.WriteFile(old, evidence, 0o600))
-	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-a123456789ab.md"))))
+	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-"+digest(r.Image)[7:19]+"-public.md"))))
 	for _, want := range []string{"Verdict: **pass**", "lost_window_s 4.945", "archive_delay_s 14.2", "| yes, evidence |"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the table does not have %q:\n%s", want, text)
@@ -198,35 +198,93 @@ func TestDifferentDigest(t *testing.T) {
 	}
 }
 
-// TestPublicImage does the two runs of the README with the image on Docker Hub. It can have the
-// digest of the candidate, but the result of the candidate does not count for it.
-func TestPublicImage(t *testing.T) {
+// TestPlaces uses the same digest from both places. A result from one place does not count for
+// the other one, because the pull is different.
+func TestPlaces(t *testing.T) {
 	r := newRig(t)
-	r.Only = []string{"quick-start", "retention/default-days"}
-	results := map[string]string{"quick-start/readme": passed, "retention/default-days": passed}
+	r.Only = []string{"retention/default-days", "restore/interrupted"}
+	results := map[string]string{"retention/default-days": passed, "restore/interrupted": passed}
 	r.want(r.start(t.Context()), "open", results)
 	r.calls()
-	r.Image = strings.Replace(r.Image, platform.Repository, "bunnyway/magic-postgres", 1)
+	public := r.Image
+	r.Image, r.Registry = strings.Replace(public, platform.PublicRepository, platform.Repository, 1), "42"
 	r.want(r.start(t.Context()), "open", results)
 	calls := r.calls()
-	for _, want := range []string{"start quick-start-readme", "start retention-default-days"} {
+	for _, want := range []string{"start retention-default-days", "start restore-interrupted"} {
 		if !slices.Contains(calls, want) {
 			t.Errorf("%q is missing in %q", want, calls)
 		}
 	}
-	for _, only := range [][]string{nil, {"basic"}, {"quick-start", "tls"}} {
-		r.Only = only
-		if _, err := r.Start(t.Context(), must(List())); err == nil || !strings.Contains(err.Error(), "only the runs with the commands of the README") {
-			t.Errorf("%q: got %v", only, err)
+	for _, image := range []string{public, r.Image} { // The retention tool leaves out the tag.
+		if short := strings.Replace(image, ":19.0-v2.rc1", "", 1); !same(short, image) || same(short, public) == same(short, r.Image) {
+			t.Errorf("%s is not only the same as its own image", short)
 		}
 	}
-	if calls := r.calls(); calls[0] != "" {
-		t.Errorf("started: %q", calls)
+
+	for name, x := range map[string]struct {
+		change func(*Config)
+		want   string
+	}{
+		"both from Docker Hub": {func(c *Config) {
+			c.Previous, c.PreviousRegistry = strings.Replace(c.Previous, platform.Repository, platform.PublicRepository, 1), "7"
+		}, ""},
+		"no registry for the previous image":    {func(c *Config) { c.PreviousRegistry = "" }, "each registry a number"},
+		"a private registry for Docker Hub":     {func(c *Config) { c.Registry = "42" }, "needs the public registry"},
+		"the public registry for the older one": {func(c *Config) { c.PreviousRegistry = "7" }, "needs a different one"},
+		"a different repository":                {func(c *Config) { c.Image = strings.Replace(c.Image, "bunnyway", "other", 1) }, "need the form"},
+		"no tag":                                {func(c *Config) { c.Image = strings.Replace(c.Image, ":19.0-v2.rc1", "", 1) }, "need the form"},
+		"a different host":                      {func(c *Config) { c.Image = "ghcr.io/" + c.Image }, "need the form"},
+	} {
+		c := newRig(t).Config
+		x.change(&c)
+		if err := c.Check(); x.want == "" && err != nil || x.want != "" && (err == nil || !strings.Contains(err.Error(), x.want)) {
+			t.Errorf("%s: got %v", name, err)
+		}
 	}
-	r.Previous = r.Image
-	if r.Check() == nil {
-		t.Error("the previous image must be a candidate")
+}
+
+// TestAccess gives each wrong answer about the readers. No run starts, also not one whose own
+// tool does not ask. The cleanup of an earlier attempt does not wait for a good answer.
+func TestAccess(t *testing.T) {
+	r := newRig(t)
+	r.Only = []string{"restore/interrupted"}
+	for mode, want := range map[string]string{"registry with a login": "without a login", "private image": "wrong answer for bunnyway/",
+		"other digest": "different digest", "public package": "wrong answer for ghcr.io/"} {
+		r.out.Reset()
+		r.mode("access", mode)
+		r.want(r.start(t.Context()), "open", map[string]string{"restore/interrupted": "missing"})
+		if calls := r.calls(); calls[0] != "" || !strings.Contains(r.out.String(), want) {
+			t.Errorf("%s: started %q\n%s", mode, calls, r.out)
+		}
 	}
+	r.mode("access", "")
+	r.mode("restore-interrupted", "left")
+	r.start(t.Context())
+	r.calls()
+	r.mode("access", "private image")
+	r.mode("restore-interrupted", "")
+	if report := r.start(t.Context()); len(report.Left) != 0 || !slices.Equal(r.calls(), []string{"cleanup restore-interrupted"}) {
+		t.Errorf("left: %q\n%s", report.Left, r.out)
+	}
+}
+
+// TestOtherRegistry changes the registry of the previous image, and then the profile. Only the
+// runs that used the old one start again.
+func TestOtherRegistry(t *testing.T) {
+	r := newRig(t)
+	r.Only = []string{"update/plain"}
+	r.want(r.start(t.Context()), "open", map[string]string{"update/plain": passed})
+	r.calls()
+	t.Setenv("STANDIN_PRIVATE", "43")
+	r.PreviousRegistry = "43"
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"update/plain": "missing", "update/persistence-previous": "missing", "update/persistence": passed})
+	r.want(r.start(t.Context()), "open", map[string]string{"update/plain": passed})
+	want := []string{"start update-persistence-previous", "end update-persistence-previous", "start update-plain", "end update-plain"}
+	if calls := r.calls(); !slices.Equal(calls, want) {
+		t.Errorf("got %q", calls)
+	}
+	r.Profile = "other"
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"update/persistence": "missing"})
 }
 
 // TestChangedReadme changes the README, but not the image. Only the runs with its commands start again.
@@ -237,6 +295,9 @@ func TestChangedReadme(t *testing.T) {
 		put(filepath.Join(repo, name), string(must(os.ReadFile(filepath.Join(r.Repo, name)))))
 	}
 	must(0, os.CopyFS(filepath.Join(repo, "templates"), os.DirFS(filepath.Join(r.Repo, "templates"))))
+	const script = "test/platform/live/start.sh"
+	must(0, os.MkdirAll(filepath.Join(repo, filepath.Dir(script)), 0o700))
+	must(0, os.Symlink(filepath.Join(r.Repo, script), filepath.Join(repo, script)))
 	r.Repo, r.Only = repo, []string{"quick-start", "retention/default-days", "crash/fast"}
 	results := map[string]string{"quick-start/readme": passed, "retention/default-days": passed, "crash/fast": passed}
 	r.want(r.start(t.Context()), "open", results)

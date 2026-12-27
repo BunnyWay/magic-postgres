@@ -28,15 +28,14 @@ const (
 	client     = "app"
 	volumeName = "postgres-data"
 	volumeGB   = 1
-	// privacyAge is how old the proof can be that the package is private.
-	privacyAge = 24 * time.Hour
-	maxFile    = 4 << 20
+	// accessAge is how old the answer to a reader without a login can be.
+	accessAge = 24 * time.Hour
+	maxFile   = 4 << 20
 )
 
 // Spec is what the operator selects. It has no field for a secret.
 type Spec struct {
 	Profile   string  `json:"profile"`
-	Registry  string  `json:"registry"`
 	Minutes   int     `json:"minutes"`
 	Allowance float64 `json:"allowance_usd"`
 	Initial   Image   `json:"initial"`
@@ -66,11 +65,15 @@ func (s Spec) backups() bool { return s.Case != Plain }
 type Image struct {
 	// Name is NAME:TAG@sha256:DIGEST.
 	Name string `json:"image"`
-	// Manifest is a file with the exact bytes that the registry has for the digest. It
-	// can be empty: the persistence run proves the digest, and Build in Revision proves
-	// that the two images are different. The file only shows a mistake before the start.
+	// Registry is the ID of the registry of this image in the account.
+	Registry string `json:"registry"`
+	// Manifest is a file with the exact bytes that the registry has for the digest. For the
+	// image on Docker Hub, it is the answer to a reader without a login. For a private image,
+	// it can be empty: the persistence run proves the digest, and Build in Revision proves
+	// that the two images are different. The file then only shows a mistake before the start.
 	Manifest string `json:"manifest"`
-	// Anonymous is the HTTP status for a reader without a login, at the time Checked.
+	// Anonymous is the HTTP status for a reader without a login, at the time Checked. Docker
+	// Hub must give the image, and the private registry must refuse.
 	Anonymous int       `json:"anonymous_status"`
 	Checked   time.Time `json:"checked_at"`
 	// Canary is evidence/summary.json of a passed persistence run with this image.
@@ -116,7 +119,7 @@ func (s Spec) config(i Image) reliability.Config {
 	if s.backups() {
 		track = reliability.S3Outage // The one with a zone.
 	}
-	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: s.Registry,
+	return reliability.Config{Track: track, Profile: s.Profile, Image: i.Name, Registry: i.Registry,
 		Minutes: s.Minutes, Allowance: s.Allowance}
 }
 
@@ -128,9 +131,6 @@ func (s Spec) Check(class string, now time.Time) error {
 	if !slices.Contains(Cases, s.Case) {
 		add(fmt.Sprintf("the case must be one of %v", Cases))
 	}
-	if !registryID.MatchString(s.Registry) {
-		add("the registry needs its number from the account")
-	}
 	if s.Rollback == "" || s.Rollback != s.Initial.Name {
 		add("rollback: give the complete name of the initial image again")
 	}
@@ -141,6 +141,10 @@ func (s Spec) Check(class string, now time.Time) error {
 	var parts [2][]string
 	for n, i := range []Image{s.Initial, s.Target} {
 		name := []string{"initial", "target"}[n]
+		if !registryID.MatchString(i.Registry) {
+			add(name + ": the registry needs its number from the account")
+			continue
+		}
 		if err := s.config(i).Check(); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", name, err))
 			continue
@@ -149,11 +153,14 @@ func (s Spec) Check(class string, now time.Time) error {
 		if parts[n], err = i.manifest(); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", name, err))
 		}
-		if i.Anonymous != 401 && i.Anonymous != 403 {
+		switch {
+		case !platform.Public(i.Name) && i.Anonymous != 401 && i.Anonymous != 403:
 			add(name + ": there is no proof that the package is private")
+		case platform.Public(i.Name) && (i.Anonymous != 200 || i.Manifest == ""):
+			add(name + ": there is no proof that a reader without a login gets the image from Docker Hub")
 		}
-		if age := now.Sub(i.Checked); age < 0 || age > privacyAge {
-			add(name + ": the proof that the package is private is older than 24 hours, or has no correct time")
+		if age := now.Sub(i.Checked); age < 0 || age > accessAge {
+			add(name + ": the answer to a reader without a login is older than 24 hours, or has no correct time")
 		}
 		if runs[n], err = s.canary(i, class); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", name, err))
@@ -233,7 +240,7 @@ func (s Spec) canary(i Image, class string) (string, error) {
 		return "", platform.Plain("the persistence run did not pass")
 	case c.Cleanup != "complete" || !l.Closed || l.App.State != reliability.Gone || l.App.ID == "" || l.App.Volume == "":
 		return "", platform.Plain("the persistence run has no complete cleanup")
-	case l.Config.Image != i.Name || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
+	case l.Config.Image != i.Name || l.Config.Registry != i.Registry || l.Config.Profile != s.Profile:
 		return "", platform.Plain("the persistence run had a different image, registry, or profile")
 	}
 	return l.Run, nil
@@ -248,16 +255,16 @@ const (
 
 // settings returns bunny.jsonc. The app in the same pod is a loop in the initial image,
 // because its digest is proven. An update never changes it.
-func (s Spec) settings(l *reliability.Ledger, image, endpoint string) ([]byte, error) {
+func (s Spec) settings(l *reliability.Ledger, i Image, endpoint string) ([]byte, error) {
 	type object = map[string]any
 	env := object{"POSTGRES_PASSWORD": secretPassword, "BACKUPS": "off"}
-	containers := object{database: object{"image": image, "registry": s.Registry, "endpoints": []string{}, "env": env,
+	containers := object{database: object{"image": i.Name, "registry": i.Registry, "endpoints": []string{}, "env": env,
 		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}}}}
 	if s.backups() {
 		// Like a customer, the run gives no BACKUP_NAME.
 		env["BACKUPS"], env["BACKUP_PASSPHRASE"] = "on", secretPassphrase
 		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, secretKey
-		containers[client] = object{"image": s.Initial.Name, "registry": s.Registry, "endpoints": []string{},
+		containers[client] = object{"image": s.Initial.Name, "registry": s.Initial.Registry, "endpoints": []string{},
 			"command": []string{"tini", "--", "bash", "-c", beatScript},
 			"env":     object{"PGHOST": "localhost", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
 	}
@@ -269,9 +276,9 @@ func (s Spec) settings(l *reliability.Ledger, image, endpoint string) ([]byte, e
 
 // containers are the exact containers that must run with this image of the database.
 func (s Spec) containers(i Image) []platform.TargetContainer {
-	list := []platform.TargetContainer{{Name: database, Image: i.Name, Registry: s.Registry}}
+	list := []platform.TargetContainer{{Name: database, Image: i.Name, Registry: i.Registry}}
 	if s.backups() {
-		list = append(list, platform.TargetContainer{Name: client, Image: s.Initial.Name, Registry: s.Registry})
+		list = append(list, platform.TargetContainer{Name: client, Image: s.Initial.Name, Registry: s.Initial.Registry})
 	}
 	return list
 }
@@ -282,7 +289,7 @@ func (s Spec) Plan(now time.Time) (string, error) {
 		return "", err
 	}
 	l := s.ledger("RUN", reliability.ClassPlatform)
-	text, err := s.settings(l, s.Initial.Name, "S3_ENDPOINT_OF_THE_ZONE")
+	text, err := s.settings(l, s.Initial, "S3_ENDPOINT_OF_THE_ZONE")
 	if err != nil {
 		return "", err
 	}

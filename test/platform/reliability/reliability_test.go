@@ -22,7 +22,7 @@ var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
 	c := Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
-		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
+		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 	switch t {
 	case Soak:
 		c.Load = 1
@@ -336,7 +336,7 @@ func TestRefusedConfig(t *testing.T) {
 		"long load":          func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
 		"no time":            func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
 		"allowance":          func(c *Config) { c.Allowance = 0 },
-		"tag only":           func(c *Config) { c.Image = platform.Repository + ":latest" },
+		"tag only":           func(c *Config) { c.Image = platform.PublicRepository + ":latest" },
 		"image":              func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
 		"no public registry": func(c *Config) { c.Track = Moves },
 		"public registry":    func(c *Config) { c.PublicRegistry = "4321" },
