@@ -4,7 +4,7 @@ One disposable app gets a public Anycast address for a short time. The run prove
 
 The package has two commands:
 
-- `tls run` proves `ALLOWED_IPS` with an own certificate and a second computer. **It passed on Magic Containers with earlier images.** A new digest needs its own run.
+- `tls run` proves `ALLOWED_IPS` with an own certificate and a second computer, and then the [change of this certificate](#change-of-the-own-certificate). **It passed on Magic Containers with earlier images.** A new digest needs its own run.
 - `tls acme` proves the [automatic certificate](#automatic-certificate) in four cases. **State: tested with stand-ins only.**
 
 ## What it proves
@@ -12,13 +12,27 @@ The package has two commands:
 | Step | Proof |
 |---|---|
 | Private app | Exact app, image, and volume. No endpoint. Postgres shows the certificate of the run. Its rules have only the pod and one address. |
+| Files | Two good pairs and a wrong one are on the volume. Nothing uses them yet. |
 | Open the port | Exactly one endpoint of the container `db`: Anycast, `ssl` null, only `5432→5432`, one public IPv4 address |
 | First computer | Login with TLS, `verify-full`, the exact certificate, and the password. Same database as inside the app. The server sees exactly the address on the list. |
 | Check of the server | The client refuses a different authority and a different name |
 | No TLS | The server refuses before the password |
 | Wrong password | The server refuses |
 | Second computer | The exact server refuses its public address, with and without TLS |
+| Certificate from files | The complete chain arrives outside. A client that knows only the root logs in with `verify-full`. |
+| Change of both files | `MP608` with the new fingerprint. A new client gets the new certificate. Postgres did not stop. |
+| Wrong pair | `MP607` with the reason. The certificate from before stays, and a client logs in. |
 | End | No endpoint, no app, no volume. The public address does not show the server of the run. |
+
+### Change of the own certificate
+
+The last three steps use the same app. `certificate_change` in the result is `proven` only after all three.
+
+- **The chain** has two certificates: the one of the server, and the one of an authority between it and the root. The run compares both fingerprints. The client knows only the root.
+- **The settings:** the app starts with `TLS_CERTIFICATE` and `TLS_KEY`. One change of the settings replaces them with `TLS_CERTIFICATE_FILE` and `TLS_KEY_FILE`. This starts a new container. The later changes of the files do not.
+- **Without a stop:** a connection from before the change still answers, also after the wrong pair. It and each new login show the same start time of Postgres.
+- **The wrong pair** is a new certificate with the key of a different one.
+- **The keys** are made in the container, and never leave it. The run reads only their public parts.
 
 ## Results
 
@@ -74,8 +88,8 @@ The [command for all live tests](../README.md#live-tests-of-a-release) also does
 
 [`start.sh`](../live/start.sh) does these steps:
 
-1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds `tls` from the source, in more than 300 parts, because a command of `apps console` has 1024 bytes at most. This takes 5 to 10 minutes, before the port opens.
-2. It writes the specification, and starts `tls run`. The port is open for about 30 seconds.
+1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds `tls` from the source, in more than 300 parts, because a command of `apps console` has 1024 bytes at most. This takes 3 to 10 minutes, before the port opens.
+2. It writes the specification, and starts `tls run`. The port is open for about 2 minutes.
 3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a password, a key, or the address of a client.
 4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.
 
@@ -128,12 +142,12 @@ The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json
 - The app of `tls run` starts private. The only command that opens its port has a fixed form, and starts one time. The app of `tls acme` has its endpoint from the start, because one command cannot add both ports.
 - The list has exactly one address, and never a different one. A refused correct client ends the run.
 - The client has no weaker mode. It sends the password only to a server with the exact certificate. Before the one of the authority, this is the self-signed one that the server shows.
-- The certificate of `tls run` is from an authority that exists only in the run, for one name with `.test`.
+- The certificates of `tls run` are from authorities that exist only in the run, for one name with `.test`.
 - `permitted` in `driver.go` has every command. All others stop the run.
 - The endpoint goes first, then the app and the volume. If the first part fails, the deletion of the app follows anyway.
 - An app is gone only after the 404 of the API for its exact ID. A failed list proves nothing.
 - Secrets are only in `private`, with mode 600, until the deployment ends.
-- The result has only numbers from the log, and they never decide. They mean something only if `state` is `counted`.
+- `log_counts` has only numbers from the log, and they never decide. They mean something only if `state` is `counted`. Only `MP607` and `MP608` decide.
 
 ## Facts of the platform
 
@@ -142,9 +156,9 @@ From earlier runs. The times are examples, and not limits.
 | Question | Answer |
 |---|---|
 | Does a new endpoint start a new pod? | No. The pod was the same before and after. |
-| Does a certificate with many lines arrive unchanged? | Yes, the certificate and its key. A chain of several certificates is not tested. |
+| Does a certificate with many lines arrive unchanged in a setting? | Yes, the certificate and its key. A chain is tested only from files, and not in `TLS_CERTIFICATE`. |
 | Does the server see the real address of a client? | Yes, for IPv4 |
-| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In a different run, the first login worked 20 seconds after the first look. |
+| How long does an address need to open? | It was in the list 2 seconds after the start of the command, and answered 1 second later. In a different run, the first login worked 20 seconds after the first look. **One time it did not answer in 10 minutes,** and the run failed. The same command then passed with a new app. |
 | How long does it need to close? | 3 to 4 seconds after the start of the removal |
 | Can one app have two Anycast endpoints? | No: `Only one Anycast endpoint is allowed per application.` One endpoint can have several ports, but only from `bunny.jsonc`. `apps endpoints add` knows one port. |
 | Does the address lead to a new pod at once? | No. After new settings, Postgres was ready more than 20 seconds before the address led to it. |
@@ -163,5 +177,6 @@ go test -race -short ./test/platform/tls/...    # less than a minute, no Docker,
 
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
 The stand-in for the list has the recorded form.
+`TestOwnFaults` breaks the change of the certificate, one fact at a time. The scripts for the files really run, with `bash` and `openssl` of this computer.
 `TestACME` does each case, and breaks one fact at a time. `TestACMEStop` interrupts each case.
 The test `old simulated form` keeps the form from before the preflight, and the run refuses it.

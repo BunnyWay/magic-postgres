@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -68,6 +69,11 @@ type fake struct {
 	passwords, logins int
 	// open is the last app that was public.
 	open *fakeApp
+	// own has the files of ownDir. seen is the last pair that the image found there, and said
+	// has its messages about them.
+	own  string
+	seen [2]string
+	said []string
 	// production permits an app that asks the production directory of Let's Encrypt.
 	production bool
 }
@@ -224,6 +230,19 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			f.apps = slices.DeleteFunc(f.apps, func(x *fakeApp) bool { return x == a })
 		}
 		return hunter, 0
+	case is("apps env push"):
+		file, _ := os.ReadFile(args[3])
+		a.env, a.started, f.seen = maps.Clone(a.env), a.started+"1", [2]string{} // A new container.
+		for line := range strings.Lines(string(file)) {
+			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+			a.env[name] = value
+		}
+		a.pod++
+		f.look(a)
+		f.said = nil // The first pair is no change.
+		return hunter, 0
+	case is("apps console") && strings.Contains(args[len(args)-1], ownDir) && strings.HasSuffix(args[slices.Index(args, "--pod")+1], a.podName()):
+		return f.script(a, args[len(args)-1])
 	case is("apps console"):
 		if args[slices.Index(args, "--pod")+1] != a.podName() || !strings.Contains(args[len(args)-1], factsScript) {
 			return hunter, 1
@@ -244,6 +263,59 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return strings.ReplaceAll(out+"@tls exit=0\n", "\n", "\r\n"), 0
 	}
 	return hunter, 1
+}
+
+// ownFolders is the parent of the folders for ownDir. TestMain removes it.
+var ownFolders string
+
+// script really runs a script for the files, in a folder of this computer. Then the image
+// looks at the files.
+func (f *fake) script(a *fakeApp, script string) (string, int) {
+	if f.own == "" {
+		f.own, _ = os.MkdirTemp(ownFolders, "")
+	}
+	out, err := exec.Command("bash", "-c", strings.ReplaceAll(script, ownDir, f.own)).Output()
+	if err != nil {
+		return hunter, 1
+	}
+	f.look(a)
+	return string(out), 0
+}
+
+// look is one look of the image at the files.
+func (f *fake) look(a *fakeApp) {
+	certificate, _ := os.ReadFile(filepath.Join(f.own, "certificate.pem"))
+	key, _ := os.ReadFile(filepath.Join(f.own, "key.pem"))
+	now := [2]string{string(certificate), string(key)}
+	if a.env["TLS_CERTIFICATE_FILE"] != ownDir+"/certificate.pem" || a.env["TLS_KEY_FILE"] != ownDir+"/key.pem" || a.env["TLS_CERTIFICATE"]+a.env["TLS_KEY"] != "" || now == f.seen {
+		return
+	}
+	first := f.seen[0] == ""
+	f.seen = now
+	pair, err := tls.X509KeyPair(certificate, key)
+	if err != nil {
+		if f.fault != "no MP607" {
+			f.said = append(f.said, "[magic] WARNING MP607: SIMULATED", "[magic] - The reason: the private key does not belong to the first certificate.")
+		}
+		if f.fault != "wrong pair ends the old one" {
+			return
+		}
+		p, _ := newPair(serverName(a.name[8:16]), time.Now())
+		now = [2]string{p.certificate, p.key}
+	} else {
+		if f.fault != "no MP608" {
+			f.said = append(f.said, "[magic] INFO MP608: SIMULATED")
+		}
+		f.said = append(f.said, "[magic] - The SHA-256 fingerprint is "+fingerprint(pair.Certificate[0])+".")
+	}
+	switch {
+	case first:
+	case f.fault == "certificate stays":
+		return
+	case strings.HasPrefix(f.fault, "Postgres stops"):
+		a.started += "1"
+	}
+	a.secrets["SECRET_TLS_CERTIFICATE"], a.secrets["SECRET_TLS_KEY"] = now[0], now[1]
 }
 
 func (a *fakeApp) podName() string { return fmt.Sprintf("pod-%s-%d", a.id, a.pod) }
@@ -289,7 +361,7 @@ func (f *fake) deploy(dir string) (string, int) {
 		return hunter, 1
 	}
 	f.number++
-	a := &fakeApp{env: db.Env, ports: strings.Join(ports, ", "), id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry,
+	a := &fakeApp{env: db.Env, ports: strings.Join(ports, ", "), id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, started: "1",
 		allow: db.Env["ALLOWED_IPS"], secrets: map[string]string{}}
 	a.volume = "volume-" + a.id
 	for n := range db.Endpoints {
@@ -306,18 +378,21 @@ func (f *fake) deploy(dir string) (string, int) {
 }
 
 func (f *fake) logs(path string) (string, int) {
-	switch f.fault {
-	case "log form":
+	word, _, _ := strings.Cut(path[strings.Index(path, "=")+1:], "&")
+	counts := slices.ContainsFunc(needles[:], func(n [2]string) bool { return n[0] == word })
+	switch {
+	case !counts: // These faults are only for LogCounts.
+	case f.fault == "log form":
 		return "<html>" + hunter, 0
-	case "log error":
+	case f.fault == "log error":
 		return hunter, 1
-	case "log silent":
+	case f.fault == "log silent":
 		return "[]", 0
 	}
 	list := []object{}
-	for _, l := range []string{"password " + hunter, "[magic] INFO MP605: Computers outside the app can connect.",
-		`FATAL:  no pg_hba.conf entry for host "` + first + `", user "postgres"`, `FATAL:  password authentication failed for user "postgres"`} {
-		if word, _, _ := strings.Cut(path[strings.Index(path, "=")+1:], "&"); strings.Contains(l, word) {
+	for _, l := range append(slices.Clone(f.said), "password "+hunter, "[magic] INFO MP605: Computers outside the app can connect.",
+		`FATAL:  no pg_hba.conf entry for host "`+first+`", user "postgres"`, `FATAL:  password authentication failed for user "postgres"`) {
+		if strings.Contains(l, word) {
 			list = append(list, object{"message": object{"text": l}})
 		}
 	}
@@ -407,6 +482,9 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 		if err != nil {
 			return
 		}
+		if f.fault == "chain is cut" {
+			own.Certificate = own.Certificate[:1]
+		}
 		conn.Write([]byte("S"))
 		secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{own}})
 		if secure.Handshake() != nil {
@@ -452,6 +530,15 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 			return
 		}
 		if q, ok := m.(*pgproto3.Query); !ok || q.String != sessionQuery {
+			return
+		}
+		// A new start ends each connection from before it.
+		f.mu.Lock()
+		started := f.open.started
+		f.mu.Unlock()
+		if f.fault == "Postgres stops, but a connection continues" {
+			a.started = started
+		} else if started != a.started {
 			return
 		}
 		id := system

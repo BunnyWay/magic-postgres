@@ -2,6 +2,10 @@ package tls
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json/v2"
 	"io/fs"
 	"net"
@@ -20,6 +24,13 @@ import (
 )
 
 const simulated = "simulated"
+
+func TestMain(m *testing.M) {
+	ownFolders, _ = os.MkdirTemp("", "")
+	code := m.Run()
+	os.RemoveAll(ownFolders)
+	os.Exit(code)
+}
 
 func write(t *testing.T, text string) string {
 	t.Helper()
@@ -153,7 +164,7 @@ func TestPass(t *testing.T) {
 	d := driver(f)
 	helper(t, f, d, second, nil)
 	s, err := d.Run(t.Context(), root(t), spec(t))
-	if err != nil || s.Result != Pass || s.Denial != "proven" || len(s.Passed) != 9 || s.Endpoint != endRemoved || s.Cleanup != "complete" {
+	if err != nil || s.Result != Pass || s.Denial != "proven" || s.Change != "proven" || len(s.Passed) != 13 || s.Endpoint != endRemoved || s.Cleanup != "complete" {
 		t.Fatalf("%+v %v", s, err)
 	}
 	// A simulation never says something about the platform.
@@ -163,8 +174,9 @@ func TestPass(t *testing.T) {
 	if want := (LogCounts{State: "counted", Open: 1, NoRule: 1, WrongPassword: 1}); s.Logs != want {
 		t.Errorf("%+v", s.Logs)
 	}
-	// Two correct logins and one wrong password. All other clients stop before it.
-	if f.logins != 2 || f.passwords != 3 {
+	// Six correct logins, one wrong password, and three looks at a chain that end before the
+	// password. All other clients stop earlier.
+	if f.logins != 6 || f.passwords != 10 {
 		t.Errorf("%d logins, %d starts of a login", f.logins, f.passwords)
 	}
 	clean(t, f, d)
@@ -225,7 +237,7 @@ func TestPartial(t *testing.T) {
 				c.Witness = 1
 			}
 			s, err := d.Run(t.Context(), root(t), c)
-			if err != nil || s.Result != Partial || s.Denial != "not-proven" || s.SourceIP != "not-claimed" || len(s.Passed) != 8 ||
+			if err != nil || s.Result != Partial || s.Denial != "not-proven" || s.SourceIP != "not-claimed" || s.Change != "proven" || len(s.Passed) != 12 ||
 				!strings.Contains(strings.Join(s.Missing, "\n"), x.missing) {
 				t.Fatalf("%+v %v", s, err)
 			}
@@ -293,6 +305,32 @@ func TestFaults(t *testing.T) {
 			// Without the correct server, the password must stay here.
 			if (x.fault == "no tls" || x.fault == "other certificate") && f.passwords > 0 {
 				t.Error("a client started a login with a wrong server")
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestOwnFaults breaks the change of the certificate in files. Each fault must fail the run,
+// and leave nothing.
+func TestOwnFaults(t *testing.T) {
+	for fault, want := range map[string]string{
+		"chain is cut":      "the chain is not complete: the server shows 1 certificates",
+		"certificate stays": "does not show the expected certificate",
+		"no MP608":          "the log does not have: [magic] INFO MP608:",
+		"Postgres stops":    "the connection from before the change ended",
+		"Postgres stops, but a connection continues": "Postgres started again",
+		"no MP607":                    "the log does not have: [magic] WARNING MP607:",
+		"wrong pair ends the old one": "does not show the expected certificate",
+	} {
+		t.Run(fault, func(t *testing.T) {
+			f := newFake()
+			f.fault = fault
+			d := driver(f)
+			helper(t, f, d, second, nil)
+			s, err := d.Run(t.Context(), root(t), spec(t))
+			if err == nil || !strings.Contains(err.Error(), want) || s.Result != Fail || s.Change != "not-proven" || s.Endpoint != endRemoved || s.Cleanup != "complete" {
+				t.Fatalf("%+v %v", s, err)
 			}
 			clean(t, f, d)
 		})
@@ -409,7 +447,7 @@ func TestLostAnswers(t *testing.T) {
 
 // TestStop ends the run at different moments. The cleanup must always finish.
 func TestStop(t *testing.T) {
-	for _, at := range []string{"apps deploy", "apps console", "endpoints add", "/logs?"} {
+	for _, at := range []string{"apps deploy", "apps console", "endpoints add", "genpkey", "echo put=1", "apps env push", "echo put=2", "/logs?search=MP608", "echo put=3", "/logs?search=MP605"} {
 		t.Run(at, func(t *testing.T) {
 			f := newFake()
 			ctx, cancel := context.WithCancel(t.Context())
@@ -421,7 +459,7 @@ func TestStop(t *testing.T) {
 			d := driver(f)
 			helper(t, f, d, second, nil)
 			s, _ := d.Run(ctx, root(t), spec(t))
-			if s.Cleanup != "complete" || (s.Result == Pass) != (at == "/logs?") {
+			if s.Cleanup != "complete" || (s.Result == Pass) != (at == "/logs?search=MP605") {
 				t.Fatalf("%+v", s)
 			}
 			clean(t, f, d)
@@ -562,7 +600,7 @@ func TestWitnessRefuses(t *testing.T) {
 	}
 }
 
-// TestCertificate shows that the image accepts the pair, and that its authority can
+// TestCertificate shows that the image accepts the pair and the chain, and that its authority can
 // sign nothing else.
 func TestCertificate(t *testing.T) {
 	name := serverName("00000001")
@@ -573,6 +611,21 @@ func TestCertificate(t *testing.T) {
 	m, err := tlsconfig.Parse([]byte(p.certificate), []byte(p.key), time.Now())
 	if err != nil || m.Fingerprint() != p.print || m.Trust(nil, time.Now()) == tlsconfig.TrustPublic {
 		t.Fatalf("%v", err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, chains, err := newChains(name, time.Now(), []*ecdsa.PublicKey{&key.PublicKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := tlsconfig.Parse([]byte(chains[0].text), []byte(block("PRIVATE KEY", private)), time.Now()); err != nil || m.Fingerprint() != chains[0].leaf {
+		t.Errorf("the image refuses the chain: %v", err)
 	}
 	if strings.Contains(p.ca+p.certificate, "PRIVATE") || strings.ContainsAny(p.certificate+p.key, "\"\\#") {
 		t.Error("the certificate has a key, or a character that .env does not keep")
