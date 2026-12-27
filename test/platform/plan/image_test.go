@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 type registry struct {
@@ -29,7 +31,7 @@ func TestCheckImage(t *testing.T) {
 	at := func(repository, manifest string) string {
 		return fmt.Sprintf("%s:v1@sha256:%x", repository, sha256.Sum256([]byte(manifest)))
 	}
-	name := func(manifest string) string { return at(PublicRepository, manifest) }
+	name := func(manifest string) string { return at(platform.PublicRepository, manifest) }
 	for _, manifest := range []string{single, index} {
 		image := name(manifest)
 		c, err := checkImage(t.Context(), registry{manifest: manifest, anonymous: true}, image, "test", day)
@@ -48,7 +50,7 @@ func TestCheckImage(t *testing.T) {
 		"login":            {registry{manifest: single}, name(single)},
 		"other repository": {registry{manifest: single, anonymous: true}, at("bunnyway/other", single)},
 		"registry is down": {registry{manifest: single, anonymous: true, err: errors.New("password=x")}, name(single)},
-		"tag":              {registry{manifest: single, anonymous: true}, PublicRepository + ":latest"},
+		"tag":              {registry{manifest: single, anonymous: true}, platform.PublicRepository + ":latest"},
 		"no manifest":      {registry{manifest: `{}`, anonymous: true}, name(`{}`)},
 		"index is empty":   {registry{manifest: strings.ReplaceAll(index, "linux", "unknown"), anonymous: true}, name(strings.ReplaceAll(index, "linux", "unknown"))},
 		"no layer":         {registry{manifest: strings.Replace(single, `{"digest": "sha256:2"}`, "", 1), anonymous: true}, name(strings.Replace(single, `{"digest": "sha256:2"}`, "", 1))},
@@ -58,21 +60,6 @@ func TestCheckImage(t *testing.T) {
 			t.Errorf("%s: no error", text)
 		} else if strings.Contains(err.Error(), "password") {
 			t.Errorf("%s: the error has the text of the registry", text)
-		}
-	}
-}
-
-// TestShown has names that Magic Containers showed after a deploy with the name before them.
-func TestShown(t *testing.T) {
-	const digest = "@sha256:0123"
-	for image, want := range map[string]string{
-		PublicRepository + ":19.0-v1.rc1": "bunnyway/magic-postgres",
-		"registry.example/team/app:v1":    "team/app",
-		"pgvector/pgvector:pg19-trixie":   "pgvector/pgvector",
-		"postgres:19-trixie":              "library/postgres",
-	} {
-		if got := Shown(image + digest); got != want+digest {
-			t.Errorf("%s: got %s", image, got)
 		}
 	}
 }

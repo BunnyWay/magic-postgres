@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"crypto/sha256"
@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // These values are from the folder templates. The CLI accepts them in a dry run.
@@ -19,15 +21,6 @@ const (
 	postgresPort  = 5432
 	checkPort     = 80 // for the certificate
 )
-
-var guarded = regexp.MustCompile(`"app"\s*:\s*\{\s*"name"\s*:\s*"[^"]+"`)
-
-// NameFirst tells if the guard of the test host accepts a bunny.jsonc. It ends
-// `apps deploy` with GuardCode if the name is not the first field of the app.
-func NameFirst(settings []byte) bool { return guarded.Match(settings) }
-
-// GuardCode is the exit code of the guard.
-const GuardCode = 77
 
 // config is a bunny.jsonc with only the fields that the templates use.
 type config struct {
@@ -68,7 +61,6 @@ type configPort struct {
 }
 
 var (
-	pinned     = regexp.MustCompile(`^[^@\s]+/[^@/:\s]+:[^@/:\s]+@sha256:[0-9a-f]{64}\z`)
 	secretName = regexp.MustCompile(`^SECRET_[A-Z0-9_]+\z`)
 	secretKey  = regexp.MustCompile(`(PASSWORD|PASSPHRASE|TOKEN|_KEY|TLS_CERTIFICATE|DATABASE_URL)\z`)
 	comment    = regexp.MustCompile(`(?m)^[ \t]*//.*$`)
@@ -88,7 +80,7 @@ func (s *Session) CheckConfig(name string, text []byte) error {
 }
 
 func (r *Run) checkConfig(name string, text []byte) error {
-	if e := r.find(App, name); e == nil || e.State != Planned {
+	if e := r.find(platform.App, name); e == nil || e.State != Planned {
 		return errors.New("config: the app has no open plan")
 	}
 	var c config
@@ -119,7 +111,7 @@ func (r *Run) configProblems(name string, c config, placeholder bool) (problems 
 			problems = append(problems, fmt.Sprintf(format, args...))
 		}
 	}
-	a, db := c.App, c.App.Containers[container]
+	a, db := c.App, c.App.Containers[platform.Container]
 	need(!placeholder, "a value REPLACE_... is left")
 	need(c.Version == configVersion, "version: use %s", configVersion)
 	need(a.Name == name, "name: use the name from the plan")
@@ -130,27 +122,27 @@ func (r *Run) configProblems(name string, c config, placeholder bool) (problems 
 		count = 2
 	}
 	need(len(a.Containers) == count, "containers: this template has exactly %d", count)
-	need(db.Image == r.Spec.Image, "%s: image: use the image of the specification", container)
+	need(db.Image == r.Spec.Image, "%s: image: use the image of the specification", platform.Container)
 	// The budget is for one volume of this size.
 	want := configVolume{volumeName, volumeMount, int64(r.Spec.Volume / 1e9)}
-	need(slices.Equal(db.Volumes, []configVolume{want}), "%s: volume: use only %s at %s, with %d GB", container, want.Name, want.Mount, want.Size)
+	need(slices.Equal(db.Volumes, []configVolume{want}), "%s: volume: use only %s at %s, with %d GB", platform.Container, want.Name, want.Mount, want.Size)
 
 	for _, key := range []string{"POSTGRES_PASSWORD", "BACKUP_PASSPHRASE", "S3_SECRET_KEY"} {
-		need(db.Env[key] != "", "%s: %s is not set", container, key)
+		need(db.Env[key] != "", "%s: %s is not set", platform.Container, key)
 	}
 	owned := slices.ContainsFunc(r.Entries, func(e *Entry) bool {
-		return e.Kind == Zone && e.State == Owned && e.Name == db.Env["S3_BUCKET"]
+		return e.Kind == platform.Zone && e.State == Owned && e.Name == db.Env["S3_BUCKET"]
 	})
-	need(owned, "%s: S3_BUCKET is not a zone of this run", container)
+	need(owned, "%s: S3_BUCKET is not a zone of this run", platform.Container)
 
 	for id, x := range a.Containers {
-		if id != container {
+		if id != platform.Container {
 			id = "other container"
 			need(len(x.Volumes) == 0, "%s: a volume is not planned", id)
 			need(len(x.Endpoints) == 0, "%s: a public port is not planned", id)
 		}
-		need(pinned.MatchString(x.Image), "%s: image: use NAME:TAG@sha256:DIGEST", id)
-		need(word.MatchString(x.Registry), "%s: registry: use its ID from the account", id)
+		need(platform.Pinned(x.Image), "%s: image: use NAME:TAG@sha256:DIGEST", id)
+		need(platform.IsWord(x.Registry), "%s: registry: use its ID from the account", id)
 		for key, value := range x.Env {
 			if secretKey.MatchString(key) {
 				need(secretName.MatchString(value), "%s: %s: use a name SECRET_..., and never the secret", id, key)
@@ -161,24 +153,24 @@ func (r *Run) configProblems(name string, c config, placeholder bool) (problems 
 	}
 
 	if r.Spec.Template != Standalone {
-		need(len(db.Endpoints) == 0, "%s: a public port is not planned for this template", container)
+		need(len(db.Endpoints) == 0, "%s: a public port is not planned for this template", platform.Container)
 		return problems
 	}
 	open := len(db.Endpoints) == 1 && db.Endpoints[0].Type == "anycast" &&
 		slices.Equal(db.Endpoints[0].Ports, []configPort{{postgresPort, postgresPort}, {checkPort, checkPort}})
-	need(open, "%s: this template has exactly two public ports, %d and %d", container, postgresPort, checkPort)
-	need(db.Env["ALLOWED_IPS"] != "", "%s: the port is public, so ALLOWED_IPS is necessary", container)
-	need(!everybody.MatchString(db.Env["ALLOWED_IPS"]), "%s: ALLOWED_IPS must not permit everybody", container)
+	need(open, "%s: this template has exactly two public ports, %d and %d", platform.Container, postgresPort, checkPort)
+	need(db.Env["ALLOWED_IPS"] != "", "%s: the port is public, so ALLOWED_IPS is necessary", platform.Container)
+	need(!everybody.MatchString(db.Env["ALLOWED_IPS"]), "%s: ALLOWED_IPS must not permit everybody", platform.Container)
 	return problems
 }
 
 // checkFile is the gate before a creation. It returns what the entry keeps of
 // the file. Only a simulation can create an app without one.
-func (r *Run) checkFile(kind Kind, name string, file []byte) (string, error) {
+func (r *Run) checkFile(kind platform.Kind, name string, file []byte) (string, error) {
 	switch {
-	case kind != App && len(file) > 0:
+	case kind != platform.App && len(file) > 0:
 		return "", errors.New("config: only an app has a file")
-	case kind != App:
+	case kind != platform.App:
 		return "", nil
 	case len(file) == 0 && r.Simulated:
 		return "SIMULATED, nobody checked a file", nil

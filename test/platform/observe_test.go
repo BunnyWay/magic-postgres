@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ var (
 func target() Target {
 	return Target{
 		Profile: "magic-test", App: "app1", Name: "run-db", Region: "DE",
-		Containers: []TargetContainer{{container, PublicRepository + ":v1@sha256:" + digest, "42"}},
+		Containers: []TargetContainer{{Container, PublicRepository + ":v1@sha256:" + digest, "42"}},
 		Volume:     TargetVolume{Name: "postgres-data", GB: 1},
 	}
 }
@@ -63,7 +64,7 @@ func TestExactReads(t *testing.T) {
 		ListVolumes:   "apps volumes list --id app1",
 		ListEndpoints: "apps endpoints list --id app1",
 	} {
-		c, err := testSpec(Sidecar).Command(op, testTarget)
+		c, err := testSpec().Command(op, testTarget)
 		if got := strings.Join(c.Args(), " "); err != nil || got != want+" --profile magic-test --output json" {
 			t.Errorf("%q, %v", got, err)
 		}
@@ -71,7 +72,7 @@ func TestExactReads(t *testing.T) {
 			t.Errorf("%s: changes=%v, gaps=%q", op, op.changes(), op.Gaps())
 		}
 		for _, bad := range []string{"", "--force", "a/b", "../user", "a?b", "a#b", "%2e", "a b", "a\n"} {
-			if c, err := testSpec(Sidecar).Command(op, Resource{ID: bad, App: bad}); err == nil {
+			if c, err := testSpec().Command(op, Resource{ID: bad, App: bad}); err == nil {
 				t.Errorf("%s accepts %q: %q", op, bad, c.Args())
 			}
 		}
@@ -97,7 +98,7 @@ func TestCompare(t *testing.T) {
 		}
 	}
 	var back Live
-	if err := Decode(text, &back); err != nil || back.Check(time.Now()) != nil {
+	if err := jsonv2.Unmarshal(text, &back, jsonv2.RejectUnknownMembers(true)); err != nil || back.Check(time.Now()) != nil {
 		t.Errorf("the record is not readable: %+v, %v", back, err)
 	}
 

@@ -20,6 +20,7 @@ const (
 	project = "github.com/BunnyWay/magic-postgres/"
 	tree    = "test/platform"
 	planner = tree + "/cmd/platform"
+	plans   = tree + "/plan"
 	pgx     = "github.com/jackc/pgx/v5"
 	pebble  = "github.com/letsencrypt/pebble/v2"
 )
@@ -32,6 +33,7 @@ const (
 // this part does not get into the command.
 var planned = map[string][]string{
 	planner:        nil,
+	plans:          nil,
 	tree:           nil,
 	tree + "/fake": nil,
 	"test/scale":   {pgx, pgx + "/pgconn", "net"},
@@ -257,7 +259,7 @@ var tools = map[string][]string{
 }
 
 // noTools has all other folders below test/platform.
-var noTools = []string{tree + "/bunny", planner, tree + "/fake", liveList, base, checks}
+var noTools = []string{tree + "/bunny", planner, plans, tree + "/fake", liveList, base, checks}
 
 // oldImports has the imports of a tool that must go away. The list only gets shorter:
 // move what two tools need to the base or to the shared checks.
@@ -317,11 +319,12 @@ func brings(files map[string][]string, from string, folders ...string) string {
 // The files are with their tests.
 func toolProblems(files, old map[string][]string) (problems []string) {
 	used, unknown := map[string]bool{}, map[string]bool{}
-	notForChecks := []string{planner, tree + "/fake", liveList}
+	notForChecks := []string{planner, plans, tree + "/fake", liveList}
 	for _, folders := range tools {
 		notForChecks = append(notForChecks, folders...)
 	}
 	notForBase := append(slices.Clone(notForChecks), checks, "test/scale")
+	notForForm := append(slices.Clone(notForBase), base, tree+"/bunny")
 	for _, file := range slices.Sorted(maps.Keys(files)) {
 		tool, from := toolOf(file)
 		if from == "" {
@@ -344,6 +347,12 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 				problems = append(problems, file+" imports the tool "+other)
 			case from == liveList && other != "":
 				problems = append(problems, file+" imports the tool "+other+", but the list only starts it")
+			case (tool != "" || from == liveList) && in(to, plans, tree+"/fake") != "":
+				problems = append(problems, file+" imports the planning tool")
+			case path.Dir(file) == tree:
+				if f := brings(files, to, notForForm...); f != "" {
+					problems = append(problems, file+" imports "+to+": the form of the CLI must not need "+f)
+				}
 			case in(to, account) != "" && in(file, account) == "" && !strings.HasSuffix(file, "_test.go"):
 				problems = append(problems, file+" imports the test account, but it is no test")
 			case from == base:
@@ -385,6 +394,7 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 		{drill + "/gate.go", tree + "/retention", "imports the tool retention"},
 		{base + "/runner.go", drill, "the base must not need " + drill},
 		{base + "/runner.go", planner, "the base must not need " + planner},
+		{base + "/runner.go", plans, "the base must not need " + plans},
 		{base + "/runner.go", tree + "/fake", "the base must not need " + tree + "/fake"},
 		{base + "/runner.go", liveList, "the base must not need " + liveList},
 		{base + "/runner.go", checks + "/facts", "the base must not need " + checks},
@@ -395,6 +405,12 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 		{checks + "/facts/facts.go", tree + "/update", "a shared check must not need " + tree + "/update"},
 		{checks + "/facts/facts.go", tree + "/fake", "a shared check must not need " + tree + "/fake"},
 		{liveList + "/run.go", tree + "/tls", "the list only starts it"},
+		{liveList + "/run.go", plans, "imports the planning tool"},
+		{tree + "/tls/driver.go", plans, "imports the planning tool"},
+		{tree + "/tls/driver_test.go", tree + "/fake", "imports the planning tool"},
+		{tree + "/spec.go", "test/scale", "the form of the CLI must not need test/scale"},
+		{tree + "/spec.go", "test/between", "imports test/between: the form of the CLI must not need test/scale"},
+		{tree + "/spec.go", plans, "the form of the CLI must not need " + plans},
 		{tree + "/tls/driver.go", account, "it is no test"},
 		{tree + "/new/new.go", tree, tree + "/new is new"},
 	} {

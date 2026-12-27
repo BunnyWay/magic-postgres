@@ -44,15 +44,15 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner |
-|---|---|---|
-| `quickstart` | 8,304 | 8,304 |
-| `rpo` | 11,586 | 11,680 |
-| `manualrestore/host` | 12,767 | 12,861 |
-| `retention` | 14,571 | 14,665 |
-| `reliability` | 16,911 | 17,005 |
-| `update` | 18,655 | 18,749 |
-| `tls` | 21,689 | 21,783 |
-| `recoveryguard` | 24,638 | 24,732 |
+| Tool | Before the base | With the runner | Without the planning tool |
+|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 |
+| `rpo` | 11,586 | 11,680 | 9,113 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 |
+| `retention` | 14,571 | 14,665 | 12,098 |
+| `reliability` | 16,911 | 17,005 | 14,438 |
+| `update` | 18,655 | 18,749 | 16,173 |
+| `tls` | 21,689 | 21,783 | 19,216 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 |
 
 The numbers get smaller when a tool stops the import of a different tool.

@@ -127,6 +127,8 @@ Checked in region DE, with one small app:
 
 This older tool plans a run, records what a person sees, and proves the cleanup. **It only plans, records, and simulates.** It never uses the network, and never starts a program. A test checks this. The live tests above do not use it.
 
+Its code is in [`plan`](plan), and its stand-in in [`fake`](fake). The folder of this file has only the form of the CLI, for all tools.
+
 ```sh
 go test -race ./test/platform/...
 go run ./test/platform/cmd/platform simulate -dir /tmp/simulation
@@ -176,7 +178,7 @@ It replaces only prices, and never a size or a time limit. If you know some pric
 
 | Step | Command |
 |---|---|
-| Copy `examples/sidecar.json`, and complete it. Then check it. | `dry-run -spec F` |
+| Copy `plan/examples/sidecar.json`, and complete it. Then check it. | `dry-run -spec F` |
 | Start. With a bill, add `-usd N -at T -source "..."`. | `start -spec F` |
 | Verify the image | `image -manifest F -anonymous-status 200 -source "..."` |
 | Record what exists: apps, then zones | `list -file F` |

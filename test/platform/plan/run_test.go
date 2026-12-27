@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -55,7 +56,7 @@ func start(t *testing.T, template Template) *rig {
 
 // Begin starts a creation without the file of the app, because most tests are
 // about the other gates. TestBeginNeedsConfig is about the real function.
-func (r *rig) Begin(kind Kind, name string) (Command, error) {
+func (r *rig) Begin(kind platform.Kind, name string) (platform.Command, error) {
 	return r.begin(kind, name, nil, func(*Run) (string, error) { return "", nil })
 }
 
@@ -80,18 +81,18 @@ func (r *rig) run() *Run {
 	return run
 }
 
-func (r *rig) list(kind Kind, app string, complete bool, found ...Resource) error {
+func (r *rig) list(kind platform.Kind, app string, complete bool, found ...platform.Resource) error {
 	return r.Observe(Listing{Kind: kind, App: app, At: r.clock.Now(), Complete: complete, Source: "test", Resources: found})
 }
 
 // empty records complete lists with only a resource of somebody else.
 func (r *rig) empty() {
 	r.t.Helper()
-	r.ok(r.list(App, "", true, Resource{ID: "other", Name: "production"}))
-	r.ok(r.list(Zone, "", true, Resource{ID: "77", Name: "production"}))
+	r.ok(r.list(platform.App, "", true, platform.Resource{ID: "other", Name: "production"}))
+	r.ok(r.list(platform.Zone, "", true, platform.Resource{ID: "77", Name: "production"}))
 }
 
-func (r *rig) entry(kind Kind, name string) *Entry {
+func (r *rig) entry(kind platform.Kind, name string) *Entry {
 	r.t.Helper()
 	for _, e := range r.run().Entries {
 		if e.Kind == kind && e.Name == name {
@@ -102,7 +103,7 @@ func (r *rig) entry(kind Kind, name string) *Entry {
 	return nil
 }
 
-func (r *rig) state(kind Kind, name string, want State) {
+func (r *rig) state(kind platform.Kind, name string, want State) {
 	r.t.Helper()
 	if e := r.entry(kind, name); e.State != want {
 		r.t.Fatalf("%s %s is %s (%s), want %s", kind, name, e.State, e.Note, want)
@@ -123,14 +124,14 @@ func (r *rig) problem(want string) {
 func (r *rig) app() (name string) {
 	r.t.Helper()
 	r.empty()
-	name, err := r.Plan(App, "db")
+	name, err := r.Plan(platform.App, "db")
 	r.ok(err)
-	_, err = r.Begin(App, name)
+	_, err = r.Begin(platform.App, name)
 	r.ok(err)
-	r.ok(r.list(App, "", true, Resource{ID: "other", Name: "production"}, Resource{ID: "a1", Name: name}))
-	r.ok(r.list(Volume, "a1", true, Resource{ID: "v1", Name: name + "-data"}))
-	r.state(App, name, Owned)
-	r.state(Volume, name+"-data", Owned)
+	r.ok(r.list(platform.App, "", true, platform.Resource{ID: "other", Name: "production"}, platform.Resource{ID: "a1", Name: name}))
+	r.ok(r.list(platform.Volume, "a1", true, platform.Resource{ID: "v1", Name: name + "-data"}))
+	r.state(platform.App, name, Owned)
+	r.state(platform.Volume, name+"-data", Owned)
 	return name
 }
 
@@ -226,46 +227,46 @@ func TestBeginGates(t *testing.T) {
 		"paused":     {func(r *rig) { r.ok(r.Pause("test")) }, "paused"},
 		"late":       {func(r *rig) { r.clock.Add(4*time.Hour - callLimit) }, "time limit"},
 		"old lists":  {func(r *rig) { r.clock.Add(listAge) }, "list"},
-		"partial":    {func(r *rig) { r.ok(r.list(App, "", false)) }, "list"},
+		"partial":    {func(r *rig) { r.ok(r.list(platform.App, "", false)) }, "list"},
 		"over limit": {func(r *rig) { r.ok(r.spend(20)) }, "limit"},
 		"name exists": {func(r *rig) {
-			r.ok(r.list(App, "", true, Resource{ID: "x", Name: r.run().ID + "-db"}))
+			r.ok(r.list(platform.App, "", true, platform.Resource{ID: "x", Name: r.run().ID + "-db"}))
 		}, "not planned"},
 		"unknown resource": {func(r *rig) {
-			r.ok(r.list(Zone, "", true, Resource{ID: "x", Name: r.run().ID + "-strange"}))
+			r.ok(r.list(platform.Zone, "", true, platform.Resource{ID: "x", Name: r.run().ID + "-strange"}))
 		}, "not planned"},
 		"uncertain creation": {func(r *rig) {
-			zone, err := r.Plan(Zone, "backup")
+			zone, err := r.Plan(platform.Zone, "backup")
 			r.ok(err)
-			_, err = r.Begin(Zone, zone)
+			_, err = r.Begin(platform.Zone, zone)
 			r.ok(err)
 		}, "uncertain"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := start(t, Sidecar)
 			r.empty()
-			app, err := r.Plan(App, "db")
+			app, err := r.Plan(platform.App, "db")
 			r.ok(err)
 			c.break_(r)
-			_, err = r.Begin(App, app)
+			_, err = r.Begin(platform.App, app)
 			r.refused(err, c.want)
-			r.state(App, app, Planned)
+			r.state(platform.App, app, Planned)
 		})
 	}
 
 	t.Run("old cost", func(t *testing.T) {
 		r := start(t, Sidecar)
-		app, err := r.Plan(App, "db")
+		app, err := r.Plan(platform.App, "db")
 		r.ok(err)
 		r.clock.Add(spendAge)
 		r.empty()
-		_, err = r.Begin(App, app)
+		_, err = r.Begin(platform.App, app)
 		r.refused(err, "cost")
 		r.ok(r.spend(2))
-		_, err = r.Begin(App, app)
+		_, err = r.Begin(platform.App, app)
 		r.refused(err, "image")
 		r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
-		_, err = r.Begin(App, app)
+		_, err = r.Begin(platform.App, app)
 		r.ok(err)
 	})
 	t.Run("no image check", func(t *testing.T) {
@@ -274,24 +275,24 @@ func TestBeginGates(t *testing.T) {
 		r := &rig{Session: s, t: t, clock: c}
 		r.ok(err)
 		r.empty()
-		app, err := r.Plan(App, "db")
+		app, err := r.Plan(platform.App, "db")
 		r.ok(err)
-		_, err = r.Begin(App, app)
+		_, err = r.Begin(platform.App, app)
 		r.refused(err, "image")
 	})
 	t.Run("no list", func(t *testing.T) {
 		r := start(t, Sidecar)
-		app, err := r.Plan(App, "db")
+		app, err := r.Plan(platform.App, "db")
 		r.ok(err)
-		_, err = r.Begin(App, app)
+		_, err = r.Begin(platform.App, app)
 		r.refused(err, "list")
 	})
 	t.Run("no plan", func(t *testing.T) {
 		r := start(t, Sidecar)
 		r.empty()
-		_, err := r.Begin(App, "production")
+		_, err := r.Begin(platform.App, "production")
 		r.refused(err, "plan")
-		_, err = r.Begin(Volume, r.run().ID+"-db-data")
+		_, err = r.Begin(platform.Volume, r.run().ID+"-db-data")
 		r.refused(err, "plan")
 	})
 }
@@ -302,20 +303,20 @@ func (r *rig) spend(usd float64) error {
 
 func TestPlan(t *testing.T) {
 	r := start(t, Sidecar)
-	first, err := r.Plan(App, "db")
+	first, err := r.Plan(platform.App, "db")
 	r.ok(err)
-	second, err := r.Plan(App, "db")
+	second, err := r.Plan(platform.App, "db")
 	r.ok(err)
 	if first == second || !strings.HasPrefix(first, r.run().ID+"-") {
 		t.Errorf("wrong names %q and %q", first, second)
 	}
 	// The cost is only for this number.
-	_, err = r.Plan(App, "db")
+	_, err = r.Plan(platform.App, "db")
 	r.refused(err, "at most")
-	_, err = r.Plan(Volume, "x")
+	_, err = r.Plan(platform.Volume, "x")
 	r.refused(err, "volume")
 	for _, role := range []string{"", "-x", "A b", "x;y", strings.Repeat("a", 40)} {
-		if name, err := r.Plan(Zone, role); err == nil {
+		if name, err := r.Plan(platform.Zone, role); err == nil {
 			t.Errorf("role %q gives %q", role, name)
 		}
 	}
@@ -325,29 +326,29 @@ func TestPlan(t *testing.T) {
 func TestSentIsDurable(t *testing.T) {
 	r := start(t, Sidecar)
 	r.empty()
-	name, err := r.Plan(App, "db")
+	name, err := r.Plan(platform.App, "db")
 	r.ok(err)
-	r.state(App, name, Planned)
-	command, err := r.Begin(App, name)
+	r.state(platform.App, name, Planned)
+	command, err := r.Begin(platform.App, name)
 	r.ok(err)
-	if command.Op() != DeployApp {
+	if command.Op() != platform.DeployApp {
 		t.Errorf("wrong command %q", command.Args())
 	}
 	other, err := r.folder.Open()
 	r.ok(err)
 	run, err := other.Read()
 	r.ok(err)
-	if e := run.find(App, name); e.State != Sent || e.ID != "" {
+	if e := run.find(platform.App, name); e.State != Sent || e.ID != "" {
 		t.Errorf("wrong entry %+v", e)
 	}
-	_, err = (&rig{Session: other}).Begin(App, name)
+	_, err = (&rig{Session: other}).Begin(platform.App, name)
 	r.refused(err, "no open plan") // Nobody repeats a creation.
 }
 
 func TestOnlyOneCreation(t *testing.T) {
 	r := start(t, Sidecar)
 	r.empty()
-	name, err := r.Plan(App, "db")
+	name, err := r.Plan(platform.App, "db")
 	r.ok(err)
 	var won atomic.Int32
 	var wait sync.WaitGroup
@@ -358,7 +359,7 @@ func TestOnlyOneCreation(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if _, err := (&rig{Session: s}).Begin(App, name); err == nil {
+			if _, err := (&rig{Session: s}).Begin(platform.App, name); err == nil {
 				won.Add(1)
 			}
 		})
@@ -372,53 +373,53 @@ func TestOnlyOneCreation(t *testing.T) {
 func TestLostAnswer(t *testing.T) {
 	r := start(t, Sidecar)
 	r.empty()
-	name, err := r.Plan(App, "db")
+	name, err := r.Plan(platform.App, "db")
 	r.ok(err)
-	_, err = r.Begin(App, name)
+	_, err = r.Begin(platform.App, name)
 	r.ok(err)
 
-	r.ok(r.list(App, "", true))
-	r.state(App, name, Sent) // It can still appear.
+	r.ok(r.list(platform.App, "", true))
+	r.state(platform.App, name, Sent) // It can still appear.
 	r.clock.Add(settle)
-	r.ok(r.list(App, "", false))
-	r.state(App, name, Sent) // A partial list proves nothing.
-	r.ok(r.list(App, "", true))
-	r.state(App, name, Gone)
-	r.state(Volume, name+"-data", Gone)
+	r.ok(r.list(platform.App, "", false))
+	r.state(platform.App, name, Sent) // A partial list proves nothing.
+	r.ok(r.list(platform.App, "", true))
+	r.state(platform.App, name, Gone)
+	r.state(platform.Volume, name+"-data", Gone)
 
 	// It appears later than we expected, so the run owns it.
-	r.ok(r.list(App, "", true, Resource{ID: "a1", Name: name}))
-	r.state(App, name, Owned)
-	r.state(Volume, name+"-data", Sent)
+	r.ok(r.list(platform.App, "", true, platform.Resource{ID: "a1", Name: name}))
+	r.state(platform.App, name, Owned)
+	r.state(platform.Volume, name+"-data", Sent)
 	r.problem("late")
 }
 
 func TestCreated(t *testing.T) {
 	for name, c := range map[string]struct {
-		found []Resource
+		found []platform.Resource
 		want  State
 	}{
-		"correct":      {[]Resource{{ID: "a1", Name: "NAME"}}, Owned},
+		"correct":      {[]platform.Resource{{ID: "a1", Name: "NAME"}}, Owned},
 		"nothing":      {nil, Sent},
-		"no ID":        {[]Resource{{Name: "NAME"}}, Sent},
-		"option as ID": {[]Resource{{ID: "--force", Name: "NAME"}}, Sent},
-		"other name":   {[]Resource{{ID: "a1", Name: "production"}}, Sent},
-		"other app":    {[]Resource{{ID: "other", Name: "NAME"}}, Sent},
-		"two":          {[]Resource{{ID: "a1", Name: "NAME"}, {ID: "a2", Name: "NAME"}}, Sent},
+		"no ID":        {[]platform.Resource{{Name: "NAME"}}, Sent},
+		"option as ID": {[]platform.Resource{{ID: "--force", Name: "NAME"}}, Sent},
+		"other name":   {[]platform.Resource{{ID: "a1", Name: "production"}}, Sent},
+		"other app":    {[]platform.Resource{{ID: "other", Name: "NAME"}}, Sent},
+		"two":          {[]platform.Resource{{ID: "a1", Name: "NAME"}, {ID: "a2", Name: "NAME"}}, Sent},
 	} {
 		r := start(t, Sidecar)
 		r.empty()
-		app, err := r.Plan(App, "db")
+		app, err := r.Plan(platform.App, "db")
 		r.ok(err)
-		_, err = r.Begin(App, app)
+		_, err = r.Begin(platform.App, app)
 		r.ok(err)
 		for i := range c.found {
 			c.found[i].Name = strings.Replace(c.found[i].Name, "NAME", app, 1)
 		}
-		if err := r.created(App, app, Answer{Resources: c.found}); (err == nil) != (c.want == Owned) {
+		if err := r.created(platform.App, app, platform.Answer{Resources: c.found}); (err == nil) != (c.want == Owned) {
 			t.Errorf("%s: %v", name, err)
 		}
-		r.state(App, app, c.want)
+		r.state(platform.App, app, c.want)
 	}
 }
 
@@ -438,55 +439,55 @@ func TestObserve(t *testing.T) {
 	t.Run("renamed", func(t *testing.T) {
 		r := start(t, Sidecar)
 		name := r.app()
-		r.ok(r.list(App, "", true, Resource{ID: "a1", Name: "production"}))
+		r.ok(r.list(platform.App, "", true, platform.Resource{ID: "a1", Name: "production"}))
 		r.problem("different name")
-		r.state(App, name, Owned)
-		_, err := r.BeginDelete(App, "a1")
+		r.state(platform.App, name, Owned)
+		_, err := r.BeginDelete(platform.App, "a1")
 		r.refused(err, "list")
 	})
 	t.Run("twice", func(t *testing.T) {
 		r := start(t, Sidecar)
 		name := r.app()
-		r.ok(r.list(App, "", true, Resource{ID: "a1", Name: name}, Resource{ID: "a2", Name: name}))
+		r.ok(r.list(platform.App, "", true, platform.Resource{ID: "a1", Name: name}, platform.Resource{ID: "a2", Name: name}))
 		r.problem("second")
-		if e := r.run().byID(App, "a2"); e == nil || e.State != Owned {
+		if e := r.run().byID(platform.App, "a2"); e == nil || e.State != Owned {
 			t.Error("the run does not own the second app")
 		}
-		r.ok(r.list(Volume, "a2", true, Resource{ID: "v2", Name: name + "-data"}))
-		if e := r.run().byID(Volume, "v2"); e == nil || e.App != "a2" {
+		r.ok(r.list(platform.Volume, "a2", true, platform.Resource{ID: "v2", Name: name + "-data"}))
+		if e := r.run().byID(platform.Volume, "v2"); e == nil || e.App != "a2" {
 			t.Error("the run does not own the second volume")
 		}
 	})
 	t.Run("existed before", func(t *testing.T) {
 		r := start(t, Sidecar)
 		r.empty()
-		name, err := r.Plan(App, "db")
+		name, err := r.Plan(platform.App, "db")
 		r.ok(err)
-		_, err = r.Begin(App, name)
+		_, err = r.Begin(platform.App, name)
 		r.ok(err)
-		r.ok(r.list(App, "", true, Resource{ID: "other", Name: name}))
-		r.state(App, name, Sent)
+		r.ok(r.list(platform.App, "", true, platform.Resource{ID: "other", Name: name}))
+		r.state(platform.App, name, Sent)
 		r.problem("before")
 	})
 	t.Run("never sent", func(t *testing.T) {
 		r := start(t, Sidecar)
-		name, err := r.Plan(App, "db")
+		name, err := r.Plan(platform.App, "db")
 		r.ok(err)
-		r.ok(r.list(App, "", true, Resource{ID: "x", Name: name}))
-		r.state(App, name, Planned)
+		r.ok(r.list(platform.App, "", true, platform.Resource{ID: "x", Name: name}))
+		r.state(platform.App, name, Planned)
 		r.problem("before")
 	})
 	t.Run("disappeared", func(t *testing.T) {
 		r := start(t, Sidecar)
 		name := r.app()
-		r.ok(r.list(App, "", true))
-		r.state(App, name, Owned) // The list can be late.
+		r.ok(r.list(platform.App, "", true))
+		r.state(platform.App, name, Owned) // The list can be late.
 		r.clock.Add(settle)
-		r.ok(r.list(App, "", true))
-		r.state(App, name, Gone)
+		r.ok(r.list(platform.App, "", true))
+		r.state(platform.App, name, Gone)
 		r.problem("did not delete")
-		r.ok(r.list(App, "", true, Resource{ID: "a1", Name: name}))
-		r.state(App, name, Owned)
+		r.ok(r.list(platform.App, "", true, platform.Resource{ID: "a1", Name: name}))
+		r.state(platform.App, name, Owned)
 		r.problem("again")
 	})
 	t.Run("wrong lists", func(t *testing.T) {
@@ -494,19 +495,19 @@ func TestObserve(t *testing.T) {
 		r.app()
 		now := r.clock.Now()
 		for name, l := range map[string]Listing{
-			"old":           {Kind: App, At: now.Add(-time.Minute), Source: "x"},
-			"future":        {Kind: App, At: now.Add(time.Minute), Source: "x"},
-			"no time":       {Kind: App, Source: "x"},
-			"no source":     {Kind: App, At: now},
+			"old":           {Kind: platform.App, At: now.Add(-time.Minute), Source: "x"},
+			"future":        {Kind: platform.App, At: now.Add(time.Minute), Source: "x"},
+			"no time":       {Kind: platform.App, Source: "x"},
+			"no source":     {Kind: platform.App, At: now},
 			"no kind":       {At: now, Source: "x"},
-			"foreign app":   {Kind: Volume, App: "other", At: now, Source: "x"},
-			"no app":        {Kind: Volume, At: now, Source: "x"},
-			"app of an app": {Kind: App, App: "a1", At: now, Source: "x"},
-			"both":          {Kind: App, At: now, Source: "x", Complete: true, Unknown: "pages"},
-			"secret":        {Kind: App, At: now, Source: "x", Unknown: "password=x"},
-			"no ID":         {Kind: App, At: now, Source: "x", Resources: []Resource{{Name: "n"}}},
-			"no name":       {Kind: App, At: now, Source: "x", Resources: []Resource{{ID: "n"}}},
-			"same ID":       {Kind: App, At: now, Source: "x", Resources: []Resource{{ID: "n", Name: "a"}, {ID: "n", Name: "b"}}},
+			"foreign app":   {Kind: platform.Volume, App: "other", At: now, Source: "x"},
+			"no app":        {Kind: platform.Volume, At: now, Source: "x"},
+			"app of an app": {Kind: platform.App, App: "a1", At: now, Source: "x"},
+			"both":          {Kind: platform.App, At: now, Source: "x", Complete: true, Unknown: "pages"},
+			"secret":        {Kind: platform.App, At: now, Source: "x", Unknown: "password=x"},
+			"no ID":         {Kind: platform.App, At: now, Source: "x", Resources: []platform.Resource{{Name: "n"}}},
+			"no name":       {Kind: platform.App, At: now, Source: "x", Resources: []platform.Resource{{ID: "n"}}},
+			"same ID":       {Kind: platform.App, At: now, Source: "x", Resources: []platform.Resource{{ID: "n", Name: "a"}, {ID: "n", Name: "b"}}},
 		} {
 			if err := r.Observe(l); err == nil {
 				t.Errorf("%s: no error", name)
@@ -521,40 +522,40 @@ func TestDelete(t *testing.T) {
 	r.ok(r.Pause("test"))
 	r.clock.Add(100 * time.Hour) // The cleanup never stops at a limit.
 
-	app := Resource{ID: "a1", Name: name}
-	volume := Resource{ID: "v1", Name: name + "-data"}
-	_, err := r.BeginDelete(Volume, "v1")
+	app := platform.Resource{ID: "a1", Name: name}
+	volume := platform.Resource{ID: "v1", Name: name + "-data"}
+	_, err := r.BeginDelete(platform.Volume, "v1")
 	r.refused(err, "list")
-	r.ok(r.list(App, "", true, app))
-	r.ok(r.list(Volume, "a1", true, volume))
-	_, err = r.BeginDelete(App, "other")
+	r.ok(r.list(platform.App, "", true, app))
+	r.ok(r.list(platform.Volume, "a1", true, volume))
+	_, err = r.BeginDelete(platform.App, "other")
 	r.refused(err, "does not own")
-	_, err = r.BeginDelete(App, "a1")
+	_, err = r.BeginDelete(platform.App, "a1")
 	r.refused(err, "volume")
 
-	command, err := r.BeginDelete(Volume, "v1")
+	command, err := r.BeginDelete(platform.Volume, "v1")
 	r.ok(err)
 	if got := strings.Join(command.Args()[:6], " "); got != "apps volumes remove v1 --id a1" {
 		t.Errorf("wrong command %q", got)
 	}
-	r.state(Volume, volume.Name, Deleting)
-	r.ok(r.list(Volume, "a1", true, volume))
-	r.state(Volume, volume.Name, Deleting)
-	r.ok(r.list(Volume, "a1", false))
-	r.state(Volume, volume.Name, Deleting)
+	r.state(platform.Volume, volume.Name, Deleting)
+	r.ok(r.list(platform.Volume, "a1", true, volume))
+	r.state(platform.Volume, volume.Name, Deleting)
+	r.ok(r.list(platform.Volume, "a1", false))
+	r.state(platform.Volume, volume.Name, Deleting)
 
 	// A volume without a plan is in the app. A person must look.
-	strange := Resource{ID: "v9", Name: "strange"}
-	r.ok(r.list(Volume, "a1", true, strange))
-	r.state(Volume, volume.Name, Gone)
-	_, err = r.BeginDelete(App, "a1")
+	strange := platform.Resource{ID: "v9", Name: "strange"}
+	r.ok(r.list(platform.Volume, "a1", true, strange))
+	r.state(platform.Volume, volume.Name, Gone)
+	_, err = r.BeginDelete(platform.App, "a1")
 	r.refused(err, "not planned")
-	r.ok(r.list(Volume, "a1", true))
-	_, err = r.BeginDelete(App, "a1")
+	r.ok(r.list(platform.Volume, "a1", true))
+	_, err = r.BeginDelete(platform.App, "a1")
 	r.ok(err)
 	r.refused(r.Close(), "a1")
-	r.ok(r.list(App, "", true))
-	r.state(App, name, Gone)
+	r.ok(r.list(platform.App, "", true))
+	r.state(platform.App, name, Gone)
 
 	r.refused(r.Close(), "list")
 	r.clock.Add(settle)
@@ -574,7 +575,7 @@ func TestPause(t *testing.T) {
 	r.refused(r.Resume(), "not paused")
 	r.ok(r.Pause("lunch"))
 	r.refused(r.Pause("again"), "paused")
-	_, err := r.Plan(Zone, "backup")
+	_, err := r.Plan(platform.Zone, "backup")
 	r.refused(err, "paused")
 
 	r.refused(r.Resume(), "cost")
@@ -582,12 +583,12 @@ func TestPause(t *testing.T) {
 	r.refused(r.Resume(), "image")
 	r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 	r.refused(r.Resume(), "list")
-	r.ok(r.list(App, "", true, Resource{ID: "a1", Name: name}))
-	r.ok(r.list(Zone, "", true))
+	r.ok(r.list(platform.App, "", true, platform.Resource{ID: "a1", Name: name}))
+	r.ok(r.list(platform.Zone, "", true))
 	r.refused(r.Resume(), "list")
-	r.ok(r.list(Volume, "a1", true, Resource{ID: "v1", Name: name + "-data"}))
+	r.ok(r.list(platform.Volume, "a1", true, platform.Resource{ID: "v1", Name: name + "-data"}))
 	r.ok(r.Resume())
-	_, err = r.Plan(Zone, "backup")
+	_, err = r.Plan(platform.Zone, "backup")
 	r.ok(err)
 	if !r.run().WorkUntil.Equal(until) {
 		t.Error("a pause moves the time limit")
@@ -673,11 +674,11 @@ func TestDoubt(t *testing.T) {
 		r := start(t, Sidecar)
 		name := r.app()
 		r.clock.Add(settle)
-		r.ok(r.Observe(Listing{Kind: App, At: r.clock.Now(), Source: "test", Unknown: unknown}))
-		r.state(App, name, Owned)
-		zone, err := r.Plan(Zone, "backup")
+		r.ok(r.Observe(Listing{Kind: platform.App, At: r.clock.Now(), Source: "test", Unknown: unknown}))
+		r.state(platform.App, name, Owned)
+		zone, err := r.Plan(platform.Zone, "backup")
 		r.ok(err)
-		_, err = r.Begin(Zone, zone)
+		_, err = r.Begin(platform.Zone, zone)
 		r.refused(err, want)
 		if unknown != "" && !strings.Contains(err.Error(), unknown) {
 			t.Errorf("no reason in %v", err)

@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // Registry reads the image from Docker Hub.
@@ -42,7 +44,7 @@ func checkImage(ctx context.Context, r Registry, image, source string, now time.
 	var none ImageCheck
 	want := Spec{Image: image}.Digest()
 	if want == "" {
-		return none, fmt.Errorf("image: use %s", ImageForm)
+		return none, fmt.Errorf("image: use %s", platform.ImageForm)
 	}
 	public, err := r.Anonymous(ctx, image)
 	switch {

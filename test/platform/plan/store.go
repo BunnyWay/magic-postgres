@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -359,7 +360,7 @@ func (s *Session) VerifyImage(ctx context.Context, registry Registry, source str
 }
 
 // Plan makes the name of a new app or zone, before anything can exist.
-func (s *Session) Plan(kind Kind, role string) (name string, _ error) {
+func (s *Session) Plan(kind platform.Kind, role string) (name string, _ error) {
 	err := s.update(func(r *Run, now time.Time) (err error) {
 		name, err = r.plan(kind, role, now)
 		return err
@@ -369,11 +370,11 @@ func (s *Session) Plan(kind Kind, role string) (name string, _ error) {
 
 // Begin checks the file of an app and all limits, records that the resource can
 // exist now, and only then returns the command. Each plan gives one command, so nobody repeats it.
-func (s *Session) Begin(kind Kind, name string, file []byte) (Command, error) {
+func (s *Session) Begin(kind platform.Kind, name string, file []byte) (platform.Command, error) {
 	return s.begin(kind, name, file, func(r *Run) (string, error) { return r.checkFile(kind, name, file) })
 }
 
-func (s *Session) begin(kind Kind, name string, file []byte, check func(*Run) (string, error)) (c Command, _ error) {
+func (s *Session) begin(kind platform.Kind, name string, file []byte, check func(*Run) (string, error)) (c platform.Command, _ error) {
 	err := s.update(func(r *Run, now time.Time) (err error) {
 		sum, err := check(r)
 		if err != nil {
@@ -383,17 +384,17 @@ func (s *Session) begin(kind Kind, name string, file []byte, check func(*Run) (s
 			return err
 		}
 		r.find(kind, name).Config = sum
-		c, err = r.Spec.Command(map[Kind]Op{App: DeployApp, Zone: CreateZone}[kind], Resource{Name: name})
-		c.file = slices.Clone(file)
+		c, err = r.Spec.form().Command(map[platform.Kind]platform.Op{platform.App: platform.DeployApp, platform.Zone: platform.CreateZone}[kind], platform.Resource{Name: name})
+		c = c.WithFile(file)
 		return err
 	})
 	if err != nil {
-		return Command{}, err
+		return platform.Command{}, err
 	}
 	return c, nil
 }
 
-func (s *Session) created(kind Kind, name string, a Answer) error {
+func (s *Session) created(kind platform.Kind, name string, a platform.Answer) error {
 	return s.update(func(r *Run, now time.Time) error { return r.created(kind, name, a.Resources, now) })
 }
 
@@ -403,30 +404,30 @@ func (s *Session) Observe(l Listing) error {
 }
 
 // BeginStop returns the command that stops an app before its cleanup.
-func (s *Session) BeginStop(id string) (c Command, _ error) {
+func (s *Session) BeginStop(id string) (c platform.Command, _ error) {
 	r, err := s.Read()
 	if err != nil {
 		return c, err
 	}
-	e, err := r.target(App, id, s.now())
+	e, err := r.target(platform.App, id, s.now())
 	if err != nil {
 		return c, err
 	}
-	return r.Spec.Command(UndeployApp, e.Resource)
+	return r.Spec.form().Command(platform.UndeployApp, e.Resource)
 }
 
 // BeginDelete returns the command for one resource, if a fresh list has its ID
 // and its name.
-func (s *Session) BeginDelete(kind Kind, id string) (c Command, _ error) {
+func (s *Session) BeginDelete(kind platform.Kind, id string) (c platform.Command, _ error) {
 	err := s.update(func(r *Run, now time.Time) error {
 		e, err := r.beginDelete(kind, id, now)
 		if err == nil {
-			c, err = r.Spec.Command(map[Kind]Op{App: DeleteApp, Zone: DeleteZone, Volume: RemoveVolume}[kind], e.Resource)
+			c, err = r.Spec.form().Command(map[platform.Kind]platform.Op{platform.App: platform.DeleteApp, platform.Zone: platform.DeleteZone, platform.Volume: platform.RemoveVolume}[kind], e.Resource)
 		}
 		return err
 	})
 	if err != nil {
-		return Command{}, err
+		return platform.Command{}, err
 	}
 	return c, nil
 }

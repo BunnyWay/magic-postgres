@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/plan"
 )
 
 type rig struct {
@@ -64,7 +65,7 @@ const manifest = `{"mediaType": "application/vnd.oci.image.manifest.v1+json", "c
 
 // spec has invented prices.
 func spec(t *testing.T) string {
-	s, err := platform.Example(platform.Sidecar)
+	s, err := plan.Example(plan.Sidecar)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func spec(t *testing.T) string {
 	s.Profile, s.Disposable = "magic-test", true
 	s.Image = fmt.Sprintf("%s:v1@sha256:%x", platform.PublicRepository, sha256.Sum256([]byte(manifest)))
 	s.Allowance = nil
-	s.Prices = platform.Prices{Read: time.Now(), Source: "invented", VolumeGBHour: &v, StorageGBHour: &v, ComputeHour: &v, TransferGB: &v, EndpointHour: &v}
+	s.Prices = plan.Prices{Read: time.Now(), Source: "invented", VolumeGBHour: &v, StorageGBHour: &v, ComputeHour: &v, TransferGB: &v, EndpointHour: &v}
 	return file(t, "spec.json", s)
 }
 
@@ -88,7 +89,7 @@ func completed(t *testing.T, specFile, name, zone string) string {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	s, err := platform.ReadSpec(f)
+	s, err := plan.ReadSpec(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestRecord(t *testing.T) {
 	r.ok("image", "-manifest", m, "-anonymous-status", "200", "-source", "test")
 
 	list := func(kind platform.Kind, app string, found ...platform.Resource) string {
-		return file(t, "list.json", platform.Listing{Kind: kind, App: app, At: time.Now(), Complete: true, Source: "test", Resources: found})
+		return file(t, "list.json", plan.Listing{Kind: kind, App: app, At: time.Now(), Complete: true, Source: "test", Resources: found})
 	}
 	r.ok("list", "-file", list(platform.App, ""))
 	r.ok("list", "-file", list(platform.Zone, ""))
@@ -199,7 +200,7 @@ func TestDryRun(t *testing.T) {
 
 // practical is a specification with an allowance, and without prices.
 func practical(t *testing.T) string {
-	s, err := platform.Example(platform.Sidecar)
+	s, err := plan.Example(plan.Sidecar)
 	if err != nil {
 		t.Fatal(err)
 	}

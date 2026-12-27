@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"encoding/json"
@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -119,9 +120,9 @@ func TestPracticalRun(t *testing.T) {
 		r.t.Helper()
 		r.ok(r.RecordImage(ImageCheck{At: r.clock.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 		r.empty()
-		name, err := r.Plan(App, "db")
+		name, err := r.Plan(platform.App, "db")
 		r.ok(err)
-		_, err = r.Begin(App, name)
+		_, err = r.Begin(platform.App, name)
 		return err
 	}
 	for name, c := range map[string]struct {
@@ -160,10 +161,10 @@ func TestAllowanceWithBill(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.empty()
-	name, err := r.Plan(App, "db")
+	name, err := r.Plan(platform.App, "db")
 	r.ok(err)
 	r.ok(r.spend(4)) // 3 USD directly after the start, and 12 USD for the rest
-	_, err = r.Begin(App, name)
+	_, err = r.Begin(platform.App, name)
 	r.refused(err, "its limit")
 }
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform/plan"
 )
 
 // The stand-in for the CLI is this test program, behind a link. Its folder has
@@ -369,18 +370,18 @@ func TestCancel(t *testing.T) {
 func TestSession(t *testing.T) {
 	r, dir := install(t, answers{Out: `[{"id": "foreign-id-1", "name": "production", "status": "active"}]`, Err: notice})
 	p := fake.New(time.Now())
-	spec, err := p.Practical(platform.Sidecar)
+	spec, err := p.Practical(plan.Sidecar)
 	if err != nil {
 		t.Fatal(err)
 	}
 	spec.Profile = profile
-	folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
+	folder := plan.Folder{Dir: t.TempDir(), Now: p.Now}
 	s, err := folder.Start(spec, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	d := platform.Deps{CLI: r, Registry: p, Source: "Bunny CLI", Log: &log}
+	d := plan.Deps{CLI: r, Registry: p, Source: "Bunny CLI", Log: &log}
 	// The same answer is wrong for the zones, and the reason must be visible.
 	if err := s.Refresh(t.Context(), d); err == nil || !strings.Contains(err.Error(), "storage zones list: ") || !strings.Contains(err.Error(), "fields") {
 		t.Errorf("wrong error %v", err)
