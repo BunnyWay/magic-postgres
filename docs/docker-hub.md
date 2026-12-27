@@ -5,22 +5,12 @@
 One PostgreSQL 19 database for [bunny.net](https://bunny.net) Magic Containers, beside your app or alone. It works without settings, and makes its own password. With the S3 settings of a Bunny Storage zone, it makes backups. You run it yourself: it is not a managed service and not a cluster.
 
 - **Code:** [github.com/BunnyWay/magic-postgres](https://github.com/BunnyWay/magic-postgres)
+- **What it chooses for you:** [access, certificate, backups, and more](https://github.com/BunnyWay/magic-postgres/blob/main/README.md#what-the-image-chooses-for-you)
 - **Deploy it:** [quick start](https://github.com/BunnyWay/magic-postgres/blob/main/README.md#quick-start), a database and a first query
-- **More about it:** [deployment guide](https://github.com/BunnyWay/magic-postgres/blob/main/docs/magic-containers.md), also for your app and the database together
+- **Your app and the database together:** [deployment guide](https://github.com/BunnyWay/magic-postgres/blob/main/docs/magic-containers.md)
+- **Only a look, with Docker:** [Try it locally](https://github.com/BunnyWay/magic-postgres/blob/main/README.md#try-it-locally)
 
-## Start it locally
-
-This needs only Docker, and makes no backups:
-
-```sh
-docker run -d --name db -e POSTGRES_PASSWORD=local-only -v db:/var/lib/postgresql bunnyway/magic-postgres:19
-docker exec db magic-postgres status
-docker exec -it db psql -U postgres
-```
-
-If the database is not ready, try the last two commands again.
-
-**The volume belongs at `/var/lib/postgresql`.** Without a volume, the data is lost with the container.
+**The volume belongs at `/var/lib/postgresql`.** Without it, a new container loses all data. See [The volume](https://github.com/BunnyWay/magic-postgres/blob/main/docs/magic-containers.md#the-volume).
 
 ## Tags
 
@@ -28,7 +18,7 @@ If the database is not ready, try the last two commands again.
 |---|---|
 | `<postgres version>-v<number>`, for example `19.0-v1` | One release. It never moves. |
 | `19` | The newest release with PostgreSQL 19. It moves. |
-| With `.rc` at the end | Only for tests, and not a release. Do not use it. |
+| With `.rc` and a number at the end, for example `19.0-v2.rc1` | Only for tests, and not a release. Do not use it. |
 
 ## Settings
 
@@ -65,18 +55,24 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |
+| `SORT_ORDER` | `builtin` | The default order of text in a new database. Only `builtin` works now. The image refuses a language. |
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
 
 <!-- settings: end -->
 
+### When a setting applies
+
+- **At each start:** `POSTGRES_PASSWORD` and `POSTGRES_CONFIG`. Without `POSTGRES_PASSWORD`, the old password stays.
+- **Only on an empty volume:** `POSTGRES_USER` and `POSTGRES_DB` create a user and a database. The user is the administrator, so [make a different one for your app](https://github.com/BunnyWay/magic-postgres/blob/main/docs/extensions.md#a-user-for-your-app).
+- **Only for a new database:** `SORT_ORDER`. See [Sort order](https://github.com/BunnyWay/magic-postgres/blob/main/docs/sort-order.md#a-new-database).
+- **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs [`RESTORE_APPROVAL`](https://github.com/BunnyWay/magic-postgres/blob/main/docs/restore.md#a-lost-volume-restore_approval). Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
+- **Only with an Anycast endpoint:** `TLS_DOMAIN`. The [automatic certificate](https://github.com/BunnyWay/magic-postgres/blob/main/docs/outside.md#certificate) does not need it, but it needs the public ports 5432 and 80 on this endpoint.
+
+These are settings of the image. For an option of PostgreSQL itself, for example `work_mem`, see [PostgreSQL settings that this image changes](https://github.com/BunnyWay/magic-postgres/blob/main/docs/postgres-settings.md).
+
 ## Guides
 
-- [Backups](https://github.com/BunnyWay/magic-postgres/blob/main/docs/backups.md): is my data safe now?
-- [Restore](https://github.com/BunnyWay/magic-postgres/blob/main/docs/restore.md): how do I get a lost volume back?
-- [Connect from outside](https://github.com/BunnyWay/magic-postgres/blob/main/docs/outside.md): how do TLS and the allowed addresses work?
-- [Messages](https://github.com/BunnyWay/magic-postgres/blob/main/docs/messages.md): what does this `MP` code mean?
-- [Extensions](https://github.com/BunnyWay/magic-postgres/blob/main/docs/extensions.md): what is there, for example pgvector and PostGIS?
+The [list of all guides](https://github.com/BunnyWay/magic-postgres/blob/main/README.md#guides) is in the README. If the database does not start, look up the `MP` code of the log in [Messages](https://github.com/BunnyWay/magic-postgres/blob/main/docs/messages.md).
 
 ## License
 

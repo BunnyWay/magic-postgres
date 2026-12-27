@@ -107,7 +107,7 @@ var All = []Setting{
 	{Name: WebhookURL, First: true, Secret: true, check: webhook,
 		Help: "Receives the alerts. It must be a public address with `https://`."},
 	{Name: SortOrder, Default: "builtin", check: sortOrder,
-		Help: "The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database."},
+		Help: "The default order of text in a new database. Only `builtin` works now. The image refuses a language."},
 	{Name: PostgresConfig,
 		Help: "Extra lines for `postgresql.conf`."},
 }

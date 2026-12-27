@@ -73,7 +73,7 @@ The live tool compares the complete text of the README and the guide for deploys
 | 5 | Deletion after 14 days without a setting | `retention/default-days` | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** |
 | **6** | **Soak of 24 hours** | `soak/24h` | **running** | **OPEN: add the result.** The 24 hours in the [history](#history-of-older-images) used an older image. |
 
-[What works](../what-works.md) and the [README](../../README.md#what-works) show each gap to the customer.
+[What works](../what-works.md) shows each gap to the customer.
 
 ## History of older images
 

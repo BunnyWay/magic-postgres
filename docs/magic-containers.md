@@ -18,11 +18,7 @@ The app, the volume, and the storage cost money.
 
 The templates use `bunnyway/magic-postgres:19.0-v1` from Docker Hub. It is public, and needs no login.
 
-| Tag | Meaning |
-|---|---|
-| `19.0-v1` | PostgreSQL 19.0, and the first version of the image. This tag never moves. The next version has a new number. |
-| `19.0-v2.rc1` | A build only for tests. Do not use it for your data. |
-| `19` | The newest version with PostgreSQL 19. This tag moves, so `check.sh` refuses it. |
+[Tags](docker-hub.md#tags) has the meaning of each tag. `check.sh` refuses the tag `19`, because it moves.
 
 ### Storage zone
 
