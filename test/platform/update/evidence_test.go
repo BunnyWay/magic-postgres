@@ -97,7 +97,6 @@ func TestEvidence(t *testing.T) {
 			t.Error("the live list has no recorded run of this case")
 		}
 		d := driver(newFake())
-		c.Region = "" // The recorded runs did not select a region.
 		if _, err := d.Run(t.Context(), root(t), c); err != nil {
 			t.Fatal(err)
 		}
@@ -111,6 +110,10 @@ func TestEvidence(t *testing.T) {
 		got, want := fieldsOf(result), map[string][]string{}
 		for entry, names := range live[c.Case] {
 			want[entry] = strings.Fields(names)
+		}
+		want[""] = append(want[""], "ledger.config.region") // The recorded runs did not select a region.
+		if c.backups() {
+			want[""] = append(want[""], "ledger.zone.region")
 		}
 		absent(t, "missing", want, got)
 		absent(t, "extra", got, want)

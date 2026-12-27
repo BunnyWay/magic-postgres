@@ -38,7 +38,7 @@ func newSandbox(t *testing.T) (*account, *Sandbox) {
 func next(a *account) *Sandbox {
 	timing := limits
 	timing.Work = time.Minute
-	return &Sandbox{CLI: a, Time: timing, Shape: base.Recorded, Profile: "default", Dir: a.dir, Log: func(string) {}}
+	return &Sandbox{CLI: a, Time: timing, Shape: base.Recorded, Profile: "default", Region: platform.Regions[0].Apps, Dir: a.dir, Log: func(string) {}}
 }
 
 // died is a run that created its zone, and then ended without a cleanup.
@@ -95,7 +95,9 @@ func TestNewZone(t *testing.T) {
 			a.list = func(s string) string { return strings.ReplaceAll(s, `,"PullZones":[]`, "") }
 		}},
 		{"other region", isolated, func(a *account) {
-			a.list = func(s string) string { return strings.ReplaceAll(s, `"Region":"DE"`, `"Region":"NY"`) }
+			a.list = func(s string) string {
+				return strings.ReplaceAll(s, `"Region":"`+string(platform.Regions[0].Zone)+`"`, `"Region":"XX"`)
+			}
 		}},
 		{"zone vanishes", "the zone is not in the list", func(a *account) {
 			a.list = func(s string) string {

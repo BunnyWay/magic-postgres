@@ -1,6 +1,6 @@
 {"name": "quick-start", "gate": 3, "about": "The quick start, with the commands from the text of the README and the guide", "runs": [
   {"name": "readme", "cases": ["MC-QUICKSTART"], "minutes": 20, "usd": 2,
-   "regions": ["DE"], "region_limit": "It proves the text of the README, and the README names DE.",
+   "region_in": ["region"],
    "command": "{bin}/quickstart run -dir {runs}/run {readme}",
    "cleanup": "{bin}/quickstart cleanup -dir {dir} -cli {cli} -home {home} -profile {profile}",
    "file": "run/evidence/summary.json",

@@ -14,6 +14,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 func TestMain(m *testing.M) {
@@ -33,12 +34,15 @@ func skipSlow(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
+	region, unlisted := string(platform.Regions[0].Apps), fmt.Sprintf("must be one of %v", platform.RegionNames())
 	image := "bunnyway/magic-postgres:19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	for _, c := range []struct {
 		args, want string
 		code       int
 	}{
-		{"plan -profile default -registry 42 -image " + image, "Dry run. Nothing starts", 0},
+		{"plan -profile default -registry 42 -region " + region + " -image " + image, "Dry run. Nothing starts", 0},
+		{"plan -profile default -registry 42 -image " + image, unlisted, 1},
+		{"plan -profile default -registry 42 -region XX -image " + image, unlisted, 1},
 		{"plan -registry 42 -image " + image, "a value is missing", 1},
 		{"plan -profile default -registry 42 -image postgres:19", "with a tag and a digest", 1},
 		{"plan -profile default -registry 42 -gb 50 -image " + image, "at most", 1},
@@ -87,7 +91,7 @@ var foreign = []string{"production-app", "production-zone"}
 func TestRun(t *testing.T) {
 	skipSlow(t)
 	p, dir, program := account(t)
-	args := append([]string{"run", "-profile", fake.Config.Profile, "-registry", fake.Config.Registry, "-image", fake.Config.Image, "-repo", "../../../../.."}, program...)
+	args := append([]string{"run", "-profile", fake.Config.Profile, "-registry", fake.Config.Registry, "-region", string(fake.Config.Region), "-image", fake.Config.Image, "-repo", "../../../../.."}, program...)
 	host.Blockers = []string{"a test"}
 	code, out := do(args...)
 	host.Blockers = nil
@@ -149,7 +153,7 @@ func TestCleanup(t *testing.T) {
 				}
 			}
 			if c.create {
-				if r, err := p.CLI().Run(t.Context(), dir, strings.Fields("storage zones create "+name+" --region DE --tier ssd --s3 --no-link --force --profile SIMULATED --output json")); err != nil || r.Code != 0 {
+				if r, err := p.CLI().Run(t.Context(), dir, strings.Fields("storage zones create "+name+" --region XX --tier ssd --s3 --no-link --force --profile SIMULATED --output json")); err != nil || r.Code != 0 {
 					t.Fatal(r.Code, err)
 				}
 			}
@@ -189,10 +193,10 @@ func TestScale(t *testing.T) {
 	if code, out := do(append([]string{"plan", "-spec", spec}, who...)...); code != 0 || !strings.Contains(out, "restore: by the image, with RESTORE_APPROVAL") || !strings.Contains(out, "at most 1.00 USD (allowance)") {
 		t.Errorf("%d\n%s", code, out)
 	}
-	if code, out := do(append([]string{"plan", "-spec", spec, "-gb", "3"}, who...)...); code != 1 || !strings.Contains(out, "do not use -image and -gb") {
+	if code, out := do(append([]string{"plan", "-spec", spec, "-gb", "3"}, who...)...); code != 1 || !strings.Contains(out, "do not use -image, -region, and -gb") {
 		t.Errorf("%d\n%s", code, out)
 	}
-	if code, out := do(append([]string{"plan", "-spec", "../../scale.example.json"}, who...)...); code != 1 || !strings.Contains(out, "image:") || !strings.Contains(out, "allowance") {
+	if code, out := do(append([]string{"plan", "-spec", "../../scale.example.json"}, who...)...); code != 1 || !strings.Contains(out, "region:") || !strings.Contains(out, "image:") || !strings.Contains(out, "allowance") {
 		t.Errorf("the example: %d\n%s", code, out)
 	}
 	if code, out := do("rehearse", "-dir", dir+"-rehearsal", "-repo", "../../../../..", "-spec", spec); code != 0 || !strings.Contains(out, "SIMULATED result=pass modes=[restore-approval] cleanup=complete") {

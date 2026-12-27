@@ -2,6 +2,7 @@ package quickstart
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -25,6 +26,7 @@ const fakeVersion = "0.25.1"
 
 type fakeApp struct {
 	ID, Name, Image, Registry string
+	Region                    string
 	Env                       map[string]map[string]string // Of each container.
 	App, Admin                string                       // The passwords in the database.
 	Database                  bool                         // The database "app" exists.
@@ -37,7 +39,9 @@ type fakeApp struct {
 type account struct {
 	Apps  map[string]*fakeApp
 	Zones map[string]string // The name and the key. A second zone has a word before the name.
-	Calls []string
+	// Places has the region of each new zone, with its name. A zone of an old run is in DE.
+	Places map[string]string
+	Calls  []string
 }
 
 func TestMain(m *testing.M) {
@@ -149,7 +153,7 @@ func change(home string, do func(*account)) *account {
 	lock := must(os.OpenFile(filepath.Join(home, "lock"), os.O_CREATE|os.O_RDWR, 0o600))
 	defer lock.Close()
 	must(0, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
-	a := &account{Apps: map[string]*fakeApp{}, Zones: map[string]string{}}
+	a := &account{Apps: map[string]*fakeApp{}, Zones: map[string]string{}, Places: map[string]string{}}
 	path := filepath.Join(home, "account.json")
 	if text, err := os.ReadFile(path); err == nil {
 		must(0, json.Unmarshal(text, a))
@@ -248,23 +252,43 @@ func bunny(home string, args []string) (code int) {
 			}
 			for _, name := range slices.Sorted(maps.Keys(a.Zones)) {
 				shown := strings.TrimPrefix(strings.TrimPrefix(name, "first-"), "second-")
-				list = append(list, map[string]any{"Id": 100 + len(name), "Name": shown, "Region": "DE", "PullZones": pull})
+				list = append(list, map[string]any{"Id": 100 + len(name), "Name": shown, "Region": cmp.Or(a.Places[shown], "DE"), "PullZones": pull})
 			}
 			print(list)
 		case is("storage zones create"):
+			a.Places[args[3]] = cmp.Or(option("--region"), "none")
 			a.Zones[args[3]] = "key-" + strings.Repeat("0a1b", 8)
 			if prefix := map[string]string{"second zone": "second-", "second zone is first": "first-"}[mode]; prefix != "" {
 				a.Zones[prefix+args[3]] = "key"
 			}
 			fmt.Println("created, with the password", a.Zones[args[3]])
 		case is("storage zones credentials"):
-			fmt.Printf("Endpoint           https://de-s3.example.com\nRegion             de\nAccess Key ID      %s\nSecret Access Key  %s\n", args[3], a.Zones[args[3]])
+			region := strings.ToLower(a.Places[args[3]])
+			fmt.Printf("Endpoint           https://%s-s3.storage.bunnycdn.com\nRegion             %s\nAccess Key ID      %s\nSecret Access Key  %s\n", region, region, args[3], a.Zones[args[3]])
 		case is("storage zones delete"):
 			for name := range a.Zones {
 				if zoneID(name) == args[3] && len(a.Apps) == 0 && mode != "zone stays" {
 					delete(a.Zones, name)
 				}
 			}
+		case is("apps show") && app != nil:
+			shown := app.Region
+			if mode == "app elsewhere" {
+				shown = "XX"
+			}
+			runs, pods := shown, []any{map[string]string{"podId": "p1"}}
+			switch mode {
+			case "app runs elsewhere":
+				runs = "XX"
+			case "no instance":
+				pods = []any{}
+			}
+			regions := []any{map[string]any{"region": runs, "pods": []any{map[string]string{"name": "p1"}}}}
+			if mode == "no location" {
+				regions = []any{}
+			}
+			print(map[string]any{"id": app.ID, "name": app.Name, "containerInstances": pods, "overview": map[string]any{"regions": regions},
+				"regionSettings": map[string]any{"allowedRegionIds": []string{shown}, "requiredRegionIds": []string{shown}}})
 		case is("apps volumes list"):
 			list := []any{}
 			if app != nil || mode == "volume stays" {
@@ -272,7 +296,18 @@ func bunny(home string, args []string) (code int) {
 				if app != nil && app.Volume != "" {
 					name = app.Volume
 				}
-				list = append(list, map[string]string{"id": "v-" + id, "name": name})
+				region := ""
+				if app != nil {
+					region = app.Region
+				}
+				if mode == "volume elsewhere" {
+					region = "XX"
+				}
+				instances := []any{map[string]string{"region": region}}
+				if mode == "volume without a location" {
+					instances = []any{}
+				}
+				list = append(list, map[string]any{"id": "v-" + id, "name": name, "volumeInstances": instances})
 			}
 			print(list)
 		case is("apps endpoints list"):
@@ -386,7 +421,7 @@ func (a *account) zoneFits(x *fakeApp) bool {
 		return env["BACKUPS"] != "on"
 	}
 	key, ok := a.Zones[env["S3_BUCKET"]]
-	return ok && key == env["S3_SECRET_KEY"] && env["S3_ENDPOINT"] == "https://de-s3.example.com" && len(env["BACKUP_PASSPHRASE"]) == 48
+	return ok && key == env["S3_SECRET_KEY"] && env["S3_ENDPOINT"] == "https://"+strings.ToLower(a.Places[env["S3_BUCKET"]])+"-s3.storage.bunnycdn.com" && len(env["BACKUP_PASSPHRASE"]) == 48
 }
 
 func deploy(a *account, dry bool, mode string) int {
@@ -394,6 +429,7 @@ func deploy(a *account, dry bool, mode string) int {
 	var file struct {
 		App struct {
 			Name       string
+			Regions    []string
 			Containers map[string]struct {
 				Image, Registry string
 				Env             map[string]string
@@ -413,7 +449,7 @@ func deploy(a *account, dry bool, mode string) int {
 		fmt.Println("Dry run complete.")
 		return 0
 	}
-	x := &fakeApp{ID: "id-" + file.App.Name, Name: file.App.Name, Env: map[string]map[string]string{}}
+	x := &fakeApp{ID: "id-" + file.App.Name, Name: file.App.Name, Region: strings.Join(file.App.Regions, " "), Env: map[string]map[string]string{}}
 	x.Image, x.Registry = file.App.Containers["db"].Image, file.App.Containers["db"].Registry
 	if v := file.App.Containers["db"].Volumes; len(v) > 0 {
 		x.Volume = v[0].Name

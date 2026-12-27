@@ -115,9 +115,7 @@ func TestEvidence(t *testing.T) {
 				f, d = newACME(t, is, "")
 				sameLooks(f, d)
 			}
-			s := spec(t)
-			s.Region = "" // The recorded runs did not select a region.
-			if _, err := d.Run(t.Context(), root(t), s); err != nil {
+			if _, err := d.Run(t.Context(), root(t), spec(t)); err != nil {
 				t.Fatal(err)
 			}
 			got, want := fieldsOf(t, filepath.Join(d.dir, file)), map[string][]string{}
@@ -129,6 +127,10 @@ func TestEvidence(t *testing.T) {
 			}
 			for entry, names := range live[folder] {
 				want[entry] = strings.Fields(names)
+			}
+			want[""] = append(want[""], "ledger.config.region") // The recorded runs did not select a region.
+			if is == Renewal {
+				want[""] = append(want[""], "authority.config.region")
 			}
 			absent(t, "missing", want, got)
 			absent(t, "extra", got, want)

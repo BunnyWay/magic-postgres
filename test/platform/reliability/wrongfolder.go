@@ -115,7 +115,7 @@ func (d *Driver) planned(ctx context.Context) (status string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if err := d.Book.Config.Region.Proves(show, ""); err != nil { // At some moments, it has no pod.
+	if err := base.Proves(d.Book.Config.Region, show, ""); err != nil { // At some moments, it has no pod.
 		return "", err
 	}
 	if _, err := d.NoEndpoint(ctx, r); err != nil {
@@ -145,7 +145,7 @@ func (d *Driver) elsewhere(r *Resource, list []base.Volume, text []byte) (rest [
 		if v.Attached == nil || *v.Attached != 1 && r != d.Book.Bare || v.Size != volumeGB || len(v.Mounts) != 1 || v.Mounts[0].Container != database || v.Mounts[0].Folder != otherFolder {
 			break
 		}
-		if err := d.Book.Config.Region.Holds(v.Instances); err != nil {
+		if err := base.Holds(d.Book.Config.Region, v.Instances); err != nil {
 			return nil, err
 		}
 		r.Other = v.ID

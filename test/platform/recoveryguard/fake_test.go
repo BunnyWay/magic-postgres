@@ -15,6 +15,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const (
@@ -46,8 +47,11 @@ type fake struct {
 	number int
 	calls  []string
 	// regions has the region of each deployment.
-	regions  []string
-	endpoint string
+	regions []string
+	// place is the region of the zone of the run. Without a value, it is the one of an old run.
+	place base.Place
+	// port is the one of an S3 stand-in, with ":".
+	port string
 	// old and new are the numbers of files in the two places in S3.
 	old, new int
 	// fault breaks one thing. lose is a part of a command that works, but has no
@@ -62,7 +66,7 @@ type fake struct {
 }
 
 func newFake() *fake {
-	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, endpoint: s3Host}
+	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}}
 }
 
 func (f *fake) left() (names []string) {
@@ -128,20 +132,22 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		for id, name := range f.zones {
 			n, _ := strconv.Atoi(id)
-			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": pull, "Password": hunter})
+			list = append(list, object{"Id": n, "Name": name, "Region": f.place.Code(), "PullZones": pull, "Password": hunter})
 		}
 		return text(list)
 	case is("storage zones create"):
-		if !strings.Contains(call, " --region DE --tier ssd ") { // Also for apps in a different region.
+		i := slices.Index(args, "--region")
+		if i < 0 || !strings.Contains(call, " --tier ssd ") {
 			return hunter, 1
 		}
+		f.place = base.Place(args[i+1])
 		f.number++
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
 	case is("storage zones credentials"):
 		s := host.Recorded
-		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=de\n",
-			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, f.endpoint, s.Region), 0o600)
+		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=%s\n",
+			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, f.place.S3Host()+f.port, s.Region, f.place.S3Region()), 0o600)
 		return fakeKey, 0
 	case is("storage zones delete"):
 		if f.fault != "zone stays" {

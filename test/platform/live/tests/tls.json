@@ -1,6 +1,6 @@
 {"name": "tls", "gate": 5, "about": "Access from outside with TLS and a list of addresses from the first deploy on: the list refuses a second computer. Also the change of an own certificate in files. Opens port 5432 for about 2 minutes.", "runs": [
   {"name": "outside", "cases": ["MC-EXTERNAL-TLS", "MC-OWN-CERTIFICATE-CHANGE"], "minutes": 15, "usd": 3, "needs": ["update/persistence"],
-   "regions": ["DE", "PL", "ES"], "region_in": ["ledger.config.region"],
+   "region_in": ["ledger.config.region"],
    "command": "{repo}/test/platform/live/start.sh tls {start} canary={evidence:update/persistence}",
    "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
    "file": "*/evidence/tls.json",

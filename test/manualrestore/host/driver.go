@@ -75,6 +75,9 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 	if err := d.Config.Check(); err != nil {
 		return s, err
 	}
+	if _, err := d.Config.place().New(); err != nil {
+		return s, err
+	}
 	if err := d.possible(); err != nil {
 		return s, err
 	}
@@ -327,7 +330,7 @@ func (d *Driver) say(text string) { d.Log("# " + text) }
 
 // command returns arguments that the package platform compares with the help.
 func (d *Driver) command(op platform.Op, r Resource) []string {
-	c, err := platform.Spec{Profile: d.Config.Profile, StorageRegion: region, StorageTier: tier}.
+	c, err := platform.Spec{Profile: d.Config.Profile, StorageRegion: string(r.Region), StorageTier: base.Tier}.
 		Command(op, platform.Resource{ID: r.ID, Name: r.Name, App: r.ID})
 	if err != nil {
 		return nil // call refuses it.
@@ -490,7 +493,7 @@ func (d *Driver) isolated(ctx context.Context, r *Resource) error {
 		if strings.Trim(string(z.ID), `"`) != r.ID {
 			continue
 		}
-		if z.Region != region {
+		if z.Region != r.Region.Code() {
 			return platform.Plain("the zone is in a different region")
 		}
 		if z.PullZones == nil || len(*z.PullZones) > 0 {
@@ -538,7 +541,7 @@ func (d *Driver) credentials(ctx context.Context, zone *Resource, folder string,
 		d.runner.Hide(c.secret)
 	}
 	// A fifth line is the address of a pull zone, for example.
-	if !https || !d.book.s3(endpoint) || len(values) != 4 || values[d.Shape.Region] != strings.ToLower(region) ||
+	if !https || !d.book.s3(endpoint) || len(values) != 4 || values[d.Shape.Region] != zone.Region.S3Region() ||
 		values[d.Shape.Bucket] != zone.Name || !usable.MatchString(c.secret) {
 		return c, platform.Plain("the file .env does not have the known form for this zone")
 	}

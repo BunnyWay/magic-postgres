@@ -23,12 +23,12 @@ func TestProves(t *testing.T) {
 		if x.old != "" {
 			show = strings.Replace(pl, x.old, x.new, 1)
 		}
-		err := Place("PL").Proves([]byte(show), x.pod)
+		err := Proves("PL", []byte(show), x.pod)
 		if (err == nil) != (x.want == "") || err != nil && !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s: %v", x.name, err)
 		}
 	}
-	if Place("").Holds([]Instance{{"DE"}}) != nil || Place("PL").Holds(nil) != nil || Place("PL").Holds([]Instance{{"PL"}, {"DE"}}) == nil {
+	if Holds("", []Instance{{"DE"}}) != nil || Holds("PL", nil) != nil || Holds("PL", []Instance{{"PL"}, {"DE"}}) == nil {
 		t.Error("Holds")
 	}
 }

@@ -73,7 +73,7 @@ Write the specification `$up/spec.json`. The function `image_of` and the part `u
 | `profile` | The profile of the CLI. The `persistence` runs must have the same one. |
 | `registry` | The `REGISTRY_ID` of Docker Hub without a login. The `persistence` runs must have the same one. |
 | `minutes`, `allowance_usd` | 60 and 2 |
-| `region` | Optional. The apps are in `DE` (the default), `PL`, or `ES`. The zone is always in `DE`. |
+| `region` | The region of the apps, one of the [shared setting](../README.md#regions). The setting also has the region of the zone. |
 | `rollback` | `$initial` again |
 | `initial`, `target` | For each image: its name, the answer to a reader without a login, the present time, and the path of `evidence/summary.json` from its `persistence` run |
 

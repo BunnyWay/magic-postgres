@@ -120,7 +120,7 @@ func (d *Driver) bare(ctx context.Context, r *Resource, container string) (pod s
 		err = platform.Plain(r.Name + " does not run as planned")
 	}
 	if err == nil {
-		err = d.Book.Config.Region.Proves(show, pod)
+		err = base.Proves(d.Book.Config.Region, show, pod)
 	}
 	return pod, err
 }

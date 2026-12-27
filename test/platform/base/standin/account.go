@@ -70,8 +70,10 @@ type Account struct {
 	Zones map[string]string // The names by ID.
 	// Foreign has the names of the apps and zones that no run can touch.
 	Foreign []string
-	// Endpoint is the address of S3.
-	Endpoint string
+	// Place is the region of all zones. Without a new zone, it is the one of an old run.
+	Place base.Place
+	// Port is the one of an S3 stand-in, with ":".
+	Port string
 
 	// Calls has each command, Regions the region of each deployment, and Deploys their number.
 	Calls   []string
@@ -97,7 +99,7 @@ type Account struct {
 
 // New returns an account with one foreign app and one foreign zone.
 func New() *Account {
-	return &Account{used: map[string]bool{}, left: map[string][]Volume{}, Endpoint: "de-s3.storage.bunnycdn.com",
+	return &Account{used: map[string]bool{}, left: map[string][]Volume{},
 		Apps: []*App{{ID: "foreign1", Name: "production-app"}}, Zones: map[string]string{"11": "production-zone"},
 		Foreign: []string{"production-app", "production-zone"}}
 }
@@ -188,13 +190,15 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 				pull = append(pull, Object{"Id": 1})
 			}
 			n, _ := strconv.Atoi(id)
-			list = append(list, Object{"Id": n, "Name": shown("other name of the zone", id, name), "Region": "DE", "PullZones": pull, "Password": Hunter})
+			list = append(list, Object{"Id": n, "Name": shown("other name of the zone", id, name), "Region": c.Place.Code(), "PullZones": pull, "Password": Hunter})
 		}
 		return Text(list)
 	case is("storage zones create"):
-		if !strings.Contains(call, " --region DE --tier ssd ") { // Also for apps in a different region.
+		i := slices.Index(args, "--region")
+		if i < 0 || !strings.Contains(call, " --tier ssd ") {
 			return Hunter, 1
 		}
+		c.Place = base.Place(args[i+1])
 		c.number++
 		c.Zones[strconv.Itoa(5000+c.number)] = args[3]
 		if c.Broken("foreign names") {
@@ -204,8 +208,8 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 		return Hunter, 0
 	case is("storage zones credentials"):
 		s := base.Recorded
-		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=de\n",
-			s.Bucket, c.Zones[id], s.Secret, Key, s.Endpoint, c.Endpoint, s.Region), 0o600)
+		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=%s\n",
+			s.Bucket, c.Zones[id], s.Secret, Key, s.Endpoint, c.Place.S3Host()+c.Port, s.Region, c.Place.S3Region()), 0o600)
 		return Key, 0
 	case is("storage zones delete"):
 		if !c.Broken("zone stays") {

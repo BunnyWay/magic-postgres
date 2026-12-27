@@ -11,7 +11,7 @@ var Blockers []string
 var Guarded = []string{
 	"Profile: if it has its own api_url. The driver never opens the login of the CLI, so the operator must know this.",
 	"Zone: only the list can prove its deletion, and nobody knows if the list has pages.",
-	"Credentials: the values in the file .env. The driver wants the address of DE, the name of the zone, and the region de.",
+	"Credentials: the values in the file .env. The driver wants the address and the name of the region of the zone, and the name of the zone.",
 	"Stop: if containerInstances of a stopped app is always an empty list. The live check saw inactive, no instance, and attachedInstancesCount 0. The driver wants all three, several times.",
 	"Stop: the small drill does not read the log, so MP215 is not checked. The unchanged list of the backups in recover.sh is the second proof.",
 	"Jobs: if a restart of the container keeps the pod. The driver then finds no job.sh, and stops the run. It never starts the job again.",

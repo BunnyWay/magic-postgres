@@ -23,6 +23,7 @@ type account struct {
 	dir     string
 	zones   map[string]string // from the ID to the name
 	created string
+	place   base.Place // of the new zone
 	// lost gives no answer to a creation that works. refuse is the number of deletions that fail.
 	lost   bool
 	refuse int
@@ -50,7 +51,7 @@ func (a *account) Run(_ context.Context, dir string, args []string) (base.Reply,
 	case strings.HasPrefix(line, "storage zones list "):
 		var items []string
 		for id, name := range a.zones {
-			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":"DE","Password":"secret-of-%s","PullZones":[]}`, id, name, id))
+			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":%q,"Password":"secret-of-%s","PullZones":[]}`, id, name, a.place.Code(), id))
 		}
 		out := "[" + strings.Join(items, ",") + "]"
 		if a.list != nil {
@@ -58,7 +59,7 @@ func (a *account) Run(_ context.Context, dir string, args []string) (base.Reply,
 		}
 		return base.Reply{Out: []byte(out)}, nil
 	case strings.HasPrefix(line, "storage zones create "):
-		a.created = args[3]
+		a.created, a.place = args[3], base.Place(args[5])
 		a.zones["77"] = a.created
 		if a.lost {
 			return base.Reply{}, errors.New("no answer")
@@ -68,7 +69,7 @@ func (a *account) Run(_ context.Context, dir string, args []string) (base.Reply,
 		if text, err := os.ReadFile(filepath.Join(a.dir, bookFile)); err != nil || !strings.Contains(string(text), `"id": "77"`) {
 			a.t.Errorf("the ID is not on the disk: %s", text)
 		}
-		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=\"key-of-zone-77\"\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=de\n", a.created, Host)
+		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=\"key-of-zone-77\"\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=%s\n", a.created, a.place.S3Host(), a.place.S3Region())
 		if a.password != nil {
 			text = a.password(text)
 		}
@@ -117,7 +118,7 @@ func TestSandbox(t *testing.T) {
 			a := &account{t: t, dir: dir, zones: map[string]string{"5": "customer-files"}}
 			x.change(a)
 			var log strings.Builder
-			s := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
+			s := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Region: platform.Regions[0].Apps, Dir: dir, Log: func(s string) { log.WriteString(s) }}
 			key, err := s.Create(t.Context())
 			if (err == nil && key == "key-of-zone-77") != x.created {
 				t.Fatalf("creation: %q %v", key, err)
@@ -126,7 +127,7 @@ func TestSandbox(t *testing.T) {
 			// A new process removes the zone, only with the folder, and after a signal.
 			dead, cancel := context.WithCancel(t.Context())
 			cancel()
-			next := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Dir: dir, Log: s.Log}
+			next := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Region: platform.Regions[0].Apps, Dir: dir, Log: s.Log}
 			if err := next.Load(); err != nil {
 				t.Fatal(err)
 			}
@@ -167,9 +168,9 @@ func TestOtherAnswers(t *testing.T) {
 		zone   bool // The run made the zone before the answer.
 	}{
 		{"other version", func(a *account) { a.version = platform.HelpVersion + "1" }, "the CLI does not have the version " + platform.HelpVersion, false},
-		{"password for another host", replace(Host, "s3.example.com"), form, true},
+		{"password for another host", replace(platform.Regions[0].Zone.S3Host(), "s3.example.com"), form, true},
 		{"password for another zone", replace("ID=mpg-ret-", "ID=customer-"), form, true},
-		{"password for another region", replace("REGION=de", "REGION=ny"), form, true},
+		{"password for another region", replace("REGION=", "REGION=x"), form, true},
 		{"password with another name", replace("AWS_SECRET_ACCESS_KEY", "SECRET"), form, true},
 		{"empty password", replace("key-of-zone-77", ""), form, true},
 		{"empty file", func(a *account) { a.password = func(string) string { return "" } }, form, true},
@@ -182,7 +183,7 @@ func TestOtherAnswers(t *testing.T) {
 			a := &account{t: t, dir: dir, zones: map[string]string{"5": "customer-files"}}
 			x.change(a)
 			var log strings.Builder
-			s := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
+			s := Sandbox{CLI: a, Time: limits, Shape: base.Recorded, Profile: "default", Region: platform.Regions[0].Apps, Dir: dir, Log: func(s string) { log.WriteString(s) }}
 			key, err := s.Create(t.Context())
 			if err == nil || err.Error() != x.want || key != "" {
 				t.Errorf("creation: %q, %v", key, err)
@@ -214,8 +215,8 @@ func TestGateToZone(t *testing.T) {
 		t.Fatal(err)
 	}
 	send := func(method, key string, header ...string) *httptest.ResponseRecorder {
-		g := &Gate{Host: Host, Zone: "invented", Fixture: f, Selection: s, Upstream: z, Expire: true}
-		r := httptest.NewRequest(method, "https://"+Host+"/invented/"+f.Root()+key, nil)
+		g := &Gate{Host: platform.Regions[0].Zone.S3Host(), Zone: "invented", Fixture: f, Selection: s, Upstream: z, Expire: true}
+		r := httptest.NewRequest(method, "https://"+platform.Regions[0].Zone.S3Host()+"/invented/"+f.Root()+key, nil)
 		r.Header.Set("X-Amz-Date", time.Now().UTC().Format("20060102T150405Z"))
 		r.Header.Set("Authorization", "invented")
 		for i := 0; i < len(header); i += 2 {

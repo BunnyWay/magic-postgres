@@ -6,7 +6,7 @@ It does the steps of [the drill](../README.md) from the computer of the operator
 
 ```sh
 go run ./test/manualrestore/host/cmd/drill rehearse -dir /tmp/drill-rehearsal
-go run ./test/manualrestore/host/cmd/drill plan -profile default -registry REGISTRY_ID \
+go run ./test/manualrestore/host/cmd/drill plan -profile default -registry REGISTRY_ID -region REGION \
   -image bunnyway/magic-postgres:TAG@sha256:DIGEST
 ```
 
@@ -18,7 +18,7 @@ run=$up/$(date -u +%Y%m%d-%H%M%S)             # must not exist: the driver makes
 mkdir -p -m 700 "$up"
 go build -o "$up/drill" ./test/manualrestore/host/cmd/drill
 "$up/drill" run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry REGISTRY_ID -image NAME:TAG@sha256:DIGEST
+  -profile default -registry REGISTRY_ID -region REGION -image NAME:TAG@sha256:DIGEST
 
 # Only if it died, or ended with NOT REMOVED. You can repeat it.
 "$up/drill" cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"
@@ -85,7 +85,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
   -profile default -registry REGISTRY_ID
 ```
 
-- Fill in the image and `"allowance"`: see [Specification](../../scale/README.md#1-specification). The example is refused until then.
+- Fill in the image, the region, and `"allowance"`: see [Specification](../../scale/README.md#1-specification). The example is refused until then.
 - `cleanup` is the same command as above, and needs no specification.
 - After a restart of the computer that runs the test, use [`continue`](#continue-a-run). For a run of the list, [start the list again](../../platform/README.md#after-a-restart-of-the-computer).
 - The [list of the live tests](../../platform/README.md) has this run with 2 GB, and then with 10 GB. It has 80 GB only [after a material change](../../platform/README.md#sizes-of-the-restore).
@@ -93,7 +93,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 | Limit | Value |
 |---|---|
 | Data | 75 MB to 10 GB, or [80 GB](#80-gb) |
-| Region | `region` is only for the apps. The zone is always in DE, because the SSD tier exists only there. |
+| Region | One region of the [shared setting](../../platform/README.md#regions), for the apps. The setting also has the region of the zone. |
 | Volumes | 2, with the same size: 3 times the data at least, and 40 GB at most |
 | Time | `max_hours`, 12 at most, and then 60 minutes for the cleanup |
 | Cost | `limit` is 25 at most, in USD. The estimate must fit into it, and is never a measured cost. |
@@ -180,7 +180,7 @@ Only these files leave the containers. They are in `evidence`:
 
 ### 80 GB
 
-`"full_volume": true` permits exactly 80 GB on two volumes with 100 GB, only in DE. `max_hours` is 21 at most, and 2 hours for the cleanup come after it. `limit` is 300 at most, in USD.
+`"full_volume": true` permits exactly 80 GB on two volumes with 100 GB. `max_hours` is 21 at most, and 2 hours for the cleanup come after it. `limit` is 300 at most, in USD.
 
 | On each volume | Bytes at most | From |
 |---|---|---|

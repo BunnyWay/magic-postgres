@@ -10,36 +10,38 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
-// This file selects the region of each run. The tools only get the result.
+// This file selects the region of each run from the setting platform.Regions. The tools only get the result.
 
 // roundFile has the regions of the round, for each later start with the same root folder.
 const roundFile = "regions.json"
 
-// ParseRegions reads "DE,PL,ES". Their order has no effect.
+// ParseRegions reads the regions with a comma between them. It can only select from the setting. Their order has no effect.
 func ParseRegions(text string) (list []base.Place, err error) {
 	for name := range strings.SplitSeq(text, ",") {
 		list = append(list, base.Place(name))
 	}
-	return ordered(list), checkRegions(list)
+	if err := checkRegions(list); err != nil {
+		return nil, err
+	}
+	return listed(list), nil
 }
 
 func checkRegions(list []base.Place) error {
 	for i, p := range list {
-		if p == "" || p.Check() != nil || slices.Contains(list[:i], p) {
-			return fmt.Errorf("the regions are some of %s, and each one only one time", names(base.Places))
+		if _, err := p.New(); err != nil || slices.Contains(list[:i], p) {
+			return fmt.Errorf("the regions are some of %s, and each one only one time", names(platform.RegionNames()))
 		}
 	}
 	return nil
 }
 
-// ordered gives the regions the order of base.Places.
-func ordered(list []base.Place) []base.Place {
-	return slices.SortedFunc(slices.Values(list), func(a, b base.Place) int {
-		return slices.Index(base.Places, a) - slices.Index(base.Places, b)
-	})
+// listed returns the regions that the setting has, in its order.
+func listed(list []base.Place) []base.Place {
+	return slices.DeleteFunc(platform.RegionNames(), func(p base.Place) bool { return !slices.Contains(list, p) })
 }
 
 func names(list []base.Place) string {
@@ -50,9 +52,11 @@ func names(list []base.Place) string {
 	return strings.Join(all, ", ")
 }
 
-// common returns the regions that are in both lists.
-func common(a, b []base.Place) []base.Place {
-	return slices.DeleteFunc(slices.Clone(a), func(p base.Place) bool { return !slices.Contains(b, p) })
+// second is the region of the second computer: the next one of the setting after the region of the
+// run. It is the same one only if the setting has no other.
+func second(region base.Place) base.Place {
+	all := platform.RegionNames()
+	return all[(slices.Index(all, region)+1)%len(all)]
 }
 
 var evidenceOf = regexp.MustCompile(`\{evidence:([a-z0-9/-]+)\}`)
@@ -67,20 +71,7 @@ func (r *Run) uses() (keys []string) {
 
 // takes tells if the command gives the region to its tool.
 func (r *Run) takes() bool {
-	return slices.ContainsFunc([]string{"{common}", "{start}", "{region}"}, func(s string) bool { return strings.Contains(r.Command, s) })
-}
-
-// regionProblem finds an error of the list.
-func (r *Run) regionProblem() string {
-	switch all := len(r.Regions) == len(base.Places); {
-	case !slices.Contains(r.Regions, base.Region) || checkRegions(r.Regions) != nil:
-		return "it must permit DE, and only known regions"
-	case all == (r.RegionLimit != ""):
-		return "it needs a reason for its regions, but only if it does not permit all"
-	case len(r.Regions) > 1 && r.Command != "" && (!r.takes() || len(r.RegionIn) == 0):
-		return "with more than one region, its command must take the region, and its evidence must name it"
-	}
-	return ""
+	return slices.ContainsFunc([]string{"{common}", "{start}", "{region}", "{readme}"}, func(s string) bool { return strings.Contains(r.Command, s) })
 }
 
 // placed proves that the evidence names the selected region at each path of the list.
@@ -95,6 +86,9 @@ func (r *Run) placed(text []byte, region base.Place) (problems []string) {
 	for _, path := range r.RegionIn {
 		// Each app of a list must have its region, so the numbers are the same.
 		apps, found := find(doc, strings.TrimSuffix(path, ".region")), find(doc, path)
+		if path == "region" && len(found) == 0 && !slices.Contains(platform.RegionNames(), region) {
+			continue // An older run without a choice of its region. Its evidence does not have the field.
+		}
 		if len(found) == 0 || len(found) != len(apps) || slices.ContainsFunc(found, func(v any) bool { return v != string(region) }) {
 			problems = append(problems, fmt.Sprintf("%s is not %s", path, region))
 		}
@@ -108,39 +102,32 @@ func (c Config) moves() bool {
 	return len(c.Regions) == 1 && len(c.Only) > 0 && !slices.ContainsFunc(c.Only, func(s string) bool { return !strings.Contains(s, "/") })
 }
 
-// round returns the regions of this root folder. Nothing means that each run is in DE.
-func (c Config) round(runs []*Run) ([]base.Place, error) {
+// round returns the regions for new attempts in this root folder. An older root folder can have
+// regions that the setting does not have now. They get no new attempt.
+func (c Config) round() ([]base.Place, error) {
 	text, err := os.ReadFile(filepath.Join(c.Root, roundFile))
-	var saved []base.Place
-	switch {
-	case errors.Is(err, os.ErrNotExist):
+	if errors.Is(err, os.ErrNotExist) {
 		if len(c.Regions) == 0 || c.moves() {
-			return nil, nil
+			return platform.RegionNames(), nil
 		}
-		for _, r := range runs {
-			list, err := c.attempts(r.Key)
-			if err != nil {
-				return nil, err
-			}
-			if slices.ContainsFunc(list, func(a *Attempt) bool { return a.Region == "" }) {
-				saved = []base.Place{base.Region} // An earlier start had no option.
-			}
-		}
-		if saved == nil {
-			return c.Regions, nil
-		}
-	case err != nil || json.Unmarshal(text, &saved) != nil || len(saved) == 0 || checkRegions(saved) != nil:
+		return listed(c.Regions), nil
+	}
+	var saved []base.Place
+	if err != nil || json.Unmarshal(text, &saved) != nil || len(saved) == 0 || slices.ContainsFunc(saved, func(p base.Place) bool { return p == "" || p.Check() != nil }) {
 		return nil, errors.New(roundFile + " is damaged, so the regions of this root folder are unknown")
 	}
-	if len(c.Regions) > 0 && !c.moves() && !slices.Equal(ordered(c.Regions), saved) {
-		return nil, fmt.Errorf("the runs of this root folder are in %s. Use the same regions or a new root folder, or select single runs with -only TEST/RUN and one region", names(saved))
+	if saved = listed(saved); len(saved) == 0 {
+		saved = platform.RegionNames()
+	}
+	if len(c.Regions) > 0 && !c.moves() && !slices.Equal(listed(c.Regions), saved) {
+		return nil, fmt.Errorf("new runs of this root folder are in %s. Use the same regions or a new root folder, or select single runs with -only TEST/RUN and one region", names(saved))
 	}
 	return saved, nil
 }
 
 // keep writes the regions of the round before its first run.
-func (c Config) keep(runs []*Run) error {
-	if len(c.Regions) == 0 || c.moves() {
+func (c Config) keep() error {
+	if c.moves() {
 		return nil
 	}
 	unlock, err := lock(filepath.Join(c.Root, "lock"), true)
@@ -148,21 +135,26 @@ func (c Config) keep(runs []*Run) error {
 		return err
 	}
 	defer unlock.Close()
-	round, err := c.round(runs) // A different process can be the first one.
+	file := filepath.Join(c.Root, roundFile)
+	round, err := c.round() // A different process can be the first one.
 	if err != nil {
 		return err
 	}
-	text, err := json.Marshal(ordered(round))
+	if _, err := os.Lstat(file); err == nil {
+		return nil
+	}
+	text, err := json.Marshal(round)
 	if err != nil {
 		return err
 	}
 	fresh := filepath.Join(c.Root, ".new-"+roundFile)
-	return errors.Join(os.WriteFile(fresh, append(text, '\n'), 0o600), os.Rename(fresh, filepath.Join(c.Root, roundFile)))
+	return errors.Join(os.WriteFile(fresh, append(text, '\n'), 0o600), os.Rename(fresh, file))
 }
 
 // choice is the region for the next attempt of a run.
 type choice struct {
-	// region is empty in a round without the option. That is DE.
+	// region is the one of the record for a pass, and for an attempt that continues. A new
+	// attempt has a region of the setting, or a problem.
 	region base.Place
 	// asked is a run in the region that the person selected for it. again starts it also after a pass.
 	asked, again bool
@@ -171,7 +163,7 @@ type choice struct {
 
 // choose returns the region of each run, always from the complete list. So -only changes nothing.
 func (c Config) choose(runs []*Run) (map[*Run]choice, error) {
-	round, err := c.round(runs)
+	round, err := c.round()
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +189,7 @@ func (c Config) choose(runs []*Run) (map[*Run]choice, error) {
 			return nil, err
 		}
 		x, last := choice{asked: asked[r]}, c.latest(r, list)
-		done := last != nil && last.Result == passed
+		record := last != nil && (last.Result == passed || c.continues(r, last))
 		if last == nil && len(list) > 0 {
 			last = list[len(list)-1]
 		}
@@ -207,44 +199,35 @@ func (c Config) choose(runs []*Run) (map[*Run]choice, error) {
 				used = append(used, all[by[key]].region)
 			}
 		}
-		switch different := func(p base.Place) bool { return p.Code() != x.region.Code() }; {
+		again := last != nil && slices.Contains(platform.RegionNames(), last.Region) // A new attempt stays in the region of the last one.
+		switch {
 		case x.asked:
 			x.region = c.Regions[0]
 			x.again = last != nil && last.Region.Code() != x.region.Code()
 			x.problem = occupied(list, x.region)
-		case done:
+		case record:
+			x.region = last.Region
+		case again:
 			x.region = last.Region
 		case len(used) > 0:
-			if x.region = used[0]; last != nil { // The record of a run decides, also if other runs moved.
-				x.region = last.Region
-			}
-			if slices.ContainsFunc(used, different) {
+			x.region = used[0]
+		default:
+			x.region = turns[r]
+		}
+		if x.asked || !record {
+			if slices.ContainsFunc(used, func(p base.Place) bool { return p.Code() != x.region.Code() }) && x.problem == nil {
 				x.problem = fmt.Errorf("its region is %s, and it uses the evidence of %s, and they are in different regions. Start it with -only %s and one region", x.region.Code(), strings.Join(r.uses(), " and "), r.Key)
 			}
-		case last != nil:
-			x.region = last.Region
-		case len(round) > 0:
-			if x.region = turns[r]; x.region == "" {
-				x.problem = fmt.Errorf("the round has only %s, and this run permits only %s%s", names(round), names(r.Regions), r.limit())
+			if _, err := x.region.New(); err != nil && x.problem == nil {
+				x.problem = fmt.Errorf("it uses the evidence of %s from %s, and a new run is only in %s. Start it with -only %s and one region", strings.Join(r.uses(), " and "), x.region.Code(), names(platform.RegionNames()), r.Key)
 			}
-		}
-		if x.problem == nil && !slices.Contains(r.Regions, base.Place(x.region.Code())) {
-			x.problem = fmt.Errorf("%s is not possible, because this run permits only %s%s", x.region.Code(), names(r.Regions), r.limit())
 		}
 		all[r] = x
 	}
 	return all, nil
 }
 
-func (r *Run) limit() string {
-	if r.RegionLimit == "" {
-		return ""
-	}
-	return ". Reason: " + r.RegionLimit
-}
-
-// turns gives the regions of the round in turn. All runs that share evidence get one region. An
-// empty region is a run without a possible one.
+// turns gives the regions of the round in turn. All runs that share evidence get one region.
 func turns(runs []*Run, by map[string]*Run, round []base.Place) map[*Run]base.Place {
 	group := map[*Run]*Run{}
 	for _, r := range runs {
@@ -263,30 +246,12 @@ func turns(runs []*Run, by map[string]*Run, round []base.Place) map[*Run]base.Pl
 			}
 		}
 	}
-	all, turn := map[*Run]base.Place{}, 0
-	done := map[*Run]bool{}
+	all, of := map[*Run]base.Place{}, map[*Run]base.Place{}
 	for _, r := range runs {
-		if done[group[r]] {
-			continue
+		if of[group[r]] == "" {
+			of[group[r]] = round[len(of)%len(round)]
 		}
-		done[group[r]] = true
-		possible := ordered(round)
-		for _, o := range runs {
-			if group[o] == group[r] {
-				possible = common(possible, o.Regions)
-			}
-		}
-		if len(possible) == 0 {
-			continue
-		}
-		for _, o := range runs {
-			if group[o] == group[r] {
-				all[o] = possible[turn%len(possible)]
-			}
-		}
-		if len(possible) > 1 {
-			turn++
-		}
+		all[r] = of[group[r]]
 	}
 	return all
 }

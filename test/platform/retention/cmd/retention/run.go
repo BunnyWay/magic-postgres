@@ -43,17 +43,20 @@ type report struct {
 	Result string `json:"result"`
 	// Revision is the code of the deletion. Image has only the backup tool, the archive
 	// command, and Postgres.
-	Revision  string            `json:"revision"`
-	Changed   bool              `json:"uncommitted_changes"`
-	Image     string            `json:"image"`
-	ImageID   string            `json:"image_id"`
-	Encrypted bool              `json:"encrypted"`
-	Began     time.Time         `json:"began"`
-	Ended     time.Time         `json:"ended"`
-	Needs     map[string]result `json:"needs"`
-	Behaviour map[string]string `json:"behaviour"`
-	Live      retention.Live    `json:"live"`
-	Zone      retention.Book    `json:"zone"`
+	Revision  string `json:"revision"`
+	Changed   bool   `json:"uncommitted_changes"`
+	Image     string `json:"image"`
+	ImageID   string `json:"image_id"`
+	Encrypted bool   `json:"encrypted"`
+	// Region is the one of the run. It has no app, and the setting gives the one of the zone.
+	Region     base.Place        `json:"region"`
+	ZoneRegion base.Place        `json:"zone_region"`
+	Began      time.Time         `json:"began"`
+	Ended      time.Time         `json:"ended"`
+	Needs      map[string]result `json:"needs"`
+	Behaviour  map[string]string `json:"behaviour"`
+	Live       retention.Live    `json:"live"`
+	Zone       retention.Book    `json:"zone"`
 	// Ready is how long S3 did not know the new zone.
 	Ready     float64  `json:"zone_ready_seconds"`
 	Allowance float64  `json:"allowance_usd"`
@@ -68,7 +71,7 @@ type live struct {
 	encrypted bool
 	out       io.Writer
 	// connect opens the new zone, and pause is the time between two looks at it.
-	connect func(name, key string) (*retention.Zone, error)
+	connect func(region base.Place, name, key string) (*retention.Zone, error)
 	pause   time.Duration
 	r       report
 	key     string
@@ -83,6 +86,10 @@ func (l *live) check() error {
 	case !filepath.IsAbs(l.sandbox.Dir) || l.sandbox.Profile == "":
 		return errors.New("-dir needs an absolute path, and -profile is necessary")
 	}
+	var err error
+	if l.r.ZoneRegion, err = l.sandbox.Region.New(); err != nil {
+		return err
+	}
 	return base.Apart(filepath.Dir(l.sandbox.Dir))
 }
 
@@ -95,7 +102,7 @@ func (l *live) run(ctx context.Context) error {
 	if err := errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, base.EmptyDir), 0o700), os.Mkdir(filepath.Join(dir, base.EvidenceDir), 0o700)); err != nil {
 		return err
 	}
-	l.r = report{Image: l.image, Encrypted: l.encrypted, Began: time.Now().UTC(), Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
+	l.r = report{Region: l.sandbox.Region, ZoneRegion: l.r.ZoneRegion, Image: l.image, Encrypted: l.encrypted, Began: time.Now().UTC(), Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
 	for _, id := range []string{"R2", "R3", "R4", "R5"} {
 		l.r.Needs[id] = result{"not run", ""}
 	}
@@ -116,7 +123,7 @@ func (l *live) scenario(ctx context.Context) (err error) {
 	if l.key, err = l.sandbox.Create(ctx); err != nil {
 		return err
 	}
-	if l.zone, err = l.connect(l.sandbox.Book.Name, l.key); err != nil {
+	if l.zone, err = l.connect(l.r.ZoneRegion, l.sandbox.Book.Name, l.key); err != nil {
 		return err
 	}
 	ready, err := l.zone.Ready(ctx, l.sandbox.Time.Ready, l.pause)
@@ -238,7 +245,7 @@ func (l *live) need(id string, pass bool, detail string) {
 
 // test starts Go tests with the zone in their environment, and saves their output.
 func (l *live) test(ctx context.Context, log string, count int, limit time.Duration, pkg, run string, env ...string) (string, error) {
-	env = append(env, "BUNNY_S3_ENDPOINT="+retention.Host, "BUNNY_S3_ZONE="+l.sandbox.Book.Name, "BUNNY_S3_KEY="+l.key)
+	env = append(env, "BUNNY_S3_ENDPOINT="+l.r.ZoneRegion.S3Host(), "BUNNY_S3_REGION="+string(l.r.ZoneRegion), "BUNNY_S3_ZONE="+l.sandbox.Book.Name, "BUNNY_S3_KEY="+l.key)
 	text, err := gotest.Run(ctx, l.repo, l.sandbox.Book.Name, l.key, l.out, count, limit, pkg, run, env...)
 	return text, errors.Join(err, os.WriteFile(filepath.Join(l.sandbox.Dir, base.EvidenceDir, log), []byte(text), 0o600))
 }

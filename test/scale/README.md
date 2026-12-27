@@ -64,7 +64,7 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
   "seed": "magic",
   "allow_large": true,
   "disposable": true,
-  "region": "DE",
+  "region": "<region>",
   "runtime": "magic-containers",
   "image": "<name>@sha256:<digest>",
   "source_volume": "120GB",
@@ -78,6 +78,7 @@ Each run on the platform needs all fields, at any size. Only `allow_large` is fo
 }
 ```
 
+- `region` is one of [the regions for new runs](../platform/README.md#regions).
 - `disposable` confirms two things: the run uses only its own resources, and no customer data. Use an account without customer data.
 - `limit` is for this run, in USD, and 1000 at most. It is always necessary. Other runs do not count.
 - A price of zero needs a reason: `"free": {"transfer_gb": "The storage is in the same region."}`.

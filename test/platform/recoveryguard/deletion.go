@@ -95,7 +95,7 @@ func (r *Restore) deletion(ctx context.Context) error {
 			if connect == nil {
 				connect = retention.Bunny
 			}
-			if zone, err = connect(r.source.book.Zone.Name, r.key); err != nil {
+			if zone, err = connect(r.source.book.Zone.Region, r.source.book.Zone.Name, r.key); err != nil {
 				return nil, err
 			}
 			zone.Grows = true
@@ -140,7 +140,7 @@ func (r *Restore) deletion(ctx context.Context) error {
 			return map[string]string{"old_files": strconv.Itoa(left), "same_files": strconv.Itoa(len(s.Keep))}, err
 		}},
 		{"Restore the oldest, the first kept, and the newest moment", func() (map[string]string, error) {
-			out, err := r.local(ctx, "TestMoments", "RETENTION_FIXTURE="+dir, "BUNNY_S3_ZONE="+r.source.book.Zone.Name, "BUNNY_S3_KEY="+r.key)
+			out, err := r.local(ctx, "TestMoments", "RETENTION_FIXTURE="+dir, "BUNNY_S3_REGION="+string(r.source.book.Zone.Region), "BUNNY_S3_ZONE="+r.source.book.Zone.Name, "BUNNY_S3_KEY="+r.key)
 			if err != nil {
 				return nil, err
 			}

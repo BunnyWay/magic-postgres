@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
@@ -149,7 +150,7 @@ func (d *Driver) bare(ctx context.Context) error {
 		len(app.Pods) != 1 || !identity.MatchString(app.Pods[0].ID) {
 		return platform.Plain("the app of the authority does not run as planned")
 	}
-	if err := d.spec.Region.Proves(out, app.Pods[0].ID); err != nil {
+	if err := base.Proves(d.spec.Region, out, app.Pods[0].ID); err != nil {
 		return err
 	}
 	a.Pod = app.Pods[0].ID

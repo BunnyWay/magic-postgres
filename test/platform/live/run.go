@@ -40,7 +40,7 @@ type Config struct {
 	Only []string
 	// Restore80GB selects the run with 80 GB, or not. Nil is no answer, and never a "no".
 	Restore80GB *Answer
-	// Regions are the regions of the round. Empty means the ones of the root folder, or DE.
+	// Regions are a part of the setting, for this round. Empty means the ones of the root folder, or all.
 	Regions         []base.Place
 	CLI, Home, Repo string
 	Out             io.Writer `json:"-"`
@@ -103,7 +103,7 @@ type Attempt struct {
 	// The cleanup must look in the same account.
 	Profile  string `json:"profile"`
 	Registry string `json:"registry"`
-	// Region has all apps of the attempt. Empty is DE.
+	// Region has all apps of the attempt. Only an older record has none: see platform.Place.Code.
 	Region base.Place `json:"region,omitzero"`
 	// PreviousRegistry is only in older attempts. Without it, their files are not readable.
 	PreviousRegistry string    `json:"previous_registry,omitzero"`
@@ -406,7 +406,7 @@ func (c Config) Start(ctx context.Context, runs []*Run) (Report, error) {
 			return Report{}, err
 		}
 	}
-	if err := c.keep(runs); err != nil {
+	if err := c.keep(); err != nil {
 		return Report{}, err
 	}
 	s.all(ctx, chosen)
@@ -742,13 +742,13 @@ func (s *session) expand(command string, a *Attempt, dir string) (args []string,
 		"folder": a.dir, "runs": filepath.Join(a.dir, "runs"), "dir": dir, "cli": s.CLI, "home": s.Home}
 	option, value := "", ""
 	if a.Region != "" { // Without it, the commands stay the same.
-		option, value = " -region "+a.Region.Code(), " region="+a.Region.Code()
+		option, value = " -region "+string(a.Region), " region="+string(a.Region)+" witness_region="+string(second(a.Region))
 	}
 	command = strings.NewReplacer(
 		"{region}", option,
 		"{common}", "-profile {profile} -registry {registry} -image {image} -allowance-usd {usd}"+option,
 		"{program}", "-cli {cli} -home {home}",
-		"{readme}", "-cli {cli} -home {home} -profile {profile} -image {image} -public-registry {public_registry} -repo {repo}",
+		"{readme}", "-cli {cli} -home {home} -profile {profile} -image {image} -public-registry {public_registry} -repo {repo}"+option,
 		"{start}", "profile={profile} registry={registry} public_registry={public_registry} image={image} usd={usd} bin={bin} folder={folder} cli={cli} home={home}"+value).Replace(command)
 	for _, word := range strings.Fields(command) {
 		args = append(args, place.ReplaceAllStringFunc(word, func(name string) string {

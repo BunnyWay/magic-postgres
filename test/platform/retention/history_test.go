@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -130,7 +131,7 @@ func TestMoments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	zone, err := Bunny(os.Getenv("BUNNY_S3_ZONE"), os.Getenv("BUNNY_S3_KEY"))
+	zone, err := Bunny(base.Place(os.Getenv("BUNNY_S3_REGION")), os.Getenv("BUNNY_S3_ZONE"), os.Getenv("BUNNY_S3_KEY"))
 	if port := os.Getenv("RETENTION_LOCAL_PORT"); port != "" {
 		ca, bad := os.ReadFile(filepath.Join(dir, "ca.pem"))
 		if bad != nil {

@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 func TestCodes(t *testing.T) {
@@ -18,6 +21,7 @@ func TestCodes(t *testing.T) {
 		{"plan -spec /does/not/exist", 1, "no such file"},
 		{"run -spec FILE", 2, "retention run"},
 		{"run -dir /new -profile default -image postgres:19", 1, "needs a digest"},
+		{"run -dir /new -profile default -region XX", 1, fmt.Sprintf("must be one of %v", platform.RegionNames())},
 		{"run -dir new -profile default", 1, "absolute path"},
 		{"cleanup -dir /does/not/exist", 1, "no such file"},
 	} {

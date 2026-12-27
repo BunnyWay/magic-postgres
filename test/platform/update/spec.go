@@ -118,6 +118,9 @@ func (s Spec) Check(class string, now time.Time) error {
 	if !slices.Contains(Cases, s.Case) {
 		add(fmt.Sprintf("the case must be one of %v", Cases))
 	}
+	if _, err := s.Region.New(); err != nil {
+		problems = append(problems, err)
+	}
 	if s.Rollback == "" || s.Rollback != s.Initial.Name {
 		add("rollback: give the complete name of the initial image again")
 	}

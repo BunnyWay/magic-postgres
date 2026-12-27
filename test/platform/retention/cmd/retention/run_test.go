@@ -31,6 +31,7 @@ type rig struct {
 	bin   string
 	log   strings.Builder
 	zones map[string]string // from the ID to the name
+	place base.Place        // of the new zone
 	calls []string
 	// before sees each command of the CLI.
 	before func(line string)
@@ -43,10 +44,13 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	r := &rig{t: t, bin: t.TempDir(), zones: map[string]string{"5": "customer-files"}, before: func(string) {}, fault: func() bool { return true }}
 	r.live = live{image: image, repo: t.TempDir(), out: &r.log, pause: time.Millisecond}
-	r.sandbox = retention.Sandbox{CLI: r, Shape: base.Recorded, Profile: "default", Dir: filepath.Join(t.TempDir(), "run"), Log: func(s string) { fmt.Fprintln(&r.log, s) },
+	r.sandbox = retention.Sandbox{CLI: r, Shape: base.Recorded, Profile: "default", Region: platform.Regions[0].Apps, Dir: filepath.Join(t.TempDir(), "run"), Log: func(s string) { fmt.Fprintln(&r.log, s) },
 		Time: base.Timing{Poll: time.Millisecond, Work: time.Minute, Cleanup: time.Minute, Call: time.Minute, Change: time.Minute,
 			Ready: 10 * time.Second, Gone: 10 * time.Second, Late: 20 * time.Millisecond, Looks: 3}}
-	r.connect = func(name, key string) (*retention.Zone, error) {
+	r.connect = func(region base.Place, name, key string) (*retention.Zone, error) {
+		if region != r.place {
+			t.Errorf("the tool looks for the zone in %s, and it is in %s", region, r.place)
+		}
 		server, err := s3.Start(name, key, "")
 		if err != nil {
 			return nil, err
@@ -108,13 +112,13 @@ func (r *rig) Run(ctx context.Context, dir string, args []string) (base.Reply, e
 	case strings.HasPrefix(line, "storage zones list "):
 		var items []string
 		for id, name := range r.zones {
-			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":"DE","Password":%q,"PullZones":[]}`, id, name, password))
+			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":%q,"Password":%q,"PullZones":[]}`, id, name, r.place.Code(), password))
 		}
 		out = "[" + strings.Join(items, ",") + "]"
 	case strings.HasPrefix(line, "storage zones create "):
-		r.zones["77"] = args[3]
+		r.zones["77"], r.place = args[3], base.Place(args[5])
 	case strings.HasPrefix(line, "storage zones credentials 77 "):
-		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=de\n", r.zones["77"], password, retention.Host)
+		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=%s\n", r.zones["77"], password, r.place.S3Host(), r.place.S3Region())
 		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(text), 0o600); err != nil {
 			return base.Reply{}, err
 		}
@@ -199,6 +203,11 @@ func TestEvidence(t *testing.T) {
 				}
 				delete(got, name)
 			}
+			if got["region"] != string(platform.Regions[0].Apps) || got["zone_region"] != string(platform.Regions[0].Zone) {
+				t.Errorf("the evidence names %v and %v", got["region"], got["zone_region"])
+			}
+			delete(got, "region") // The recorded runs did not select a region.
+			delete(got, "zone_region")
 			if got["image"] != image {
 				t.Errorf("image %v", got["image"])
 			}
@@ -220,6 +229,29 @@ func TestEvidence(t *testing.T) {
 				t.Errorf("zone.json is\n%s\nwant\n%s", text, want)
 			}
 		})
+	}
+}
+
+// TestSetting has a setting with only one region, and its zone in a different one.
+func TestSetting(t *testing.T) {
+	before := platform.Regions
+	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
+	t.Cleanup(func() { platform.Regions = before })
+	r := newRig(t)
+	r.file("go", "#!/bin/sh\ncase \"$*\" in\n*./test/s3) cat "+r.bin+"/behaviour ;;\n*) echo \"$BUNNY_S3_REGION $BUNNY_S3_ENDPOINT\"; cp "+r.bin+"/live \"$RETENTION_LIVE\" ;;\nesac\n")
+	if err := r.run(t.Context()); err != nil {
+		t.Fatalf("%v\n%s", err, &r.log)
+	}
+	r.clean()
+	if got := r.summary(); r.place != "XB" || got["region"] != "XA" || got["zone_region"] != "XB" || !strings.Contains(r.log.String(), "XB xb-s3.storage.bunnycdn.com\n") {
+		t.Errorf("the zone is in %s, and the evidence has %v and %v\n%s", r.place, got["region"], got["zone_region"], &r.log)
+	}
+	r = newRig(t)
+	for _, region := range []base.Place{"DE", ""} {
+		r.sandbox.Region = region
+		if err := r.run(t.Context()); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") || len(r.calls) > 0 {
+			t.Errorf("%q: %v, commands %q", region, err, r.calls)
+		}
 	}
 }
 
@@ -265,7 +297,7 @@ func TestFrame(t *testing.T) {
 		r := newRig(t)
 		planted := false
 		r.fault = func() bool { return planted }
-		r.connect = func(string, string) (*retention.Zone, error) {
+		r.connect = func(base.Place, string, string) (*retention.Zone, error) {
 			planted = true
 			panic("planted")
 		}

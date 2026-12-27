@@ -53,11 +53,13 @@ const (
 
 // Resource is something that only this run creates.
 type Resource struct {
-	Kind   platform.Kind `json:"kind"`
-	Name   string        `json:"name"`
-	State  State         `json:"state"`
-	ID     string        `json:"id,omitempty"`
-	Volume string        `json:"volume,omitempty"`
+	Kind platform.Kind `json:"kind"`
+	Name string        `json:"name"`
+	// Region is only for a zone. An older record has none: see Place.Code.
+	Region Place  `json:"region,omitzero"`
+	State  State  `json:"state"`
+	ID     string `json:"id,omitempty"`
+	Volume string `json:"volume,omitempty"`
 	// Other is the ID of the volume with the name Parts.Other.
 	Other string    `json:"other_volume,omitempty"`
 	Pod   string    `json:"pod,omitempty"`
@@ -97,6 +99,8 @@ type Setup interface {
 
 // Parts is what a run plans.
 type Parts struct {
+	// Region has all apps and volumes. The setting then gives the one of the zone.
+	Region Place
 	// App is the last part of the name of the app. Each run has this app.
 	App string
 	// Hook is a second app with a public address, and Bare is one without Volume.
@@ -134,8 +138,12 @@ func NewLedger[C Setup](c C, run, class string) *Ledger[C] {
 		return &Resource{Kind: kind, Name: prefix + run + "-" + part, State: Planned}
 	}
 	p := c.Parts()
-	return &Ledger[C]{Run: run, Class: class, Config: c, Began: time.Now().UTC(), App: plan(platform.App, p.App, true),
+	l := &Ledger[C]{Run: run, Class: class, Config: c, Began: time.Now().UTC(), App: plan(platform.App, p.App, true),
 		Zone: plan(platform.Zone, "s3", p.Zone), Hook: plan(platform.App, "hook", p.Hook), Bare: plan(platform.App, "bare", p.Bare)}
+	if l.Zone != nil {
+		l.Zone.Region, _ = p.Region.New() // Without a region, no command can create the zone.
+	}
+	return l
 }
 
 // All returns the resources in the order of the cleanup.
@@ -229,7 +237,7 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 		}
 		if r.Kind != kind || !slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State) || !strings.HasPrefix(r.Name, prefix+l.Run+"-") ||
 			r.ID != "" && !r.usable(r.ID) || r.State == Owned && r.ID == "" || (r.State == Planned || r.State == Creating) && r.ID != "" ||
-			!word(r.Volume) || !word(r.Other) || !word(r.Pod) {
+			r.Region.Check() != nil || r.Region != "" && r != l.Zone || !word(r.Volume) || !word(r.Other) || !word(r.Pod) {
 			return nil, damaged(dir)
 		}
 	}
@@ -237,8 +245,11 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 }
 
 // Reserve makes the folder of a new run in root. It permits only some open runs in root,
-// and counts the runs of all tools.
+// and counts the runs of all tools. The region must be in the setting.
 func Reserve[C Setup](root string, c C, class string) (dir string, l *Ledger[C], err error) {
+	if _, err := c.Parts().Region.New(); err != nil {
+		return "", nil, err
+	}
 	if err := SafeRoot(root, class); err != nil {
 		return "", nil, err
 	}
@@ -351,9 +362,12 @@ func WriteJSON(path string, v any) error {
 	return errors.Join(folder.Sync(), folder.Close())
 }
 
-// Settings returns bunny.jsonc for one app in this region. The name comes first, so that a check
+// Settings returns bunny.jsonc for one app in this region of the setting. The name comes first, so that a check
 // of the file can read it there.
 func Settings(name string, place Place, containers map[string]any) ([]byte, error) {
+	if _, err := place.New(); err != nil {
+		return nil, err
+	}
 	type object = map[string]any
 	type app struct {
 		Name       string   `json:"name"`
@@ -361,6 +375,6 @@ func Settings(name string, place Place, containers map[string]any) ([]byte, erro
 		Scaling    object   `json:"scaling"`
 		Containers object   `json:"containers"`
 	}
-	return json.Marshal(object{"version": "2026-05-11", "app": app{name, []string{place.Code()}, object{"min": 1, "max": 1}, containers}},
+	return json.Marshal(object{"version": "2026-05-11", "app": app{name, []string{string(place)}, object{"min": 1, "max": 1}, containers}},
 		jsontext.WithIndent("  "), json.Deterministic(true))
 }

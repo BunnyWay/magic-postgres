@@ -33,9 +33,16 @@ func oldRun(t *testing.T, name string) (dir string, text []byte) {
 }
 
 func TestOldRuns(t *testing.T) {
-	for _, name := range []string{"open", "closed", "update-open", "update-closed"} {
+	for _, name := range []string{"open", "closed", "update-open", "update-closed", "open in a region that the setting does not have"} {
 		t.Run(name, func(t *testing.T) {
+			name, region, _ := strings.Cut(name, " ")
 			dir, text := oldRun(t, name)
+			if region != "" {
+				text = bytes.Replace(text, []byte(`"profile"`), []byte(`"region": "DE", "profile"`), 1)
+				if err := os.WriteFile(filepath.Join(dir, ledgerFile), text, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			l, err := loadLedger(dir)
 			if err != nil || l.Closed != strings.HasSuffix(name, "closed") {
 				t.Fatalf("%+v %v", l, err)

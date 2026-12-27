@@ -238,6 +238,9 @@ func (s Spec) Plan() (string, error) {
 	if err := s.Check(reliability.ClassPlatform); err != nil {
 		return "", err
 	}
+	if _, err := s.Region.New(); err != nil {
+		return "", err
+	}
 	text, err := s.settings(appName("RUN"), "ADDRESS_FROM_ALLOW")
 	if err != nil {
 		return "", err

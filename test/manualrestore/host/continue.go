@@ -219,6 +219,9 @@ func (d *Driver) Continue(ctx context.Context) (s Summary, err error) {
 	if d.book.Config.Scale == nil {
 		return s, platform.Plain("only a large run can continue. Use cleanup")
 	}
+	if zone := d.book.Zone; zone.Region == "" { // An older record, perhaps from before the zone.
+		zone.Region = platform.Place(zone.Region.Code())
+	}
 	d.Config = d.book.Config
 	d.connect(false)
 	if err := d.oldLarge(); err != nil {

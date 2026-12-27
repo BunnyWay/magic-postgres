@@ -68,7 +68,7 @@ func (c Config) Account() string { return c.Profile }
 
 // Parts has the resources of a run.
 func (c Config) Parts() base.Parts {
-	return base.Parts{App: c.Track, Zone: c.Track == withZone, Volume: volumeName}
+	return base.Parts{App: c.Track, Zone: c.Track == withZone, Volume: volumeName, Region: c.Region}
 }
 
 func target(profile string, place base.Place, r base.Resource, containers []platform.TargetContainer) platform.Target {

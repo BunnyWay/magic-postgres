@@ -42,7 +42,7 @@ func TestList(t *testing.T) {
 		return err
 	}
 	entry := func(rest string) error {
-		return file("a", `{"name": "a", "gate": 3, "runs": [{"name": "b", "minutes": 1, "usd": 1, "regions": ["DE"], "region_limit": "x", `+rest+`}]}`)
+		return file("a", `{"name": "a", "gate": 3, "runs": [{"name": "b", "minutes": 1, "usd": 1, "region_in": ["x"], `+rest+`}]}`)
 	}
 	if err := entry(`"by_hand": ["step"], "missing": "a tool"`); err != nil {
 		t.Error(err)
@@ -50,12 +50,12 @@ func TestList(t *testing.T) {
 	if err := file("x", `{"name": "a", "gate": 3, "runs": []}`); err == nil || !strings.Contains(err.Error(), "same name") {
 		t.Errorf("a file with a different name: got %v", err)
 	}
-	good := `"command": "x", "cleanup": "x", "file": "x", "expect": {"result": "pass", "image": "{image}"}, "gone": "result"`
+	good := `"command": "{region}", "cleanup": "x", "file": "x", "expect": {"result": "pass", "image": "{image}"}, "gone": "result"`
 	for problem, rest := range map[string]string{
 		"a command, or steps":   `"cases": ["X"]`,
 		"missing for a command": `"by_hand": ["step"]`,
-		"proof that all":        `"command": "x", "cleanup": "x", "file": "x", "expect": {"result": "pass"}`,
-		"have the image":        `"command": "x", "cleanup": "x", "file": "x", "expect": {"result": "pass", "cleanup": "complete"}, "gone": "cleanup"`,
+		"proof that all":        `"command": "{region}", "cleanup": "x", "file": "x", "expect": {"result": "pass"}`,
+		"have the image":        `"command": "{region}", "cleanup": "x", "file": "x", "expect": {"result": "pass", "cleanup": "complete"}, "gone": "cleanup"`,
 		"unknown value":         strings.Replace(good, "x", "{secret}", 1),
 		"run with a command":    `"command": "x", "needs": ["c/d"]`,
 		"waits for itself":      good + `, "needs": ["a/b"]`,
@@ -72,7 +72,6 @@ func TestComplete(t *testing.T) {
 	r := newRig(t)
 	report := r.start(t.Context())
 	r.want(report, passed, nil)
-	noRegions(t, r)
 	calls := r.calls()
 	open, witnesses := 0, 0
 	for _, call := range calls {
@@ -123,7 +122,7 @@ func TestComplete(t *testing.T) {
 	must(0, os.WriteFile(old, evidence, 0o600))
 	old = must(filepath.Glob(filepath.Join(r.Root, "certificate-production", "*", "runs", "*", "evidence", "acme.json")))[0]
 	evidence = must(os.ReadFile(old))
-	must(0, os.WriteFile(old, []byte(strings.Replace(string(evidence), `"default_access": "proven"`, `"default_access": "not-proven"`, 1)), 0o600))
+	must(0, os.WriteFile(old, []byte(strings.Replace(string(evidence), `"default_access":"proven"`, `"default_access":"not-proven"`, 1)), 0o600))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"certificate/production": "missing", "certificate/staging": passed})
 	must(0, os.WriteFile(old, evidence, 0o600))
 	text := string(must(os.ReadFile(filepath.Join(r.Root, "table-"+digest(r.Image)[7:19]+".md"))))
@@ -502,7 +501,7 @@ func (r *rig) process(line string) (cmd *exec.Cmd, rest string) {
 	r.Helper()
 	path := filepath.Join(r.home, "path", "live-process")
 	must(0, os.Symlink(must(os.Executable()), path))
-	cmd = exec.Command(path, string(must(json.Marshal(r.Config))))
+	cmd = exec.Command(path, string(must(json.Marshal(r.Config))), string(must(json.Marshal(platform.Regions))))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(0, cmd.Start())
 	r.Cleanup(func() { cmd.Process.Kill() })

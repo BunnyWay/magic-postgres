@@ -16,17 +16,18 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
-const usage = `drill plan -profile P -image NAME:TAG@sha256:DIGEST -registry ID [-gb 2]
+const usage = `drill plan -profile P -image NAME:TAG@sha256:DIGEST -registry ID -region R [-gb 2]
       Dry run: shows the names and the settings. Starts nothing.
 drill rehearse -dir NEW_FOLDER [-repo .] [-spec FILE]
       Does a complete run with a stand-in on this computer.
-drill run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TAG@sha256:DIGEST -registry ID [-gb 2] [-repo .]
+drill run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TAG@sha256:DIGEST -registry ID -region R [-gb 2] [-repo .]
       Creates one zone and two private apps, does the drill, and removes them.
       If something blocks a real run, it only shows this, and ends with 1.
-      For the large run, plan and run take -spec FILE instead of -image and -gb.
+      For the large run, plan and run take -spec FILE instead of -image, -region, and -gb.
 drill continue -dir FOLDER -cli /PATH/bunny -home /HOME [-repo .]
       Continues a large run after the death of its driver, with the saved progress.
       It proves the run, the image, and the resources first, and then does the rest.
@@ -69,6 +70,7 @@ func run(args []string, out, problems io.Writer) int {
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
+		flags.StringVar((*string)(&c.Region), "region", "", platform.RegionHelp())
 		flags.IntVar(&c.GB, "gb", 2, "size of each volume")
 		specification()
 	}
@@ -78,9 +80,9 @@ func run(args []string, out, problems io.Writer) int {
 			return nil
 		}
 		both := false
-		flags.Visit(func(f *flag.Flag) { both = both || f.Name == "image" || f.Name == "gb" })
+		flags.Visit(func(f *flag.Flag) { both = both || f.Name == "image" || f.Name == "gb" || f.Name == "region" })
 		if both {
-			return errors.New("the specification has the image and the size, so do not use -image and -gb")
+			return errors.New("the specification has the image, the region, and the size, so do not use -image, -region, and -gb")
 		}
 		text, err := os.ReadFile(spec)
 		if err != nil {

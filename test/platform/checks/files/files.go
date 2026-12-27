@@ -35,12 +35,12 @@ type Zone struct {
 	Grows bool
 }
 
-// Bunny connects to a real zone, with the usual certificates. It can only read.
-func Bunny(name, key string) (*Zone, error) {
-	if key == "" {
-		return nil, errors.New("the password of the zone is missing")
+// Bunny connects to a real zone in this region, with the usual certificates. It can only read.
+func Bunny(region base.Place, name, key string) (*Zone, error) {
+	if key == "" || region == "" || region.Check() != nil {
+		return nil, errors.New("the password or the region of the zone is missing")
 	}
-	return connect("https://"+base.S3Host, name, key, strings.ToLower(base.Region), nil), nil
+	return connect("https://"+region.S3Host(), name, key, region.S3Region(), nil), nil
 }
 
 // Local connects to a stand-in on this computer. It can only read.

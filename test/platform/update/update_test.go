@@ -65,7 +65,7 @@ func proof(t *testing.T, s persistenceRun) string {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Case: Plain, Profile: "SIMULATED", Registry: "7", Region: "PL", Minutes: 5, Allowance: 2,
+	s := Spec{Case: Plain, Profile: "SIMULATED", Registry: "7", Region: platform.Regions[0].Apps, Minutes: 5, Allowance: 2,
 		Initial: image(t, "one", manifestOf("one"), "00000001"), Target: image(t, "two", manifestOf("two"), "00000002")}
 	s.Rollback = s.Initial.Name
 	return s
@@ -129,7 +129,28 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	if i := slices.IndexFunc(f.Regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
 		t.Errorf("an app was deployed in %s", f.Regions[i])
 	}
+	if zone, _ := d.spec.Region.New(); f.Place != "" && f.Place != zone {
+		t.Errorf("the zone is in %s, and not in %s", f.Place, zone)
+	}
 	safe(t, f, d)
+}
+
+// TestSetting has a setting with only one region, and its zone in a different one.
+func TestSetting(t *testing.T) {
+	c, before := spec(t), platform.Regions
+	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
+	t.Cleanup(func() { platform.Regions = before })
+	c.Case = Backups
+	if err := c.Check(simulated, time.Now()); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") {
+		t.Errorf("a region that is not in the setting: got %v", err)
+	}
+	c.Region = "XA"
+	f := newFake()
+	d := driver(f)
+	if _, err := d.Run(t.Context(), root(t), c); err != nil || f.Place != "XB" {
+		t.Fatalf("the zone is in %q: %v", f.Place, err)
+	}
+	clean(t, f, d)
 }
 
 func TestUpdateAndRollback(t *testing.T) { cases(t, updateAndRollback) }
@@ -678,7 +699,8 @@ func TestRefusedProofs(t *testing.T) {
 		"tag only":        {func(s *Spec) { s.Target.Name = platform.PublicRepository + ":two" }, "target"},
 		"other package":   {func(s *Spec) { s.Target.Name = strings.Replace(s.Target.Name, "bunnyway", "other", 1) }, "target"},
 		"empty image":     {func(s *Spec) { s.Target = image(t, "two", []byte(`{"config": {"digest": "a"}}`), "00000002") }, "exactly one image"},
-		"region":          {func(s *Spec) { s.Region = "UK" }, "the region must be one of"},
+		"region":          {func(s *Spec) { s.Region = "XX" }, "the region of a new run must be one of"},
+		"no region":       {func(s *Spec) { s.Region = "" }, "the region of a new run must be one of"},
 		"registry name":   {func(s *Spec) { s.Registry = "github" }, "the registry needs its number"},
 		"previous, login": {func(s *Spec) { s.Initial.Anonymous = 401 }, "initial: there is no proof that a reader without a login"},
 		"login":           {func(s *Spec) { s.Target.Anonymous = 401 }, "target: there is no proof that a reader without a login"},

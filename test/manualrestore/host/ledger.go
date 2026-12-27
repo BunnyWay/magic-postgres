@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
@@ -32,6 +33,8 @@ const (
 type Resource struct {
 	Kind platform.Kind `json:"kind"`
 	Name string        `json:"name"`
+	// Region is only for the zone. An older record has none: see platform.Place.Code.
+	Region base.Place `json:"region,omitzero"`
 	// Dir is the private folder with the settings of an app.
 	Dir    string    `json:"dir,omitempty"`
 	State  State     `json:"state"`
@@ -69,8 +72,9 @@ func newLedger(c Config, run string, simulated bool) *Ledger {
 	if c.Loss != nil {
 		s3, src, dst = c.Loss.ZoneName(), c.Loss.SourceName(), c.Loss.CopyName()
 	}
+	zone, _ := c.place().New() // Without a region, no command can create the zone.
 	return &Ledger{Run: run, Simulated: simulated, Config: c,
-		Zone:        &Resource{Kind: platform.Zone, Name: s3, State: Planned},
+		Zone:        &Resource{Kind: platform.Zone, Name: s3, Region: zone, State: Planned},
 		Source:      &Resource{Kind: platform.App, Name: src, Dir: "source", State: Planned},
 		Destination: &Resource{Kind: platform.App, Name: dst, Dir: "destination", State: Planned},
 	}
@@ -153,7 +157,7 @@ func loadLedger(dir string) (*Ledger, error) {
 	for _, r := range l.all() {
 		known := slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State)
 		word := func(v string) bool { return v == "" || identity.MatchString(v) }
-		if !known || !r.id(r.ID) || !word(r.Volume) || !word(r.Pod) ||
+		if !known || r.Region.Check() != nil || r.Region != "" && r != l.Zone || !r.id(r.ID) || !word(r.Volume) || !word(r.Pod) ||
 			r.State == Owned && r.ID == "" || (r.State == Planned || r.State == Creating) && r.ID != "" {
 			return nil, platform.Plain("the ledger is damaged")
 		}

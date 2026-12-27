@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 //go:embed tests/*.json
@@ -63,10 +62,8 @@ type Run struct {
 
 	Values []Value `json:"values,omitzero"`
 
-	// Regions are the regions that the run permits. RegionLimit is the reason if one is not there.
-	Regions     []base.Place `json:"regions"`
-	RegionLimit string       `json:"region_limit,omitzero"`
-	// RegionIn has the paths in the evidence that name the region of the apps.
+	// RegionIn has the paths in the evidence that name the region of the apps. The list names no
+	// region: each run must work in all regions of the setting platform.Regions.
 	RegionIn []string `json:"region_in,omitzero"`
 }
 
@@ -156,9 +153,6 @@ func (r *Run) problem(known map[string]*Run) string {
 			return key + " must be a run with a command"
 		}
 	}
-	if problem := r.regionProblem(); problem != "" {
-		return problem
-	}
 	switch {
 	case (r.Command == "") == (len(r.ByHand) == 0):
 		return "it needs a command, or steps by hand"
@@ -166,6 +160,8 @@ func (r *Run) problem(known map[string]*Run) string {
 		return "it does not say what is missing for a command"
 	case r.Command == "":
 		return ""
+	case !r.takes() || len(r.RegionIn) == 0:
+		return "its command must take the region, and its evidence must name it"
 	case r.Cleanup == "" || r.File == "" || r.USD == 0:
 		return "a command needs a cleanup, a cost, and its evidence"
 	case r.Gone == "" || r.Expect[r.Gone] == "" || r.Expect["result"] != "pass" && r.Expect["loss.result"] != "pass":

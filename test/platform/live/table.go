@@ -19,12 +19,13 @@ type Row struct {
 	Run *Run
 	// Last is the newest attempt with exactly these images, this registry and this text. Nil is no result.
 	Last *Attempt
-	// Tries counts all attempts with these images.
-	Tries int
+	// Tries are all attempts with these images.
+	Tries []*Attempt
 	// Skipped is a run that the operator did not select, and that has no attempt with this digest.
 	Skipped bool
-	// Regions has the region of each attempt with these images.
-	Regions []base.Place
+	// Failed has the regions of the setting where the newest result is a failure, if the last attempt is
+	// in a different region. Its pass is no pass for them.
+	Failed []base.Place
 	// Note tells why there is no pass.
 	Note string
 }
@@ -37,6 +38,36 @@ func (r Row) result() string {
 		return "not selected"
 	}
 	return "missing"
+}
+
+// regions names the region of each attempt. With more than one attempt, it also has each result.
+func (r Row) regions() string {
+	var all []string
+	for _, a := range r.Tries {
+		text := a.Region.Code()
+		if len(r.Tries) > 1 {
+			text += " " + a.Result
+		}
+		all = append(all, text)
+	}
+	return strings.Join(all, ", ")
+}
+
+// failures returns the regions of the setting where the newest result is a failure, without the
+// region of the last attempt. An attempt without a result, for example an interrupted one, changes nothing.
+func failures(list []*Attempt) (failures []base.Place) {
+	newest := map[string]string{}
+	for _, a := range list {
+		if a.Result == passed || a.Result == failed {
+			newest[a.Region.Code()] = a.Result
+		}
+	}
+	for _, p := range platform.RegionNames() {
+		if newest[string(p)] == failed && list[len(list)-1].Region.Code() != string(p) {
+			failures = append(failures, p)
+		}
+	}
+	return failures
 }
 
 // Report is the table of one image.
@@ -53,14 +84,14 @@ type Report struct {
 
 // Verdict is pass only if each selected run passed with exactly this digest, and if
 // nothing is left. A missing result is never a pass, and also not a pass in the region from
-// before a move.
+// before a move. A pass in one region does not replace a failure in a different one.
 func (r Report) Verdict() string {
 	verdict := passed
 	for _, row := range r.Rows {
 		if row.result() == failed {
 			return failed
 		}
-		if row.result() != passed && !row.Skipped {
+		if (row.result() != passed || len(row.Failed) > 0) && !row.Skipped {
 			verdict = "open"
 		}
 	}
@@ -101,12 +132,12 @@ func (c Config) Table(runs []*Run) (Report, error) {
 				report.Left = append(report.Left, fmt.Sprintf("%s, %s", r.Key, a.dir))
 			}
 			if c.latest(r, []*Attempt{a}) != nil {
-				row.Tries++
-				row.Regions = append(row.Regions, a.Region)
+				row.Tries = append(row.Tries, a)
 			} else {
 				other = true
 			}
 		}
+		row.Failed = failures(row.Tries)
 		_, unreadable := c.text(r)
 		switch {
 		case row.Last != nil && c.continues(r, row.Last):
@@ -168,8 +199,8 @@ func (r Report) Text() string {
 			}
 		}
 		result, more := row.result(), []string{}
-		if row.Tries > 1 {
-			more = append(more, fmt.Sprintf("attempt %d", row.Tries))
+		if len(row.Tries) > 1 {
+			more = append(more, fmt.Sprintf("attempt %d", len(row.Tries)))
 		}
 		if row.Last != nil && row.Last.Continued > 0 {
 			more = append(more, fmt.Sprintf("continued: %d", row.Last.Continued))
@@ -180,13 +211,18 @@ func (r Report) Text() string {
 		if rel, err := filepath.Rel(r.Config.Root, evidence); err == nil && !strings.HasPrefix(rel, "..") {
 			evidence = rel
 		}
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |\n", row.Run.Key, row.Run.Gate, result, strings.Join(values, ", "), sum, names(row.Regions), ended, minutes, gone, evidence)
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |\n", row.Run.Key, row.Run.Gate, result, strings.Join(values, ", "), sum, row.regions(), ended, minutes, gone, evidence)
 	}
 	for _, left := range r.Left {
 		fmt.Fprintf(&b, "\n**Resources can be left:** %s\n", left)
 	}
 	for _, key := range r.Waiting {
 		fmt.Fprintf(&b, "\n**Not started in %s:** %s\n", names(r.Config.Regions), key)
+	}
+	for _, row := range r.Rows {
+		if len(row.Failed) > 0 {
+			fmt.Fprintf(&b, "\n**Failed in %s, and no pass there:** %s\n", names(row.Failed), row.Run.Key)
+		}
 	}
 	b.WriteString("\n")
 	for _, row := range r.Rows {
@@ -245,6 +281,19 @@ func (c Config) Plan(runs []*Run) (string, error) {
 		}
 		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s | %s |\n", r.Key, state, r.Minutes, short(r.USD), strings.Join(r.Needs, ", "), how, regions[r].region.Code())
 	}
+	round, err := c.round()
+	if err != nil {
+		return "", err
+	}
+	var places []string
+	for _, p := range round {
+		zone, err := p.New()
+		if err != nil {
+			return "", err
+		}
+		places = append(places, fmt.Sprintf("%s (zone in %s)", p, zone))
+	}
+	fmt.Fprintf(&b, "\nRegions for new attempts: %s.\n", strings.Join(places, ", "))
 	fmt.Fprintf(&b, "\nOpen: %s USD. This round has %s USD already, and its limit is %d USD. The commands need %d minutes at least.\n",
 		short(report.open(chosen)+report.repeated(chosen, regions)), short(report.USD), platform.RoundLimit, longest)
 	return b.String(), nil
@@ -278,7 +327,7 @@ func (c Config) Record(runs []*Run, key, result string, values []Measured, evide
 		}
 	}
 	regions, err := c.choose(runs)
-	if err != nil {
+	if err = errors.Join(err, regions[r].problem); err != nil {
 		return err
 	}
 	now := time.Now().UTC()

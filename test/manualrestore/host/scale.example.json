@@ -3,7 +3,7 @@
   "seed": "magic",
   "allow_large": true,
   "disposable": true,
-  "region": "DE",
+  "region": "",
   "runtime": "magic-containers",
   "image": "bunnyway/magic-postgres:TAG@sha256:DIGEST",
   "source_volume": "30GB",

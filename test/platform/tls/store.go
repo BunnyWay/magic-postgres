@@ -93,8 +93,11 @@ func loadLedger(dir string) (*reliability.Ledger, error) {
 }
 
 // reserve makes the folder of a new run. Open runs of the other
-// tools count too.
+// tools count too. The region must be in the setting.
 func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledger, st state, err error) {
+	if _, err := s.Region.New(); err != nil {
+		return "", nil, st, err
+	}
 	if err := safeRoot(root, class); err != nil {
 		return "", nil, st, err
 	}

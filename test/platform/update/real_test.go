@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
@@ -80,7 +81,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 				return
 			}
 			t.Cleanup(p.store.Close)
-			p.Endpoint = fmt.Sprintf("%s:%d", p.Endpoint, p.store.Port)
+			p.Port = fmt.Sprintf(":%d", p.store.Port)
 		}
 	}
 	p.started = func(dir string, a *fakeApp) {
@@ -127,7 +128,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 		}
 		if p.store != nil {
 			o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.ID
-			o.Hosts, o.Files = []string{"de-s3.storage.bunnycdn.com"}, map[string][]byte{caFile: p.store.CA}
+			o.Hosts, o.Files = []string{platform.Regions[0].Zone.S3Host()}, map[string][]byte{caFile: p.store.CA}
 		}
 		p.all = append(p.all, docker.Start(t, o))
 		if side, ok := file.App.Containers[client]; ok {

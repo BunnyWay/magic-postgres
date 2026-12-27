@@ -198,7 +198,7 @@ func (s *Session[C]) in(ctx context.Context, limit time.Duration, what string, l
 }
 
 func (s *Session[C]) command(op platform.Op, r *Resource) ([]string, error) {
-	c, err := platform.Spec{Profile: s.Book.Config.Account(), StorageRegion: Region, StorageTier: Tier}.
+	c, err := platform.Spec{Profile: s.Book.Config.Account(), StorageRegion: string(r.Region), StorageTier: Tier}.
 		Command(op, platform.Resource{ID: r.ID, Name: r.Name, App: r.ID})
 	if err != nil {
 		return nil, Fatal{Err: err}

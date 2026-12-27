@@ -36,7 +36,7 @@ func (d *Driver) list(ctx context.Context, prefix string) (map[string]string, er
 		if err != nil {
 			return nil, platform.Plain("S3: the address is not correct")
 		}
-		s3.Sign(r, nil, zone, d.key, strings.ToLower(region))
+		s3.Sign(r, nil, zone, d.key, d.source.book.Zone.Region.S3Region())
 		answer, err := client.Do(r)
 		if err != nil {
 			return nil, platform.Plain("S3: no answer")
@@ -81,7 +81,7 @@ func (d *Driver) first(ctx context.Context, key string, size int) (string, error
 	if err != nil {
 		return "", platform.Plain("S3: the address is not correct")
 	}
-	s3.Sign(r, nil, zone, d.key, strings.ToLower(region))
+	s3.Sign(r, nil, zone, d.key, d.source.book.Zone.Region.S3Region())
 	answer, err := client.Do(r)
 	if err != nil {
 		return "", platform.Plain("S3: no answer")
