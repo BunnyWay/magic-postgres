@@ -2,7 +2,7 @@
 
 Six small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
 
-**State: the first three tracks passed on Magic Containers in DE for the candidate `sha256:f9a7b161…`:** `persistence` in run `2fc859de`, `s3-outage` in `729ff7bb`, and `sidecar` in `a89ecc4f`. They passed before for the old image `e8159a0`. A new digest needs its own runs. **The track `soak` passed 24 hours of load for the same candidate, in run `018be78b`.** The track `no-volume` passed only with local containers. `events` passed for the same candidate, in run `9fb6ab3d`, and `moves` in `92d3a77f`.
+**State: all tracks except `no-volume` passed on Magic Containers in DE, with an earlier build of the image.** The track `soak` had 24 hours of load. The track `no-volume` passed only with local containers. A new digest needs its own runs.
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -25,9 +25,9 @@ go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 track=persistence    # or s3-outage, sidecar, no-volume, events. For events and moves, add -public-registry with the ID of DockerHub Public
 
-"$up/reliability" plan -track $track -profile default -registry 1249 -image $image -allowance-usd 2
+"$up/reliability" plan -track $track -profile default -registry REGISTRY_ID -image $image -allowance-usd 2
 
-"$up/reliability" run -track $track -profile default -registry 1249 -image $image -allowance-usd 2 \
+"$up/reliability" run -track $track -profile default -registry REGISTRY_ID -image $image -allowance-usd 2 \
   -minutes 45 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with NOT REMOVED. You can repeat it.
@@ -59,11 +59,11 @@ A second container has `postgres:19-alpine`. `pg_basebackup` copies its files to
 
 ### Soak of 24 hours
 
-Set `image` to the candidate. Look at the plan first: use `plan` with the options before `-root`.
+Set `image` to the image that you want to test. Look at the plan first: use `plan` with the options before `-root`.
 
 ```sh
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-"$up/reliability" run -track soak -profile default -registry 1249 -image $image -allowance-usd 5 \
+"$up/reliability" run -track soak -profile default -registry REGISTRY_ID -image $image -allowance-usd 5 \
   -load-minutes 1440 -minutes 1620 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME" -cleanup-minutes 120
 
 # Only if it died, or ended with NOT REMOVED. You can repeat it.
@@ -118,9 +118,9 @@ The look at the archive comes each 2 minutes, and each sample counts too. Betwee
 
 `memory_bytes` includes the file cache, and `memory_programs_bytes` does not. A count `at_least_N` had more than 1000 lines in one answer, or its last answer was not good. At the end, the run reads the missing lines again, and fails without them. `s3_bytes` is the sum of all files of the backups at that moment. While S3 is closed, it is in `problems`.
 
-Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size` from the old image.
+Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size`. That run used an older build than the 24 hours.
 
-Values of the 24 hours with the candidate `sha256:f9a7b161…`:
+Values of the 24 hours, with an earlier build of the image:
 
 - 414600 confirmed orders, none missing, and an `orders.jsonl` of 56 MB. Of 145 samples, 2 had no answer to `status`.
 - `memory_programs_bytes` grew from 92 to 187 MB in 20 hours, and then stayed there for 4 hours. It grew at the speed of the database, so the cause is probably the cache of Postgres (`shared_buffers`).
@@ -150,7 +150,7 @@ Values of the 24 hours with the candidate `sha256:f9a7b161…`:
 
 ## What the tracks need from the platform
 
-The runs of the candidate had all four. A different answer fails the run, and then the cleanup starts:
+The live runs had all four. A different answer fails the run, and then the cleanup starts:
 
 1. **Start of a stopped app.** The run deploys again in the same folder. First, the CLI must have saved the ID of the app there. Without it, the run ends with `BLOCKED`. If a second app appears, the cleanup removes both.
 2. **Restart.** The run sends SIGTERM to process 1 of its container. The platform must start the container again.
@@ -159,7 +159,7 @@ The runs of the candidate had all four. A different answer fails the run, and th
 
 ## Facts for `soak`
 
-From rehearsals on the platform, December 25, 2026, with the old image `e8159a0`:
+From rehearsals on the platform, with an earlier build of the image:
 
 | Subject | Answer |
 |---|---|

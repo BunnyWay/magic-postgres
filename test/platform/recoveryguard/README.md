@@ -2,7 +2,7 @@
 
 Does the image refuse to start if a fresh volume points to an existing backup, and nobody approved a recovery? Two private apps with 1 GB each, one zone, and nothing else.
 
-**State: passed on Magic Containers in DE with real Bunny Storage and the candidate `sha256:f9a7b161…`.** Runs `cbefa647` (source) and `4a1d4b9d` (guard). It passed before with the old image `e8159a0`, run `0c15596f`. Both apps, their volumes, and the zone were verified removed each time.
+**State: passed on Magic Containers in DE with real Bunny Storage and an earlier build of the image.** A new image needs its own run. Both apps, their volumes, and the zone were verified removed.
 
 [NATIVE.md](NATIVE.md) has the runs where the platform itself starts the image: the refusal, and **the restore with an approval**.
 
@@ -14,14 +14,14 @@ Does the image refuse to start if a fresh volume points to an existing backup, a
 
 | Case | Expected | Port 5432 | Volume | S3 |
 |---|---|---|---|---|
-| Backup exists, no approval | `MP420`, exit code 1. `MP401` in the old image `e8159a0`. | Closed | Empty | Unchanged |
+| Backup exists, no approval | `MP420`, exit code 1. `MP401` from an image that cannot restore. | Closed | Empty | Unchanged |
 | S3 refuses the key | `MP304`, exit code 1 | Closed | Empty | Unchanged |
 | S3 does not answer | `MP305`, and it waits until the run stops it | Closed | Empty | Unchanged |
 | New `BACKUP_NAME`, no backup there | `MP202`, then `MP201` | Open | Database | New files, but the first place is unchanged |
 
 - The last case shows that the looks at the port, the volume, and S3 are not blind.
 - "Unchanged" compares the name, the size, and the time of all files below `/magic-postgres`.
-- "Empty" permits one file: the ID of an approval (`MP416`). The old image `e8159a0` does not write it.
+- "Empty" permits one file: the ID of an approval (`MP416`). An image that cannot restore does not write it.
 - This run never sets an approval, and never restores.
 
 ## Run
@@ -34,10 +34,10 @@ go build -o "$up/recoveryguard" ./test/platform/recoveryguard/cmd/recoveryguard
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 
 "$up/recoveryguard" help
-"$up/recoveryguard" plan -profile default -registry 1249 -image $image -allowance-usd 2    # starts nothing
+"$up/recoveryguard" plan -profile default -registry REGISTRY_ID -image $image -allowance-usd 2    # starts nothing
 
 # This creates resources that cost money.
-"$up/recoveryguard" run -profile default -registry 1249 -image $image -allowance-usd 2 \
+"$up/recoveryguard" run -profile default -registry REGISTRY_ID -image $image -allowance-usd 2 \
   -minutes 30 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. The first line of the run shows both folders, with the source first.

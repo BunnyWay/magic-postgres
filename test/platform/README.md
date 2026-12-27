@@ -29,10 +29,10 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 
 | Subject | Value |
 |---|---|
-| Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, because the guard of the CLI permits 16 resources. |
+| Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, so the number of resources stays limited. |
 | Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 3 hours. |
-| Cost | `plan` shows it. It is an allowance, and never a measured cost. |
-| Limit | 1000 USD for one round. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
+| Cost | `plan` shows it. It is a careful guess, and never a measured cost. |
+| Limit | One round has a fixed cost limit. `plan` shows it. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
 **The public image** `bunnyway/magic-postgres:TAG@sha256:DIGEST` works only for the runs with the commands of the README. Use it with `-only quick-start,retention/default-days`. Its results are apart from those of the candidate, also with the same digest. The verdict stays `open`, because all other tests need the candidate.
 
@@ -100,7 +100,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 | [quickstart](quickstart/README.md) | Quick start from the text of the README, and the default days of the backups |
 | [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |
 
-All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live, and for which digest.
+All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live. A pass counts only for its own image.
 
 ## Bunny CLI
 
@@ -130,15 +130,15 @@ go test -race ./test/platform/...
 go run ./test/platform/cmd/platform simulate -dir /tmp/simulation
 ```
 
-`simulate` does a complete run with a stand-in in memory. Its evidence always has the verdict `simulated`. Other templates: `-template standalone` and `-template scale`. `-measured` uses prices and a bill, and not an allowance.
+`simulate` does a complete run with a stand-in in memory. Its evidence always has the verdict `simulated`. Other templates: `-template standalone` and `-template scale`. `-measured` uses prices and a bill, and not `"allowance"`.
 
 ## Rules
 
 | Subject | Rule |
 |---|---|
-| Profile | Explicit in the specification. Each command contains it. For the internal account, write `default`. |
+| Profile | Explicit in the specification. Each command contains it. |
 | Image | Only `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:...`. The tool calculates the digest from the manifest. A public package stops the run. |
-| Cost | The estimate of a run must fit into its limit, and into 1000 USD. An unknown cost refuses. Other runs do not count. |
+| Cost | The estimate of a run must fit into `limit_usd`. `dry-run` refuses a limit that is too high, and shows the highest one. An unknown cost refuses. Other runs do not count. |
 | Size | One volume for each app, with 1 to 100 whole GB, like in the folder `templates` |
 | Time | No creation after `work_hours`. `cleanup_hours` is reserved, and is part of the cost. The cleanup also works later. |
 | Names | The name is on the disk before the creation starts. Each name is for one creation only. |
@@ -152,15 +152,15 @@ go run ./test/platform/cmd/platform simulate -dir /tmp/simulation
 
 The evidence keeps an estimate apart from a bill.
 
-**An allowance** is a careful guess for the whole run, with the cleanup. The examples use it. It is enough, and exact prices are not necessary:
+**`"allowance"`** is a careful guess for the whole run, with the cleanup. The examples use it. It is enough, and exact prices are not necessary:
 
 ```json
 "limit_usd": 10, "allowance": {"usd": 8, "source": "Twice the cost of a similar app."}
 ```
 
-It replaces only prices, and never a size or a time limit. If you know some prices, add them: the allowance cannot be below them.
+It replaces only prices, and never a size or a time limit. If you know some prices, add them: `"allowance"` cannot be below them.
 
-**Without an allowance,** all five prices are necessary in `prices_usd`, from the same day. The estimate is then the worst case until the end of the cleanup:
+**Without `"allowance"`,** all five prices are necessary in `prices_usd`, from the same day. The estimate is then the worst case until the end of the cleanup:
 
 - 2 instances, 2 volumes, and 2 public addresses at the same time;
 - S3 stores 4 times the data, and 8 times the data goes to S3 and back;
@@ -243,7 +243,7 @@ The package `bunny` can read one exact app from the real CLI. **No command uses 
 - An app with a public endpoint is refused, because nobody recorded the form of an endpoint.
 - A run does not use these results yet. Its cleanup still needs complete lists.
 
-`testdata/answers/README.md` shows which fields the canary recorded.
+`testdata/answers/README.md` shows which fields a real run recorded.
 
 ## Before a real run
 
@@ -255,7 +255,7 @@ The most important parts:
 
 1. **Answers:** the answers of the changes have no parser. A deletion only starts with its answer, so `Absent` must prove the end.
 2. **Complete lists:** find out if a list has pages. Without this, no cleanup has a proof.
-3. **`bunny.jsonc`:** the first two templates work on the platform, but this tool did not deploy them. The canary used a smaller file. The live wiring must run `config` and `templates/check.sh` before `begin`.
+3. **`bunny.jsonc`:** the first two templates work on the platform, but this tool did not deploy them. An earlier run used a smaller file. The live wiring must run `config` and `templates/check.sh` before `begin`.
 4. **Name of the volume:** the platform keeps `postgres-data`, but the plan of a run expects the name of the app with `-data`. So a real volume counts as not planned.
 5. **Cost:** nothing, for a run without a bill. For a bill, implement `Meter`, because the CLI has no command for it.
 6. **Cases:** implement `Checker`.
@@ -264,4 +264,4 @@ The waiting time of 15 minutes for lists is an assumption.
 
 After an update of the CLI, run `testdata/record-help.sh`, change `HelpVersion`, and run the tests.
 
-The cases are only a first canary. Encryption, a selected moment, cloning, updates, alerts, gVisor measurements, and the soak are not part of it.
+The cases are only a first check. Encryption, a selected moment, cloning, updates, alerts, gVisor measurements, and the soak are not part of it.

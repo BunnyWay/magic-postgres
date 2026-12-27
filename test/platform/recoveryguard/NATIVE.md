@@ -10,9 +10,11 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 | Old volume, and backups without a passphrase | Passed on Magic Containers |
 | [Deletion of old backups](#deletion-of-old-backups) | **Failed** on Magic Containers with an earlier image: it deleted the first old full backup, and refused the second one with `MP318`. The image is corrected now. No live run has the correction yet. |
 
+The live runs used earlier builds of the image. A new image needs its own runs.
+
 ## Refusal
 
-**State: passed on Magic Containers in DE with real Bunny Storage and the candidate.** The source made a backup, and stopped. The platform started the second app on a new volume. Its log had `MP420`, and no sign of a new database, a start, or a restore in 6 looks. Both apps, their volumes, and the zone were verified removed.
+**State: passed on Magic Containers in DE with real Bunny Storage.** The source made a backup, and stopped. The platform started the second app on a new volume. Its log had `MP420`, and no sign of a new database, a start, or a restore in 6 looks. Both apps, their volumes, and the zone were verified removed.
 
 ### Steps
 
@@ -20,7 +22,7 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 2. The log of the source must show `MP202` and `MP201`. This proves that the search finds a creation and a start.
 3. The source stops. 3 looks prove it.
 4. The second app starts with a new volume and the settings of the source. It has no `command`, no endpoint, and no approval.
-5. The log of exactly this app must show `MP420`, or `MP401` with the old image. It must not show `MP202`, `MP201`, or `MP406`. 6 looks one after the other must agree.
+5. The log of exactly this app must show `MP420`, or `MP401` from an image that cannot restore. It must not show `MP202`, `MP201`, or `MP406`. 6 looks one after the other must agree.
 6. The cleanup removes both apps with their volumes, and then the zone. It proves each absence.
 
 Each wait has 10 minutes at most. The run saves no line of a log.
@@ -34,10 +36,10 @@ up=$HOME/.local/state/magic-postgres-reliability
 go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
 
-"$up/nativestart" plan -profile default -registry 1249 -image $image -allowance-usd 2    # starts nothing
+"$up/nativestart" plan -profile default -registry REGISTRY_ID -image $image -allowance-usd 2    # starts nothing
 
 # This creates resources that cost money.
-"$up/nativestart" run -profile default -registry 1249 -image $image -allowance-usd 2 \
+"$up/nativestart" run -profile default -registry REGISTRY_ID -image $image -allowance-usd 2 \
   -minutes 30 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. This removes what all dead runs in the root folder left.
@@ -88,7 +90,7 @@ up=$HOME/.local/state/magic-postgres-reliability
 go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
 mkdir -m 700 "$up/restore"    # only one time. For the group deletion, it must be outside of a repository.
 image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-options=(-profile default -registry 1249 -image "$image" -allowance-usd 2)
+options=(-profile default -registry REGISTRY_ID -image "$image" -allowance-usd 2)
 
 "$up/nativestart" restore-plan "${options[@]}"    # starts nothing
 
