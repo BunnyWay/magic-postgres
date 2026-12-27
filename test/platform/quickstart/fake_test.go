@@ -126,6 +126,9 @@ func dial(home string) func(context.Context, string, string) (net.Conn, error) {
 			if string(mode) == "no network" {
 				return nil, &net.OpError{Op: "dial", Err: syscall.ENETUNREACH}
 			}
+			if string(mode) == "closed" { // The answer of a router for a public address without an app.
+				return nil, &net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}
+			}
 			return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
 		}
 		c, other := net.Pipe()
