@@ -296,8 +296,10 @@ func TestScaleRealImage(t *testing.T) {
 	t.Parallel()
 	_, d := realImage(t)
 	d.Config = host.ScaleConfig(fake.Config.Profile, fake.Config.Registry, fake.Large())
+	liveOptions(d)
 	s, err := d.Run(t.Context())
 	good(t, d, s, err)
+	sameFields(t, d, largeFolder)
 	r := s.Scale
 	t.Logf("%+v\nsource %+v\ndestination %+v", r, r.Source, r.Destination)
 	for name, v := range map[string]float64{"load": r.Seconds.Load, "backup": r.Seconds.Backup, "tail": r.Seconds.Tail, "check of the source": r.Seconds.CheckSource,
