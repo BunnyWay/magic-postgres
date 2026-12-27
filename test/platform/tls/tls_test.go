@@ -602,6 +602,35 @@ func TestWitnessRefuses(t *testing.T) {
 	}
 }
 
+// TestWitnessAnswer breaks one fact that only the second computer can see. The list refuses each
+// client, so all other checks pass.
+func TestWitnessAnswer(t *testing.T) {
+	name := witness.ServerName("00000001")
+	p, err := newPair(name, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, x := range map[string]struct {
+		source, print string
+		encrypted     Outcome
+		seen          string
+	}{
+		"good":                              {second, p.print, Denied, witness.SeenPublic},
+		"the server sees a private address": {"10.0.0.1", p.print, Denied, witness.SeenOther},
+		"same authority, other fingerprint": {second, witness.Fingerprint([]byte("other")), WrongPeer, "unknown"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFake()
+			f.apps = append(f.apps, &fakeApp{id: "SIM1", allow: first, endpoints: []string{"endpoint-1"},
+				secrets: map[string]string{"SECRET_TLS_CERTIFICATE": p.certificate, "SECRET_TLS_KEY": p.key}})
+			a, err := witness.Try(t.Context(), f.dial(x.source), witness.Request{Run: "00000001", Address: public + ":5432", Name: name, CA: p.ca, Print: x.print, Ends: time.Now().Add(time.Minute)})
+			if err != nil || a.Encrypted != x.encrypted || a.Plain != NeedsTLS || a.Seen != x.seen {
+				t.Errorf("%+v %v", a, err)
+			}
+		})
+	}
+}
+
 // TestCertificate shows that the image accepts the pair and the chain, and that its authority can
 // sign nothing else.
 func TestCertificate(t *testing.T) {

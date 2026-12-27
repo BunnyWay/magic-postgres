@@ -1,0 +1,70 @@
+{
+ "tls": {
+  "": "certificate_change class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.Deploy the private app": "ended_at name seconds",
+  "passed_steps.Log in with TLS, the complete check of the server, and the password": "ended_at facts.address_seen_by_server facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Open port 5432 on one Anycast address": "ended_at facts.endpoint facts.port facts.type name seconds",
+  "passed_steps.Private proof: the certificate, the list with one address, and no endpoint": "ended_at facts.fingerprint facts.pod facts.system_id name seconds",
+  "passed_steps.Replace both files with a wrong pair. The certificate from before stays, and a client logs in": "ended_at facts.address_seen_by_server facts.connection_from_before facts.fingerprint facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Replace both files. A new client gets the new certificate, and Postgres did not stop": "ended_at facts.address_seen_by_server facts.connection_from_before facts.fingerprint facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Still the same app, volume, endpoint, rules, and server": "ended_at facts.address_seen_by_server facts.pod facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.The certificate comes from files. A client gets the complete chain, and logs in with only the root": "ended_at facts.address_seen_by_server facts.certificates_shown facts.fingerprint facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.The client refuses a different authority and a different name": "ended_at name seconds",
+  "passed_steps.The list refuses the second computer": "ended_at facts.outcome name seconds",
+  "passed_steps.The server refuses a connection without TLS": "ended_at name seconds",
+  "passed_steps.The server refuses a wrong password with TLS": "ended_at name seconds",
+  "passed_steps.Two chains and their keys on the volume, and one certificate with a wrong key. Nothing uses them yet": "ended_at name seconds"
+ },
+ "tls-staging": {
+  "": "case class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.A restart keeps the certificate, and asks for no new one": "ended_at facts.fingerprint facts.last_request facts.seconds_without_a_request name seconds",
+  "passed_steps.Deploy the app with its endpoint": "ended_at name seconds",
+  "passed_steps.Log in with verify-full and the password": "ended_at facts.address_seen_by_server facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Port 80 leads to this container, and is closed before the request. Port 5432 leads to nothing": "ended_at facts.port_5432_without_ALLOWED_IPS facts.port_80 name seconds",
+  "passed_steps.Postgres did not stop for the certificate, and port 80 is closed again": "ended_at facts.port_80_inside facts.port_80_outside facts.system_id name seconds",
+  "passed_steps.Set the list and staging. A client connects with the self-signed certificate, and then the one of the authority arrives": "ended_at facts.failed_requests facts.fingerprint facts.first_certificate_seconds facts.issuer facts.login_with_self_signed facts.looks_asks-password_with_authority facts.looks_asks-password_with_self_signed facts.looks_unreachable_without_certificate facts.port_80_answered facts.postgres_start_at_first_login facts.renewal_not_before facts.valid_hours name seconds",
+  "passed_steps.The app without an authority, and the staging roots on the volume": "ended_at facts.system_id name seconds",
+  "passed_steps.The client refuses a different authority and a different name": "ended_at name seconds"
+ },
+ "tls-production": {
+  "": "case class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.Deploy the app with its endpoint": "ended_at name seconds",
+  "passed_steps.Log in with verify-full and the password": "ended_at facts.address_seen_by_server facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Postgres did not stop for the certificate, and port 80 is closed again": "ended_at facts.port_80_inside facts.port_80_outside facts.system_id name seconds",
+  "passed_steps.The certificate arrives without a TLS setting": "ended_at facts.failed_requests facts.fingerprint facts.first_certificate_seconds facts.issuer facts.login_with_self_signed facts.looks_asks-password_with_authority facts.looks_asks-password_with_self_signed facts.looks_different-server_with_self_signed facts.port_80_answered facts.postgres_start_at_first_login facts.renewal_not_before facts.valid_hours name seconds",
+  "passed_steps.The client refuses a different authority and a different name": "ended_at name seconds"
+ },
+ "tls-domain": {
+  "": "case class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.Deploy the app with its endpoint": "ended_at name seconds",
+  "passed_steps.Log in with verify-full and the password": "ended_at facts.address_seen_by_server facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Port 80 leads to this container, and is closed before the request. Port 5432 leads to nothing": "ended_at facts.port_5432_without_ALLOWED_IPS facts.port_80 name seconds",
+  "passed_steps.Set the domain and staging, but no list. The certificate arrives, and nobody outside can connect": "ended_at facts.failed_requests facts.first_certificate_seconds facts.port_5432_without_ALLOWED_IPS name seconds",
+  "passed_steps.Set the list. The outside gets the certificate from before it": "ended_at facts.fingerprint facts.issuer facts.renewal_not_before facts.valid_hours name seconds",
+  "passed_steps.The app without an authority, and the staging roots on the volume": "ended_at facts.system_id name seconds",
+  "passed_steps.The client refuses a different authority and a different name": "ended_at name seconds"
+ },
+ "tls-no-port-80": {
+  "": "case class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.A client gets the self-signed certificate": "ended_at name seconds",
+  "passed_steps.Deploy the app with its endpoint": "ended_at name seconds",
+  "passed_steps.Log in with verify-full and the password": "ended_at facts.address_seen_by_server facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.No request to an authority, and port 80 is closed in the container": "ended_at facts.last_request facts.system_id name seconds",
+  "passed_steps.Still no request after a minute": "ended_at facts.fingerprint facts.last_request facts.seconds_without_a_request name seconds",
+  "passed_steps.The log says how to add port 80": "ended_at name seconds"
+ },
+ "tls-renewal": {
+  "": "authority.app.began authority.app.id authority.app.kind authority.app.name authority.app.pod authority.app.state authority.began authority.class authority.closed authority.config.allowance_usd authority.config.image authority.config.minutes authority.config.profile authority.config.registry authority.config.track authority.run authority.started case class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.After the end of the certificate, Postgres stays open with it. A client that ignores the end connects, and verify-full refuses": "ended_at facts.address_seen_by_server facts.fingerprint facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Deploy the app for the authority. Nothing listens there yet": "ended_at name seconds",
+  "passed_steps.Deploy the app with its endpoint": "ended_at name seconds",
+  "passed_steps.Port 80 leads to this container, and is closed before the request. Port 5432 leads to nothing": "ended_at facts.port_5432_without_ALLOWED_IPS facts.port_80 name seconds",
+  "passed_steps.Set the list, the authority, and the webhook. The first certificate arrives": "ended_at facts.failed_requests facts.fingerprint facts.first_certificate_seconds facts.issuer facts.login_with_self_signed facts.looks_asks-password_with_authority facts.looks_asks-password_with_self_signed facts.looks_unreachable_without_certificate facts.port_80_answered facts.postgres_start_at_first_login facts.renewal_not_before facts.valid_hours name seconds",
+  "passed_steps.Start the authority only for this address. Its certificates are on the volume, and the database reaches it": "ended_at facts.life_minutes name seconds",
+  "passed_steps.The app without an authority, and the staging roots on the volume": "ended_at facts.system_id name seconds",
+  "passed_steps.The authority comes back. The next request of the image gets a new certificate": "ended_at facts.address_seen_by_server facts.fingerprint facts.issuer facts.postgres_start facts.renewal_not_before facts.seconds facts.system_id facts.tls facts.valid_hours name seconds",
+  "passed_steps.The authority stops. The renewal fails, and the alert arrives at the webhook": "ended_at facts.event name seconds",
+  "passed_steps.The certificate renews. Postgres does not stop, and a connection from before continues": "ended_at facts.address_seen_by_server facts.connection_from_before facts.fingerprint facts.issuer facts.postgres_start facts.renewal_not_before facts.seconds facts.system_id facts.tls facts.valid_hours name seconds",
+  "passed_steps.The same after a restart": "ended_at facts.address_seen_by_server facts.fingerprint facts.postgres_start facts.system_id facts.tls name seconds"
+ }
+}
