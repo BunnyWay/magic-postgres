@@ -1,10 +1,10 @@
-{"name": "quick-start", "gate": 3, "about": "The quick start, with the commands from the text of the README", "runs": [
+{"name": "quick-start", "gate": 3, "about": "The quick start, with the commands from the text of the README and the guide", "runs": [
   {"name": "readme", "cases": ["MC-QUICKSTART"], "minutes": 20, "usd": 2,
    "command": "{bin}/quickstart run -dir {runs}/run {readme}",
    "cleanup": "{bin}/quickstart cleanup -dir {dir} -cli {cli} -home {home} -profile {profile}",
    "file": "run/evidence/summary.json",
-   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.sidecar.result": "pass", "apps.standalone.result": "pass"}, "gone": "cleanup",
+   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.sidecar.result": "pass", "apps.standalone.result": "pass", "apps.standalone.own_computer": "pass"}, "gone": "cleanup",
    "values": [
      {"name": "sidecar_first_query_s", "path": "apps.sidecar.first_query_s"}, {"name": "sidecar_first_backup_s", "path": "apps.sidecar.first_backup_s"},
-     {"name": "standalone_first_query_s", "path": "apps.standalone.first_query_s"}, {"name": "standalone_first_backup_s", "path": "apps.standalone.first_backup_s"}]}
+     {"name": "standalone_first_query_s", "path": "apps.standalone.first_query_s"}, {"name": "standalone_own_computer_s", "path": "apps.standalone.own_computer_s"}, {"name": "standalone_first_backup_s", "path": "apps.standalone.first_backup_s"}]}
 ]}

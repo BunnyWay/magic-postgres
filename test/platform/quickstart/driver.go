@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,8 @@ type Config struct {
 	Templates             []string
 	Log                   io.Writer
 	Time                  Timing
+	// Dial connects to a public address after the deletion of its app. Only tests set it.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 // Timing has the limits. Only tests change them.
@@ -58,6 +61,9 @@ const (
 	appDigest = "a5256d416e2e8b92d69a4459058e3eca33a9f075d8325491644411d0bc3bd70b"
 )
 
+// This computer needs no psql: the name "psql" of the text starts the one of this image.
+const psqlImage = "postgres:19-trixie"
+
 // Resource is an app or a zone of this run. Its name is on the disk before its creation.
 type Resource struct {
 	Kind   platform.Kind `json:"kind"`
@@ -65,7 +71,9 @@ type Resource struct {
 	Began  time.Time     `json:"began"`
 	ID     string        `json:"id,omitzero"`
 	Volume string        `json:"volume,omitzero"`
-	Gone   bool          `json:"gone"`
+	// Address is the public address of an app, or "none". It is empty if nobody could read it.
+	Address string `json:"address,omitzero"`
+	Gone    bool   `json:"gone"`
 }
 
 // Ledger is enough for a cleanup by a different process. It has no secret.
@@ -82,6 +90,9 @@ type App struct {
 	// Both times begin with the first command of the text.
 	FirstQuery  float64 `json:"first_query_s,omitzero"`
 	FirstBackup float64 `json:"first_backup_s,omitzero"`
+	// The connection from this computer, through the public address. Only the standalone app has it.
+	OwnComputer     string  `json:"own_computer,omitzero"`
+	OwnComputerTime float64 `json:"own_computer_s,omitzero"`
 	// Deletion is the line of the status before each change of a setting.
 	Deletion string `json:"deletion,omitzero"`
 	Days     string `json:"deletion_days,omitzero"`
@@ -147,8 +158,10 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 		return s, err
 	}
 	s = Summary{Image: c.Image, Wanted: r.text.CLI, Sum: sum, Began: time.Now().UTC(), Apps: map[string]*App{}, Cleanup: "nothing was created",
-		NotProven: []string{"The time of a person who fills in the values.", "The steps to install the CLI, and to add a registry.",
-			"The sections \"The image\" and \"The volume\" of the guide, and the template with a public endpoint."}}
+		NotProven: []string{"The time of a person who reads the text, and fills in the values of the guide.", "The steps to install the CLI and psql, and to add a registry.",
+			"The sections \"The image\" and \"The volume\" of the guide, and the steps with a copied template.",
+			"A restore of the backup of the standalone app. The row from before is only read in the running database.",
+			"The registry that the CLI selects for the standalone app. Only the sidecar names the public one."}}
 	// All of this is before the first change.
 	if s.CLI, err = r.version(ctx); err != nil {
 		return s, err
@@ -170,7 +183,7 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 		return s, err
 	}
 	defer unlock()
-	if err := errors.Join(r.save(), r.command()); err != nil {
+	if err := errors.Join(r.save(), r.command(), r.client(ctx)); err != nil {
 		return s, err
 	}
 	defer func() {
@@ -317,8 +330,26 @@ func (r *run) log(format string, args ...any) {
 func (r *run) command() error {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 	text := "#!/bin/sh\nexport HOME=" + quote(r.Home) + "\nexec " + quote(r.CLI) + " --profile " + quote(r.Profile) + " \"$@\"\n"
+	// The time limit is for an address that does not answer. A killed command leaves its container.
+	psql := "#!/bin/sh\nexec docker run --rm -it -e PGCONNECT_TIMEOUT=10 " + psqlImage + " psql \"$@\"\n"
 	bin := filepath.Join(r.Dir, "path")
-	return errors.Join(os.Mkdir(bin, 0o700), os.WriteFile(filepath.Join(bin, "bunny"), []byte(text), 0o700))
+	return errors.Join(os.Mkdir(bin, 0o700), os.WriteFile(filepath.Join(bin, "bunny"), []byte(text), 0o700), os.WriteFile(filepath.Join(bin, "psql"), []byte(psql), 0o700))
+}
+
+// client downloads psql before the first change, so the time of the download does not count.
+func (r *run) client(ctx context.Context) error {
+	if !slices.Contains(r.Templates, Standalone) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.Time.Change)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "pull", "-q", psqlImage)
+	cmd.WaitDelay = time.Second
+	group(cmd)
+	if cmd.Run() != nil {
+		return errors.New("Docker cannot download " + psqlImage + ", which has psql. Nothing started")
+	}
+	return nil
 }
 
 // environment has no variable of the caller except PATH, so the CLI sees no API key.
@@ -429,6 +460,28 @@ func (r *run) volumes(ctx context.Context, x *Resource) (ids []string, err error
 		ids = append(ids, v.ID)
 	}
 	return ids, nil
+}
+
+// address reads the public address of an app. An endpoint without one is an error, and "none" is
+// an app without an endpoint.
+func (r *run) address(ctx context.Context, x *Resource) error {
+	out, code, err := r.read(ctx, "apps", "endpoints", "list", "--id", x.ID)
+	var list []struct {
+		Host string `json:"host"`
+	}
+	if err != nil || code != 0 || json.Unmarshal(out, &list) != nil || list == nil {
+		return errors.Join(err, errors.New("the list of the endpoints is not readable"))
+	}
+	if len(list) == 0 {
+		x.Address = "none"
+		return r.save()
+	}
+	m := publicAddress.FindStringSubmatch(list[0].Host)
+	if len(list) > 1 || m == nil {
+		return errors.New("the app does not have exactly one public address with the port 5432")
+	}
+	x.Address = m[1]
+	return r.save()
 }
 
 // until looks again until look is true. The error is the one of the last look. A second resource
@@ -567,6 +620,9 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 		return err
 	}
 	resource := r.book.name(name)
+	if name == Standalone {
+		return p.standalone(ctx, resource)
+	}
 	values, err := p.newZone(ctx, resource)
 	if err != nil {
 		return err
@@ -574,22 +630,136 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 	maps.Copy(values, map[string]string{"REPLACE_APP_NAME": resource, "REPLACE_REGION": r.Region, "REPLACE_SIZE_GB": "1",
 		"REPLACE_DOCKERHUB_REGISTRY_ID": r.PublicRegistry, "REPLACE_POSTGRES_PASSWORD": r.secret(), "REPLACE_BACKUP_PASSPHRASE": r.secret(),
 		"REPLACE_APP_IMAGE": appImage, "REPLACE_APP_TAG": appTag, "REPLACE_APP_DIGEST": appDigest, "REPLACE_APP_REGISTRY_ID": r.PublicRegistry})
-	secrets, err := p.quickStart(ctx, name, resource, values)
+	began := time.Now()
+	x, secrets, err := p.deploy(ctx, name, resource, p.text.check[1], values)
 	if err != nil {
 		return err
 	}
-	if name == Standalone {
-		return p.settings(ctx, secrets["SECRET_POSTGRES_PASSWORD"])
+	if err := p.protected(ctx, began); err != nil {
+		return err
+	}
+	if err := errors.Join(p.address(ctx, x), os.Remove(filepath.Join(p.dir, ".env"))); err != nil { // The guide says: then delete .env.
+		return err
+	}
+	if x.Address != "none" {
+		return errors.New("the app of the guide has a public endpoint")
 	}
 	return p.connect(ctx, secrets["SECRET_DATABASE_URL"])
 }
 
-// newZone makes the zone with the commands of the README. It says: choose your own name.
+// standalone does the quick start of the README, and then turns the backups on with the guide.
+func (p *person) standalone(ctx context.Context, resource string) error {
+	began := time.Now()
+	x, secrets, err := p.deploy(ctx, Standalone, resource, p.text.query[0], nil)
+	if err != nil {
+		return err
+	}
+	password := secrets["SECRET_POSTGRES_PASSWORD"]
+	err = p.ownComputer(ctx, x, password)
+	p.app.OwnComputer, p.app.OwnComputerTime = "pass", seconds(began)
+	if err != nil {
+		p.app.OwnComputer = "fail"
+		return fmt.Errorf("%s, %q: %w", readme, computerPart.section, err)
+	}
+	row, err := p.before(ctx)
+	if err != nil {
+		return err
+	}
+	folder := p.dir
+	values, err := p.newZone(ctx, resource)
+	if err != nil {
+		return err
+	}
+	p.dir = folder
+	if err := p.all(ctx, p.text.backup[0]); err != nil {
+		return err
+	}
+	file := filepath.Join(p.dir, "changed.env")
+	defer os.Remove(file)
+	if _, err := p.complete(file, "", values); err != nil {
+		return err
+	}
+	if err := errors.Join(onlyMine(file), p.all(ctx, p.text.backup[1]), os.Remove(file)); err != nil {
+		return err
+	}
+	if err := p.protected(ctx, began); err != nil {
+		return err
+	}
+	if err := p.sql(ctx, "row from before the backups", "select run from before_backups", row); err != nil {
+		return err
+	}
+	p.app.Proofs = append(p.app.Proofs, "The status showed first that backups are off. After the steps of the guide, there is a backup, and a row from before is still there.")
+	return p.settings(ctx, password)
+}
+
+// The status of a database without backups.
+var backupsOff = regexp.MustCompile(`(?m)^Protection\s+Backups are off\.`)
+
+// before proves that the database has no backups, and writes a row. An empty new database cannot
+// have this row after the change.
+func (p *person) before(ctx context.Context) (row string, err error) {
+	if err := p.until(ctx, p.Time.Ready, "status without backups", func() (bool, error) {
+		got, err := p.try(ctx, p.text.check[0], p.Time.Call, false)
+		return err == nil && got.code == 0 && backupsOff.MatchString(got.out), err
+	}); err != nil {
+		return "", err
+	}
+	n, err := strconv.ParseUint(p.book.Run, 16, 32)
+	if err != nil {
+		return "", err
+	}
+	row = strconv.FormatUint(1<<32+n, 10)
+	return row, p.sql(ctx, "row before the backups", "create table if not exists before_backups as select "+row+" as run", "")
+}
+
+// sql is not from the text: it is the first query of the README with different SQL.
+func (p *person) sql(ctx context.Context, what, sql, want string) error {
+	line := strings.Replace(p.text.query[0], "select version()", sql, 1)
+	return p.until(ctx, p.Time.Ready, what, func() (bool, error) {
+		got, err := p.try(ctx, line, p.Time.Call, false)
+		return err == nil && got.code == 0 && strings.Contains(got.out, want), err
+	})
+}
+
+var publicAddress = regexp.MustCompile(`\b((?:[0-9]{1,3}\.){3}[0-9]{1,3}):5432\b`)
+
+// ownComputer connects from this computer to the public address, with the address and the
+// password that the commands show.
+func (p *person) ownComputer(ctx context.Context, x *Resource, password string) error {
+	list, show, connect := p.text.computer[0], p.text.computer[1], p.text.computer[2]
+	if err := p.until(ctx, p.Time.Ready, "public address with the port 5432", func() (bool, error) {
+		got, err := p.try(ctx, list, p.Time.Call, false)
+		m := publicAddress.FindStringSubmatch(got.out)
+		if err != nil || got.code != 0 || m == nil {
+			return false, err
+		}
+		x.Address = m[1]
+		return true, p.save()
+	}); err != nil {
+		return err
+	}
+	p.passed(list)
+	if out, err := p.must(ctx, show, true); err != nil {
+		return err
+	} else if strings.TrimSpace(out) != "SECRET_POSTGRES_PASSWORD="+password {
+		return fmt.Errorf("%q does not show only the password", show)
+	}
+	if err := p.until(ctx, p.Time.Ready, "login from the own computer", func() (ok bool, err error) {
+		err = p.console(ctx, strings.Replace(connect, "ADDRESS", x.Address, 1), func(t *terminal) error { ok, err = t.answer(password); return err })
+		return ok, err
+	}); err != nil {
+		return err
+	}
+	p.passed(connect)
+	return nil
+}
+
+// newZone makes the zone with the commands of the guide. It says: choose your own name.
 func (p *person) newZone(ctx context.Context, name string) (map[string]string, error) {
 	words := strings.Fields(p.text.zone[0])
 	example := words[slices.Index(words, "create")+1]
 	if !strings.Contains(p.text.zone[1], " "+example+" ") {
-		return nil, fmt.Errorf("%s, %q: the two commands have different names", readme, zonePart.section)
+		return nil, fmt.Errorf("%s, %q: the two commands have different names", guide, zonePart.section)
 	}
 	line := func(i int) string { return strings.Replace(p.text.zone[i], " "+example+" ", " "+name+" ", 1) }
 	x, err := p.begin(ctx, platform.Zone, name)
@@ -620,126 +790,157 @@ func (p *person) newZone(ctx context.Context, name string) (map[string]string, e
 	return values, nil
 }
 
-// quickStart does the steps to write the files and to deploy, and "Check that it works". It
-// returns the secrets of .env.
-func (p *person) quickStart(ctx context.Context, name, resource string, values map[string]string) (map[string]string, error) {
-	lines := p.text.start[name]
-	deploy := slices.IndexFunc(lines, func(s string) bool { return strings.Contains(s, "bunny apps deploy --container") })
-	// The first commands make the files, and then a person fills them in.
-	check := slices.IndexFunc(lines, func(s string) bool { return strings.HasPrefix(s, "grep ") || strings.HasPrefix(s, "sh ") })
-	began := time.Now()
-	if err := p.all(ctx, lines[:check]...); err != nil {
+// complete writes the image and the values into a file, as a person does. It returns the secrets
+// of the file.
+func (p *person) complete(path, image string, values map[string]string) (map[string]string, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
 		return nil, err
 	}
+	full, err := fill(string(text), image, values)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(full, "BACKUP_DAYS") {
+		return nil, errors.New("the text sets BACKUP_DAYS, so the run cannot show the default")
+	}
+	secrets := map[string]string{}
+	for _, m := range secretLine.FindAllStringSubmatch(full, -1) {
+		secrets[m[1]] = m[2]
+		p.secrets = append(p.secrets, m[2])
+	}
+	return secrets, os.WriteFile(path, []byte(full), 0o600)
+}
+
+// onlyMine proves that nobody else can read a file with secrets.
+func onlyMine(path string) error {
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		return fmt.Errorf("%s does not have the mode 600", filepath.Base(path))
+	}
+	return nil
+}
+
+// deploy does the steps to write the files and to deploy, and then the first query. It returns the
+// secrets of .env.
+func (p *person) deploy(ctx context.Context, name, resource, query string, values map[string]string) (*Resource, map[string]string, error) {
+	lines := p.text.start[name]
+	deploy := slices.IndexFunc(lines, func(s string) bool {
+		return strings.HasPrefix(s, "bunny apps deploy") && !strings.Contains(s, "--dry-run")
+	})
+	// The first command makes the files. In the guide, a person then fills them in.
+	const check = 1
+	began := time.Now()
+	if err := p.all(ctx, lines[:check]...); err != nil {
+		return nil, nil, err
+	}
 	// Read proved that all commands of the section use this folder.
-	first, _, _ := strings.Cut(lines[0], "\n")
-	chosen, ok := fits(startParts[name][0].shapes[0], first)
+	chosen, ok := fits(startParts[name][0].shapes[0], lines[0])
 	if !ok || chosen == "" {
-		return nil, fmt.Errorf("%q names no folder", first)
+		return nil, nil, fmt.Errorf("%q names no folder", lines[0])
 	}
 	folder := filepath.Join(p.home, strings.TrimPrefix(chosen, "~/"))
 	config, env := filepath.Join(folder, "bunny.jsonc"), filepath.Join(folder, ".env")
-	if name == Sidecar { // The README says: save this.
+	if name == Sidecar { // The guide says: save this.
 		if err := os.WriteFile(config, []byte(p.text.Config), 0o600); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+	} else if err := example(config, resource, p.Region); err != nil {
+		return nil, nil, err
 	}
-	secrets := map[string]string{}
-	for path, image := range map[string]string{config: p.Image, env: ""} {
-		text, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		full, err := fill(string(text), image, values)
-		if err != nil {
-			return nil, err
-		}
-		if strings.Contains(full, "BACKUP_DAYS") {
-			return nil, errors.New("the template sets BACKUP_DAYS, so the run cannot show the default")
-		}
-		if err := os.WriteFile(path, []byte(full), 0o600); err != nil {
-			return nil, err
-		}
-		for _, m := range secretLine.FindAllStringSubmatch(full, -1) {
-			secrets[m[1]] = m[2]
-			p.secrets = append(p.secrets, m[2])
-		}
+	if _, err := p.complete(config, p.Image, values); err != nil {
+		return nil, nil, err
+	}
+	secrets, err := p.complete(env, "", values)
+	if err != nil {
+		return nil, nil, err
 	}
 	if m := urlPassword.FindStringSubmatch(secrets["SECRET_DATABASE_URL"]); m != nil {
 		p.secrets = append(p.secrets, m[1])
 	}
-	if info, err := os.Stat(env); err != nil || info.Mode().Perm() != 0o600 {
-		return nil, errors.New(".env does not have the mode 600")
+	if err := onlyMine(env); err != nil {
+		return nil, nil, err
 	}
 	for _, line := range lines[check:deploy] {
 		if line == secretCheck || strings.HasPrefix(line, "grep ") { // A person reads the output, and not the code.
 			got, err := p.try(ctx, line, p.Time.Change, false)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if got.out != "" {
-				return nil, fmt.Errorf("%q must show nothing, and shows %q", line, got.out)
+				return nil, nil, fmt.Errorf("%q must show nothing, and shows %q", line, got.out)
 			}
 			p.passed(line)
 			continue
 		}
 		out, err := p.must(ctx, line, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if strings.Contains(line, "--dry-run") && !strings.Contains(out, "Dry run complete") {
-			return nil, fmt.Errorf("%q does not show \"Dry run complete\"", line)
+			return nil, nil, fmt.Errorf("%q does not show \"Dry run complete\"", line)
 		}
 	}
 	// Before begin: the cleanup waits a long time for an app in the ledger that nobody sees.
 	if err := fresh(p.dir, folder); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	x, err := p.begin(ctx, platform.App, resource)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := p.all(ctx, lines[deploy]); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-
-	status, query := p.text.check[0], p.text.check[1]
 	if err := p.until(ctx, p.Time.Query, "good query", func() (bool, error) {
 		got, err := p.try(ctx, query, p.Time.Call, false)
 		return err == nil && got.code == 0 && strings.Contains(got.out, "PostgreSQL "+p.text.Postgres), err
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	p.app.FirstQuery = seconds(began)
 	p.passed(query)
+	return x, secrets, p.created(ctx, x)
+}
+
+// example writes the name of the run and its region into the file of the README.
+func example(path, name, region string) error {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	for old, own := range map[string]string{exampleApp: `"name": "` + name + `"`, exampleRegion: `"regions": ["` + region + `"]`} {
+		if bytes.Count(text, []byte(old)) != 1 {
+			return fmt.Errorf("bunny.jsonc does not have %s one time", old)
+		}
+		text = bytes.Replace(text, []byte(old), []byte(own), 1)
+	}
+	return os.WriteFile(path, text, 0o600)
+}
+
+// protected waits for the first backup, and reads the days of the deletion.
+func (p *person) protected(ctx context.Context, began time.Time) error {
 	good, err := p.status(ctx, "good status with a backup", nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	p.app.FirstBackup = seconds(began)
-	p.passed(status)
-	if err := p.all(ctx, lines[deploy+1:]...); err != nil {
-		return nil, err
-	}
-	if err := p.created(ctx, x); err != nil {
-		return nil, err
-	}
-	// The README says: write down these lines, delete .env, and keep the rest.
+	p.passed(p.text.check[0])
+	// The guide says: write down these lines.
 	for _, line := range []string{"Storage zone", "Backup ID"} {
 		if good[line] == "" || strings.HasPrefix(good[line], "not known") {
-			return nil, fmt.Errorf("the status does not show %q", line)
+			return fmt.Errorf("the status does not show %q", line)
 		}
 	}
 	p.app.Deletion, p.app.Days = good["Deletion"], days(good)
 	if p.app.Days != p.text.Days {
-		return nil, fmt.Errorf("the line Deletion says %q, and not the default of %s days", good["Deletion"], p.text.Days)
+		return fmt.Errorf("the line Deletion says %q, and not the default of %s days", good["Deletion"], p.text.Days)
 	}
 	p.app.Proofs = append(p.app.Proofs, "The status shows the default days of the backups, and no file has the setting.")
-	return secrets, os.Remove(env)
+	return nil
 }
 
 // fresh proves that a deploy in the folder dir makes the new app. The CLI changes the app of
-// .bunny, and this can be a foreign one.
+// .bunny, and this can be a foreign one. Without .bunny, it takes the one of a folder above.
 func fresh(dir, template string) error {
 	here, err := filepath.EvalSymlinks(dir)
 	there, bad := filepath.EvalSymlinks(template)
@@ -749,8 +950,10 @@ func fresh(dir, template string) error {
 	if here != there {
 		return fmt.Errorf("the current folder is %s, and the new template is in %s. No deploy started", here, there)
 	}
-	if _, err := os.Lstat(filepath.Join(here, ".bunny")); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s already has .bunny. No deploy started", here)
+	info, err := os.Lstat(filepath.Join(here, ".bunny"))
+	link, bad := os.ReadFile(filepath.Join(here, ".bunny", "app.json"))
+	if err != nil || bad != nil || !info.IsDir() || strings.TrimSpace(string(link)) != "{}" {
+		return fmt.Errorf("%s does not have an empty link in .bunny/app.json. No deploy started", here)
 	}
 	return nil
 }
@@ -760,8 +963,8 @@ func seconds(began time.Time) float64 {
 }
 
 var (
-	secretLine  = regexp.MustCompile(`(?m)^(SECRET_[A-Z0-9_]+)=(.+)$`)
-	urlPassword = regexp.MustCompile(`://app:([^@]+)@`) // The README says: it is between "app:" and "@".
+	secretLine  = regexp.MustCompile(`(?m)^(SECRET_[A-Z0-9_]+|S3_SECRET_KEY|BACKUP_PASSPHRASE)=(.+)$`)
+	urlPassword = regexp.MustCompile(`://app:([^@]+)@`) // The guide says: it is between "app:" and "@".
 
 	statusLine = regexp.MustCompile(`(?m)^(\S.*?)\s{2,}(\S.*?)\s*$`)
 	nameTime   = regexp.MustCompile(`^\S+, from \S+`)
@@ -776,7 +979,7 @@ func days(status map[string]string) string {
 	return ""
 }
 
-// status repeats the status of the README until all its lines are good.
+// status repeats the status of the guide until all its lines are good.
 func (p *person) status(ctx context.Context, what string, also func(map[string]string) bool) (lines map[string]string, err error) {
 	return lines, p.until(ctx, p.Time.Ready, what, func() (bool, error) {
 		got, err := p.try(ctx, p.text.check[0], p.Time.Call, false)
@@ -824,8 +1027,8 @@ func (p *person) push(ctx context.Context, setting string, lines []string) error
 		return err
 	}
 	file := filepath.Join(p.dir, "changed.env")
-	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
-		return errors.New("changed.env does not have the mode 600")
+	if err := onlyMine(file); err != nil {
+		return err
 	}
 	defer os.Remove(file)
 	if err := os.WriteFile(file, []byte(setting+"\n"), 0o600); err != nil {
@@ -936,7 +1139,8 @@ func (l *Ledger) check() error {
 	seen := map[string]bool{}
 	for _, x := range l.Resources {
 		if x == nil || x.Kind != platform.App && x.Kind != platform.Zone || x.Name != l.name(Sidecar) && x.Name != l.name(Standalone) ||
-			seen[string(x.Kind)+x.Name] || x.Began.IsZero() || x.ID != "" && !identity.MatchString(x.ID) {
+			seen[string(x.Kind)+x.Name] || x.Began.IsZero() || x.ID != "" && !identity.MatchString(x.ID) ||
+			x.Address != "" && x.Address != "none" && !publicAddress.MatchString(x.Address+":5432") {
 			return errors.New("the ledger has a resource that this run did not make. Nothing is deleted")
 		}
 		seen[string(x.Kind)+x.Name] = true
@@ -991,17 +1195,23 @@ func (r *run) cleanup(ctx context.Context) error {
 
 // remove deletes one resource, and ends only after three looks in a row that prove its end.
 func (r *run) remove(ctx context.Context, x *Resource) error {
-	looks, limit := 0, r.Time.Gone
+	looks, asked, limit, unknown := 0, 0, r.Time.Gone, false
 	if x.ID == "" { // It can still appear.
 		limit += max(0, time.Until(x.Began.Add(r.Time.Late)))
 	}
-	return r.until(ctx, limit, "proof that it is gone", func() (bool, error) {
+	err := r.until(ctx, limit, "proof that it is gone", func() (bool, error) {
 		looks++
 		id, err := r.find(ctx, x)
 		if err == nil && id != "" {
 			if looks, x.ID = 0, id; x.Kind == platform.Zone {
 				_, _, err = r.read(ctx, "storage", "zones", "delete", id, "--force")
 			} else {
+				// The proof needs the address, which can come late. But the app must not stay open for long.
+				if asked++; x.Address == "" && asked <= 5 {
+					if err := r.address(ctx, x); err != nil {
+						return false, err
+					}
+				}
 				_, _, err = r.read(ctx, "apps", "delete", "--id", id, "--force")
 			}
 			return false, errors.Join(err, r.save())
@@ -1016,14 +1226,25 @@ func (r *run) remove(ctx context.Context, x *Resource) error {
 		if x.ID == "" && time.Since(x.Began) < r.Time.Late {
 			return false, nil
 		}
-		if x.Gone = looks >= 3; x.Gone {
-			r.log("%s %s is gone", x.Kind, x.Name)
+		if looks < 3 {
+			return false, nil
 		}
-		return x.Gone, nil
+		// Not gone in the ledger, so each later cleanup fails too.
+		if unknown = x.Kind == platform.App && x.ID != "" && x.Address == ""; unknown {
+			return true, nil
+		}
+		x.Gone = true
+		r.log("%s %s is gone", x.Kind, x.Name)
+		return true, nil
 	})
+	if unknown {
+		return errors.New("the app is gone, but nobody could read its public address before. So nobody proved that it is closed")
+	}
+	return err
 }
 
-// nothingLeft wants the 404 for exactly this app, and an empty list of its volumes.
+// nothingLeft wants the 404 for exactly this app, an empty list of its volumes, and no answer from
+// its public address. It sends nothing, because the address can belong to a different customer then.
 func (r *run) nothingLeft(ctx context.Context, x *Resource) error {
 	out, code, err := r.read(ctx, "api", "GET", "/mc/apps/"+x.ID)
 	if err != nil {
@@ -1044,5 +1265,21 @@ func (r *run) nothingLeft(ctx context.Context, x *Resource) error {
 	if err == nil && len(ids) > 0 {
 		err = errors.New("the volume still exists")
 	}
-	return err
+	if err != nil || x.Address == "" || x.Address == "none" {
+		return err
+	}
+	dial := r.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	}
+	c, err := dial(ctx, "tcp", x.Address+":5432")
+	if err == nil {
+		c.Close()
+		return errors.New("the public address still answers")
+	}
+	// A different error can come from this computer, and then proves nothing.
+	if late, ok := errors.AsType[net.Error](err); errors.Is(err, syscall.ECONNREFUSED) || ok && late.Timeout() {
+		return nil
+	}
+	return fmt.Errorf("nobody could look at the public address: %w", err)
 }

@@ -6,39 +6,53 @@
  "text_sha256": "README_SUM",
  "revision": "0000000000000000000000000000000000000000",
  "uncommitted_changes": false,
- "began": "2026-12-26T18:10:42.178935411Z",
- "ended": "2026-12-26T18:10:45.422700961Z",
+ "began": "2026-12-27T13:42:15.29597814Z",
+ "ended": "2026-12-27T13:42:23.483636812Z",
  "apps": {
   "sidecar": {
    "result": "pass",
-   "first_query_s": 0.11,
+   "first_query_s": 0.1,
    "first_backup_s": 0.16,
    "deletion": "on, for backups older than BACKUP_DAYS (14). MP318 in the log tells if old ones stay.",
    "deletion_days": "14",
    "commands": [
-    "bunny storage zones create mpg-qs-example-sidecar --region DE --tier hdd --s3 --force"
+    "bunny storage zones create mpg-qs-example-sidecar --region DE --tier hdd --s3 --force",
+    "psql -U postgres"
    ],
    "proofs": [
-    "The status shows the default days of the backups, and no file has the setting."
+    "The status shows the default days of the backups, and no file has the setting.",
+    "The container of the app connects with its DATABASE_URL.",
+    "The user app logs in with the new password, and not with the old one."
    ]
   },
   "standalone": {
    "result": "pass",
-   "first_query_s": 0.11,
-   "first_backup_s": 0.15,
+   "first_query_s": 0.18,
+   "first_backup_s": 1.43,
+   "own_computer": "pass",
+   "own_computer_s": 1.34,
    "deletion": "on, for backups older than BACKUP_DAYS (14). MP318 in the log tells if old ones stay.",
    "deletion_days": "14",
    "commands": [
+    "bunny apps deploy",
+    "psql \"host=ADDRESS user=postgres dbname=postgres sslmode=require\"",
     "bunny storage zones create mpg-qs-example-standalone --region DE --tier hdd --s3 --force"
    ],
    "proofs": [
-    "The status shows the default days of the backups, and no file has the setting."
+    "The status shows the default days of the backups, and no file has the setting.",
+    "The status showed first that backups are off. After the steps of the guide, there is a backup, and a row from before is still there.",
+    "The commands for a setting change the days in the status, and then bring the default back.",
+    "The user postgres logs in with the new password, and not with the old one."
    ]
   }
  },
  "cleanup": "complete",
  "resources": [],
  "not_proven": [
-  "The time of a person who fills in the values."
+  "The time of a person who reads the text, and fills in the values of the guide.",
+  "The steps to install the CLI and psql, and to add a registry.",
+  "The sections \"The image\" and \"The volume\" of the guide, and the steps with a copied template.",
+  "A restore of the backup of the standalone app. The row from before is only read in the running database.",
+  "The registry that the CLI selects for the standalone app. Only the sidecar names the public one."
  ]
 }

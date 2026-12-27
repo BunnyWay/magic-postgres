@@ -6,32 +6,38 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// The template names. The sidecar is complete in the README, and is equal to its template.
-// The guide copies the files of the standalone template.
+// The names of the two apps. Standalone is the quick start of the README, and Sidecar has the
+// steps of the guide.
 const (
 	Sidecar    = "sidecar"
 	Standalone = "standalone"
 
 	readme = "README.md"
 	guide  = "docs/magic-containers.md"
+	// The page with all settings and their defaults.
+	hub = "docs/docker-hub.md"
 )
 
 // part is one section of the text. Each command of the section must have its shape, in this
 // order. A star is one plain value. ~/NAME is one folder in the home folder, and the same one in
 // all commands of the section: a deploy in a different folder can change a foreign app. All else
 // must be equal, because one more word can change what a command does, for example "echo" or
-// --dry-run. A shape only checks: the script always starts the text of the file. A command with
-// lines for a file, from <<END to END, is one command. Its shape is the first line, and Read
-// compares the others with the template.
+// --dry-run. A shape only checks: the script always starts the text of the file. A line that ends
+// with && continues on the next one. A command with lines for a file, from <<END to END, is one
+// command. Its shape has all lines, or only the ones before the file: then Read compares the file
+// with the template.
 type part struct {
 	file, section string
 	shapes        []string
@@ -40,19 +46,34 @@ type part struct {
 // secretCheck shows each secret of bunny.jsonc that has no usable value in .env.
 const secretCheck = `for n in $(grep -oE '"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -d '"'); do grep -qE "^$n=[A-Za-z0-9:/@._+=-]+$" .env || echo "WRONG: $n"; done`
 
+// newFolder makes the folder with an empty link. Without a link, the CLI looks in the folders above,
+// and can change or delete a foreign app.
+const newFolder = "mkdir -m 700 ~/NAME && cd ~/NAME && mkdir .bunny && echo '{}' > .bunny/app.json &&\ninstall -m 600 /dev/null .env && "
+
 var (
-	zonePart   = part{readme, "1. Create a storage zone for the backups", []string{"bunny storage zones create * --region * --tier * --s3 --force", "bunny storage zones credentials * --connection s3 --show-secret"}}
-	filesPart  = part{readme, "2. Write two files", []string{"mkdir -m 700 ~/NAME && cd ~/NAME && install -m 600 /dev/null .env && cat > .env <<END"}}
-	deployPart = part{readme, "3. Check the files, and deploy", []string{"grep REPLACE_ bunny.jsonc .env", secretCheck, "bunny apps deploy --dry-run", "bunny apps deploy --container db"}}
+	pastePart = part{readme, "1. Make the files", []string{newFolder + "password=$(openssl rand -hex 24) &&\n" +
+		`echo "SECRET_POSTGRES_PASSWORD=$password" > .env &&` + "\ncat > bunny.jsonc <<'END'"}}
+	createPart = part{readme, "2. Deploy", []string{"bunny apps deploy"}}
+	queryPart  = part{readme, "3. Run your first query", []string{"bunny apps console -- psql -U postgres -P pager=off -c 'select version()'"}}
+	// A person writes the address of the first command into the last one.
+	computerPart = part{readme, "4. Connect from your computer", []string{"bunny apps endpoints list", "cat .env", `psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`}}
+
+	zonePart   = part{guide, "Storage zone", []string{"bunny storage zones create * --region * --tier * --s3 --force", "bunny storage zones credentials * --connection s3 --show-secret"}}
+	filesPart  = part{guide, "Write two files", []string{newFolder + "cat > .env <<END"}}
+	deployPart = part{guide, "Check the files, and deploy", []string{"grep REPLACE_ bunny.jsonc .env", secretCheck, "bunny apps deploy --dry-run", "bunny apps deploy --container db"}}
 	// The first command of the first part makes the folder.
 	startParts = map[string][]part{
-		Sidecar: {filesPart, deployPart},
-		Standalone: {{guide, "Deploy", []string{"mkdir -m 700 ~/NAME", "cp templates/standalone/app.template.jsonc ~/NAME/bunny.jsonc", "install -m 600 templates/standalone/env.template ~/NAME/.env",
-			"sh templates/check.sh ~/NAME", "cd ~/NAME && bunny apps deploy --dry-run", "bunny apps deploy --container db", "bunny apps console --container db -- magic-postgres status"}}},
+		Sidecar:    {filesPart, deployPart},
+		Standalone: {pastePart, createPart},
 	}
-	checkPart = part{readme, "Check that it works", []string{"bunny apps console --container db -- magic-postgres status",
+	// No run starts these commands. Only their text is checked.
+	templatePart = part{guide, "Deploy with a template", []string{"mkdir -m 700 ~/NAME ~/NAME/.bunny && echo '{}' > ~/NAME/.bunny/app.json", "cp templates/standalone/app.template.jsonc ~/NAME/bunny.jsonc", "install -m 600 templates/standalone/env.template ~/NAME/.env",
+		"sh templates/check.sh ~/NAME", "cd ~/NAME && bunny apps deploy --dry-run", "bunny apps deploy --container db", "bunny apps console --container db -- magic-postgres status"}}
+	checkPart = part{guide, "Check that it works", []string{"bunny apps console --container db -- magic-postgres status",
 		`bunny apps console --container db -- bash -c "psql -U postgres -P pager=off -c 'select version()'"`}}
-	connectPart  = part{readme, "Connect your app", []string{"bunny apps console --container db", "psql -U postgres", "create role app login;", `\password app`, "create database app owner app;"}}
+	connectPart = part{guide, "Connect your app (sidecar)", []string{"bunny apps console --container db", "psql -U postgres", "create role app login;", `\password app`, "create database app owner app;"}}
+	backupPart  = part{guide, "Turn on backups", []string{"install -m 600 /dev/null changed.env && cat > changed.env <<END\nBACKUPS=on\nS3_ENDPOINT=REPLACE_S3_ENDPOINT\nS3_BUCKET=REPLACE_STORAGE_ZONE\n" +
+		"S3_SECRET_KEY=REPLACE_S3_SECRET_KEY\nBACKUP_PASSPHRASE=$(openssl rand -hex 24)\nEND", "bunny apps env push changed.env --container db"}}
 	settingPart  = part{guide, "A setting that is not a secret", []string{"bunny apps env set BACKUP_DAYS * --container db", "bunny apps env remove BACKUP_DAYS --container db", "bunny apps env set RESTORE_APPROVAL * --container db"}}
 	secretPart   = part{guide, "A secret", []string{"install -m 600 /dev/null changed.env", "bunny apps env push changed.env --container db --dry-run", "bunny apps env push changed.env --container db"}}
 	passwordPart = part{guide, "The password of the user `app`", []string{"bunny apps console --container db", "psql -U postgres", `\password app`, "bunny apps env push changed.env --container app --dry-run", "bunny apps env push changed.env --container app"}}
@@ -64,18 +85,21 @@ type Text struct {
 	CLI, Postgres string
 	// Days is the default of BACKUP_DAYS.
 	Days string
-	// Config is the bunny.jsonc of the README.
+	// Config is the bunny.jsonc of the sidecar in the guide.
 	Config string
 	// Good has the good value of each line of the status. Empty is a name and a time.
 	Good map[string]string
 	// labels has the name of an S3 value in the output of the CLI.
 	labels map[string]string
 
+	query, computer, backup                         []string
 	zone, check, connect, setting, secret, password []string
 	start                                           map[string][]string
 }
 
 var (
+	// All lines of a command up to the start of its file.
+	beforeFile  = regexp.MustCompile(`^(?:.*\n)*?.*<<'?END'?\n`)
 	fence       = regexp.MustCompile("^\\s*```\\s*([a-z]*)")
 	configBlock = regexp.MustCompile("(?ms)^```jsonc\n(.*?)^```$")
 	comments    = regexp.MustCompile(`(?m)^\s*(?://|#).*\n`)
@@ -91,7 +115,7 @@ var (
 // Read reads the texts and the templates below repo. An error names what is missing or unknown.
 func Read(repo string) (*Text, error) {
 	files := map[string]string{}
-	for _, name := range []string{readme, guide} {
+	for _, name := range []string{readme, guide, hub} {
 		text, err := os.ReadFile(filepath.Join(repo, name))
 		if err != nil {
 			return nil, err
@@ -107,48 +131,50 @@ func Read(repo string) (*Text, error) {
 		return commands
 	}
 	t.zone, t.check, t.connect = take(zonePart), take(checkPart), take(connectPart)
+	t.query, t.computer, t.backup = take(queryPart), take(computerPart), take(backupPart)
+	take(templatePart)
 	t.setting, t.secret, t.password = take(settingPart), take(secretPart), take(passwordPart)
 	for name, parts := range startParts {
 		for _, p := range parts {
 			t.start[name] = append(t.start[name], take(p)...)
 		}
 	}
-	fact := func(section, what string, pattern *regexp.Regexp) string {
+	fact := func(file, section, what string, pattern *regexp.Regexp) string {
 		if err != nil {
 			return ""
 		}
 		var body string
-		if body, err = find(files[readme], readme, section); err != nil {
+		if body, err = find(files[file], file, section); err != nil {
 			return ""
 		}
 		m := pattern.FindStringSubmatch(body)
 		if m == nil {
-			err = fmt.Errorf("%s, %q: %s is missing", readme, section, what)
+			err = fmt.Errorf("%s, %q: %s is missing", file, section, what)
 			return ""
 		}
 		return m[1]
 	}
-	t.CLI = fact("Quick start", "the install command with the version of the CLI", cliVersion)
-	t.Postgres = fact("Check that it works", "the version of a good query", goodQuery)
-	t.Config = fact(filesPart.section, "bunny.jsonc", configBlock)
-	t.Days = fact("Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
+	t.CLI = fact(readme, "Quick start", "the install command with the version of the CLI", cliVersion)
+	t.Postgres = fact(readme, queryPart.section, "the version of a good query", goodQuery)
+	t.Config = fact(guide, filesPart.section, "bunny.jsonc", configBlock)
+	t.Days = fact(hub, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
 	if err != nil {
 		return nil, err
 	}
-	body, _ := find(files[readme], readme, checkPart.section)
+	body, _ := find(files[guide], guide, checkPart.section)
 	for _, m := range goodLine.FindAllStringSubmatch(body, -1) {
 		t.Good[m[1]] = m[2]
 	}
 	for _, line := range []string{"Database", "Protection", "Last backup"} {
 		if _, ok := t.Good[line]; !ok {
-			return nil, fmt.Errorf("%s, %q: the good value of the line %q is missing", readme, checkPart.section, line)
+			return nil, fmt.Errorf("%s, %q: the good value of the line %q is missing", guide, checkPart.section, line)
 		}
 	}
-	return t, errors.Join(t.same(repo), t.values(repo, files))
+	return t, errors.Join(t.same(repo), t.simple(repo), t.values(repo, files))
 }
 
-// same proves that the two files of the README are equal to the template of the sidecar, without
-// its comments. In .env, the README makes the passwords with openssl.
+// same proves that the two files of the guide are equal to the template of the sidecar, without
+// its comments. In .env, the guide makes the passwords with openssl.
 func (t *Text) same(repo string) error {
 	folder := filepath.Join(repo, "templates", Sidecar)
 	config, err := os.ReadFile(filepath.Join(folder, "app.template.jsonc"))
@@ -164,25 +190,48 @@ func (t *Text) same(repo string) error {
 	want, err := compact(string(config))
 	got, bad := compact(t.Config)
 	if err != nil || bad != nil || got != want {
-		return errors.Join(err, bad, fmt.Errorf("%s, %q: bunny.jsonc is not equal to the template %s", readme, filesPart.section, Sidecar))
+		return errors.Join(err, bad, fmt.Errorf("%s, %q: bunny.jsonc is not equal to the template %s", guide, filesPart.section, Sidecar))
 	}
 	lines := generated.ReplaceAllLiteralString(comments.ReplaceAllString(string(env), ""), "$(openssl rand -hex 24)")
-	if _, write, _ := strings.Cut(t.start[Sidecar][0], "\n"); write != lines+"END" {
-		return fmt.Errorf("%s, %q: .env is not equal to the template %s", readme, filesPart.section, Sidecar)
+	if _, write, _ := strings.Cut(t.start[Sidecar][0], "<<END\n"); write != lines+"END" {
+		return fmt.Errorf("%s, %q: .env is not equal to the template %s", guide, filesPart.section, Sidecar)
 	}
 	return nil
 }
 
-// values looks for each REPLACE_ of the templates in the tables of the README and of the guide.
-func (t *Text) values(repo string, files map[string]string) error {
-	const section = "The values"
-	table, err := find(files[readme], readme, filesPart.section)
-	others, bad := find(files[guide], guide, section)
-	if err := errors.Join(err, bad); err != nil {
+// The values of the quick start, instead of the ones that a person writes into a template.
+const exampleApp, exampleRegion = `"name": "my-db"`, `"regions": ["DE"]`
+
+// simple proves that the file of the quick start is the template with a public endpoint, without
+// the parts that need a value of the person: the backups, the list of addresses, and the registry.
+func (t *Text) simple(repo string) error {
+	const template = "standalone/external.template.jsonc"
+	text, err := os.ReadFile(filepath.Join(repo, "templates", template))
+	if err != nil {
 		return err
 	}
-	_, table, _ = strings.Cut(table, "| Value |") // The two files are before it.
-	table += others
+	full := strings.NewReplacer(`"name": "REPLACE_APP_NAME"`, exampleApp, `"regions": ["REPLACE_REGION"]`, exampleRegion, `"REPLACE_SIZE_GB"`, "1").Replace(comments.ReplaceAllString(string(text), ""))
+	_, file, _ := strings.Cut(t.start[Standalone][0], "<<'END'\n")
+	var want, got map[string]any
+	err = errors.Join(json.Unmarshal([]byte(full), &want), json.Unmarshal([]byte(strings.TrimSuffix(file, "END")), &got))
+	if err == nil {
+		db := want["app"].(map[string]any)["containers"].(map[string]any)["db"].(map[string]any)
+		delete(db, "registry")
+		maps.DeleteFunc(db["env"].(map[string]any), func(name string, _ any) bool { return name != "POSTGRES_PASSWORD" })
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		return errors.Join(err, fmt.Errorf("%s, %q: bunny.jsonc is not the simple form of the template %s", readme, pastePart.section, template))
+	}
+	return nil
+}
+
+// values looks for each REPLACE_ of the templates in the tables of the guide.
+func (t *Text) values(repo string, files map[string]string) error {
+	const section = "The values"
+	table, err := find(files[guide], guide, section)
+	if err != nil {
+		return err
+	}
 	for _, name := range []string{Sidecar, Standalone} {
 		for _, file := range []string{"app.template.jsonc", "env.template"} {
 			content, err := os.ReadFile(filepath.Join(repo, "templates", name, file))
@@ -199,7 +248,7 @@ func (t *Text) values(repo string, files map[string]string) error {
 	for _, value := range []string{"REPLACE_S3_ENDPOINT", "REPLACE_STORAGE_ZONE", "REPLACE_S3_SECRET_KEY"} {
 		m := regexp.MustCompile("(?m)^\\| `" + value + "`[^|]* \\| `([^`]+)`").FindStringSubmatch(table)
 		if m == nil {
-			return fmt.Errorf("%s, %q: the name of %s in the output of the CLI is missing", readme, filesPart.section, value)
+			return fmt.Errorf("%s, %q: the name of %s in the output of the CLI is missing", guide, section, value)
 		}
 		t.labels[value] = m[1]
 	}
@@ -237,7 +286,7 @@ func (p part) commands(text string) (commands []string, err error) {
 	if err != nil {
 		return nil, err
 	}
-	code, config, file := false, false, false
+	code, config, file, more := false, false, false, false
 	for line := range strings.Lines(body) {
 		if file { // The lines for a file belong to the command.
 			line = strings.TrimSuffix(line, "\n")
@@ -258,10 +307,15 @@ func (p part) commands(text string) (commands []string, err error) {
 		if strings.HasSuffix(line, `\`) {
 			return nil, fmt.Errorf("%s, %q: a command must be on one line, and not end with a backslash: %q", p.file, p.section, line)
 		}
-		commands = append(commands, line)
-		file = strings.HasSuffix(line, "<<END")
+		if more {
+			commands[len(commands)-1] += "\n" + line
+		} else {
+			commands = append(commands, line)
+		}
+		more = strings.HasSuffix(line, "&&")
+		file = strings.HasSuffix(line, "<<END") || strings.HasSuffix(line, "<<'END'")
 	}
-	if file {
+	if file || more {
 		return nil, fmt.Errorf("%s, %q: the line END is missing", p.file, p.section)
 	}
 	folder := ""
@@ -269,8 +323,7 @@ func (p part) commands(text string) (commands []string, err error) {
 		if i == len(commands) {
 			return nil, fmt.Errorf("%s, %q: the command %q is missing", p.file, p.section, shape)
 		}
-		first, _, _ := strings.Cut(commands[i], "\n")
-		name, ok := fits(shape, first)
+		name, ok := fits(shape, commands[i])
 		if !ok {
 			return nil, fmt.Errorf("%s, %q: the script expects the command %q, and does not understand %q", p.file, p.section, shape, commands[i])
 		}
@@ -288,8 +341,11 @@ func (p part) commands(text string) (commands []string, err error) {
 }
 
 // fits compares the complete command, and returns its folder ~/NAME, if it has one. A value is
-// no option, and has no character of the shell.
+// no option, and has no character of the shell. The lines for a file count only if the shape has them.
 func fits(shape, command string) (folder string, ok bool) {
+	if before := beforeFile.FindString(command); !strings.Contains(shape, "\nEND") && before != "" {
+		command = strings.TrimSuffix(before, "\n")
+	}
 	pattern := strings.NewReplacer(`\*`, `[A-Za-z0-9~/.][A-Za-z0-9~/._-]*`, `~/NAME`, `(~/[A-Za-z0-9_-]+)`).Replace(regexp.QuoteMeta(shape))
 	m := regexp.MustCompile(`^` + pattern + `\z`).FindStringSubmatch(command)
 	if len(m) > 1 {
@@ -303,8 +359,8 @@ func fits(shape, command string) (folder string, ok bool) {
 // the same text.
 func Sum(repo string) (string, error) {
 	h := sha256.New()
-	for _, name := range []string{readme, guide, "templates/check.sh", "templates/sidecar/app.template.jsonc", "templates/sidecar/env.template",
-		"templates/standalone/app.template.jsonc", "templates/standalone/env.template"} {
+	for _, name := range []string{readme, guide, hub, "templates/check.sh", "templates/sidecar/app.template.jsonc", "templates/sidecar/env.template",
+		"templates/standalone/app.template.jsonc", "templates/standalone/env.template", "templates/standalone/external.template.jsonc"} {
 		text, err := os.ReadFile(filepath.Join(repo, name))
 		if err != nil {
 			return "", err
@@ -324,7 +380,7 @@ func fill(text, image string, values map[string]string) (string, error) {
 		}
 		text = templateImage.ReplaceAllLiteralString(text, `"image": "`+image+`"`)
 	}
-	// The README says: for the size, also remove the quotes.
+	// The guide says: for the size, also remove the quotes.
 	text = strings.ReplaceAll(text, `"REPLACE_SIZE_GB"`, values["REPLACE_SIZE_GB"])
 	var unknown []string
 	text = replace.ReplaceAllStringFunc(text, func(name string) string {

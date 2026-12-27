@@ -46,6 +46,17 @@ func TestDockerHubPage(t *testing.T) {
 	if updated, err := settings.UpdateTables(page); err != nil || updated != page {
 		t.Errorf("the settings tables are old: run `make generate` (%v)", err)
 	}
+	// The README leads to the tables, and has no copy of them.
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(links("README.md", string(readme)), hubPage+"#settings") {
+		t.Errorf("the README has no link to the settings in %s", hubPage)
+	}
+	if strings.Contains(string(readme), "<!-- settings:") || strings.Contains(string(readme), "| Setting | Default |") {
+		t.Error("the README has a copy of the settings tables")
+	}
 	if len(page) > pageLimit {
 		t.Errorf("the page has %d bytes, and the limit is %d", len(page), pageLimit)
 	}

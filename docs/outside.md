@@ -102,7 +102,7 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
 
 **Limit: a web app on the same Anycast endpoint.** If the endpoint has the ports 5432 and 80, and your web app uses port 80, the image cannot see this. During a request, it takes port 80 of the app, and the web app can fail to start. If the web app has the port first, the request fails with `MP612`. The data and the access to Postgres are safe. There are two solutions:
 
-- a CDN endpoint for the web app, as in the [guide](magic-containers.md#connect-your-app-sidecar);
+- a CDN endpoint for the web app, as in the [guide](magic-containers.md#a-public-endpoint-for-your-app);
 - your own certificate.
 
 If something is missing, the log shows `MP614` with the reason. The image then asks nobody:

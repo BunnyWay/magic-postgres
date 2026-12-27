@@ -259,17 +259,3 @@ func TestTables(t *testing.T) {
 		}
 	}
 }
-
-func TestReadmeIsCurrent(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated, err := UpdateTables(string(readme))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated != string(readme) {
-		t.Fatal("the tables in the README are old: run `make generate`")
-	}
-}

@@ -2,9 +2,7 @@
 
 This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
 
-**State: an earlier text passed on Magic Containers with the CLI 0.25.1, with an older image. The steps 2 and 3 of the README are new, and passed only with a stand-in.** The first good query came after 19 to 36 seconds, and the first backup was visible after 26 to 41 seconds.
-
-**Open: the check of the days.** The status of that image has no number of days, so the complete script failed at this check. A temporary build without this check did the steps after it. It read `BACKUP_DAYS` in the container and not in the status. The next run needs a newer image.
+**State: the steps of today passed only with a stand-in.** Runs with an earlier text passed on Magic Containers with the CLI 0.25.1.
 
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
@@ -13,7 +11,7 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 /tmp/quickstart cleanup -dir FOLDER -cli /PATH/bunny -home "$HOME" -profile PROFILE    # after a kill
 ```
 
-**`run` costs money.** It makes one zone and one app for each template, with names that start with `mpg-`. It has no public endpoint.
+**`run` costs money.** It makes one zone and one app for each template, with names that start with `mpg-`. The standalone app has a public endpoint, and gets a certificate from Let's Encrypt. The run needs Docker.
 
 | Option | Meaning |
 |---|---|
@@ -25,31 +23,39 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 
 ## What it does
 
-| Section | Sidecar | Standalone |
-|---|---|---|
-| README: "1. Create a storage zone for the backups" | Yes | Yes |
-| README: "2. Write two files", and "3. Check the files, and deploy" | Yes | No. The commands for this template are in "Deploy" of the guide. |
-| README: "Check that it works" | Yes | Yes |
-| README: "Connect your app" | Yes | No, there is no app |
-| Guide: "A setting that is not a secret", without the approval of a restore | No | Yes |
-| Guide: "A secret" | For `DATABASE_URL` | For `POSTGRES_PASSWORD` |
-| Guide: "The password of the user `app`" | Yes | No |
+**Standalone** is the quick start of the README, for a person without a copy of the repository:
 
-- **It changes only these parts:** the image, the `REPLACE_` values, and the example name of the zone. The README makes the passwords of the sidecar itself, and the tool makes the ones of the standalone template.
-- **Files:** the tool saves the `bunny.jsonc` from the README. Both files must be equal to the template of the sidecar, without its comments. If not, nothing starts, and `TestText` fails.
+1. "1. Make the files" and "2. Deploy". The tool writes the image, the name, and the region into the pasted file.
+2. "3. Run your first query", in the console.
+3. "4. Connect from your computer", from the computer of the tool. The name `psql` starts the one of `postgres:19-trixie` with Docker.
+4. The status must show that backups are off, and the tool writes a row. Guide: "Storage zone", "Turn on backups", and "Check that it works". Then the row must still be there.
+5. Guide: "A setting that is not a secret", without the approval of a restore, and "A secret" for `POSTGRES_PASSWORD`.
+
+**Sidecar** has only steps of the guide:
+
+1. "Storage zone", "Write two files", "Check the files, and deploy", and "Check that it works".
+2. "Connect your app (sidecar)", "The password of the user `app`", and "A secret" for `DATABASE_URL`.
+
+No run starts the commands of "Deploy with a template". `TestText` only compares their text.
+
+- **It changes only these parts:** the image, the names, the region, the `REPLACE_` values, and `ADDRESS`. The text itself makes all first passwords.
+- **Files:** the `bunny.jsonc` of the README must be equal to the template with a public endpoint, without the registry, the backups, and the list of addresses. Both files of the sidecar must be equal to their template, without its comments. If not, nothing starts, and `TestText` fails.
+- **Own computer:** `own_computer` is `pass` or `fail`, and `own_computer_s` is the time from the first command to the login, or to the failure. **An image that is closed by default fails here,** after the first query. The error names the step.
+- **Public address:** the standalone app is open to everybody with the password for some minutes. The password is random, and the data is test data.
+- **Registry:** the README names none, so the CLI selects it. Only the sidecar proves the pull without a login.
 - **Missing secret:** the two checks of the files must show nothing, and the dry run must say `Dry run complete`. If not, the tool does not deploy.
-- **First query:** `first_query_s` is the time from the first command to the first good query. The zone exists before. A slow query is no failure. The tool stops after 15 minutes without a good query, because the run then hangs.
-- **First backup:** `first_backup_s` is the time when the tool saw the backup. It looks only after the first good query, so the backup can be earlier. This time has no limit.
-- **Folder:** the deploy starts only in the folder of the new template, and only if this folder has no `.bunny`. So it changes no foreign app.
-- **Days:** the line `Deletion` must show the default number of `BACKUP_DAYS` from the README.
+- **First query:** `first_query_s` is the time from the first command to the first good query. The zone of the sidecar exists before. A slow query is no failure. The tool stops after 15 minutes without a good query, because the run then hangs.
+- **First backup:** `first_backup_s` is the time when the tool saw the backup. It looks only after the first good query, so the backup can be earlier. For the standalone app, it includes the connection from the own computer and the new zone. This time has no limit.
+- **Folder:** the deploy starts only in the new folder, and only if its `.bunny/app.json` is empty. So it changes no foreign app. Without this file, the CLI can use the app of a folder above.
+- **Days:** the line `Deletion` must show the default number of `BACKUP_DAYS` from the [page with the settings](../../../docs/docker-hub.md#settings).
 - **Passwords:** after a change, only the new one works.
 - **Two instances:** after a change of a setting, the old and the new instance exist for about 25 seconds. `apps console` then ends with `Pass --pod`, or asks which one. The tool tries again.
 - **Restarts of the app:** the test app stops if it cannot connect. In the live runs, it connected 45 seconds to 2 minutes after the creation of the user or the change of the password.
 - **Secrets** are only in `private` in the folder of the run, with the mode 600. The cleanup deletes it first. The log does not show them.
 - **Names:** each name has the random ID of the run. The tool proves that a name is free before it creates something. The cleanup refuses a ledger with a different name. If two apps or two zones have one name, the tool deletes none of them, and a person must look.
-- **Cleanup:** three looks in a row must prove the end. No list has the app or the zone, the app gives 404, and its list of volumes is empty.
+- **Cleanup:** three looks in a row must prove the end. No list has the app or the zone, the app gives 404, its list of volumes is empty, and its public address does not answer on port 5432. The tool sends nothing to this address. Only a refused connection or no answer in 5 seconds is a proof. If nobody could read the address before the deletion, this cleanup and each later one are a failure. Then a person must look.
 
-The evidence is `evidence/summary.json`, with the digest, the version of the CLI, and the SHA-256 of the text. The text is the README, the guide, both templates, and `check.sh`. A change of the text during the run is a failure. `not_proven` names the open parts.
+The evidence is `evidence/summary.json`, with the digest, the version of the CLI, and the SHA-256 of the text. The text is the README, the guide, the page with the settings, the templates, and `check.sh`. A change of the text during the run is a failure. `not_proven` names the open parts.
 
 ## After a change of the text
 
@@ -58,7 +64,7 @@ The evidence is `evidence/summary.json`, with the digest, the version of the CLI
 - Each command in a section needs one shape, in the same order. So a new command is an error too.
 - A `*` in a shape is one plain value. All else must be equal. So an added `echo` or `--dry-run` is an error.
 - `~/NAME` in a shape is one folder in the home folder. It must be the same in all commands of the section.
-- A command must be on one line. A backslash at the end is an error. Only the lines from `<<END` to `END` belong to the command before them.
-- The README must name the version of the CLI in its install command, and the good values of the status.
+- A command must be on one line. A backslash at the end is an error. A line that ends with `&&` continues on the next one, and the lines from `<<END` to `END` belong to the command before them.
+- The README must name the version of the CLI in its install command, and the version of a good query. The guide must have the good values of the status.
 
 The console needs a terminal, so the tool works only on Linux.

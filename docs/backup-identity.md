@@ -63,7 +63,7 @@ A new app cannot find the old backups itself.
    "BACKUP_NAME": "OLD_BACKUP_ID",
    ```
 
-4. [Deploy](magic-containers.md#deploy) the new app. With an empty volume, the image refuses with `MP420`. The message `MP416` in the log has the approval.
+4. [Deploy](magic-containers.md#deploy-with-a-template) the new app. With an empty volume, the image refuses with `MP420`. The message `MP416` in the log has the approval.
 5. Follow [A lost volume](restore.md#a-lost-volume-restore_approval), and [set the approval](magic-containers.md#change-something-later).
 
 Keep `BACKUP_NAME` for the life of the new app.

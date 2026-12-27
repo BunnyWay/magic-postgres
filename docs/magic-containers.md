@@ -2,27 +2,15 @@
 
 Magic Postgres is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time. It is tested, and you can use it. For a problem or a question, open an [issue](https://github.com/BunnyWay/magic-postgres/issues).
 
-**For your first deploy, use the [quick start](../README.md#quick-start).** It needs no copy of this repository. This guide has the templates, a public endpoint, and later changes.
-
-The folder [`templates`](../templates) has three files for the `bunny` CLI.
-
-The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven).
-
-| Template | Use it for | Public endpoint |
-|---|---|---|
-| `sidecar/app.template.jsonc` | Your app and Postgres, as two containers of one app | None |
-| `standalone/app.template.jsonc` | Postgres alone. Only the console can connect. | None |
-| `standalone/external.template.jsonc` | Postgres alone, for clients on a list | Port 5432, and port 80 for the certificate |
-
-All of them have one region, one instance, and a volume at `/var/lib/postgresql`. **Do not change these.** Each other instance gets its own empty volume.
+**For your first deploy, use the [quick start](../README.md#quick-start).** It gives you a database alone. This guide has the steps for your app and the database together, the backups, the templates, and later changes.
 
 ## Before you start
 
 You need:
 
-- **A copy of this repository,** for the templates and `check.sh`: `git clone https://github.com/BunnyWay/magic-postgres`.
 - **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. The steps for the first two templates passed on Magic Containers with this version.
-- **An empty storage zone** with S3, only for this database, see [Storage zone](#storage-zone).
+- **A terminal with `openssl`.** Use the same one for all steps.
+- **For backups, an empty storage zone** with S3, only for this database: see [Storage zone](#storage-zone).
 
 The app, the volume, and the storage cost money.
 
@@ -38,16 +26,193 @@ The templates use `bunnyway/magic-postgres:19.0-v1` from Docker Hub. It is publi
 
 ### Storage zone
 
-[Step 1 of the quick start](../README.md#1-create-a-storage-zone-for-the-backups) creates the zone, and shows its key. `bunny storage regions` lists the regions. The key can read and delete all files in the zone.
+Choose your own name, and use it in both commands. Use the zone only for this database. **It costs money:**
 
-## Deploy
+```sh
+bunny storage zones create my-db-backups --region DE --tier hdd --s3 --force
+bunny storage zones credentials my-db-backups --connection s3 --show-secret
+```
 
-These steps use the templates.
+The second command shows the key on your screen. You need its output for the values below.
+
+`bunny storage regions` lists the regions. The key can read and delete all files in the zone.
+
+## Your app and the database (sidecar)
+
+You get one app with two containers: your app and Postgres. Your app connects to `localhost`, and Postgres has no public endpoint. You need no copy of this repository.
+
+You need the [storage zone](#storage-zone), and the image of your app with its digest: `docker buildx imagetools inspect IMAGE:TAG` shows it.
+
+### Write two files
+
+This makes a folder outside Git, and writes the file `.env` with new passwords. If the folder exists already, it changes nothing. Then use a different name. The file `.bunny/app.json` gets the ID of your app. Without it, the CLI can use a different app, from a folder above:
+
+```sh
+mkdir -m 700 ~/my-db && cd ~/my-db && mkdir .bunny && echo '{}' > .bunny/app.json &&
+install -m 600 /dev/null .env && cat > .env <<END
+SECRET_POSTGRES_PASSWORD=$(openssl rand -hex 24)
+SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)
+SECRET_S3_SECRET_KEY=REPLACE_S3_SECRET_KEY
+SECRET_DATABASE_URL=postgres://app:$(openssl rand -hex 24)@localhost:5432/app
+END
+```
+
+Save this as `bunny.jsonc` in the same folder:
+
+```jsonc
+{
+  "version": "2026-05-11",
+  "app": {
+    "name": "REPLACE_APP_NAME",
+    "regions": ["REPLACE_REGION"],
+    "scaling": { "min": 1, "max": 1 },
+    "containers": {
+      "db": {
+        "image": "bunnyway/magic-postgres:19.0-v1",
+        "registry": "REPLACE_DOCKERHUB_REGISTRY_ID",
+        "env": {
+          "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
+          "BACKUPS": "on",
+          "BACKUP_PASSPHRASE": "SECRET_BACKUP_PASSPHRASE",
+          "S3_ENDPOINT": "REPLACE_S3_ENDPOINT",
+          "S3_BUCKET": "REPLACE_STORAGE_ZONE",
+          "S3_SECRET_KEY": "SECRET_S3_SECRET_KEY"
+        },
+        "volumes": [
+          { "name": "postgres-data", "mount": "/var/lib/postgresql", "size": "REPLACE_SIZE_GB" }
+        ]
+      },
+      "app": {
+        "image": "REPLACE_APP_IMAGE:REPLACE_APP_TAG@sha256:REPLACE_APP_DIGEST",
+        "registry": "REPLACE_APP_REGISTRY_ID",
+        "env": { "DATABASE_URL": "SECRET_DATABASE_URL" }
+      }
+    }
+  }
+}
+```
+
+Then replace each `REPLACE_…` in both files, see [The values](#the-values).
+
+Copy the content of `.env` into your password manager. **Without `SECRET_BACKUP_PASSPHRASE`, nobody can read the backups.**
+
+### The values
+
+| Value | Where you find it |
+|---|---|
+| `REPLACE_S3_SECRET_KEY`, in `.env` | `Secret Access Key` from the storage zone |
+| `REPLACE_S3_ENDPOINT` | `Endpoint` from the storage zone |
+| `REPLACE_STORAGE_ZONE` | `Access Key ID` from the storage zone. This is the name of the zone. |
+| `REPLACE_APP_NAME` | Your choice |
+| `REPLACE_REGION` | The region of the zone, for example `DE`. `bunny apps regions list` shows all. |
+| `REPLACE_DOCKERHUB_REGISTRY_ID` | The ID of `DockerHub Public` in `bunny apps registries list` |
+| `REPLACE_SIZE_GB` | The size of the volume: a number from 1 to 100. Also remove the quotes. You can make it larger later, but not smaller. |
+| `REPLACE_APP_IMAGE`, `REPLACE_APP_TAG`, `REPLACE_APP_DIGEST` | The image of your app. Write the name with its owner, for example `OWNER/NAME`. For the digest, write only the part after `sha256:`. |
+| `REPLACE_APP_REGISTRY_ID` | The registry of your app in `bunny apps registries list`. For a public image, use the ID of `DockerHub Public` or `GitHub Public`. For a private image, [add the registry](https://bunny.net/docs/magic-containers/image-registries#private-registries) first. |
+
+These are only in the [templates](#deploy-with-a-template):
+
+| Value | Where you find it |
+|---|---|
+| `REPLACE_POSTGRES_PASSWORD`, `REPLACE_BACKUP_PASSPHRASE`, `REPLACE_APP_PASSWORD` | Make each one with `openssl rand -hex 24` |
+| `REPLACE_ALLOWED_IPS` | The IPv4 addresses of your clients, separated by commas |
+
+### Check the files, and deploy
+
+These commands create nothing:
+
+```sh
+grep REPLACE_ bunny.jsonc .env
+for n in $(grep -oE '"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -d '"'); do grep -qE "^$n=[A-Za-z0-9:/@._+=-]+$" .env || echo "WRONG: $n"; done
+bunny apps deploy --dry-run
+```
+
+- The first command must show nothing. Each line is a value that you must still replace.
+- The second command must also show nothing. It looks in `.env` for each secret of `bunny.jsonc`. **After a `WRONG` line, do not deploy:** the CLI then sends the name of the secret as its value. Correct the name, and write the value without spaces and quotes.
+- The third command must end with `Dry run complete`.
+
+Then deploy. **This step costs money:**
+
+```sh
+bunny apps deploy --container db
+```
+
+The first deploy creates both containers. The CLI warns that `registry` is deprecated. This is normal.
+
+You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, or a second database in one app, needs [`BACKUP_NAME`](backup-identity.md#when-you-need-backup_name).
+
+### Check that it works
+
+Wait for about 30 seconds, and then run these commands in the folder of `bunny.jsonc`. If one fails, for example with `Container db not found`, the database is not ready. Try again:
+
+```sh
+bunny apps console --container db -- magic-postgres status
+bunny apps console --container db -- bash -c "psql -U postgres -P pager=off -c 'select version()'"
+```
+
+The query must show PostgreSQL 19. The status must show these three lines:
+
+| Line | Good |
+|---|---|
+| `Database` | `running` |
+| `Protection` | `Protected` |
+| `Last backup` | A name and a time |
+
+The first backup starts automatically. Until it is complete, the status shows `AT RISK`. Run `status` again until all three lines are good. If `AT RISK` or `not known` stays for more than some minutes, it is [not good](backups.md#is-my-data-safe-now).
+
+**Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app.
+
+Then delete `.env`. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app. **Before you deploy a new app from this file, write `.env` again.** Without it, the CLI sends the name of each secret as its value, and everybody can know this password.
+
+### Connect your app (sidecar)
+
+The app gets `DATABASE_URL`, and no other secret. It connects to `localhost` with the user `app`, which is not the administrator. This user does not exist yet, so your app must try again until you create it:
+
+```sh
+bunny apps console --container db
+psql -U postgres
+```
+
+```sql
+create role app login;
+\password app
+create database app owner app;
+```
+
+Enter the password of `app`. It is in your password manager, in `SECRET_DATABASE_URL` between `app:` and `@`. `\password` keeps it out of the log. Your app must also not write `DATABASE_URL` to its log. Do not give your app the user `postgres`: it controls the container, and can read the storage key.
+
+If your app stops because it cannot connect, the platform starts it again. In tests, this took up to two minutes, also after a change of a setting. An app that tries again itself is faster.
+
+### A public endpoint for your app
+
+Your app has no public endpoint. To add one, use the port of your app, and **never 5432**:
+
+```sh
+bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 --container-port 8080
+```
+
+`--no-ssl` is for an app with plain HTTP. Without it, the CLI expects TLS in your app.
+
+## Deploy with a template
+
+The folder [`templates`](../templates) has three files for the `bunny` CLI.
+
+The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What is not proven](#what-is-not-proven).
+
+| Template | Use it for | Public endpoint |
+|---|---|---|
+| `sidecar/app.template.jsonc` | Your app and Postgres, as two containers of one app | None |
+| `standalone/app.template.jsonc` | Postgres alone. Only the console can connect. | None |
+| `standalone/external.template.jsonc` | Postgres alone, for clients on a list | Port 5432, and port 80 for the certificate |
+
+All of them have one region, one instance, and a volume at `/var/lib/postgresql`. **Do not change these.** Each other instance gets its own empty volume.
+
+These steps need a copy of this repository: `git clone https://github.com/BunnyWay/magic-postgres`.
 
 1. In the copy of this repository, make a folder outside Git, and copy the two files of one template:
 
    ```sh
-   mkdir -m 700 ~/my-db
+   mkdir -m 700 ~/my-db ~/my-db/.bunny && echo '{}' > ~/my-db/.bunny/app.json
    cp templates/standalone/app.template.jsonc ~/my-db/bunny.jsonc
    install -m 600 templates/standalone/env.template ~/my-db/.env
    ```
@@ -86,45 +251,9 @@ These steps use the templates.
    ```
 
 7. **Write down the lines `Storage zone` and `Backup ID`,** and keep them with your passphrase. You need both if you lose the app. See [The backup ID](backup-identity.md#write-down-the-backup-id).
-8. Delete `.env`. An update of the image does not need it. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app.
+8. Delete `.env`. An update of the image does not need it. Keep `bunny.jsonc` and the folder `.bunny`, which has the ID of the app. **Before you deploy a new app from this file, write `.env` again,** and repeat step 4.
 
 **Do not skip `check.sh`.** It finds each value that is still missing. If a secret is not in `.env`, the CLI does not stop. It sends the name, for example `SECRET_POSTGRES_PASSWORD`, as the password.
-
-### The values
-
-The [table of the quick start](../README.md#2-write-two-files) has the other values. These are only in the templates:
-
-| Value | Where you find it |
-|---|---|
-| `REPLACE_POSTGRES_PASSWORD`, `REPLACE_BACKUP_PASSPHRASE`, `REPLACE_APP_PASSWORD` | Make each one with `openssl rand -hex 24` |
-| `REPLACE_ALLOWED_IPS` | The IPv4 addresses of your clients, separated by commas |
-
-## Connect your app (sidecar)
-
-The app gets `DATABASE_URL`, and no other secret. It connects to `localhost` with the user `app`, which is not the administrator. This user does not exist yet, so your app must try again until you create it:
-
-```sh
-bunny apps console --container db
-psql -U postgres
-```
-
-```sql
-create role app login;
-\password app
-create database app owner app;
-```
-
-Enter the password from `SECRET_DATABASE_URL`. `\password` keeps it out of the log. Your app must also not write `DATABASE_URL` to its log.
-
-If your app stops because it cannot connect, the platform starts it again. In tests, this took up to two minutes, also after a change of a setting. An app that tries again itself is faster.
-
-Your app has no public endpoint. To add one, use the port of your app, and **never 5432**:
-
-```sh
-bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 --container-port 8080
-```
-
-`--no-ssl` is for an app with plain HTTP. Without it, the CLI expects TLS in your app.
 
 ## Open the database (standalone)
 
@@ -318,6 +447,34 @@ Each person with access to the app in bunny.net can read its settings, and so it
 
 ## Backups
 
+### Turn on backups
+
+These steps are for a database that runs without backups, for example the one from the [quick start](../README.md#quick-start). Its data stays.
+
+1. Create a [storage zone](#storage-zone). **It costs money.**
+2. In the folder of `bunny.jsonc`, make a file with the settings and a new passphrase:
+
+```sh
+install -m 600 /dev/null changed.env && cat > changed.env <<END
+BACKUPS=on
+S3_ENDPOINT=REPLACE_S3_ENDPOINT
+S3_BUCKET=REPLACE_STORAGE_ZONE
+S3_SECRET_KEY=REPLACE_S3_SECRET_KEY
+BACKUP_PASSPHRASE=$(openssl rand -hex 24)
+END
+```
+
+3. Replace the three `REPLACE_…`, see [The values](#the-values). Copy `BACKUP_PASSPHRASE` into your password manager. **Without it, nobody can read the backups.**
+4. Send the settings. The container starts again:
+
+   ```sh
+   bunny apps env push changed.env --container db
+   ```
+
+5. Delete the file. Then [check that it works](#check-that-it-works), and write down the two lines from there.
+
+### What to know about backups
+
 The templates have `BACKUPS=on`, so the database does not start without S3. To start without backups, set `BACKUPS` to `off` before the first deploy, and remove the three `S3_…` lines and `BACKUP_PASSPHRASE`. You then lose all data with the volume.
 
 - **You do not choose a name for the backups.** The image uses the ID of the app. Only [special cases](backup-identity.md#when-you-need-backup_name) need `BACKUP_NAME`, for example a new app for the same database.
@@ -342,6 +499,8 @@ Postgres also stopped cleanly during writes, in 2.3 seconds. An earlier build ne
 
 Each point below has no proof there yet:
 
+- The [quick start](../README.md#quick-start), and the steps to [turn on backups](#turn-on-backups) later.
+- The commands of the [sidecar steps](#your-app-and-the-database-sidecar) that write and check the files. The configuration passed, with the template.
 - The template with a public endpoint, and the command that adds an endpoint for your app.
 - A renewal with Let's Encrypt, and a domain with its production directory.
 - The steps in the dashboard to [move or add a volume](#the-volume).

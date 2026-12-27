@@ -1,6 +1,6 @@
 // One app with two containers: your app and Postgres. There is no public endpoint.
 // Guide: docs/magic-containers.md
-// The README has the same configuration in its quick start. Change both.
+// The guide has the same configuration. Change both.
 //
 // The CLI refuses this file until "size" is a number.
 // Put no secret here. A value SECRET_... is a name in the file .env.

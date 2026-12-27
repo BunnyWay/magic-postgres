@@ -47,7 +47,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP206` | WARNING | The database has no volume. You lose the data with the container. If the log names a folder, the database does not use it. | Attach a volume at `/var/lib/postgresql`. |
 | `MP207` | REFUSED | The volume is in the wrong folder, so the image creates no database. With Docker, a folder outside `/var/lib/postgresql` gives only `MP206`. | If the volume is for the database, set its path to `/var/lib/postgresql`. If it is for a different purpose, keep it, and add a volume at `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
 | `MP208` | REFUSED | A different container uses the volume. | Stop the other container. |
-| `MP209` | REFUSED | `SORT_ORDER` has a language. | Remove it. See [Sort order](../README.md#sort-order). |
+| `MP209` | REFUSED | `SORT_ORDER` has a language. | Remove it. See [Sort order](sort-order.md#a-new-database). |
 | `MP210` | REFUSED | The container does not start as root. | Remove the user option. |
 | `MP211` | ERROR | The creation failed. No data is lost. | Correct the problem in the log. The creation starts from zero. |
 | `MP212` | ERROR | Postgres stopped on its own. | Read the Postgres lines above. Start the container again. |

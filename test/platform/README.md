@@ -51,7 +51,7 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 ### Continue
 
 - **After an interruption,** use the same command. It first cleans up. A test that passed for this digest does not run again.
-- **After a change of the README, its guide, or the templates,** `quick-start/readme` and `retention/default-days` run again, also with the same digest. Their old results do not count.
+- **After a change of the README, its guide, the page with the settings, or the templates,** `quick-start/readme` and `retention/default-days` run again, also with the same digest. Their old results do not count.
 - **After a failure,** read the log first. Then start this run alone: `-only basic/guard`. The table shows the number of attempts.
 - **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
 - **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works.
@@ -99,7 +99,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 | [rpo](rpo/README.md) | Crash |
 | [tls](tls/README.md) | Access from outside, and the automatic certificate |
 | [retention](retention/README.md) | Deletion of old backups |
-| [quickstart](quickstart/README.md) | Quick start from the text of the README, and the default days of the backups |
+| [quickstart](quickstart/README.md) | Quick start from the text of the README, also from the own computer, the sidecar from the guide, and the default days of the backups |
 | [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |
 
 All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live. A pass counts only for its own image.
