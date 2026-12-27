@@ -19,6 +19,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform/plan"
 )
 
 const usage = `usage: platform <command> -dir <folder of all runs> [options]
@@ -64,7 +65,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&c.folder.Dir, "dir", "", "folder of all runs, outside of a repository")
 
-	var action func(*platform.Session) error
+	var action func(*plan.Session) error
 	// These commands need no open run.
 	var alone func() error
 	switch args[0] {
@@ -72,19 +73,19 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		spec := flags.String("spec", "", "file with the specification")
 		spend := spendFlags(flags)
 		alone = func() error {
-			if *spend == (platform.Spend{}) {
+			if *spend == (plan.Spend{}) {
 				spend = nil
 			}
 			return c.start(*spec, spend, args[0] == "dry-run")
 		}
 	case "simulate":
-		template := flags.String("template", string(platform.Sidecar), "sidecar, standalone, or scale")
+		template := flags.String("template", string(plan.Sidecar), "sidecar, standalone, or scale")
 		measured := flags.Bool("measured", false, "with prices and a bill, and not with an allowance")
-		alone = func() error { return c.simulate(ctx, platform.Template(*template), *measured) }
+		alone = func() error { return c.simulate(ctx, plan.Template(*template), *measured) }
 	case "run":
 		alone = func() error {
 			return fmt.Errorf("this tool only plans and records. Before a real run, this work is necessary:\n- %s",
-				strings.Join(platform.Unknown(), "\n- "))
+				strings.Join(plan.Unknown(), "\n- "))
 		}
 	case "status", "evidence":
 		alone = func() error {
@@ -111,11 +112,11 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		manifest := flags.String("manifest", "", "file with the exact bytes from the registry")
 		status := flags.Int("anonymous-status", 0, "HTTP status of the registry for a reader without a login")
 		source := flags.String("source", "", "where both come from")
-		action = func(s *platform.Session) error { return c.image(ctx, s, *manifest, *status, *source) }
+		action = func(s *plan.Session) error { return c.image(ctx, s, *manifest, *status, *source) }
 	case "list":
 		file := flags.String("file", "", "JSON file, see the README")
-		action = func(s *platform.Session) error {
-			var l platform.Listing
+		action = func(s *plan.Session) error {
+			var l plan.Listing
 			if err := c.read(*file, &l); err != nil {
 				return err
 			}
@@ -123,7 +124,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		}
 	case "facts":
 		file := flags.String("file", "", "JSON file, see the README")
-		action = func(s *platform.Session) error {
+		action = func(s *plan.Session) error {
 			var f platform.Facts
 			if err := c.read(*file, &f); err != nil {
 				return err
@@ -131,14 +132,14 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			return s.RecordFacts(f)
 		}
 	case "case":
-		var r platform.Case
+		var r plan.Case
 		flags.StringVar(&r.Name, "name", "", "name of the case")
 		flags.StringVar(&r.App, "app", "", "ID of the app")
 		flags.StringVar(&r.Source, "source", "", "who measured it")
 		timeFlag(flags, &r.At, "at", "when the case ran")
 		result := flags.String("result", "", "pass or fail")
 		output := flags.String("output", "", "file with the output. The run keeps only its sum")
-		action = func(s *platform.Session) error {
+		action = func(s *plan.Session) error {
 			if *result != "pass" && *result != "fail" {
 				return errors.New("case: the result must be pass or fail")
 			}
@@ -152,7 +153,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	case "plan":
 		kind := flags.String("kind", "", "app or zone")
 		role := flags.String("role", "", "short name, for example db")
-		action = func(s *platform.Session) error {
+		action = func(s *plan.Session) error {
 			name, err := s.Plan(platform.Kind(*kind), *role)
 			if err == nil {
 				fmt.Fprintln(out, name)
@@ -162,7 +163,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	case "config":
 		name := flags.String("name", "", "name from the plan")
 		file := flags.String("file", "", "completed bunny.jsonc")
-		action = func(s *platform.Session) error {
+		action = func(s *plan.Session) error {
 			text, err := c.open(*file)
 			if err != nil {
 				return err
@@ -177,7 +178,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		kind := flags.String("kind", "", "app or zone")
 		name := flags.String("name", "", "name from the plan")
 		file := flags.String("file", "", "completed bunny.jsonc, only for an app")
-		action = func(s *platform.Session) error {
+		action = func(s *plan.Session) error {
 			var text []byte
 			if *file != "" {
 				var err error
@@ -191,17 +192,17 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	case "delete":
 		kind := flags.String("kind", "", "app, zone, or volume")
 		id := flags.String("id", "", "ID on the platform")
-		action = func(s *platform.Session) error {
+		action = func(s *plan.Session) error {
 			call, err := s.BeginDelete(platform.Kind(*kind), *id)
 			return c.show(call, err)
 		}
 	case "pause":
 		reason := flags.String("reason", "", "why")
-		action = func(s *platform.Session) error { return s.Pause(*reason) }
+		action = func(s *plan.Session) error { return s.Pause(*reason) }
 	case "resume":
-		action = (*platform.Session).Resume
+		action = (*plan.Session).Resume
 	case "close":
-		action = (*platform.Session).Close
+		action = (*plan.Session).Close
 	case "handoff":
 		action = c.handoff
 	default:
@@ -228,7 +229,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 }
 
 type command struct {
-	folder platform.Folder
+	folder plan.Folder
 	in     io.Reader
 	out    io.Writer
 }
@@ -241,8 +242,8 @@ func timeFlag(flags *flag.FlagSet, into *time.Time, name, help string) {
 }
 
 // spendFlags leaves the amount unknown if somebody forgets it.
-func spendFlags(flags *flag.FlagSet) *platform.Spend {
-	s := &platform.Spend{}
+func spendFlags(flags *flag.FlagSet) *plan.Spend {
+	s := &plan.Spend{}
 	flags.Func("usd", "bill of the account. Leave it out for a run without a bill", func(text string) error {
 		v, err := strconv.ParseFloat(text, 64)
 		s.USD = &v
@@ -268,11 +269,11 @@ func (c command) read(file string, into any) error {
 	if err != nil {
 		return err
 	}
-	return platform.Decode(text, into)
+	return plan.Decode(text, into)
 }
 
-func (c command) start(file string, spend *platform.Spend, dry bool) error {
-	var spec platform.Spec
+func (c command) start(file string, spend *plan.Spend, dry bool) error {
+	var spec plan.Spec
 	if err := c.read(file, &spec); err != nil {
 		return fmt.Errorf("specification: %w", err)
 	}
@@ -294,7 +295,7 @@ func (c command) start(file string, spend *platform.Spend, dry bool) error {
 	} else {
 		fmt.Fprintln(c.out, "\nthe cost is unknown")
 	}
-	for _, u := range platform.Unknown() {
+	for _, u := range plan.Unknown() {
 		fmt.Fprintf(c.out, "unknown: %s\n", u)
 	}
 	if len(problems) > 0 {
@@ -303,17 +304,17 @@ func (c command) start(file string, spend *platform.Spend, dry bool) error {
 	return nil
 }
 
-func (c command) simulate(ctx context.Context, template platform.Template, measured bool) error {
+func (c command) simulate(ctx context.Context, template plan.Template, measured bool) error {
 	fmt.Fprintln(c.out, "SIMULATED. All answers, IDs, and prices are invented. This says nothing about the platform.")
 	p := fake.New(time.Now())
 	c.folder.Now = p.Now
-	d := platform.Deps{CLI: p, Registry: p, Checker: p, Source: fake.Source, Wait: p.Wait, Log: c.out}
+	d := plan.Deps{CLI: p, Registry: p, Checker: p, Source: fake.Source, Wait: p.Wait, Log: c.out}
 	spec, err := p.Practical(template)
-	var spend *platform.Spend
+	var spend *plan.Spend
 	if measured {
 		d.Meter = p
 		if spec, err = p.Spec(template); err == nil {
-			var bill platform.Spend
+			var bill plan.Spend
 			bill, err = p.Spent(ctx)
 			spend = &bill
 		}
@@ -325,7 +326,7 @@ func (c command) simulate(ctx context.Context, template platform.Template, measu
 	if err != nil {
 		return err
 	}
-	if template == platform.Scale {
+	if template == plan.Scale {
 		err = s.Work(ctx, d)
 		if err == nil {
 			err = c.handoff(s)
@@ -362,7 +363,7 @@ func (m manifestFile) Anonymous(context.Context, string) (bool, error) {
 	return false, errors.New("no clear answer")
 }
 
-func (c command) image(ctx context.Context, s *platform.Session, file string, status int, source string) error {
+func (c command) image(ctx context.Context, s *plan.Session, file string, status int, source string) error {
 	text, err := c.open(file)
 	if err != nil {
 		return err
@@ -375,7 +376,7 @@ func (c command) show(call platform.Command, err error) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "recorded. This tool does not run it:\n    %s\n", call.Line())
+	fmt.Fprintf(c.out, "recorded. This tool does not run it:\n    %s\n", plan.Line(call))
 	for _, gap := range call.Op().Gaps() {
 		fmt.Fprintf(c.out, "unknown: %s\n", gap)
 	}
@@ -383,7 +384,7 @@ func (c command) show(call platform.Command, err error) error {
 	return nil
 }
 
-func (c command) handoff(s *platform.Session) error {
+func (c command) handoff(s *plan.Session) error {
 	steps, err := s.Handoff()
 	if err != nil {
 		return err
@@ -399,7 +400,7 @@ func (c command) json(value any) error {
 	return e.Encode(value)
 }
 
-func (c command) evidence(s *platform.Session) error {
+func (c command) evidence(s *plan.Session) error {
 	e, err := s.Evidence()
 	if err != nil {
 		return err
@@ -407,13 +408,13 @@ func (c command) evidence(s *platform.Session) error {
 	if err := c.json(e); err != nil {
 		return err
 	}
-	if e.Verdict == platform.VerdictIncomplete {
+	if e.Verdict == plan.VerdictIncomplete {
 		return fmt.Errorf("the evidence is not complete: %d parts are missing, and %d problems", len(e.Missing), len(e.Problems))
 	}
 	return nil
 }
 
-func (c command) status(s *platform.Session) error {
+func (c command) status(s *plan.Session) error {
 	r, err := s.Read()
 	if err != nil {
 		return err

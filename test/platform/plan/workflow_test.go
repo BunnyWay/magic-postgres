@@ -1,4 +1,4 @@
-package platform_test
+package plan_test
 
 import (
 	"bytes"
@@ -11,23 +11,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform/plan"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 type rig struct {
 	t *testing.T
-	*platform.Session
-	folder platform.Folder
+	*plan.Session
+	folder plan.Folder
 	fake   *fake.Platform
 	log    *bytes.Buffer
 }
 
-func start(t *testing.T, template platform.Template) *rig {
+func start(t *testing.T, template plan.Template) *rig {
 	t.Helper()
 	p := fake.New(time.Now())
-	folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
+	folder := plan.Folder{Dir: t.TempDir(), Now: p.Now}
 	spec, err := p.Spec(template)
 	if err != nil {
 		t.Fatal(err)
@@ -43,11 +43,11 @@ func start(t *testing.T, template platform.Template) *rig {
 	return &rig{t, s, folder, p, &bytes.Buffer{}}
 }
 
-func (r *rig) deps() platform.Deps {
-	return platform.Deps{CLI: r.fake, Registry: r.fake, Meter: r.fake, Checker: r.fake, Wait: r.fake.Wait, Log: r.log}
+func (r *rig) deps() plan.Deps {
+	return plan.Deps{CLI: r.fake, Registry: r.fake, Meter: r.fake, Checker: r.fake, Wait: r.fake.Wait, Log: r.log}
 }
 
-func (r *rig) run() *platform.Run {
+func (r *rig) run() *plan.Run {
 	r.t.Helper()
 	run, err := r.Read()
 	if err != nil {
@@ -83,7 +83,7 @@ func (r *rig) quiet() {
 }
 
 func TestCanary(t *testing.T) {
-	for _, template := range []platform.Template{platform.Sidecar, platform.Standalone} {
+	for _, template := range []plan.Template{plan.Sidecar, plan.Standalone} {
 		t.Run(string(template), func(t *testing.T) {
 			r := start(t, template)
 			if err := r.Canary(t.Context(), r.deps()); err != nil {
@@ -98,7 +98,7 @@ func TestCanary(t *testing.T) {
 				t.Errorf("missing %q, problems %+v", e.Missing, e.Problems)
 			}
 			// All answers are from the stand-in, so this is never a result.
-			if e.Verdict != platform.VerdictSimulated {
+			if e.Verdict != plan.VerdictSimulated {
 				t.Errorf("verdict %q", e.Verdict)
 			}
 			// The first command is a list, and each change follows a list.
@@ -111,14 +111,14 @@ func TestCanary(t *testing.T) {
 }
 
 // practical is a run without prices, without a bill, and without a meter.
-func practical(t *testing.T, template platform.Template) (*rig, platform.Deps) {
+func practical(t *testing.T, template plan.Template) (*rig, plan.Deps) {
 	t.Helper()
 	p := fake.New(time.Now())
 	spec, err := p.Practical(template)
 	if err != nil {
 		t.Fatal(err)
 	}
-	folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
+	folder := plan.Folder{Dir: t.TempDir(), Now: p.Now}
 	s, err := folder.Start(spec, nil, true)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func practical(t *testing.T, template platform.Template) (*rig, platform.Deps) {
 // TestPractical shows that a run needs no bill, and that its cleanup works also
 // after a failure and after all limits.
 func TestPractical(t *testing.T) {
-	for _, template := range []platform.Template{platform.Sidecar, platform.Standalone} {
+	for _, template := range []plan.Template{plan.Sidecar, plan.Standalone} {
 		r, d := practical(t, template)
 		if err := r.Canary(t.Context(), d); err != nil {
 			t.Fatalf("%v\n%s", err, r.log)
@@ -147,7 +147,7 @@ func TestPractical(t *testing.T) {
 		}
 	}
 
-	r, d := practical(t, platform.Scale)
+	r, d := practical(t, plan.Scale)
 	if err := r.Work(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestPractical(t *testing.T) {
 	}
 	r.clean()
 
-	r, d = practical(t, platform.Sidecar)
+	r, d = practical(t, plan.Sidecar)
 	r.fake.Faults.LoseCreate = true
 	r.fake.Faults.FailCase = "restart-keeps-data"
 	if err := r.Canary(t.Context(), d); err == nil {
@@ -175,7 +175,7 @@ func TestPractical(t *testing.T) {
 
 // TestNoMeter shows that a run with a measured cost never continues without one.
 func TestNoMeter(t *testing.T) {
-	r := start(t, platform.Sidecar)
+	r := start(t, plan.Sidecar)
 	d := r.deps()
 	d.Meter = nil
 	if err := r.Canary(t.Context(), d); err == nil || !strings.Contains(err.Error(), "cost") {
@@ -209,7 +209,7 @@ func TestFaults(t *testing.T) {
 		"platform runs another digest": {fake.Faults{OtherImage: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := start(t, platform.Sidecar)
+			r := start(t, plan.Sidecar)
 			r.fake.Faults = c.faults
 			err := r.Canary(t.Context(), r.deps())
 			if (err == nil) != c.works {
@@ -232,7 +232,7 @@ func TestFaults(t *testing.T) {
 
 // TestPartialLists shows that a partial list never proves a cleanup.
 func TestPartialLists(t *testing.T) {
-	r := start(t, platform.Sidecar)
+	r := start(t, plan.Sidecar)
 	if err := r.Work(t.Context(), r.deps()); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestPartialLists(t *testing.T) {
 
 // TestInterrupted shows that a stop signal starts the cleanup.
 func TestInterrupted(t *testing.T) {
-	r := start(t, platform.Sidecar)
+	r := start(t, plan.Sidecar)
 	ctx, cancel := context.WithCancel(t.Context())
 	r.fake.Before = func(call string) {
 		if strings.HasPrefix(call, "apps deploy") {
@@ -268,7 +268,7 @@ func TestInterrupted(t *testing.T) {
 // TestCrash stops the runner at each command, and continues with a new one. No
 // creation may run twice with the same name, and nothing may stay.
 func TestCrash(t *testing.T) {
-	whole := start(t, platform.Sidecar)
+	whole := start(t, plan.Sidecar)
 	if err := whole.Canary(t.Context(), whole.deps()); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestCrash(t *testing.T) {
 		for _, after := range []bool{false, true} {
 			t.Run(fmt.Sprintf("command %d, after=%v", stop, after), func(t *testing.T) {
 				t.Parallel()
-				r := start(t, platform.Sidecar)
+				r := start(t, plan.Sidecar)
 				crash := errors.New("crash")
 				count := 0
 				hook := func(string) {
@@ -327,7 +327,7 @@ func TestCrash(t *testing.T) {
 }
 
 func TestPauseKeepsResources(t *testing.T) {
-	r := start(t, platform.Sidecar)
+	r := start(t, plan.Sidecar)
 	r.fake.Before = func(call string) {
 		if strings.HasPrefix(call, "apps deploy") {
 			if err := r.Pause("a person looks at the app"); err != nil {
@@ -335,7 +335,7 @@ func TestPauseKeepsResources(t *testing.T) {
 			}
 		}
 	}
-	if err := r.Canary(t.Context(), r.deps()); !errors.Is(err, platform.ErrPaused) {
+	if err := r.Canary(t.Context(), r.deps()); !errors.Is(err, plan.ErrPaused) {
 		t.Fatalf("wrong error %v", err)
 	}
 	if left := r.fake.Left(); len(left) != 5 {
@@ -364,7 +364,7 @@ func TestPauseKeepsResources(t *testing.T) {
 
 // TestLateStartsCleanup shows that the time limit also ends a pause.
 func TestLateStartsCleanup(t *testing.T) {
-	r := start(t, platform.Sidecar)
+	r := start(t, plan.Sidecar)
 	if err := r.Work(t.Context(), r.deps()); err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestLateStartsCleanup(t *testing.T) {
 // TestStuckCLI shows that a command that ignores its limit does not stop the
 // runner.
 func TestStuckCLI(t *testing.T) {
-	r := start(t, platform.Sidecar)
+	r := start(t, plan.Sidecar)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	release := make(chan struct{})
@@ -400,7 +400,7 @@ func TestStuckCLI(t *testing.T) {
 }
 
 func TestScaleHandoff(t *testing.T) {
-	r := start(t, platform.Scale)
+	r := start(t, plan.Scale)
 	if err := r.Canary(t.Context(), r.deps()); err == nil {
 		t.Error("a scale run needs the scale test, and not the cases of a canary")
 	}
@@ -455,11 +455,11 @@ func TestRealRunNeedsConfig(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := fake.New(time.Now())
-			spec, err := p.Practical(platform.Sidecar)
+			spec, err := p.Practical(plan.Sidecar)
 			if err != nil {
 				t.Fatal(err)
 			}
-			folder := platform.Folder{Dir: t.TempDir(), Now: p.Now}
+			folder := plan.Folder{Dir: t.TempDir(), Now: p.Now}
 			s, err := folder.Start(spec, nil, false)
 			if err != nil {
 				t.Fatal(err)

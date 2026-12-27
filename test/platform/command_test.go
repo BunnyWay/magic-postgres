@@ -27,7 +27,7 @@ func TestCommandsAreInTheHelp(t *testing.T) {
 		t.Errorf("the help is from %s, and HelpVersion is %s", version, HelpVersion)
 	}
 	for _, op := range append(slices.Clone(Ops), ListEndpoints, GetApp) {
-		c, err := testSpec(Sidecar).Command(op, testTarget)
+		c, err := testSpec().Command(op, testTarget)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,18 +84,18 @@ func TestCommandRefusesStrangeValues(t *testing.T) {
 			RemoveVolume: {ID: "v", App: bad},
 			ListVolumes:  {App: bad},
 		} {
-			if c, err := testSpec(Sidecar).Command(op, target); err == nil {
+			if c, err := testSpec().Command(op, target); err == nil {
 				t.Errorf("%s accepts %q: %q", op, bad, c.Args())
 			}
 		}
 	}
-	if _, err := testSpec(Sidecar).Command("apps console", testTarget); err == nil {
+	if _, err := testSpec().Command("apps console", testTarget); err == nil {
 		t.Error("an unknown command is accepted")
 	}
 }
 
 func TestCommandIsImmutable(t *testing.T) {
-	c, err := testSpec(Sidecar).Command(DeleteApp, testTarget)
+	c, err := testSpec().Command(DeleteApp, testTarget)
 	if err != nil {
 		t.Fatal(err)
 	}

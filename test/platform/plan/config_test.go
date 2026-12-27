@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"crypto/sha256"
@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // filled returns a template of this repository, with invented values.
 func filled(t *testing.T, path string, r *rig, name string) string {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join("..", "..", "templates", path))
+	text, err := os.ReadFile(filepath.Join("..", "..", "..", "templates", path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,12 +35,12 @@ func configured(t *testing.T, template Template) (r *rig, name string) {
 	t.Helper()
 	r = start(t, template)
 	r.empty()
-	zone, err := r.Plan(Zone, "backup")
+	zone, err := r.Plan(platform.Zone, "backup")
 	r.ok(err)
-	_, err = r.Begin(Zone, zone)
+	_, err = r.Begin(platform.Zone, zone)
 	r.ok(err)
-	r.ok(r.list(Zone, "", true, Resource{ID: "z1", Name: zone}))
-	name, err = r.Plan(App, "db")
+	r.ok(r.list(platform.Zone, "", true, platform.Resource{ID: "z1", Name: zone}))
+	name, err = r.Plan(platform.App, "db")
 	r.ok(err)
 	return r, name
 }
@@ -100,7 +102,7 @@ func TestTemplates(t *testing.T) {
 	})
 	t.Run("no zone", func(t *testing.T) {
 		r := start(t, Scale)
-		name, err := r.Plan(App, "db")
+		name, err := r.Plan(platform.App, "db")
 		r.ok(err)
 		r.refused(r.CheckConfig(name, []byte(filled(t, "standalone/app.template.jsonc", r, name))), "S3_BUCKET")
 	})
@@ -110,7 +112,7 @@ func TestTemplates(t *testing.T) {
 // file, and that the command has exactly this file.
 func TestBeginNeedsConfig(t *testing.T) {
 	r, name := configured(t, Sidecar)
-	r.ok(r.list(App, "", true))
+	r.ok(r.list(platform.App, "", true))
 	good := []byte(filled(t, "sidecar/app.template.jsonc", r, name))
 	for want, file := range map[string]string{
 		"needs the completed template": "",
@@ -118,16 +120,16 @@ func TestBeginNeedsConfig(t *testing.T) {
 		"instance":                     strings.Replace(string(good), `"max": 1`, `"max": 2`, 1),
 		"volume":                       strings.Replace(string(good), `"size": 5`, `"size": 4`, 1),
 	} {
-		_, err := r.Session.Begin(App, name, []byte(file))
+		_, err := r.Session.Begin(platform.App, name, []byte(file))
 		r.refused(err, want)
-		r.state(App, name, Planned)
+		r.state(platform.App, name, Planned)
 	}
 	// An earlier check does not replace the one at the creation.
 	r.ok(r.CheckConfig(name, good))
-	_, err := r.Session.Begin(App, name, nil)
+	_, err := r.Session.Begin(platform.App, name, nil)
 	r.refused(err, "needs the completed template")
 
-	c, err := r.Session.Begin(App, name, good)
+	c, err := r.Session.Begin(platform.App, name, good)
 	r.ok(err)
 	if string(c.File()) != string(good) {
 		t.Error("the command has a different file")
@@ -136,17 +138,17 @@ func TestBeginNeedsConfig(t *testing.T) {
 	if string(c.File()) != string(good) {
 		t.Error("a caller can change the file")
 	}
-	if e := r.entry(App, name); e.State != Sent || e.Config != fmt.Sprintf("sha256:%x", sha256.Sum256(good)) {
+	if e := r.entry(platform.App, name); e.State != Sent || e.Config != fmt.Sprintf("sha256:%x", sha256.Sum256(good)) {
 		t.Errorf("wrong entry %+v", e)
 	}
 
 	r = start(t, Sidecar)
 	r.empty()
-	zone, err := r.Plan(Zone, "backup")
+	zone, err := r.Plan(platform.Zone, "backup")
 	r.ok(err)
-	_, err = r.Session.Begin(Zone, zone, good)
+	_, err = r.Session.Begin(platform.Zone, zone, good)
 	r.refused(err, "only an app")
-	_, err = r.Session.Begin(Zone, zone, nil)
+	_, err = r.Session.Begin(platform.Zone, zone, nil)
 	r.ok(err)
 }
 
@@ -161,13 +163,13 @@ func TestSimulatedConfig(t *testing.T) {
 	r := &rig{Session: s, t: t, clock: c}
 	r.ok(r.RecordImage(ImageCheck{At: c.Now(), Digest: testSpec(Sidecar).Digest(), Source: "test"}))
 	r.empty()
-	name, err := r.Plan(App, "db")
+	name, err := r.Plan(platform.App, "db")
 	r.ok(err)
-	_, err = r.Session.Begin(App, name, []byte("{}"))
+	_, err = r.Session.Begin(platform.App, name, []byte("{}"))
 	r.refused(err, "config")
-	_, err = r.Session.Begin(App, name, nil)
+	_, err = r.Session.Begin(platform.App, name, nil)
 	r.ok(err)
-	if e := r.entry(App, name); !strings.HasPrefix(e.Config, "SIMULATED") {
+	if e := r.entry(platform.App, name); !strings.HasPrefix(e.Config, "SIMULATED") {
 		t.Errorf("the entry does not say that nobody checked a file: %+v", e)
 	}
 }

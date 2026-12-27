@@ -1,14 +1,16 @@
-package platform
+package plan
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
-func facts(app string, at time.Time) Facts {
-	return Facts{App: app, At: at, Source: "test", Image: testSpec(Sidecar).Image, Region: "DE",
+func facts(app string, at time.Time) platform.Facts {
+	return platform.Facts{App: app, At: at, Source: "test", Image: testSpec(Sidecar).Image, Region: "DE",
 		Runtime: "test", CPU: "1", Memory: "1 GiB", Volume: "5 GB"}
 }
 
@@ -21,7 +23,7 @@ func finished(t *testing.T, change func(*rig)) *Evidence {
 func (r *rig) finish(change func(*rig), bills ...float64) *Evidence {
 	r.t.Helper()
 	name := r.app()
-	app := Resource{ID: "a1", Name: name}
+	app := platform.Resource{ID: "a1", Name: name}
 	r.ok(r.RecordFacts(facts("a1", r.clock.Now())))
 	for _, c := range Cases(Sidecar) {
 		r.ok(r.RecordCase(Case{Name: c, App: "a1", Pass: true, At: r.clock.Now(), Source: "test"}, []byte("output")))
@@ -29,14 +31,14 @@ func (r *rig) finish(change func(*rig), bills ...float64) *Evidence {
 	if change != nil {
 		change(r)
 	}
-	r.ok(r.list(App, "", true, app))
-	r.ok(r.list(Volume, "a1", true, Resource{ID: "v1", Name: name + "-data"}))
-	_, err := r.BeginDelete(Volume, "v1")
+	r.ok(r.list(platform.App, "", true, app))
+	r.ok(r.list(platform.Volume, "a1", true, platform.Resource{ID: "v1", Name: name + "-data"}))
+	_, err := r.BeginDelete(platform.Volume, "v1")
 	r.ok(err)
-	r.ok(r.list(Volume, "a1", true))
-	_, err = r.BeginDelete(App, "a1")
+	r.ok(r.list(platform.Volume, "a1", true))
+	_, err = r.BeginDelete(platform.App, "a1")
 	r.ok(err)
-	r.ok(r.list(App, "", true))
+	r.ok(r.list(platform.App, "", true))
 	r.clock.Add(settle)
 	r.empty()
 	r.ok(r.Close())
@@ -60,17 +62,17 @@ func TestEvidence(t *testing.T) {
 	}{
 		"other digest": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
-			f.Image = PublicRepository + ":v1@sha256:" + strings.Repeat("ab", 32)
+			f.Image = platform.PublicRepository + ":v1@sha256:" + strings.Repeat("ab", 32)
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
 		"other place": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
-			f.Image = strings.Replace(f.Image, PublicRepository, "other/magic-postgres", 1)
+			f.Image = strings.Replace(f.Image, platform.PublicRepository, "other/magic-postgres", 1)
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
 		"only a tag": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
-			f.Image = PublicRepository + ":latest"
+			f.Image = platform.PublicRepository + ":latest"
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
 		"no memory": {func(r *rig) {
@@ -150,10 +152,10 @@ func TestRecordRefusals(t *testing.T) {
 func TestReplacedVolume(t *testing.T) {
 	r := start(t, Sidecar)
 	name := r.app()
-	_, err := r.BeginDelete(Volume, "v1")
+	_, err := r.BeginDelete(platform.Volume, "v1")
 	r.ok(err)
-	r.ok(r.list(Volume, "a1", true, Resource{ID: "v2", Name: name + "-data"}))
-	if e := r.run().byID(Volume, "v2"); e == nil || e.State != Owned {
+	r.ok(r.list(platform.Volume, "a1", true, platform.Resource{ID: "v2", Name: name + "-data"}))
+	if e := r.run().byID(platform.Volume, "v2"); e == nil || e.State != Owned {
 		t.Errorf("wrong new volume %+v", e)
 	}
 	if p := r.run().Problems; len(p) > 0 {
@@ -171,7 +173,7 @@ func TestGoal(t *testing.T) {
 	}
 	// The free space of the volume is not negotiable.
 	s := practical(Scale)
-	s.Data, s.Volume, s.AllowLarge = scaleGoal, maxVolume*1e9, true
+	s.Data, s.Volume, s.AllowLarge = scaleGoal, platform.MaxVolume*1e9, true
 	if problems := s.Preflight(day, nil); !has(problems, "source_volume") {
 		t.Errorf("a volume without enough free space is accepted: %q", problems)
 	}

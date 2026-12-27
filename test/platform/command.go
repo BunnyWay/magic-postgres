@@ -5,11 +5,29 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // HelpVersion is the version of the Bunny CLI in testdata/help. A test compares
 // each command with this help. To record it again, use testdata/record-help.sh.
 const HelpVersion = "0.25.1"
+
+// Kind is the type of a resource.
+type Kind string
+
+const (
+	App    Kind = "app"
+	Zone   Kind = "zone"
+	Volume Kind = "volume"
+)
+
+// Resource is one item in a list of the platform.
+type Resource struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name"`
+	// App is the ID of the app of a volume.
+	App string `json:"app,omitempty"`
+}
 
 // Op is one command of the Bunny CLI. No other command exists for a run.
 type Op string
@@ -119,6 +137,12 @@ func (c Command) Args() []string { return slices.Clone(c.args) }
 // must write exactly these bytes, so nobody can change the file after the check.
 func (c Command) File() []byte { return slices.Clone(c.file) }
 
+// WithFile returns the same command with the checked file.
+func (c Command) WithFile(file []byte) Command {
+	c.file = slices.Clone(file)
+	return c
+}
+
 // Command makes a call for one resource.
 func (s Spec) Command(op Op, r Resource) (Command, error) {
 	args, values := s.args(op, r)
@@ -140,8 +164,16 @@ const (
 	// configFile is in an empty folder, where the live wiring starts the CLI. So
 	// the CLI finds no other bunny.jsonc and no linked app.
 	configFile = "bunny.jsonc"
-	container  = "db"
+	// Container is the name of the container with Postgres.
+	Container = "db"
 )
+
+// Args returns the arguments without a check, for a text with values that do not exist
+// yet. Only Command makes a call.
+func (s Spec) Args(op Op, r Resource) []string {
+	args, _ := s.args(op, r)
+	return args
+}
 
 // args returns the arguments, and those of them that need a check.
 func (s Spec) args(op Op, r Resource) (args, values []string) {
@@ -170,7 +202,7 @@ func (s Spec) args(op Op, r Resource) (args, values []string) {
 		args = append(args, s.Image)
 		value("--name", r.Name)
 		value("--region", s.Region)
-		args = append(args, "--container", container, "--config", configFile)
+		args = append(args, "--container", Container, "--config", configFile)
 	case UndeployApp, DeleteApp:
 		value("--id", r.ID)
 		args = append(args, "--force")
@@ -187,6 +219,12 @@ func (s Spec) args(op Op, r Resource) (args, values []string) {
 	value("--profile", s.Profile)
 	return append(args, "--output", "json"), values
 }
+
+// Plain is an error with only our own text, so everybody can see it. It never
+// has the text of another program.
+type Plain string
+
+func (p Plain) Error() string { return string(p) }
 
 // CLI runs a command and returns the answer in our own form. An implementation
 // must not put the output of the CLI into an error, because it can contain a
@@ -207,4 +245,17 @@ type Answer struct {
 	// text of the implementation.
 	Unknown string
 	Facts   Facts
+}
+
+// Facts is what the platform says about an app. An empty field is unknown.
+type Facts struct {
+	App     string    `json:"app"`
+	At      time.Time `json:"at"`
+	Source  string    `json:"source"`
+	Image   string    `json:"image"`
+	Region  string    `json:"region"`
+	Runtime string    `json:"runtime"`
+	CPU     string    `json:"cpu"`
+	Memory  string    `json:"memory"`
+	Volume  string    `json:"volume"`
 }

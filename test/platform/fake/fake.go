@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/plan"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -57,7 +58,7 @@ type item struct {
 	platform.Resource
 }
 
-// Platform implements all interfaces of the package platform.
+// Platform implements all interfaces of the package plan.
 type Platform struct {
 	Faults Faults
 	// Before and After get each command.
@@ -101,8 +102,8 @@ func (p *Platform) Wait(ctx context.Context, d time.Duration) error {
 }
 
 // Spec completes an example with invented values.
-func (p *Platform) Spec(t platform.Template) (platform.Spec, error) {
-	s, err := platform.Example(t)
+func (p *Platform) Spec(t plan.Template) (plan.Spec, error) {
+	s, err := plan.Example(t)
 	if err != nil {
 		return s, err
 	}
@@ -110,7 +111,7 @@ func (p *Platform) Spec(t platform.Template) (platform.Spec, error) {
 	s.Profile, s.Disposable = "SIMULATED", true
 	s.Image = fmt.Sprintf("%s:simulated@sha256:%x", platform.PublicRepository, sha256.Sum256([]byte(manifest)))
 	s.Allowance = nil
-	s.Prices = platform.Prices{
+	s.Prices = plan.Prices{
 		Read: p.Now(), Source: Source,
 		VolumeGBHour: price(0.0001), StorageGBHour: price(0.0001), ComputeHour: price(0.01),
 		TransferGB: price(0.001), EndpointHour: price(0.01),
@@ -119,9 +120,9 @@ func (p *Platform) Spec(t platform.Template) (platform.Spec, error) {
 }
 
 // Practical returns a run without prices and without a bill.
-func (p *Platform) Practical(t platform.Template) (platform.Spec, error) {
+func (p *Platform) Practical(t plan.Template) (plan.Spec, error) {
 	s, err := p.Spec(t)
-	s.Prices, s.Allowance = platform.Prices{}, &scale.Allowance{USD: 8, Source: Source}
+	s.Prices, s.Allowance = plan.Prices{}, &scale.Allowance{USD: 8, Source: Source}
 	return s, err
 }
 
@@ -262,7 +263,7 @@ func (p *Platform) find(kind platform.Kind, id string) int {
 	return slices.IndexFunc(p.items, func(i item) bool { return i.kind == kind && i.ID == id })
 }
 
-// Manifest implements platform.Registry.
+// Manifest implements plan.Registry.
 func (p *Platform) Manifest(context.Context, string) ([]byte, error) {
 	if p.Faults.OtherManifest {
 		return []byte(manifest + " "), nil
@@ -270,14 +271,14 @@ func (p *Platform) Manifest(context.Context, string) ([]byte, error) {
 	return []byte(manifest), nil
 }
 
-// Anonymous implements platform.Registry.
+// Anonymous implements plan.Registry.
 func (p *Platform) Anonymous(context.Context, string) (bool, error) {
 	return !p.Faults.WrongAccess, nil
 }
 
-// Spent implements platform.Meter.
-func (p *Platform) Spent(context.Context) (platform.Spend, error) {
-	s := platform.Spend{At: p.Now(), Source: Source}
+// Spent implements plan.Meter.
+func (p *Platform) Spent(context.Context) (plan.Spend, error) {
+	s := plan.Spend{At: p.Now(), Source: Source}
 	if !p.Faults.NoCost {
 		cost := 1 + p.Faults.Cost
 		s.USD = &cost
@@ -285,7 +286,7 @@ func (p *Platform) Spent(context.Context) (platform.Spend, error) {
 	return s, nil
 }
 
-// Check implements platform.Checker. It checks nothing.
+// Check implements plan.Checker. It checks nothing.
 func (p *Platform) Check(_ context.Context, name string, _ platform.Resource) (bool, []byte, error) {
 	return name != p.Faults.FailCase, []byte("password=" + Secret), nil
 }

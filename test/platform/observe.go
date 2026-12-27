@@ -70,7 +70,7 @@ func (t Target) Check() error {
 	names := map[string]bool{}
 	for _, c := range t.Containers {
 		words = append(words, c.Name, c.Registry)
-		if names[c.Name] || !pinned.MatchString(c.Image) || c.Name == container && !t.Foreign && !imageName.MatchString(c.Image) {
+		if names[c.Name] || !pinned.MatchString(c.Image) || c.Name == Container && !t.Foreign && !imageName.MatchString(c.Image) {
 			return Plain("target: each container needs its own name, and an image with a tag and a digest")
 		}
 		names[c.Name] = true
@@ -78,8 +78,8 @@ func (t Target) Check() error {
 	if slices.ContainsFunc(words, func(w string) bool { return !word.MatchString(w) }) {
 		return Plain("target: a value is missing, or is not a name or an ID")
 	}
-	if !names[container] || t.Volume.GB < minVolume || t.Volume.GB > maxVolume {
-		return Plain(fmt.Sprintf("target: the container %s, and a volume with %d to %d GB, are necessary", container, minVolume, maxVolume))
+	if !names[Container] || t.Volume.GB < MinVolume || t.Volume.GB > MaxVolume {
+		return Plain(fmt.Sprintf("target: the container %s, and a volume with %d to %d GB, are necessary", Container, MinVolume, MaxVolume))
 	}
 	return nil
 }

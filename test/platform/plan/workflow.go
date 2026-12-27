@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // ErrPaused means that the run waits for a person, and keeps its resources.
@@ -21,18 +23,12 @@ type Meter interface {
 
 // Checker runs one case on an app. An error means that there is no result.
 type Checker interface {
-	Check(ctx context.Context, name string, app Resource) (pass bool, output []byte, err error)
+	Check(ctx context.Context, name string, app platform.Resource) (pass bool, output []byte, err error)
 }
-
-// Plain is an error with only our own text, so everybody can see it. It never
-// has the text of another program.
-type Plain string
-
-func (p Plain) Error() string { return string(p) }
 
 // Deps is everything outside of this package.
 type Deps struct {
-	CLI      CLI
+	CLI      platform.CLI
 	Registry Registry
 	Meter    Meter
 	Checker  Checker
@@ -110,7 +106,7 @@ func limited[T any](ctx context.Context, f func(context.Context) (T, error)) (T,
 // hidden returns an error without the text of the other program, because the
 // text can have a secret. It shows only an error with our own text.
 func hidden(what string, err error) error {
-	if own, ok := errors.AsType[Plain](err); ok {
+	if own, ok := errors.AsType[platform.Plain](err); ok {
 		return fmt.Errorf("%s: %w", what, own)
 	}
 	for _, known := range []error{context.Canceled, context.DeadlineExceeded} {
@@ -121,24 +117,24 @@ func hidden(what string, err error) error {
 	return fmt.Errorf("%s: failed. The text is not shown, because it can have a secret", what)
 }
 
-func (d Deps) call(ctx context.Context, c Command) (Answer, error) {
-	a, err := limited(ctx, func(ctx context.Context) (Answer, error) { return d.CLI.Run(ctx, c) })
+func (d Deps) call(ctx context.Context, c platform.Command) (platform.Answer, error) {
+	a, err := limited(ctx, func(ctx context.Context) (platform.Answer, error) { return d.CLI.Run(ctx, c) })
 	if err != nil {
-		err = hidden(string(c.op), err)
+		err = hidden(string(c.Op()), err)
 		d.logf("%v", err)
-		return Answer{}, err
+		return platform.Answer{}, err
 	}
-	d.logf("%s: done", c.op)
+	d.logf("%s: done", c.Op())
 	return a, nil
 }
 
 // list asks the platform, and records the answer.
-func (s *Session) list(ctx context.Context, d Deps, kind Kind, app string) error {
+func (s *Session) list(ctx context.Context, d Deps, kind platform.Kind, app string) error {
 	r, err := s.Read()
 	if err != nil {
 		return err
 	}
-	c, err := r.Spec.Command(map[Kind]Op{App: ListApps, Zone: ListZones, Volume: ListVolumes}[kind], Resource{App: app})
+	c, err := r.Spec.form().Command(map[platform.Kind]platform.Op{platform.App: platform.ListApps, platform.Zone: platform.ListZones, platform.Volume: platform.ListVolumes}[kind], platform.Resource{App: app})
 	if err != nil {
 		return err
 	}
@@ -152,14 +148,14 @@ func (s *Session) list(ctx context.Context, d Deps, kind Kind, app string) error
 
 // listAll lists the account, and the volumes of each app of the run.
 func (s *Session) listAll(ctx context.Context, d Deps) error {
-	err := errors.Join(s.list(ctx, d, App, ""), s.list(ctx, d, Zone, ""))
+	err := errors.Join(s.list(ctx, d, platform.App, ""), s.list(ctx, d, platform.Zone, ""))
 	r, readErr := s.Read()
 	if readErr != nil {
 		return errors.Join(err, readErr)
 	}
 	for _, e := range r.Entries {
-		if e.Kind == App && e.ID != "" && e.State != Gone {
-			err = errors.Join(err, s.list(ctx, d, Volume, e.ID))
+		if e.Kind == platform.App && e.ID != "" && e.State != Gone {
+			err = errors.Join(err, s.list(ctx, d, platform.Volume, e.ID))
 		}
 	}
 	return err
@@ -199,8 +195,8 @@ func (s *Session) working(ctx context.Context) (*Run, error) {
 
 // ensure returns the only resource of a kind, and creates it if it does not
 // exist. A repeated call continues after a stop.
-func (s *Session) ensure(ctx context.Context, d Deps, kind Kind, role string) (Resource, error) {
-	var none Resource
+func (s *Session) ensure(ctx context.Context, d Deps, kind platform.Kind, role string) (platform.Resource, error) {
+	var none platform.Resource
 	live := func() (*Entry, error) {
 		r, err := s.working(ctx)
 		if err != nil {
@@ -235,7 +231,7 @@ func (s *Session) ensure(ctx context.Context, d Deps, kind Kind, role string) (R
 	}
 	if e.State == Planned {
 		var file []byte
-		if kind == App && d.Config != nil {
+		if kind == platform.App && d.Config != nil {
 			if file, err = d.Config(e.Name); err != nil {
 				return none, hidden("config", err)
 			}
@@ -278,10 +274,10 @@ func (s *Session) Work(ctx context.Context, d Deps) error {
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, r.WorkUntil.Sub(s.now()), errors.New("the time limit of the run"))
 	defer cancel()
-	if _, err := s.ensure(ctx, d, Zone, "backup"); err != nil {
+	if _, err := s.ensure(ctx, d, platform.Zone, "backup"); err != nil {
 		return err
 	}
-	app, err := s.ensure(ctx, d, App, "db")
+	app, err := s.ensure(ctx, d, platform.App, "db")
 	if err != nil {
 		return err
 	}
@@ -290,7 +286,7 @@ func (s *Session) Work(ctx context.Context, d Deps) error {
 		return err
 	}
 	if len(r.factProblems(app.ID)) > 0 {
-		c, err := r.Spec.Command(ShowApp, app)
+		c, err := r.Spec.form().Command(platform.ShowApp, app)
 		if err != nil {
 			return err
 		}
@@ -435,14 +431,14 @@ func (s *Session) clean(ctx context.Context, d Deps) (failed error) {
 		failed = errors.Join(failed, err)
 		return err == nil
 	}
-	remove := func(kind Kind, id string) {
+	remove := func(kind platform.Kind, id string) {
 		if c, err := s.BeginDelete(kind, id); try(err) {
 			_, err := d.call(ctx, c)
 			try(err)
 		}
 	}
 	// owned returns the IDs of a kind, the newest first.
-	owned := func(kind Kind, app string) (list []*Entry) {
+	owned := func(kind platform.Kind, app string) (list []*Entry) {
 		r, err := s.Read()
 		if !try(err) {
 			return nil
@@ -455,8 +451,8 @@ func (s *Session) clean(ctx context.Context, d Deps) (failed error) {
 		return list
 	}
 
-	try(s.list(ctx, d, App, ""))
-	for _, app := range owned(App, "") {
+	try(s.list(ctx, d, platform.App, ""))
+	for _, app := range owned(platform.App, "") {
 		if app.State == Owned {
 			// If the stop fails, then the deletion can still work.
 			if c, err := s.BeginStop(app.ID); try(err) {
@@ -464,23 +460,23 @@ func (s *Session) clean(ctx context.Context, d Deps) (failed error) {
 				try(err)
 			}
 		}
-		if !try(s.list(ctx, d, Volume, app.ID)) {
+		if !try(s.list(ctx, d, platform.Volume, app.ID)) {
 			continue
 		}
-		for _, v := range owned(Volume, app.ID) {
-			remove(Volume, v.ID)
+		for _, v := range owned(platform.Volume, app.ID) {
+			remove(platform.Volume, v.ID)
 		}
-		if try(s.list(ctx, d, Volume, app.ID)) && try(s.list(ctx, d, App, "")) {
-			remove(App, app.ID)
+		if try(s.list(ctx, d, platform.Volume, app.ID)) && try(s.list(ctx, d, platform.App, "")) {
+			remove(platform.App, app.ID)
 		}
 	}
-	try(s.list(ctx, d, App, ""))
-	try(s.list(ctx, d, Zone, ""))
-	if zones := owned(Zone, ""); len(zones) > 0 {
+	try(s.list(ctx, d, platform.App, ""))
+	try(s.list(ctx, d, platform.Zone, ""))
+	if zones := owned(platform.Zone, ""); len(zones) > 0 {
 		for _, z := range zones {
-			remove(Zone, z.ID)
+			remove(platform.Zone, z.ID)
 		}
-		try(s.list(ctx, d, Zone, ""))
+		try(s.list(ctx, d, platform.Zone, ""))
 	}
 	return failed
 }

@@ -1,14 +1,16 @@
-package platform
+package plan
 
 import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // quote makes one word for a shell.
 func quote(s string) string {
-	if word.MatchString(s) {
+	if platform.IsWord(s) {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

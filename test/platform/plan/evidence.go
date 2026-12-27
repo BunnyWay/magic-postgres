@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"crypto/sha256"
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -73,13 +74,13 @@ type Evidence struct {
 	Started   time.Time `json:"started"`
 	Closed    time.Time `json:"closed,omitzero"`
 
-	Image     *ImageCheck `json:"image"`
-	Facts     []Facts     `json:"facts"`
-	Cases     []Case      `json:"cases"`
-	Spend     []Spend     `json:"spend"`
-	Cost      Cost        `json:"cost"`
-	Resources []*Entry    `json:"resources"`
-	Pauses    []Pause     `json:"pauses"`
+	Image     *ImageCheck      `json:"image"`
+	Facts     []platform.Facts `json:"facts"`
+	Cases     []Case           `json:"cases"`
+	Spend     []Spend          `json:"spend"`
+	Cost      Cost             `json:"cost"`
+	Resources []*Entry         `json:"resources"`
+	Pauses    []Pause          `json:"pauses"`
 
 	Missing  []string  `json:"missing"`
 	Problems []Problem `json:"problems"`
@@ -90,13 +91,13 @@ func (r *Run) factProblems(app string) (problems []string) {
 	add := func(format string, args ...any) {
 		problems = append(problems, "app "+app+": "+fmt.Sprintf(format, args...))
 	}
-	f := Facts{}
+	f := platform.Facts{}
 	for _, x := range r.Facts {
 		if x.App == app {
 			f = x
 		}
 	}
-	if m := reported.FindStringSubmatch(f.Image); r.Image == nil || m == nil || m[1] != r.Image.Digest || Shown(f.Image) != Shown(r.Spec.Image) {
+	if m := reported.FindStringSubmatch(f.Image); r.Image == nil || m == nil || m[1] != r.Image.Digest || platform.Shown(f.Image) != platform.Shown(r.Spec.Image) {
 		add("the platform does not confirm the digest of the image")
 	}
 	for _, v := range []struct{ name, value string }{
@@ -130,7 +131,7 @@ func (s *Session) Evidence() (*Evidence, error) {
 	apps := 0
 	var last time.Time
 	for _, x := range r.Entries {
-		if x.Kind == App && x.ID != "" {
+		if x.Kind == platform.App && x.ID != "" {
 			apps++
 			e.Missing = append(e.Missing, r.factProblems(x.ID)...)
 		}
@@ -191,7 +192,7 @@ func (s *Session) Evidence() (*Evidence, error) {
 
 // ownedAt refuses an observation of an app that the run did not own then.
 func (r *Run) ownedAt(app string, at, now time.Time) error {
-	e := r.byID(App, app)
+	e := r.byID(platform.App, app)
 	if e == nil {
 		return errors.New("the run does not own this app")
 	}
@@ -202,7 +203,7 @@ func (r *Run) ownedAt(app string, at, now time.Time) error {
 }
 
 // RecordFacts records what the platform says about an app.
-func (s *Session) RecordFacts(f Facts) error {
+func (s *Session) RecordFacts(f platform.Facts) error {
 	return s.update(func(r *Run, now time.Time) error {
 		if err := r.ownedAt(f.App, f.At, now); err != nil {
 			return fmt.Errorf("facts: %w", err)

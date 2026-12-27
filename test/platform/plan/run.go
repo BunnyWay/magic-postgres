@@ -1,4 +1,4 @@
-package platform
+package plan
 
 import (
 	"crypto/sha256"
@@ -8,24 +8,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
-
-// Kind is the type of a resource.
-type Kind string
-
-const (
-	App    Kind = "app"
-	Zone   Kind = "zone"
-	Volume Kind = "volume"
-)
-
-// Resource is one item in a list of the platform.
-type Resource struct {
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name"`
-	// App is the ID of the app of a volume.
-	App string `json:"app,omitempty"`
-}
 
 // State is what we know about a resource.
 type State string
@@ -46,8 +31,8 @@ const (
 
 // Entry is a resource of the run. The file has it before the creation starts.
 type Entry struct {
-	Kind Kind `json:"kind"`
-	Resource
+	Kind platform.Kind `json:"kind"`
+	platform.Resource
 	// Owner is the name of the app of a volume. The app creates the volume.
 	Owner string `json:"owner,omitempty"`
 	State State  `json:"state"`
@@ -67,7 +52,7 @@ type Entry struct {
 
 // Listing is one list of the platform.
 type Listing struct {
-	Kind Kind `json:"kind"`
+	Kind platform.Kind `json:"kind"`
 	// App is the ID of the app, for volumes.
 	App string `json:"app,omitempty"`
 	// At is when the list was requested.
@@ -76,39 +61,26 @@ type Listing struct {
 	Complete bool `json:"complete"`
 	// Unknown is the reason why nobody knows if the list is complete. Without it,
 	// a list that is not complete surely misses something.
-	Unknown   string     `json:"unknown,omitempty"`
-	Source    string     `json:"source"`
-	Resources []Resource `json:"resources"`
+	Unknown   string              `json:"unknown,omitempty"`
+	Source    string              `json:"source"`
+	Resources []platform.Resource `json:"resources"`
 }
 
 // Inventory is what the run keeps of the newest list. It has no name of a
 // resource that belongs to somebody else.
 type Inventory struct {
-	Kind     Kind      `json:"kind"`
-	App      string    `json:"app,omitempty"`
-	At       time.Time `json:"at"`
-	Complete bool      `json:"complete"`
-	Unknown  string    `json:"unknown,omitempty"`
-	Source   string    `json:"source"`
+	Kind     platform.Kind `json:"kind"`
+	App      string        `json:"app,omitempty"`
+	At       time.Time     `json:"at"`
+	Complete bool          `json:"complete"`
+	Unknown  string        `json:"unknown,omitempty"`
+	Source   string        `json:"source"`
 	// Others has the marks of all resources that never belong to this run. See
 	// Run.mark.
 	Others []string `json:"others"`
 	// Unplanned has resources that look like a part of this run, but have no
 	// plan. The run never deletes them.
-	Unplanned []Resource `json:"unplanned"`
-}
-
-// Facts is what the platform says about an app. An empty field is unknown.
-type Facts struct {
-	App     string    `json:"app"`
-	At      time.Time `json:"at"`
-	Source  string    `json:"source"`
-	Image   string    `json:"image"`
-	Region  string    `json:"region"`
-	Runtime string    `json:"runtime"`
-	CPU     string    `json:"cpu"`
-	Memory  string    `json:"memory"`
-	Volume  string    `json:"volume"`
+	Unplanned []platform.Resource `json:"unplanned"`
 }
 
 // Case is the result of one case on one app.
@@ -154,14 +126,14 @@ type Run struct {
 	Closed       time.Time `json:"closed,omitzero"`
 
 	// Spend has all looks at the bill. It is empty for a run that started without one.
-	Spend       []Spend      `json:"spend"`
-	Image       *ImageCheck  `json:"image"`
-	Entries     []*Entry     `json:"resources"`
-	Inventories []*Inventory `json:"inventories"`
-	Facts       []Facts      `json:"facts"`
-	Cases       []Case       `json:"cases"`
-	Pauses      []Pause      `json:"pauses"`
-	Problems    []Problem    `json:"problems"`
+	Spend       []Spend          `json:"spend"`
+	Image       *ImageCheck      `json:"image"`
+	Entries     []*Entry         `json:"resources"`
+	Inventories []*Inventory     `json:"inventories"`
+	Facts       []platform.Facts `json:"facts"`
+	Cases       []Case           `json:"cases"`
+	Pauses      []Pause          `json:"pauses"`
+	Problems    []Problem        `json:"problems"`
 }
 
 const (
@@ -184,7 +156,7 @@ func (r *Run) problem(now time.Time, format string, args ...any) {
 }
 
 // find returns the first entry with this name.
-func (r *Run) find(kind Kind, name string) *Entry {
+func (r *Run) find(kind platform.Kind, name string) *Entry {
 	for _, e := range r.Entries {
 		if e.Kind == kind && e.Name == name {
 			return e
@@ -193,7 +165,7 @@ func (r *Run) find(kind Kind, name string) *Entry {
 	return nil
 }
 
-func (r *Run) byID(kind Kind, id string) *Entry {
+func (r *Run) byID(kind platform.Kind, id string) *Entry {
 	for _, e := range r.Entries {
 		if id != "" && e.Kind == kind && e.ID == id {
 			return e
@@ -202,7 +174,7 @@ func (r *Run) byID(kind Kind, id string) *Entry {
 	return nil
 }
 
-func (r *Run) inventory(kind Kind, app string) *Inventory {
+func (r *Run) inventory(kind platform.Kind, app string) *Inventory {
 	for _, i := range r.Inventories {
 		if i.Kind == kind && i.App == app {
 			return i
@@ -214,7 +186,7 @@ func (r *Run) inventory(kind Kind, app string) *Inventory {
 // mark replaces the ID of a resource of somebody else, so the run can recognize
 // it later and does not show it. It is no protection for a short number: somebody
 // with the file can try all of them.
-func (r *Run) mark(kind Kind, id string) string {
+func (r *Run) mark(kind platform.Kind, id string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(r.ID+" "+string(kind)+" "+id)))[:16]
 }
 
@@ -307,11 +279,11 @@ func (r *Run) recordSpend(s Spend, now time.Time) error {
 	return nil
 }
 
-func (r *Run) plan(kind Kind, role string, now time.Time) (string, error) {
+func (r *Run) plan(kind platform.Kind, role string, now time.Time) (string, error) {
 	if err := r.working(now); err != nil {
 		return "", err
 	}
-	if kind != App && kind != Zone {
+	if kind != platform.App && kind != platform.Zone {
 		return "", errors.New("plan an app or a zone. An app creates its volume")
 	}
 	if !roleName.MatchString(role) {
@@ -324,22 +296,22 @@ func (r *Run) plan(kind Kind, role string, now time.Time) (string, error) {
 		}
 	}
 	// The cost has one set of stored data, so it has one zone.
-	if most := map[Kind]int{App: copies, Zone: 1}[kind]; live >= most {
+	if most := map[platform.Kind]int{platform.App: copies, platform.Zone: 1}[kind]; live >= most {
 		return "", fmt.Errorf("the budget is for at most %d of the kind %s at the same time", most, kind)
 	}
 	name := r.ID + "-" + role
 	for i := 2; r.find(kind, name) != nil; i++ {
 		name = fmt.Sprintf("%s-%s-%d", r.ID, role, i)
 	}
-	r.Entries = append(r.Entries, &Entry{Kind: kind, Resource: Resource{Name: name}, State: Planned, PlannedAt: now})
-	if kind == App {
-		r.Entries = append(r.Entries, &Entry{Kind: Volume, Resource: Resource{Name: name + "-data"}, Owner: name, State: Planned, PlannedAt: now})
+	r.Entries = append(r.Entries, &Entry{Kind: kind, Resource: platform.Resource{Name: name}, State: Planned, PlannedAt: now})
+	if kind == platform.App {
+		r.Entries = append(r.Entries, &Entry{Kind: platform.Volume, Resource: platform.Resource{Name: name + "-data"}, Owner: name, State: Planned, PlannedAt: now})
 	}
 	return name, nil
 }
 
 // fresh returns a complete list that is not old, or an error.
-func (r *Run) fresh(kind Kind, app string, now time.Time) (*Inventory, error) {
+func (r *Run) fresh(kind platform.Kind, app string, now time.Time) (*Inventory, error) {
 	i := r.inventory(kind, app)
 	if i == nil || now.Sub(i.At) >= listAge {
 		return nil, fmt.Errorf("a complete list of the kind %s from the last %v is necessary", kind, listAge)
@@ -351,7 +323,7 @@ func (r *Run) fresh(kind Kind, app string, now time.Time) (*Inventory, error) {
 }
 
 // begin is the only way to a creation. After it, the resource can exist.
-func (r *Run) begin(kind Kind, name string, now time.Time) error {
+func (r *Run) begin(kind platform.Kind, name string, now time.Time) error {
 	if err := r.working(now); err != nil {
 		return err
 	}
@@ -361,13 +333,13 @@ func (r *Run) begin(kind Kind, name string, now time.Time) error {
 	if r.Image == nil || now.Sub(r.Image.At) > imageAge {
 		return fmt.Errorf("the image was not verified in the last %v", imageAge)
 	}
-	for _, k := range []Kind{App, Zone} {
+	for _, k := range []platform.Kind{platform.App, platform.Zone} {
 		if _, err := r.fresh(k, "", now); err != nil {
 			return err
 		}
 	}
 	e := r.find(kind, name)
-	if e == nil || kind == Volume || e.State != Planned {
+	if e == nil || kind == platform.Volume || e.State != Planned {
 		return fmt.Errorf("the %s has no open plan. Use a new plan for each creation", kind)
 	}
 	for _, other := range r.Entries {
@@ -381,7 +353,7 @@ func (r *Run) begin(kind Kind, name string, now time.Time) error {
 		}
 	}
 	for _, x := range r.Entries {
-		if x == e || x.Kind == Volume && kind == App && x.Owner == name {
+		if x == e || x.Kind == platform.Volume && kind == platform.App && x.Owner == name {
 			x.State, x.SentAt = Sent, now
 		}
 	}
@@ -390,12 +362,12 @@ func (r *Run) begin(kind Kind, name string, now time.Time) error {
 
 // created records the answer of a creation. If anything is strange, then the
 // resource stays uncertain until the next list.
-func (r *Run) created(kind Kind, name string, found []Resource, now time.Time) error {
+func (r *Run) created(kind platform.Kind, name string, found []platform.Resource, now time.Time) error {
 	e := r.find(kind, name)
 	if e == nil || e.State != Sent {
 		return errors.New("nobody waits for this answer")
 	}
-	if len(found) != 1 || found[0].Name != name || !word.MatchString(found[0].ID) {
+	if len(found) != 1 || found[0].Name != name || !platform.IsWord(found[0].ID) {
 		return errors.New("the answer does not have exactly this name and one ID")
 	}
 	id := found[0].ID
@@ -409,12 +381,12 @@ func (r *Run) created(kind Kind, name string, found []Resource, now time.Time) e
 func (r *Run) observe(l Listing, now time.Time) error {
 	var app *Entry
 	switch l.Kind {
-	case App, Zone:
+	case platform.App, platform.Zone:
 		if l.App != "" {
 			return errors.New("list: only volumes belong to an app")
 		}
-	case Volume:
-		if app = r.byID(App, l.App); app == nil {
+	case platform.Volume:
+		if app = r.byID(platform.App, l.App); app == nil {
 			return errors.New("list: the run does not own this app")
 		}
 	default:
@@ -440,7 +412,7 @@ func (r *Run) observe(l Listing, now time.Time) error {
 	}
 	ids := map[string]bool{}
 	for _, f := range l.Resources {
-		if !word.MatchString(f.ID) || strings.TrimSpace(f.Name) == "" || ids[f.ID] {
+		if !platform.IsWord(f.ID) || strings.TrimSpace(f.Name) == "" || ids[f.ID] {
 			return errors.New("list: each resource needs its own ID and a name")
 		}
 		ids[f.ID] = true
@@ -459,7 +431,7 @@ func (r *Run) observe(l Listing, now time.Time) error {
 	}
 	if l.Complete {
 		for _, e := range r.Entries {
-			mine := e.Kind == l.Kind && (l.Kind != Volume || e.App == l.App || e.App == "" && e.Owner == app.Name)
+			mine := e.Kind == l.Kind && (l.Kind != platform.Volume || e.App == l.App || e.App == "" && e.Owner == app.Name)
 			if mine && !seen[e] {
 				r.absent(e, l.At, now)
 			}
@@ -472,7 +444,7 @@ func (r *Run) observe(l Listing, now time.Time) error {
 
 // recognize returns the entry of a found resource. It puts each other resource
 // into the inventory.
-func (r *Run) recognize(l Listing, f Resource, app *Entry, i *Inventory, now time.Time) *Entry {
+func (r *Run) recognize(l Listing, f platform.Resource, app *Entry, i *Inventory, now time.Time) *Entry {
 	if e := r.byID(l.Kind, f.ID); e != nil {
 		if e.Name != f.Name || e.App != f.App {
 			e.SeenAt = time.Time{}
@@ -498,7 +470,7 @@ func (r *Run) recognize(l Listing, f Resource, app *Entry, i *Inventory, now tim
 		return nil
 	}
 	if len(same) == 0 {
-		if l.Kind == Volume || strings.HasPrefix(f.Name, r.ID+"-") {
+		if l.Kind == platform.Volume || strings.HasPrefix(f.Name, r.ID+"-") {
 			return unplanned()
 		}
 		if !slices.Contains(i.Others, mark) {
@@ -515,7 +487,7 @@ func (r *Run) recognize(l Listing, f Resource, app *Entry, i *Inventory, now tim
 		if e.State == Gone {
 			r.problem(now, "the %s %s appeared late", l.Kind, f.ID)
 			for _, v := range r.Entries {
-				if l.Kind == App && v.Kind == Volume && v.Owner == e.Name && v.ID == "" {
+				if l.Kind == platform.App && v.Kind == platform.Volume && v.Owner == e.Name && v.ID == "" {
 					v.State, v.SentAt, v.GoneAt = Sent, l.At, time.Time{}
 				}
 			}
@@ -524,7 +496,7 @@ func (r *Run) recognize(l Listing, f Resource, app *Entry, i *Inventory, now tim
 		return e
 	}
 	note := "new volume after a deletion"
-	if l.Kind != Volume || slices.ContainsFunc(same, func(e *Entry) bool { return e.DeletedAt.IsZero() }) {
+	if l.Kind != platform.Volume || slices.ContainsFunc(same, func(e *Entry) bool { return e.DeletedAt.IsZero() }) {
 		note = "second resource with this name"
 		r.problem(now, "the %s %s is a second one with the same name", l.Kind, f.ID)
 	}
@@ -544,7 +516,7 @@ func (r *Run) absent(e *Entry, at, now time.Time) {
 		}
 		gone("never appeared")
 		for _, v := range r.Entries {
-			if e.Kind == App && v.Kind == Volume && v.Owner == e.Name && v.State == Sent && v.App == "" {
+			if e.Kind == platform.App && v.Kind == platform.Volume && v.Owner == e.Name && v.State == Sent && v.App == "" {
 				v.State, v.GoneAt, v.Note = Gone, at, "its app never appeared"
 			}
 		}
@@ -563,7 +535,7 @@ func (r *Run) absent(e *Entry, at, now time.Time) {
 
 // target returns an entry that the run can stop or delete: a fresh list has its
 // ID together with its name.
-func (r *Run) target(kind Kind, id string, now time.Time) (*Entry, error) {
+func (r *Run) target(kind platform.Kind, id string, now time.Time) (*Entry, error) {
 	e := r.byID(kind, id)
 	if e == nil || !strings.HasPrefix(e.Name, r.ID+"-") || e.State != Owned && e.State != Deleting {
 		return nil, fmt.Errorf("the run does not own this %s", kind)
@@ -575,14 +547,14 @@ func (r *Run) target(kind Kind, id string, now time.Time) (*Entry, error) {
 }
 
 // beginDelete works at any time, also after all limits and during a pause.
-func (r *Run) beginDelete(kind Kind, id string, now time.Time) (*Entry, error) {
+func (r *Run) beginDelete(kind platform.Kind, id string, now time.Time) (*Entry, error) {
 	e, err := r.target(kind, id, now)
 	if err != nil {
 		return nil, err
 	}
-	if kind == App {
+	if kind == platform.App {
 		// After the deletion of the app, nobody can list its volumes.
-		volumes, err := r.fresh(Volume, id, now)
+		volumes, err := r.fresh(platform.Volume, id, now)
 		if err != nil {
 			return nil, err
 		}
@@ -590,7 +562,7 @@ func (r *Run) beginDelete(kind Kind, id string, now time.Time) (*Entry, error) {
 			return nil, fmt.Errorf("the volume %s of this app is not planned. A person must look at it", volumes.Unplanned[0].ID)
 		}
 		for _, v := range r.Entries {
-			if v.Kind == Volume && v.State != Gone && (v.App == id || v.App == "" && v.Owner == e.Name) {
+			if v.Kind == platform.Volume && v.State != Gone && (v.App == id || v.App == "" && v.Owner == e.Name) {
 				return nil, fmt.Errorf("the volume %s of this app is not deleted yet", v.Name)
 			}
 		}
@@ -638,16 +610,16 @@ func (r *Run) resume(now time.Time) error {
 
 // listedAfter needs a complete list of everything from after a moment.
 func (r *Run) listedAfter(at time.Time, when string) error {
-	missing := func(kind Kind, app string) error {
+	missing := func(kind platform.Kind, app string) error {
 		if i := r.inventory(kind, app); i == nil || !i.Complete || !i.At.After(at) {
 			return fmt.Errorf("a complete list of the kind %s from %s is necessary", kind, when)
 		}
 		return nil
 	}
-	err := errors.Join(missing(App, ""), missing(Zone, ""))
+	err := errors.Join(missing(platform.App, ""), missing(platform.Zone, ""))
 	for _, e := range r.Entries {
-		if e.Kind == App && e.ID != "" && e.State != Gone {
-			err = errors.Join(err, missing(Volume, e.ID))
+		if e.Kind == platform.App && e.ID != "" && e.State != Gone {
+			err = errors.Join(err, missing(platform.Volume, e.ID))
 		}
 	}
 	return err
