@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,7 +14,9 @@ import (
 	"strings"
 	"time"
 
-	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/gotest"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 )
 
@@ -82,57 +83,33 @@ func (l *live) check() error {
 	case !filepath.IsAbs(l.sandbox.Dir) || l.sandbox.Profile == "":
 		return errors.New("-dir needs an absolute path, and -profile is necessary")
 	}
-	// The CLI looks for these files also in the folders above.
-	for up := filepath.Dir(l.sandbox.Dir); ; up = filepath.Dir(up) {
-		for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
-			if _, err := os.Lstat(filepath.Join(up, name)); !os.IsNotExist(err) {
-				return fmt.Errorf("the folder of the run is below a folder with %s", name)
-			}
-		}
-		if up == filepath.Dir(up) {
-			return nil
-		}
-	}
+	return base.Apart(filepath.Dir(l.sandbox.Dir))
 }
 
 // run does one complete run. The zone goes also after an error, a time limit, or a signal.
-func (l *live) run(ctx context.Context) (err error) {
+func (l *live) run(ctx context.Context) error {
 	if err := l.check(); err != nil {
 		return err
 	}
 	dir := l.sandbox.Dir
-	if err := errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, "empty"), 0o700), os.Mkdir(filepath.Join(dir, "evidence"), 0o700)); err != nil {
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, base.EmptyDir), 0o700), os.Mkdir(filepath.Join(dir, base.EvidenceDir), 0o700)); err != nil {
 		return err
 	}
 	l.r = report{Image: l.image, Encrypted: l.encrypted, Began: time.Now().UTC(), Allowance: allowance, Needs: map[string]result{}, Behaviour: map[string]string{}}
 	for _, id := range []string{"R2", "R3", "R4", "R5"} {
 		l.r.Needs[id] = result{"not run", ""}
 	}
-	ctx, cancel := context.WithTimeout(ctx, l.sandbox.Time.Work)
-	defer cancel()
-	defer func() {
-		left := l.sandbox.Remove(ctx)
-		b := l.sandbox.Book
-		l.r.Zone = b
-		if left == nil && len(b.Absent) > 0 && b.ID != "" {
-			l.r.Needs["R2"] = result{"pass", fmt.Sprintf("zone %s with the ID %s: %d lists one after the other have neither", b.Name, b.ID, len(b.Absent))}
-		} else if !b.Began.IsZero() {
-			l.r.Needs["R2"] = result{"fail", "no proof that a known ID is gone"}
-		}
-		err = errors.Join(err, left)
-		l.r.Result, l.r.Ended = "pass", time.Now().UTC()
-		for _, n := range l.r.Needs {
-			if n.Result != "pass" {
-				l.r.Result = "fail"
-			}
-		}
-		if err != nil {
-			l.r.Result, l.r.Problems = "fail", strings.Split(err.Error(), "\n")
-		} else if l.r.Result != "pass" {
-			err = errors.New("one of R2 to R5 did not pass")
-		}
-		err = errors.Join(err, l.keep())
-	}()
+	err := l.sandbox.Frame(ctx, l.scenario, l.summary)
+	if errors.Is(err, base.Leaked) {
+		err = errors.Join(errors.New("the password is in the evidence, so nothing is saved"), err)
+	}
+	if err == nil && l.r.Result != "pass" {
+		err = errors.New("one of R2 to R5 did not pass")
+	}
+	return err
+}
+
+func (l *live) scenario(ctx context.Context) (err error) {
 	if err := l.prepare(ctx); err != nil {
 		return err
 	}
@@ -153,15 +130,24 @@ func (l *live) run(ctx context.Context) (err error) {
 	return errors.Join(l.behaviour(ctx), l.fixture(ctx))
 }
 
-func (l *live) keep() error {
-	text, err := json.Marshal(l.r, jsontext.WithIndent("  "), json.Deterministic(true))
-	if err != nil {
-		return err
+// summary returns the evidence after the cleanup. R2 is the proof that the zone is gone.
+func (l *live) summary(end base.End) any {
+	b := l.sandbox.Book
+	if end.Cleanup == "complete" && len(b.Absent) > 0 && b.ID != "" {
+		l.r.Needs["R2"] = result{"pass", fmt.Sprintf("zone %s with the ID %s: %d lists one after the other have neither", b.Name, b.ID, len(b.Absent))}
+	} else if !b.Began.IsZero() {
+		l.r.Needs["R2"] = result{"fail", "no proof that a known ID is gone"}
 	}
-	if l.key != "" && bytes.Contains(text, []byte(l.key)) {
-		return errors.New("the password is in the evidence, so nothing is saved")
+	l.r.Zone, l.r.Result, l.r.Ended = b, end.Result, end.At
+	for _, n := range l.r.Needs {
+		if n.Result != "pass" {
+			l.r.Result = "fail"
+		}
 	}
-	return os.WriteFile(filepath.Join(l.sandbox.Dir, "evidence", "summary.json"), text, 0o600)
+	if end.Problems != "" {
+		l.r.Problems = strings.Split(end.Problems, "\n")
+	}
+	return l.r
 }
 
 // prepare finds the code and the image before the zone costs money.
@@ -220,7 +206,7 @@ func (l *live) behaviour(ctx context.Context) error {
 // fixture runs TestLive, and reads its result.
 func (l *live) fixture(ctx context.Context) error {
 	fmt.Fprintln(l.out, "# R3 and R5: fixture, interruption, next deletion, and restores")
-	file := filepath.Join(l.sandbox.Dir, "evidence", "live.json")
+	file := filepath.Join(l.sandbox.Dir, base.EvidenceDir, "live.json")
 	env := []string{"RETENTION_LIVE=" + file, "RETENTION_TEST_IMAGE=" + l.r.ImageID}
 	if l.encrypted {
 		env = append(env, "RETENTION_ENCRYPTED=1")
@@ -253,11 +239,11 @@ func (l *live) need(id string, pass bool, detail string) {
 // test starts Go tests with the zone in their environment, and saves their output.
 func (l *live) test(ctx context.Context, log string, count int, limit time.Duration, pkg, run string, env ...string) (string, error) {
 	env = append(env, "BUNNY_S3_ENDPOINT="+retention.Host, "BUNNY_S3_ZONE="+l.sandbox.Book.Name, "BUNNY_S3_KEY="+l.key)
-	text, err := retention.GoTest(ctx, l.repo, l.sandbox.Book.Name, l.key, l.out, count, limit, pkg, run, env...)
-	return text, errors.Join(err, os.WriteFile(filepath.Join(l.sandbox.Dir, "evidence", log), []byte(text), 0o600))
+	text, err := gotest.Run(ctx, l.repo, l.sandbox.Book.Name, l.key, l.out, count, limit, pkg, run, env...)
+	return text, errors.Join(err, os.WriteFile(filepath.Join(l.sandbox.Dir, base.EvidenceDir, log), []byte(text), 0o600))
 }
 
-func sandbox(cli drill.Process, profile, dir string, out io.Writer) retention.Sandbox {
-	return retention.Sandbox{CLI: cli, Time: drill.Normal, Shape: drill.Recorded, Profile: profile, Dir: dir,
+func sandbox(cli base.Process, profile, dir string, out io.Writer) retention.Sandbox {
+	return retention.Sandbox{CLI: cli, Time: base.Normal, Shape: base.Recorded, Profile: profile, Dir: dir, Local: docker.RemoveRun,
 		Log: func(text string) { fmt.Fprintln(out, text) }}
 }

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
@@ -43,8 +43,8 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	r := &rig{t: t, bin: t.TempDir(), zones: map[string]string{"5": "customer-files"}, before: func(string) {}, fault: func() bool { return true }}
 	r.live = live{image: image, repo: t.TempDir(), out: &r.log, pause: time.Millisecond}
-	r.sandbox = retention.Sandbox{CLI: r, Shape: drill.Recorded, Profile: "default", Dir: filepath.Join(t.TempDir(), "run"), Log: func(s string) { fmt.Fprintln(&r.log, s) },
-		Time: drill.Timing{Poll: time.Millisecond, Work: time.Minute, Cleanup: time.Minute, Call: time.Minute, Change: time.Minute,
+	r.sandbox = retention.Sandbox{CLI: r, Shape: base.Recorded, Profile: "default", Dir: filepath.Join(t.TempDir(), "run"), Log: func(s string) { fmt.Fprintln(&r.log, s) },
+		Time: base.Timing{Poll: time.Millisecond, Work: time.Minute, Cleanup: time.Minute, Call: time.Minute, Change: time.Minute,
 			Ready: 10 * time.Second, Gone: 10 * time.Second, Late: 20 * time.Millisecond, Looks: 3}}
 	r.connect = func(name, key string) (*retention.Zone, error) {
 		server, err := s3.Start(name, key, "")
@@ -93,13 +93,13 @@ func (r *rig) evidence(l retention.Live) {
 
 // Run is the CLI. A stopped command gives no answer. Nothing must stop a command that changes
 // something, because nobody knows then if it had its effect.
-func (r *rig) Run(ctx context.Context, dir string, args []string) (drill.Reply, error) {
+func (r *rig) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	line := strings.Join(args, " ")
 	r.calls = append(r.calls, line)
 	r.before(line)
 	if ctx.Err() != nil && (strings.HasPrefix(line, "storage zones create ") || strings.HasPrefix(line, "storage zones delete ")) {
 		r.t.Errorf("the end of the run cuts %q", line)
-		return drill.Reply{}, ctx.Err()
+		return base.Reply{}, ctx.Err()
 	}
 	var out string
 	switch {
@@ -108,7 +108,7 @@ func (r *rig) Run(ctx context.Context, dir string, args []string) (drill.Reply, 
 	case strings.HasPrefix(line, "storage zones list "):
 		var items []string
 		for id, name := range r.zones {
-			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":"DE","Password":%q}`, id, name, password))
+			items = append(items, fmt.Sprintf(`{"Id":%s,"Name":%q,"Region":"DE","Password":%q,"PullZones":[]}`, id, name, password))
 		}
 		out = "[" + strings.Join(items, ",") + "]"
 	case strings.HasPrefix(line, "storage zones create "):
@@ -116,7 +116,7 @@ func (r *rig) Run(ctx context.Context, dir string, args []string) (drill.Reply, 
 	case strings.HasPrefix(line, "storage zones credentials 77 "):
 		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=de\n", r.zones["77"], password, retention.Host)
 		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(text), 0o600); err != nil {
-			return drill.Reply{}, err
+			return base.Reply{}, err
 		}
 	case strings.HasPrefix(line, "storage zones delete 77 --force "):
 		if !r.fault() {
@@ -129,7 +129,7 @@ func (r *rig) Run(ctx context.Context, dir string, args []string) (drill.Reply, 
 	default:
 		r.t.Errorf("a command that is not planned: %s", line)
 	}
-	return drill.Reply{Out: []byte(out)}, ctx.Err()
+	return base.Reply{Out: []byte(out)}, ctx.Err()
 }
 
 // clean proves that the zone of the run is gone, that the other zone stays, and that no
@@ -299,6 +299,24 @@ func TestFrame(t *testing.T) {
 		}
 	})
 
+	t.Run("zone stays", func(t *testing.T) {
+		r := newRig(t)
+		r.sandbox.Time.Gone = 50 * time.Millisecond
+		r.before = func(line string) {
+			if strings.Contains(strings.Join(r.calls, "\n"), "storage zones delete ") {
+				r.zones["77"] = r.sandbox.Book.Name
+			}
+		}
+		err := r.run(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "NOT REMOVED: zone "+r.sandbox.Book.Name+", ID \"77\"") {
+			t.Errorf("got %v", err)
+		}
+		s := r.summary()
+		if r2 := s["needs"].(map[string]any)["R2"].(map[string]any); s["result"] != "fail" || r2["result"] != "fail" {
+			t.Errorf("got %v", s)
+		}
+	})
+
 	t.Run("password in the evidence", func(t *testing.T) {
 		r := newRig(t)
 		r.evidence(retention.Live{Trouble: []string{password}})
@@ -312,4 +330,19 @@ func TestFrame(t *testing.T) {
 			t.Error("the evidence with the password is saved")
 		}
 	})
+}
+
+// TestFolder refuses a folder below settings of the CLI, because the CLI looks there too.
+func TestFolder(t *testing.T) {
+	for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
+		r := newRig(t)
+		above := t.TempDir()
+		if err := errors.Join(os.WriteFile(filepath.Join(above, name), nil, 0o600), os.Mkdir(filepath.Join(above, "runs"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		r.sandbox.Dir = filepath.Join(above, "runs", "run")
+		if err := r.run(t.Context()); err == nil || !strings.Contains(err.Error(), name) || len(r.calls) > 0 {
+			t.Errorf("%s: %v after %q", name, err, r.calls)
+		}
+	}
 }

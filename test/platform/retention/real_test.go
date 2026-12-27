@@ -215,9 +215,9 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 	insert(1)
 	arrived(t, c)
 	f.Moments = []Moment{
-		{"oldest", query(t, c, `select to_char((at + interval '1 minute') at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from days where day = `+strconv.Itoa(base)),
-			query(t, c, "select string_agg(day::text, ' ' order by day) from days where day <= "+strconv.Itoa(base))},
-		{"newest", "", query(t, c, rows)},
+		{Name: "oldest", Target: query(t, c, `select to_char((at + interval '1 minute') at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from days where day = `+strconv.Itoa(base)),
+			Rows: query(t, c, "select string_agg(day::text, ' ' order by day) from days where day <= "+strconv.Itoa(base))},
+		{Name: "newest", Rows: query(t, c, rows)},
 	}
 	shell(t, c, "pg_ctl -D "+data+" -w -m fast stop >/dev/null")
 	f.Journal = []byte(shell(t, c, "cat "+data+".backup/journal.json"))
@@ -234,7 +234,7 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 		t.Fatal(err, info)
 	}
 	for _, b := range answer[0].Backup {
-		f.Backups = append(f.Backups, Backup{b.Label, b.Archive.Start, time.Unix(b.Timestamp.Start, 0).UTC(), time.Unix(b.Timestamp.Stop, 0).UTC()})
+		f.Backups = append(f.Backups, Backup{Label: b.Label, First: b.Archive.Start, Start: time.Unix(b.Timestamp.Start, 0).UTC(), Stop: time.Unix(b.Timestamp.Stop, 0).UTC()})
 	}
 	content := map[string][]byte{}
 	for full := range store.Objects() {

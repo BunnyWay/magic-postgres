@@ -1,3 +1,9 @@
+// Package retention proves the deletion of old backups on one isolated place in
+// Bunny Storage. The program in the folder inside turns the deletion on for exactly
+// one fixture. TestProduct uses the normal program of the image.
+//
+// The local tests use the S3 stand-in. README.md has the state of the tests on Bunny
+// Storage.
 package retention
 
 import (
@@ -11,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/history"
 )
 
 // maxSkew is the largest difference between the clock of a request and ours. S3
@@ -53,7 +61,7 @@ func (g *Gate) Deletions() int {
 }
 
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFile))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, history.MaxFile))
 	if err != nil {
 		return
 	}
@@ -145,7 +153,7 @@ func (g *Gate) deletion(keys []string) (reason string) {
 	}
 	for _, key := range keys {
 		name, ok := strings.CutPrefix(key, g.Fixture.Root())
-		if !ok || !g.Selection.deletes(name) {
+		if !ok || !deletes(g.Selection, name) {
 			return fmt.Sprintf("the deletion of %q", key)
 		}
 	}
@@ -154,7 +162,7 @@ func (g *Gate) deletion(keys []string) (reason string) {
 
 // deletes tells if a file is old. The marker of an empty folder is old if each file
 // of this folder is old.
-func (s Selection) deletes(name string) bool {
+func deletes(s Selection, name string) bool {
 	old := false
 	for _, o := range s.Delete {
 		old = old || o.Key == name || strings.HasSuffix(name, "/") && strings.HasPrefix(o.Key, name)

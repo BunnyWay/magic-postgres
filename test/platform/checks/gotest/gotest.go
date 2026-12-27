@@ -1,4 +1,5 @@
-package retention
+// Package gotest starts Go tests of this repository for a live test tool.
+package gotest
 
 import (
 	"bufio"
@@ -16,10 +17,10 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 )
 
-// GoTest starts Go tests of this repository, and returns their output without the secret. out also
+// Run starts Go tests, and returns their output without the secret. out also
 // gets each line, if it is not nil. id is the run that starts them. After an error or a signal,
 // everything of this run in Docker goes.
-func GoTest(ctx context.Context, repo, id, secret string, out io.Writer, count int, limit time.Duration, pkg, run string, env ...string) (string, error) {
+func Run(ctx context.Context, repo, id, secret string, out io.Writer, count int, limit time.Duration, pkg, run string, env ...string) (string, error) {
 	// A killed test does not remove its files.
 	temp, err := os.MkdirTemp("", id+"-")
 	if err != nil {

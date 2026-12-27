@@ -61,6 +61,15 @@ type Resource struct {
 	Other string    `json:"other_volume,omitempty"`
 	Pod   string    `json:"pod,omitempty"`
 	Began time.Time `json:"began,omitzero"`
+	// Absent has the looks, one after the other, that proved the end. It is not in the ledger.
+	Absent []Look `json:"-"`
+}
+
+// Look is one list of all apps or zones of the account.
+type Look struct {
+	At time.Time
+	// Listed is how many the account has.
+	Listed int
 }
 
 var (

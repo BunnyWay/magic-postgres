@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/history"
 )
 
 // zonePattern keeps the test away from the zones of all other runs. runZone is the zone of the
@@ -50,7 +52,7 @@ type Inventory struct {
 // Plan checks all inputs, and returns the dry run. It connects to nothing, and
 // writes nothing.
 func Plan(path string, now time.Time) (string, error) {
-	text, err := readFile(path)
+	text, err := history.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -69,7 +71,7 @@ func Plan(path string, now time.Time) (string, error) {
 			return "", errors.New("zone: it exists already, so it is not a new sandbox")
 		}
 	}
-	f, _, err := Load(s.Fixture)
+	f, _, err := history.Load(s.Fixture)
 	if err != nil {
 		return "", err
 	}
@@ -85,7 +87,7 @@ func Plan(path string, now time.Time) (string, error) {
 	line("Dry run. Nothing starts, and nothing is saved.\n")
 	line("Place: %s/%s", s.Zone, f.Root())
 	line("Image: %s", f.Image)
-	line("Fixture: %s, with %d files. Usable until %s.", f.ID, len(f.Objects), f.Deadline().Add(-spare).UTC().Format(time.RFC3339))
+	line("Fixture: %s, with %d files. Usable until %s.", f.ID, len(f.Objects), f.Deadline().Add(-history.Spare).UTC().Format(time.RFC3339))
 	line("Delete: %d files, with the backups %s.", len(selection.Delete), strings.Join(selection.Old, ", "))
 	line("Keep: %d files without a change. The oldest backup is %s.", len(selection.Keep), selection.Base.Label)
 	line("Restore after the interruption, and again after the end:")

@@ -56,6 +56,9 @@ The live tools share these parts. Use them, and do not write a copy:
 | The runner: starts the CLI with a time limit, looks for secrets, asks the tool if a command is permitted, and sends a long script in parts | `test/platform/base/README.md` |
 | `Ledger`: the names of all resources, on the disk before each creation. `Session`: creates and proves them, and does the cleanup. | `test/platform/base/README.md` |
 | `Sum`: the sum of the texts with the commands for a customer. Each shared check is one folder in `test/platform/checks`. | `test/platform/checks/guides/guides.go` |
+| `Fixture`: backups from past days, and the rule for the old ones | `test/platform/checks/history/history.go` |
+| `files.Zone`: reads and compares all files of a storage zone. The tool gives the right to write. | `test/platform/checks/files/files.go` |
+| `gotest.Run`: starts Go tests for a live tool, and removes their containers | `test/platform/checks/gotest/gotest.go` |
 
 ## Which tests to run
 

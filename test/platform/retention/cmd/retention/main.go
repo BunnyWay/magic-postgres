@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,8 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/docker"
-	drill "github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 )
 
@@ -48,7 +46,7 @@ func run(args []string, out, problems io.Writer) int {
 		fmt.Fprintln(problems, "retention:", err)
 		return 1
 	}
-	var cli drill.Process
+	var cli base.Process
 	var dir, profile string
 	zone := func() {
 		flags.StringVar(&dir, "dir", "", "folder of the run, with an absolute path")
@@ -87,7 +85,7 @@ func run(args []string, out, problems io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintln(out, "result=pass evidence="+filepath.Join(dir, "evidence", "summary.json"))
+		fmt.Fprintln(out, "result=pass evidence="+filepath.Join(dir, base.EvidenceDir, "summary.json"))
 		return 0
 	case "cleanup":
 		if zone(); !parsed() {
@@ -97,7 +95,7 @@ func run(args []string, out, problems io.Writer) int {
 		if err := s.Load(); err != nil {
 			return fail(err)
 		}
-		if err := errors.Join(docker.RemoveRun(s.Book.Name), s.Remove(ctx)); err != nil {
+		if err := s.Remove(ctx); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(out, "cleanup=complete")

@@ -56,7 +56,7 @@ func firstKept(t *testing.T, f Fixture, at int, rows string) Moment {
 	if age := time.Since(first); age > kept || age < kept-time.Hour {
 		t.Fatalf("%s is not in the first kept hour", first)
 	}
-	return Moment{"first kept", first.Format(time.RFC3339), rows}
+	return Moment{Name: "first kept", Target: first.Format(time.RFC3339), Rows: rows}
 }
 
 // TestProduct has backups from the last 34 days, made with a wrong clock. The normal

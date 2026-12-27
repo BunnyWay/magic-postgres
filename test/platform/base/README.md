@@ -44,7 +44,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | `Frame` | Does the test with a time limit. Then it always does the cleanup, and saves the evidence of the tool. |
 | `Step`, `Until` | One part of the test with its facts, and looks that repeat until a limit |
 | `Version` | Proves the version of the CLI. Each tool calls it before its first command. |
-| `Own` | For a tool with its own form of the ledger, or with several apps and zones: it saves and lists the resources itself. The [quick start](../quickstart/README.md) uses it. |
+| `Own` | For a tool with its own form of the ledger, or with several apps and zones: it saves and lists the resources itself. The [quick start](../quickstart/README.md) and the [retention tool](../retention/README.md) use it. |
 | `Apart` | Proves that a folder is not in a repository, or below settings of the CLI |
 | `Private` | Writes `bunny.jsonc` and `.env` in the private folder. A secret without a value gets a random one. |
 
@@ -88,7 +88,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 1. It deletes the private folder.
 2. It waits for each resource that a command without an answer can still create.
 3. It looks before each deletion, and deletes only an exact ID from the ledger. `Permit` must accept the command.
-4. Several looks prove the end. For an app, the CLI must also answer 404 for this ID, and show no volume.
+4. Several looks prove the end. For an app, the CLI must also answer 404 for this ID, and show no volume. `Absent` of the resource keeps the times of these looks.
 
 With `Own`, the tool can read an app directly before its deletion, and gives one more proof of its end. The cleanup then sends only the deletion, and no stop before it. `CleanupWith` is `Cleanup` for such a tool.
 
@@ -107,15 +107,15 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base |
-|---|---|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 |
-| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 |
-| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 |
-| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 |
-| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base |
+|---|---|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 |
 
-The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller.
+The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill.
