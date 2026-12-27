@@ -268,7 +268,10 @@ func (r *run) lock() (func(), error) {
 		f.Close()
 		return nil, errors.New("a different process uses this run")
 	}
-	return func() { f.Close() }, nil
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // A child between fork and exec has the file too.
+		f.Close()
+	}, nil
 }
 
 func (r *run) save() error {
@@ -382,7 +385,10 @@ func (r *run) noCredential(ctx context.Context) error {
 	return errors.New("the image needs the registry of Docker Hub without a login. Nothing started")
 }
 
-// find returns the ID of a resource in the complete list, or nothing.
+var errTwice = errors.New("more than one app or zone has this name. A person must look at it")
+
+// find returns the ID of a resource in the complete list, or nothing. With two of the same name,
+// nobody knows which one is from this run, so it selects none.
 func (r *run) find(ctx context.Context, x *Resource) (string, error) {
 	op, args := platform.ListApps, []string{"apps", "list"}
 	if x.Kind == platform.Zone {
@@ -396,15 +402,19 @@ func (r *run) find(ctx context.Context, x *Resource) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	found := ""
 	for _, y := range list {
 		if y.Name == x.Name || x.ID != "" && y.ID == x.ID {
 			if y.Name != x.Name || x.ID != "" && y.ID != x.ID {
 				return "", fmt.Errorf("%s: the name and the ID do not belong together. A person must look at it", x.Name)
 			}
-			return y.ID, nil
+			if found != "" {
+				return "", fmt.Errorf("%s: %w", x.Name, errTwice)
+			}
+			found = y.ID
 		}
 	}
-	return "", nil
+	return found, nil
 }
 
 func (r *run) volumes(ctx context.Context, x *Resource) (ids []string, err error) {
@@ -421,12 +431,16 @@ func (r *run) volumes(ctx context.Context, x *Resource) (ids []string, err error
 	return ids, nil
 }
 
-// until looks again until look is true. The error is the one of the last look.
+// until looks again until look is true. The error is the one of the last look. A second resource
+// with the same name does not go away, so it stops at once.
 func (r *run) until(ctx context.Context, limit time.Duration, what string, look func() (bool, error)) error {
 	for end := time.Now().Add(limit); ; {
 		ok, err := look()
 		if ok && err == nil {
 			return nil
+		}
+		if errors.Is(err, errTwice) {
+			return err
 		}
 		if ctx.Err() != nil {
 			return fmt.Errorf("stopped during the wait for %s", what)
@@ -1018,10 +1032,12 @@ func (r *run) nothingLeft(ctx context.Context, x *Resource) error {
 	var no struct {
 		Status int `json:"status"`
 		Error  struct {
+			Title    string `json:"title"`
 			Instance string `json:"instance"`
 		} `json:"error"`
 	}
-	if code != platform.NotFoundCode || json.Unmarshal(out, &no) != nil || no.Status != 404 || no.Error.Instance != "/v3/apps/"+x.ID {
+	if code != platform.NotFoundCode || json.Unmarshal(out, &no) != nil || no.Status != 404 ||
+		no.Error.Title != "Not Found" || no.Error.Instance != "/v3/apps/"+x.ID {
 		return errors.New("the platform does not say that the app is gone")
 	}
 	ids, err := r.volumes(ctx, x)

@@ -46,7 +46,7 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 - **Two instances:** after a change of a setting, the old and the new instance exist for about 25 seconds. `apps console` then ends with `Pass --pod`, or asks which one. The tool tries again.
 - **Restarts of the app:** the test app stops if it cannot connect. In the live runs, it connected 45 seconds to 2 minutes after the creation of the user or the change of the password.
 - **Secrets** are only in `private` in the folder of the run, with the mode 600. The cleanup deletes it first. The log does not show them.
-- **Names:** each name has the random ID of the run. The tool proves that a name is free before it creates something. The cleanup refuses a ledger with a different name.
+- **Names:** each name has the random ID of the run. The tool proves that a name is free before it creates something. The cleanup refuses a ledger with a different name. If two apps or two zones have one name, the tool deletes none of them, and a person must look.
 - **Cleanup:** three looks in a row must prove the end. No list has the app or the zone, the app gives 404, and its list of volumes is empty.
 
 The evidence is `evidence/summary.json`, with the digest, the version of the CLI, and the SHA-256 of the text. The text is the README, the guide, both templates, and `check.sh`. A change of the text during the run is a failure. `not_proven` names the open parts.

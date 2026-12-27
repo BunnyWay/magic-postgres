@@ -2,15 +2,19 @@ package quickstart
 
 import (
 	"bufio"
+	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -28,13 +32,21 @@ type fakeApp struct {
 
 type account struct {
 	Apps  map[string]*fakeApp
-	Zones map[string]string // The name and the key.
+	Zones map[string]string // The name and the key. A second zone has a word before the name.
 	Calls []string
 }
 
 func TestMain(m *testing.M) {
 	if home := os.Getenv("STANDIN"); home != "" {
 		os.Exit(bunny(home, os.Args[1:]))
+	}
+	if home := os.Getenv("QUICKSTART_TOOL"); home != "" { // The tool in its own process, for a kill.
+		must(0, os.WriteFile(filepath.Join(home, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600))
+		c := config(home)
+		c.Log = os.Stdout
+		_, err := Run(context.Background(), c)
+		fmt.Println("the tool was not killed:", err)
+		os.Exit(1)
 	}
 	os.Exit(m.Run())
 }
@@ -60,6 +72,8 @@ func change(home string, do func(*account)) *account {
 	must(0, os.WriteFile(path, must(json.Marshal(a)), 0o600))
 	return a
 }
+
+func zoneID(name string) string { return strconv.Itoa(100 + len(name)) }
 
 func variables(path string) map[string]string {
 	values := map[string]string{}
@@ -97,9 +111,21 @@ func bunny(home string, args []string) (code int) {
 	is := func(words string) bool { return strings.HasPrefix(all+" ", words+" ") }
 	fail := func(text string) int { fmt.Fprintln(os.Stderr, "✖", text); return 1 }
 	print := func(v any) int { fmt.Println(string(must(json.Marshal(v)))); return 0 }
-	if first, rest, _ := strings.Cut(mode, ":"); first == "fail" && is(rest) {
-		change(home, func(a *account) { a.Calls = append(a.Calls, all) })
-		return fail("an unexpected error")
+	hang := func() int { time.Sleep(time.Minute); return 1 } // The tool kills the command at its limit.
+	if first, rest, _ := strings.Cut(mode, ":"); (first == "fail" || first == "fail once" || first == "hang once") && is(rest) {
+		again := false
+		change(home, func(a *account) {
+			again = slices.ContainsFunc(a.Calls, func(call string) bool { return strings.HasPrefix(call, rest+" ") })
+			if first == "fail" || !again {
+				a.Calls = append(a.Calls, all)
+			}
+		})
+		if first == "hang once" && !again {
+			return hang()
+		}
+		if first == "fail" || !again {
+			return fail("an unexpected error")
+		}
 	}
 	var link struct{ ID string }
 	if text, err := os.ReadFile(".bunny/app.json"); err == nil {
@@ -119,30 +145,35 @@ func bunny(home string, args []string) (code int) {
 			print([]any{map[string]any{"id": 7, "hostname": "docker.io", "username": nil, "public": true}, map[string]any{"id": 42, "hostname": "ghcr.io", "username": "robot", "public": false}})
 		case is("apps list"):
 			list := []any{map[string]string{"id": "foreign", "name": "production", "status": "active"}}
-			for _, x := range a.Apps {
+			for _, id := range slices.Sorted(maps.Keys(a.Apps)) {
+				x := a.Apps[id]
 				list = append(list, map[string]string{"id": x.ID, "name": x.Name, "status": "active"})
 			}
 			print(list)
 		case is("storage zones list"):
 			list := []any{map[string]any{"Id": 1, "Name": "production", "Region": "DE", "Password": "foreign-key"}}
-			for name := range a.Zones {
-				list = append(list, map[string]any{"Id": 100 + len(name), "Name": name, "Region": "DE"})
+			for _, name := range slices.Sorted(maps.Keys(a.Zones)) {
+				shown := strings.TrimPrefix(strings.TrimPrefix(name, "first-"), "second-")
+				list = append(list, map[string]any{"Id": 100 + len(name), "Name": shown, "Region": "DE"})
 			}
 			print(list)
 		case is("storage zones create"):
 			a.Zones[args[3]] = "key-" + strings.Repeat("0a1b", 8)
+			if prefix := map[string]string{"second zone": "second-", "second zone is first": "first-"}[mode]; prefix != "" {
+				a.Zones[prefix+args[3]] = "key"
+			}
 			fmt.Println("created, with the password", a.Zones[args[3]])
 		case is("storage zones credentials"):
 			fmt.Printf("Endpoint           https://de-s3.example.com\nRegion             de\nAccess Key ID      %s\nSecret Access Key  %s\n", args[3], a.Zones[args[3]])
 		case is("storage zones delete"):
 			for name := range a.Zones {
-				if fmt.Sprint(100+len(name)) == args[3] && len(a.Apps) == 0 {
+				if zoneID(name) == args[3] && len(a.Apps) == 0 && mode != "zone stays" {
 					delete(a.Zones, name)
 				}
 			}
 		case is("apps volumes list"):
 			list := []any{}
-			if app != nil {
+			if app != nil || mode == "volume stays" {
 				list = append(list, map[string]string{"id": "v-" + id})
 			}
 			print(list)
@@ -150,16 +181,26 @@ func bunny(home string, args []string) (code int) {
 			if app := a.Apps[filepath.Base(args[2])]; app != nil {
 				print(map[string]string{"id": app.ID})
 			} else {
-				print(map[string]any{"status": 404, "error": map[string]any{"title": "Not Found", "status": 404, "instance": "/v3/apps/" + filepath.Base(args[2])}})
+				title, instance := "Not Found", "/v3/apps/"+filepath.Base(args[2])
+				switch mode {
+				case "404 for a different app":
+					instance = "/v3/apps/other"
+				case "404 with a different title":
+					title = "Route Not Found"
+				}
+				print(map[string]any{"status": 404, "error": map[string]any{"title": title, "status": 404, "instance": instance}})
 				code = 1
 			}
 		case is("apps delete"):
 			if mode != "left" {
 				delete(a.Apps, id)
 			}
+			if mode == "new app" && app != nil {
+				a.Apps["new-"+app.Name] = &fakeApp{ID: "new-" + app.Name, Name: app.Name}
+			}
 		case is("apps deploy"):
 			if mode != "no-dry-run" {
-				code = deploy(a, slices.Contains(args, "--dry-run"))
+				code = deploy(a, slices.Contains(args, "--dry-run"), mode)
 			}
 		case app == nil:
 			code = fail("no app")
@@ -195,10 +236,22 @@ func bunny(home string, args []string) (code int) {
 	if mode == "wait" && is("apps deploy --container") {
 		must(0, os.WriteFile(filepath.Join(home, "deployed"), nil, 0o600))
 	}
+	if mode == "kill" && is("apps deploy --container") {
+		must(0, syscall.Kill(must(strconv.Atoi(string(must(os.ReadFile(filepath.Join(home, "pid")))))), syscall.SIGKILL))
+		syscall.Kill(0, syscall.SIGKILL) // Also the shell of this command, so nothing writes after the kill.
+	}
+	if first, rest, _ := strings.Cut(mode, ":"); is(rest) { // The command did its work.
+		switch first {
+		case "lose":
+			return fail("no answer")
+		case "hang":
+			return hang()
+		}
+	}
 	return code
 }
 
-func deploy(a *account, dry bool) int {
+func deploy(a *account, dry bool, mode string) int {
 	text := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAll(must(os.ReadFile("bunny.jsonc")), nil)
 	var file struct {
 		App struct {
@@ -236,6 +289,11 @@ func deploy(a *account, dry bool) int {
 	}
 	x.Admin = x.Env["db"]["POSTGRES_PASSWORD"]
 	a.Apps[x.ID] = x
+	if prefix := map[string]string{"second app": "second-", "second app is first": "first-"}[mode]; prefix != "" {
+		second := *x // The list has the order of the IDs, so it is after or before the app "id-".
+		second.ID = prefix + x.Name
+		a.Apps[second.ID] = &second
+	}
 	must(0, os.MkdirAll(".bunny", 0o700))
 	must(0, os.WriteFile(".bunny/app.json", must(json.Marshal(map[string]string{"id": x.ID})), 0o600))
 	return 0
