@@ -4,6 +4,7 @@
  "case": "production",
  "cleanup": "complete",
  "image": "IMAGE",
+ "default_access": "proven",
  "denial_from_second_computer": "not-tested",
  "endpoint_end": "removed",
  "passed_steps": [

@@ -24,13 +24,20 @@ const (
 		` -c "select 'rule_' || row_number() over (order by line_number) || '=' || type || '_' || address || '_' || netmask || '_' || auth_method from pg_hba_file_rules where type <> 'local'"`
 )
 
-// rules are the only correct rules for the network: the pod and one address, each with
-// TLS and the password.
+// everybody is the default of ALLOWED_IPS in the image.
+const everybody = "0.0.0.0/0"
+
+// rules are the only correct rules for the network: the pod and one address, or everybody.
+// Each one needs TLS and the password.
 func rules(allow string) map[string]string {
+	mask := "255.255.255.255"
+	if allow == everybody {
+		allow, mask = "0.0.0.0", "0.0.0.0"
+	}
 	return map[string]string{
 		"rule_1": "hostssl_127.0.0.1_255.255.255.255_scram-sha-256",
 		"rule_2": "hostssl_::1_ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff_scram-sha-256",
-		"rule_3": "hostssl_" + allow + "_255.255.255.255_scram-sha-256",
+		"rule_3": "hostssl_" + allow + "_" + mask + "_scram-sha-256",
 	}
 }
 

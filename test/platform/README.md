@@ -4,7 +4,7 @@ One command does all live tests of a release on one image. It starts the tools o
 
 ## Live tests of a release
 
-**State: tested with stand-ins only.** Each tool ran live alone, but nobody ran the complete command yet. The script for the second computer of `tls` is new too.
+**State: tested with stand-ins only.** Each tool ran live alone, but nobody ran the complete command yet. The script for the second computer of `tls/outside` and `certificate/production` is new too.
 
 [`live/tests`](live/tests) is the list. Each test is one file, with its runs, gate, command, needs, usual time, and cost. **The tests check the logic, and not the speed.**
 
@@ -95,7 +95,7 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 
 ### Certificates
 
-`certificate` has five runs: `staging`, `domain`, `production`, `no-port-80`, and `renewal`. No extra option is necessary. `production` starts only after `staging` passed. The case `production-renewal` of the tool takes 4 days, and is not in the list. See [tls](tls/README.md#automatic-certificate).
+`certificate` has five runs: `staging`, `domain`, `production`, `no-port-80`, and `renewal`. No extra option is necessary. `production` starts only after `staging` passed. It also proves the access without `ALLOWED_IPS`, so its port is open to everybody with the password for some minutes. The case `production-renewal` of the tool takes 4 days, and is not in the list. See [tls](tls/README.md#automatic-certificate).
 
 ### By hand
 

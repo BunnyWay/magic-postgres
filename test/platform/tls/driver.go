@@ -85,6 +85,9 @@ type Summary struct {
 	// server sees the real address of a client.
 	Denial   string `json:"denial_from_second_computer"`
 	SourceIP string `json:"source_ip_preserved"`
+	// Default is only for the case production: everybody with the password can connect to an app
+	// without ALLOWED_IPS, and only with TLS.
+	Default string `json:"default_access,omitzero"`
 	// Change is the change of an own certificate in files, without a stop of Postgres.
 	Change string `json:"certificate_change,omitzero"`
 	// Renewal is only for the case production-renewal.
@@ -136,6 +139,9 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			return s, err
 		}
 	}
+	if d.Case == Production && spec.Witness > 0 && witness.CheckKey(spec.WitnessKey) != nil {
+		return s, platform.Plain("witness_key: give the public key of the second computer. The command ./witness -key key shows it there. Without it, the password would be readable")
+	}
 	if d.Case == Renewal {
 		if err := spec.Authority.check(); err != nil {
 			return s, err
@@ -183,6 +189,9 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	s = Summary{Class: d.Class, Case: d.Case, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
 	if d.Case != "" {
 		s.Denial, s.NotProven = "not-tested", notProvenACME[d.Case]
+		if d.Case == Production {
+			s.Default = "not-proven"
+		}
 	} else {
 		s.Change = "not-proven"
 	}
@@ -203,7 +212,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			s.Cleanup = "incomplete"
 		}
 		s.Result = Partial
-		if s.Denial == "proven" || d.Case != "" {
+		if s.Denial == "proven" || d.Case != "" && s.Default != "not-proven" {
 			s.Result = Pass
 		}
 		if err = errors.Join(err, left); err != nil {
@@ -242,6 +251,7 @@ func (d *Driver) test(ctx context.Context) error {
 	var password, system string
 	var files own
 	defer func() { files.close() }()
+	plain, wrong := d.refusals(ctx)
 	if err := d.follow([]task{
 		{"Deploy the private app", func() (_ map[string]string, err error) {
 			password, err = d.deploy(ctx)
@@ -269,20 +279,9 @@ func (d *Driver) test(ctx context.Context) error {
 		{"The client refuses a different authority and a different name", func() (map[string]string, error) {
 			return nil, d.controls(ctx)
 		}},
-		{"The server refuses a connection without TLS", func() (map[string]string, error) {
-			return nil, d.expect(ctx, NeedsTLS, func() (Outcome, error) {
-				o, _, err := d.peer.Knock(ctx, d.Dial, false)
-				return o, err
-			})
-		}},
-		{"The server refuses a wrong password with TLS", func() (map[string]string, error) {
-			return nil, d.expect(ctx, WrongPassword, func() (Outcome, error) {
-				_, o, _, err := login(ctx, d.peer, d.Dial, randomHex(24))
-				return o, err
-			})
-		}},
+		plain, wrong,
 		{"The list refuses the second computer", func() (map[string]string, error) {
-			denied, err := d.witness(ctx)
+			denied, err := d.witness(ctx, "")
 			if err != nil {
 				return nil, err
 			}
@@ -394,7 +393,26 @@ func (d *Driver) enter(ctx context.Context, password, system string) (map[string
 		}
 		return nil
 	})
-	return map[string]string{"system_id": s.system, "tls": s.tls, "address_seen_by_server": "exactly the one on the list", "postgres_start": s.started}, err
+	seen := "exactly the one on the list"
+	if d.allow() == everybody {
+		seen = "exactly the one of this computer"
+	}
+	return map[string]string{"system_id": s.system, "tls": s.tls, "address_seen_by_server": seen, "postgres_start": s.started}, err
+}
+
+// refusals are the same with a list and with the default of the image.
+func (d *Driver) refusals(ctx context.Context) (plain, wrong task) {
+	return task{"The server refuses a connection without TLS", func() (map[string]string, error) {
+		return nil, d.expect(ctx, NeedsTLS, func() (Outcome, error) {
+			o, _, err := d.peer.Knock(ctx, d.Dial, false)
+			return o, err
+		})
+	}}, task{"The server refuses a wrong password with TLS", func() (map[string]string, error) {
+		return nil, d.expect(ctx, WrongPassword, func() (Outcome, error) {
+			_, o, _, err := login(ctx, d.peer, d.Dial, randomHex(24))
+			return o, err
+		})
+	}}
 }
 
 // controls show that the check of the server can fail. They send no password.

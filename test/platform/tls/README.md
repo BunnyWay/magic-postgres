@@ -4,10 +4,12 @@ One disposable app gets a public Anycast address for a short time. The run prove
 
 The package has two commands:
 
-- `tls run` proves `ALLOWED_IPS` with an own certificate and a second computer, and then the [change of this certificate](#change-of-the-own-certificate). **It passed on Magic Containers with earlier images.** A new digest needs its own run.
-- `tls acme` proves the [automatic certificate](#automatic-certificate) in six cases. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
+- `tls run` proves the restriction with `ALLOWED_IPS`, with an own certificate and a second computer, and then the [change of this certificate](#change-of-the-own-certificate). **It passed on Magic Containers with earlier images.** A new digest needs its own run.
+- `tls acme` proves the [automatic certificate](#automatic-certificate) in six cases. Its case `production` also proves the [default access](#default-access), without `ALLOWED_IPS`. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
 
 ## What it proves
+
+The app has its list from the first deploy on, so its port is never open to everybody.
 
 | Step | Proof |
 |---|---|
@@ -90,7 +92,7 @@ The [command for all live tests](../README.md#live-tests-of-a-release) also does
 
 1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds the small program `witness` from the source. The source goes there in about 30 parts, because a command of `apps console` has 1024 bytes at most. The upload and the build take about a minute, before the port opens.
 2. It writes the specification, and starts `tls run`. The port is open for about 2 minutes.
-3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a password, a key, or the address of a client.
+3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a readable password, a key, or the address of a client. Only for the [default access](#default-access), the request has the password, sealed for the second computer.
 4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.
 
 The result is `evidence/tls.json` in the folder of the run.
@@ -103,21 +105,23 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 
 ## Automatic certificate
 
-`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. No second computer is necessary. Only `renewal` has a second app. Each case is one run of the list, with its own evidence. Only `production-renewal` is not in the list.
+`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. Only `production` needs a second computer, and only `renewal` has a second app. Each case is one run of the list, with its own evidence. Only `production-renewal` is not in the list.
 
 | Case | Settings for TLS | Proof |
 |---|---|---|
 | `staging` | `ACME_DIRECTORY`, and the staging roots | Before the certificate, a client logs in with the self-signed one. Then the one of the authority replaces it, and Postgres does not stop. A restart keeps it, and asks for nothing. |
-| `domain` | The same, and `TLS_DOMAIN` | The certificate for the domain arrives without `ALLOWED_IPS`, and port 5432 stays closed. After the list, a client gets this same certificate. |
-| `production` | None | The app of a customer gets a certificate from the production directory. The client uses the root certificates of its system. |
+| `domain` | The same, and `TLS_DOMAIN` | A client gets the certificate for the domain, and Postgres does not stop. |
+| `production` | None, and no `ALLOWED_IPS` | The app of a customer gets a certificate from the production directory. The client uses the root certificates of its system. Then the [default access](#default-access). |
 | `no-port-80` | None, and only port 5432 | Postgres uses the self-signed certificate. The log says how to add port 80. The volume shows no request to an authority. |
 | `renewal` | `ACME_DIRECTORY` of a test authority, and `WEBHOOK_URL` | See [Renewal](#renewal) |
 | `production-renewal` | None | See [Renewal with Let's Encrypt](#renewal-with-lets-encrypt) |
 
+**Each case except `production` has a list with only this computer, from the first deploy on.** The image opens a public port 5432 to everybody without a list.
+
 The first three cases also prove:
 
 - **The time to the first certificate:** more than 15 minutes is a failure. It is `first_certificate_seconds` in the result. It counts from the settings, and in `production` from the start of the deploy.
-- **The login:** `verify-full`, the exact certificate, and the password. The server sees exactly the address on the list.
+- **The login:** `verify-full`, the exact certificate, and the password. The server sees exactly the address of this computer.
 - **The check of the server:** the client refuses a different authority and a different name.
 - **Port 80:** closed after the request, inside and outside. With staging, also before it.
 
@@ -127,7 +131,7 @@ The first three cases also prove:
 
 `production` starts only after `staging` passed. The tool itself refuses without this proof: `staging` in the specification is `evidence/acme.json` of a passed case `staging` with the same image, registry, and profile. One certificate for each image is sufficient, so a passed case does not run again.
 
-The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image. After an interruption, the tool removes the endpoint and the app. After a dead run, use the same command again.
+The code is 0 for a pass, 3 if the second computer of `production` gave no proof, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image. After an interruption, the tool removes the endpoint and the app. After a dead run, use the same command again.
 
 - **The image accepts the terms of Let's Encrypt.** Only `production` contacts the production directory.
 - **The start with staging:** `ACME_DIRECTORY` first leads to nobody. In this time, the run writes the staging roots to the volume, and a random answer proves the way from port 80 to this container. So `failed_requests` can have one reason from this time.
@@ -136,6 +140,24 @@ The code is 0 for a pass, and 1 for a failure. The result is `evidence/acme.json
 - **Without a stop:** the start time of Postgres is before the time of the certificate file. In `staging`, it is also the same as at the login with the self-signed certificate.
 - **No request:** a request changes the time of the account folder. The run compares it after one minute, which is longer than the random delay of the image.
 - **After a failure**, do not start a new run at once. Read the reason first. The production directory gives 5 certificates for one address in 7 days, and different apps can get the same address.
+
+### Default access
+
+`production` has an Anycast endpoint with the ports 5432 and 80, and no `ALLOWED_IPS`. `default_access` in the result is `proven` only after all these steps:
+
+| Step | Proof |
+|---|---|
+| Rules | Inside the app, Postgres has a rule for `0.0.0.0/0`, with TLS and the password. An image that is closed by default fails here with `THE IMAGE IS CLOSED BY DEFAULT`. |
+| First computer | Login with TLS, `verify-full`, and the password |
+| No TLS | The server refuses before the password |
+| Wrong password | The server refuses |
+| Second computer | It also logs in. The server sees a public address that is not the one of the first computer. |
+
+- **This app is open to everybody.** It has a random password and only test data. The proof of the second computer is the last step, and the cleanup follows at once. The run waits 5 minutes at most for this computer.
+- **The second computer gets the password** in its request, and sends it only to the server with the exact certificate. The request goes there in arguments of the CLI, which other programs of the first computer can read. So the password is sealed for a key that the second computer makes and keeps. `witness_key` in the specification is the public part: `./witness -key key` makes the key on the second computer, and shows this part. Without `witness_key`, the case starts only with `witness_minutes` 0, and the result is `partial`.
+- **Different addresses:** the answer has a hash of the address that the server saw, and not the address.
+- Without an answer of the second computer, the result is `partial`, and the run of the list fails.
+- The restriction is the proof of `tls run`: there, the list refuses the second computer.
 
 ### Renewal
 
@@ -158,13 +180,13 @@ With Let's Encrypt, a renewal comes after about 80 hours, and no setting makes t
 
 ### Renewal with Let's Encrypt
 
-`production-renewal` starts as `production`, and keeps the app until the image renews the certificate by itself. This takes about 4 days.
+`production-renewal` starts as `production`, but with a list, and keeps the app until the image renews the certificate by itself. This takes about 4 days.
 
 **It is not in the list of the live tests,** because the list repeats for each release. This run is necessary only for a release that changes the code for the certificate.
 
 | Step | Proof |
 |---|---|
-| Before the wait | The same as `production` |
+| Before the wait | The same as `production`, without the default access |
 | Wait | One look each 10 minutes, only with commands that read |
 | New certificate | A client with `verify-full` and the root certificates of its system gets it. It has a different fingerprint and a later start. |
 | Postgres | The same start time as before the wait. Port 80 is closed, inside and outside. |
@@ -200,7 +222,7 @@ All paths are absolute. `FOLDER` is outside of each repository. `SUMMARY_OF_PERS
 ## Rules
 
 - The app of `tls run` starts private. The only command that opens its port has a fixed form, and starts one time. The app of `tls acme` has its endpoint from the start, because one command cannot add both ports.
-- The list has exactly one address, and never a different one. A refused correct client ends the run.
+- The list has exactly one address, and never a different one. Only `production` has no list. A refused correct client ends the run.
 - The client has no weaker mode. It sends the password only to a server with the exact certificate. Before the one of the authority, this is the self-signed one that the server shows.
 - The certificates of `tls run` are from authorities that exist only in the run, for one name with `.test`.
 - `permitted` in `driver.go` has every command. All others stop the run.
@@ -239,9 +261,9 @@ go test -race -short ./test/platform/tls/...    # about 2 minutes, no Docker, no
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
 The stand-in for the list has the recorded form.
 `TestOwnFaults` breaks the change of the certificate, one fact at a time. The scripts for the files really run, with `bash` and `openssl` of this computer.
-`TestACME` does each case, and breaks one fact at a time. `TestACMEStop` interrupts each case except `production-renewal`.
+`TestACME` does each case, and breaks one fact at a time. For the default access, these are: closed by default, no TLS, a wrong password, and a refusal of the second computer. `TestDefaultPartial` breaks the proof of the second computer. `TestACMEStop` interrupts each case except `production-renewal`.
 `TestLong…` interrupts that one at each step, continues it, and ends it early. `TestLatestRenewal` compares its limit with the code of the image.
-In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production` and `production-renewal`.
+In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production` and `production-renewal`. It also refuses an app without `ALLOWED_IPS`, except for `production`.
 
 `TestRealRenewal` does the case `renewal` with real containers of one computer: complete, with a failed first request, and without a renewal. Only the CLI is a stand-in. It takes about 45 minutes, so it runs only with this variable:
 

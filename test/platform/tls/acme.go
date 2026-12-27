@@ -34,15 +34,16 @@ const (
 	// Staging has the complete flow for the address, with the staging directory of Let's
 	// Encrypt.
 	Staging Case = "staging"
-	// Domain has TLS_DOMAIN, also with staging. ALLOWED_IPS comes only after the certificate.
+	// Domain has TLS_DOMAIN, also with staging.
 	Domain Case = "domain"
-	// Production has no TLS setting, as the app of a customer.
+	// Production has no TLS setting and no ALLOWED_IPS, as the app of a customer. So it is the
+	// only case that is open to everybody with the password.
 	Production Case = "production"
 	// NoPort80 has only port 5432, so the image must not ask an authority.
 	NoPort80 Case = "no-port-80"
 	// Renewal has a test authority in a second app, in renewal.go.
 	Renewal Case = "renewal"
-	// Long is production, and then the wait for the renewal, in long.go.
+	// Long is production with a list, and then the wait for the renewal, in long.go.
 	Long Case = "production-renewal"
 )
 
@@ -63,6 +64,8 @@ const (
 	firstMinutes = 15
 	// ACMEResultFile is the result, in the folder of the run.
 	ACMEResultFile = "evidence/acme.json"
+	// chainFile has the last certificate that a client accepted, with its chain.
+	chainFile = "evidence/chain.pem"
 )
 
 // tolerant is factsScript for a server that can have no TLS yet.
@@ -101,6 +104,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 	var password, system string
 	var before map[string]string
 	var early string    // The start of Postgres at the login with the self-signed certificate.
+	var old string      // The start of Postgres before the settings for the certificate.
 	var began time.Time // The start of the time to the first certificate.
 
 	deploy := task{"Deploy the app with its endpoint", func() (_ map[string]string, err error) {
@@ -120,21 +124,20 @@ func (d *Driver) testACME(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		system = got["system_id"]
+		system, old = got["system_id"], got["started"]
 		if d.Case == Renewal { // Its authority has no certificates yet.
 			return map[string]string{"system_id": system}, nil
 		}
 		return map[string]string{"system_id": system}, d.sendRoots(ctx)
 	}}
-	way := task{"Port 80 leads to this container, and is closed before the request. Port 5432 leads to nothing", func() (map[string]string, error) {
+	way := task{"Port 80 leads to this container, and is closed before the request", func() (map[string]string, error) {
 		if err := d.address(ctx); err != nil {
 			return nil, err
 		}
 		if err := d.own80(ctx); err != nil {
 			return nil, err
 		}
-		return map[string]string{"port_80": "random answer of the container, then closed", "port_5432_without_ALLOWED_IPS": "closed"},
-			errors.Join(d.shut80(ctx), d.shut5432(ctx))
+		return map[string]string{"port_80": "random answer of the container, then closed"}, d.shut80(ctx)
 	}}
 	// failed adds what a person needs after a certificate that did not arrive.
 	failed := func(facts map[string]string, err error) (map[string]string, error) {
@@ -149,7 +152,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 		if err := d.address(ctx); err != nil {
 			return nil, err
 		}
-		facts, err := d.arrive(ctx, began, password, system, self)
+		facts, err := d.arrive(ctx, began, password, system, old, self)
 		early = facts[earlyStart]
 		return failed(facts, err)
 	}
@@ -210,9 +213,9 @@ func (d *Driver) testACME(ctx context.Context) error {
 	switch d.Case {
 	case Staging:
 		return d.follow([]task{deploy, prepare, way,
-			{"Set the list and staging. A client connects with the self-signed certificate, and then the one of the authority arrives", func() (map[string]string, error) {
+			{"Set staging. A client connects with the self-signed certificate, and then the one of the authority arrives", func() (map[string]string, error) {
 				began = time.Now()
-				if err := d.set(ctx, "ALLOWED_IPS="+d.spec.Allow, "ACME_DIRECTORY="+directory, "SSL_CERT_DIR="+rootsDir); err != nil {
+				if err := d.set(ctx, "ACME_DIRECTORY="+directory, "SSL_CERT_DIR="+rootsDir); err != nil {
 					return nil, err
 				}
 				return arrives(true)
@@ -234,49 +237,15 @@ func (d *Driver) testACME(ctx context.Context) error {
 		})
 	case Domain:
 		return d.follow([]task{deploy, prepare, way,
-			{"Set the domain and staging, but no list. The certificate arrives, and nobody outside can connect", func() (map[string]string, error) {
+			{"Set the domain and staging. The certificate of the authority arrives", func() (map[string]string, error) {
 				d.name = strings.ReplaceAll(d.state.Endpoint.Address, ".", "-") + publicNames
 				began = time.Now()
 				if err := d.set(ctx, "TLS_DOMAIN="+d.name, "ACME_DIRECTORY="+directory, "SSL_CERT_DIR="+rootsDir); err != nil {
 					return nil, err
 				}
-				facts, err := failed(d.arriveInside(ctx, began))
-				if err != nil {
-					return nil, err
-				}
-				if err := errors.Join(d.shut5432(ctx), d.shut80(ctx)); err != nil {
-					return nil, err
-				}
-				before, err = d.inside(ctx, func(got map[string]string) error {
-					if got["system_id"] != system {
-						return stop("this is a different database")
-					}
-					return nil
-				})
-				return facts, errors.Join(err, noStop(before))
+				return arrives(false)
 			}},
-			{"Set the list. The outside gets the certificate from before it", func() (map[string]string, error) {
-				if err := d.set(ctx, "ALLOWED_IPS="+d.spec.Allow); err != nil {
-					return nil, err
-				}
-				var facts map[string]string
-				if err := d.until(ctx, d.Time.Ready, "access with the certificate of the authority", func() (err error) {
-					o, trusted, shown, _ := d.sight(ctx)
-					if o != AsksPassword || !trusted {
-						return platform.Plain("the last answer of the address: " + string(o))
-					}
-					facts, err = d.accept(shown)
-					return err
-				}); err != nil {
-					return nil, err
-				}
-				after, err := d.settled(ctx, system)
-				if err != nil {
-					return nil, err
-				}
-				return facts, errors.Join(unchanged(before, after), d.shut80(ctx))
-			}},
-			login, refuse,
+			closed, login, refuse,
 		})
 	case Renewal:
 		var hook string
@@ -292,9 +261,9 @@ func (d *Driver) testACME(ctx context.Context) error {
 				}
 				return map[string]string{"life_minutes": strconv.Itoa(lifeMinutes)}, d.reaches(ctx)
 			}},
-			{"Set the list, the authority, and the webhook. The first certificate arrives", func() (map[string]string, error) {
+			{"Set the authority and the webhook. The first certificate arrives", func() (map[string]string, error) {
 				began = time.Now()
-				if err := d.set(ctx, "ALLOWED_IPS="+d.spec.Allow, "ACME_DIRECTORY=https://"+d.authority.at(issuerPorts[0])+"/dir", "SSL_CERT_DIR="+rootsDir, "WEBHOOK_URL="+hook); err != nil {
+				if err := d.set(ctx, "ACME_DIRECTORY=https://"+d.authority.at(issuerPorts[0])+"/dir", "SSL_CERT_DIR="+rootsDir, "WEBHOOK_URL="+hook); err != nil {
 					return nil, err
 				}
 				facts, err := arrives(false)
@@ -308,9 +277,26 @@ func (d *Driver) testACME(ctx context.Context) error {
 			}},
 		}, d.renewal(ctx, &held, &password, &system, restart)...))
 	case Production:
+		plain, wrong := d.refusals(ctx)
 		return d.follow([]task{deploy,
+			{"Without ALLOWED_IPS, the rules permit everybody, with TLS and the password", func() (map[string]string, error) {
+				got, err := d.inside(ctx, byDefault)
+				system = got["system_id"]
+				return map[string]string{"system_id": system, "rule": got["rule_3"]}, err
+			}},
 			{"The certificate arrives without a TLS setting", func() (map[string]string, error) { return arrives(false) }},
-			closed, login, refuse,
+			closed, login, refuse, plain, wrong,
+			{"The second computer, with a different address, also logs in", func() (map[string]string, error) {
+				good, err := d.witness(ctx, password)
+				if err != nil {
+					return nil, err
+				}
+				if !good {
+					return nil, errNotProven
+				}
+				d.result.Default = "proven"
+				return map[string]string{"outcome": string(LoggedIn)}, nil
+			}},
 		})
 	case Long:
 		l := d.state.Long
@@ -394,6 +380,36 @@ func (d *Driver) testACME(ctx context.Context) error {
 		login,
 		{"Still no request after a minute", quiet},
 	})
+}
+
+// byDefault wants the rules of an app without ALLOWED_IPS. An image that is closed by default
+// permits only the pod, and never changes this, so the run ends at once. No rule at all is the
+// moment before the image opens the access.
+func byDefault(got map[string]string) error {
+	switch list := network(got); {
+	case maps.Equal(list, rules(everybody)):
+		return nil
+	case len(list) == 0:
+		return platform.Plain("Postgres has no rule for the network yet")
+	case list["rule_3"] == "":
+		return stop("THE IMAGE IS CLOSED BY DEFAULT: without ALLOWED_IPS, an app with the public port 5432 permits only its own containers")
+	}
+	return stop("without ALLOWED_IPS, the rules are not exactly the default of the image")
+}
+
+// network returns only the rules from the facts.
+func network(got map[string]string) map[string]string {
+	list := maps.Clone(got)
+	maps.DeleteFunc(list, func(k, _ string) bool { return !strings.HasPrefix(k, "rule_") })
+	return list
+}
+
+// allow is who can connect. Each case except one has a list from the first deploy on.
+func (d *Driver) allow() string {
+	if d.Case == Production {
+		return everybody
+	}
+	return d.spec.Allow
 }
 
 // noStop compares the times in the container. A new start for the certificate would be
@@ -490,16 +506,10 @@ func (d *Driver) look(ctx context.Context) (map[string]string, error) {
 // no port 80. Without a known database, it accepts the one that it finds.
 func (d *Driver) settled(ctx context.Context, system string) (map[string]string, error) {
 	return d.inside(ctx, func(got map[string]string) error {
-		list := map[string]string{}
-		for k, v := range got {
-			if strings.HasPrefix(k, "rule_") {
-				list[k] = v
-			}
-		}
 		switch {
 		case system != "" && got["system_id"] != system:
 			return stop("this is a different database")
-		case got["fingerprint"] != d.peer.Print, !maps.Equal(list, rules(d.spec.Allow)):
+		case got["fingerprint"] != d.peer.Print, !maps.Equal(network(got), rules(d.allow())):
 			return platform.Plain("Postgres does not use the certificate and the list yet")
 		case got["port80"] != "closed":
 			return platform.Plain("port 80 is open in the container")
@@ -535,8 +545,8 @@ func (d *Driver) sendRoots(ctx context.Context) error {
 // The endpoints ---------------------------------------------------------------
 
 // endpoint is the only one of the app. The platform permits one Anycast endpoint for each
-// app, and "apps endpoints add" knows only one port, so the file has it from the start. The
-// database is safe without ALLOWED_IPS: Postgres then listens only on localhost.
+// app, and "apps endpoints add" knows only one port, so the file has it from the start. So
+// ALLOWED_IPS must be in the same file: without it, the image permits everybody.
 func (d *Driver) endpoint() []map[string]any {
 	var ports []map[string]int
 	for _, p := range d.ports() {
@@ -549,9 +559,10 @@ func (d *Driver) endpoint() []map[string]any {
 // production directory, so only the case for it, and the one without port 80, leave it out.
 func (d *Driver) settings() map[string]any {
 	env := map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
-	if d.Case == Production || d.Case == NoPort80 || d.Case == Long {
+	if d.Case != Production {
 		env["ALLOWED_IPS"] = d.spec.Allow
-	} else {
+	}
+	if d.Case != Production && d.Case != NoPort80 && d.Case != Long {
 		env["ACME_DIRECTORY"] = noDirectory
 	}
 	return env
@@ -774,8 +785,10 @@ func (d *Driver) sight(ctx context.Context) (o Outcome, trusted bool, shown []*x
 
 // arrive looks all the time until the certificate is there. Before it, the list already
 // applies, with the self-signed one: a client logs in, and trusts only what the server
-// shows. With "self", this login is necessary. The times are seconds after began.
-func (d *Driver) arrive(ctx context.Context, began time.Time, password, system string, self bool) (map[string]string, error) {
+// shows. With "self", this login is necessary. The address can lead to the container from before
+// the new settings for some time, so a login with the start time old does not count. The times are
+// seconds after began.
+func (d *Driver) arrive(ctx context.Context, began time.Time, password, system, old string, self bool) (map[string]string, error) {
 	seen, first, open80, limit, early := map[string]int{}, map[string]int{}, 0, firstMinutes*d.minute(), ""
 	if d.Case == Renewal { // Here the first request is only the start of the test.
 		limit = pauseMinutes * d.minute()
@@ -809,7 +822,7 @@ func (d *Driver) arrive(ctx context.Context, began time.Time, password, system s
 		}
 		if early == "" && o == AsksPassword && kind == "with_self_signed" {
 			s, _, _, err := login(ctx, d.pin(shown[0]), d.Dial, password)
-			if err == nil && (system == "" || s.system == system) {
+			if err == nil && s.started != old && (system == "" || s.system == system) {
 				early = s.started
 			}
 		}
@@ -849,26 +862,6 @@ const firstCertificate = "first_certificate_seconds"
 // earlyStart is the fact with the start of Postgres at the login with the self-signed certificate.
 const earlyStart = "postgres_start_at_first_login"
 
-// arriveInside waits for the certificate on the volume, because nobody outside can see it.
-func (d *Driver) arriveInside(ctx context.Context, began time.Time) (map[string]string, error) {
-	var passed time.Duration
-	limit := firstMinutes * d.minute()
-	err := d.until(ctx, limit, "certificate of the authority", func() error {
-		if o, _, _, _ := d.sight(ctx); o != Unreachable {
-			return stop("somebody answers on port 5432 without ALLOWED_IPS: " + string(o))
-		}
-		got, err := d.look(ctx)
-		if passed = time.Since(began); err == nil && got["issued"] == "never" {
-			err = platform.Plain("the volume has no certificate")
-		}
-		return err
-	})
-	if err == nil && passed > limit {
-		err = platform.Plain("no certificate of the authority in " + limit.String())
-	}
-	return map[string]string{firstCertificate: strconv.Itoa(int(passed.Seconds())), "port_5432_without_ALLOWED_IPS": "closed"}, err
-}
-
 // accept makes this certificate the only one that a client accepts from now on.
 func (d *Driver) accept(chain []*x509.Certificate) (map[string]string, error) {
 	leaf := chain[0]
@@ -890,26 +883,7 @@ func (d *Driver) accept(chain []*x509.Certificate) (map[string]string, error) {
 	life := leaf.NotAfter.Sub(leaf.NotBefore)
 	d.peer = peer{Address: d.postgres(), Name: d.host(), Print: witness.Fingerprint(leaf.Raw), Roots: roots}
 	return map[string]string{"issuer": leaf.Issuer.CommonName, "fingerprint": d.peer.Print, "valid_hours": fmt.Sprintf("%.0f", life.Hours()),
-		"renewal_not_before": leaf.NotAfter.Add(-life / 2).UTC().Format(time.RFC3339)}, os.WriteFile(filepath.Join(d.dir, "evidence/chain.pem"), public, 0o600)
-}
-
-// shut5432 wants several looks at a closed port. Without ALLOWED_IPS, one answer is wrong.
-func (d *Driver) shut5432(ctx context.Context) error {
-	looks := 0
-	return d.until(ctx, d.Time.Ready, "closed port 5432", func() error {
-		o, _, _, err := d.sight(ctx)
-		if o != Unreachable {
-			return stop("somebody answers on port 5432 without ALLOWED_IPS: " + string(o))
-		}
-		if !closed(o, err) {
-			looks = 0
-			return platform.Plain("this computer has a problem with the network")
-		}
-		if looks++; looks < d.Time.Looks {
-			return platform.Plain("too few looks")
-		}
-		return nil
-	})
+		"renewal_not_before": leaf.NotAfter.Add(-life / 2).UTC().Format(time.RFC3339)}, os.WriteFile(filepath.Join(d.dir, chainFile), public, 0o600)
 }
 
 // said returns the different lines of the log with this text. word is for the search.

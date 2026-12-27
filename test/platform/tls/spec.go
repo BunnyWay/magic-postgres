@@ -64,8 +64,10 @@ type Spec struct {
 	Publish string `json:"publish"`
 	// Witness is how many minutes the run waits for the second computer. With 0, the
 	// result is "partial" at most.
-	Witness int  `json:"witness_minutes"`
-	Help    Help `json:"help"`
+	Witness int `json:"witness_minutes"`
+	// WitnessKey is the public key of the second computer. Only the case production needs it.
+	WitnessKey string `json:"witness_key,omitzero"`
+	Help       Help   `json:"help"`
 }
 
 // Help has files with the help of the installed CLI for the two commands that the

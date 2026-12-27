@@ -190,7 +190,7 @@ func (d *Driver) allowed(ctx context.Context, p peer) error {
 
 // accepted reads the last certificate that accept saved.
 func (d *Driver) accepted() (text []byte, c lifetime, err error) {
-	if text, err = os.ReadFile(filepath.Join(d.dir, "evidence/chain.pem")); err != nil {
+	if text, err = os.ReadFile(filepath.Join(d.dir, chainFile)); err != nil {
 		return nil, c, err
 	}
 	b, _ := pem.Decode(text)
