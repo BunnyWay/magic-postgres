@@ -47,10 +47,13 @@ const (
 type peer struct {
 	address, name, print string
 	roots                *x509.CertPool
+	// clock is set for a certificate after its end, and is a time in its life. All other
+	// checks stay. So a client that checks nothing also connects.
+	clock time.Time
 }
 
 func newPeer(address, name, print, ca string) (peer, error) {
-	p := peer{address, name, print, x509.NewCertPool()}
+	p := peer{address: address, name: name, print: print, roots: x509.NewCertPool()}
 	if name == "" || print == "" || !p.roots.AppendCertsFromPEM([]byte(ca)) {
 		return peer{}, platform.Plain("the certificate of the test authority is missing")
 	}
@@ -61,7 +64,11 @@ var errPrint = errors.New("the certificate has a different fingerprint")
 
 // config is sslmode=verify-full, and also wants exactly the certificate of the run.
 func (p peer) config() *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.roots, ServerName: p.name,
+	now := time.Now
+	if !p.clock.IsZero() {
+		now = func() time.Time { return p.clock }
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.roots, ServerName: p.name, Time: now,
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if len(s.VerifiedChains) == 0 || fingerprint(s.PeerCertificates[0].Raw) != p.print {
 				return errPrint

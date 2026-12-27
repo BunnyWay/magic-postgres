@@ -9,6 +9,7 @@ for pair in "$@"; do declare "$pair"; done
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 spec=$folder/spec.json runs=$folder/runs witness=$folder/witness pause=${LIVE_PAUSE:-10}
 name=$witness/name pod=$witness/pod
+golang=docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
 bunny=(env -i HOME="$home" NO_COLOR=1 PATH=/usr/bin:/bin "$cli") # Like the tools: only the login in the folder home.
 
 json() { timeout 60 "${bunny[@]}" "$@" --profile "$profile" --output json </dev/null 2>/dev/null; }
@@ -21,9 +22,9 @@ make_witness() {
   have=$(timeout 60 "${bunny[@]}" --version </dev/null 2>/dev/null) && read -r have _ <<<"$have" && [ "$have" = "$want" ] || { echo "the CLI does not have the version $want"; return 1; }
   mkdir "$witness"
   echo "mpg-tls-witness-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ')" >"$name"
-  jq -n --arg name "$(<"$name")" --arg registry "$public_registry" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
+  jq -n --arg name "$(<"$name")" --arg registry "$public_registry" --arg image "$golang" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
     containers: {go: {registry: $registry, command: ["sleep", "infinity"],
-      image: "docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a"}}}}' >"$witness/bunny.jsonc"
+      image: $image}}}}' >"$witness/bunny.jsonc"
   echo "makes the second computer $(<"$name")"
   (cd "$witness" && json apps deploy --container go >/dev/null) || return 1
   local try
@@ -97,12 +98,19 @@ wait_for() {
 }
 
 public() { # The specification has the address of this computer, so it does not stay.
+  local authority=null limit=45
+  if [ "${case:-}" = renewal ]; then # The image waits up to 19 minutes after a failed renewal.
+    limit=60
+    tar -C "$repo" -czf "$folder/authority.tar.gz" go.mod go.sum test/platform/tls/authority/main.go
+    authority=$(jq -n --arg image "$golang" --arg registry "$public_registry" --arg source "$folder/authority.tar.gz" '{image: $image, registry: $registry, source: $source}')
+  fi
   "${bunny[@]}" apps endpoints add --help >"$folder/add.txt"
   "${bunny[@]}" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
-    --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" '
-    {profile: $profile, registry: $registry, minutes: 45, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
-     allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}}' >"$spec"
+    --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" --argjson limit "$limit" --argjson authority "$authority" '
+    {profile: $profile, registry: $registry, minutes: $limit, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
+     allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}} +
+    if $authority then {authority: $authority} else {} end' >"$spec"
 }
 
 # image_of NAME IMAGE REGISTRY CANARY makes the part of the specification for one image, with the
@@ -187,9 +195,13 @@ tls)
 tls-cleanup)
   code=0
   rm -f "$spec"
-  for ledger in "$runs"/*/ledger.json; do
-    [ -e "$ledger" ] || continue
-    "$bin/tls" cleanup -dir "$(dirname "$ledger")" -cli "$cli" -home "$home" || code=1
+  for app in authority database; do # The authority goes first: later, somebody else can have the address of the database.
+    for ledger in "$runs"/*/ledger.json; do
+      [ -e "$ledger" ] || continue
+      if grep -qs '"ports"' "${ledger%/*}/state.json"; then is=authority; else is=database; fi
+      [ "$is" = "$app" ] || continue
+      "$bin/tls" cleanup -dir "${ledger%/*}" -cli "$cli" -home "$home" || code=1
+    done
   done
   remove_witness || code=1
   exit "$code"

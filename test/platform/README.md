@@ -57,7 +57,7 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 
 ### Certificates
 
-`certificate` has four runs: `staging`, `domain`, `production`, and `no-port-80`. No extra option is necessary. `production` starts only after `staging` passed. See [tls](tls/README.md#automatic-certificate).
+`certificate` has five runs: `staging`, `domain`, `production`, `no-port-80`, and `renewal`. No extra option is necessary. `production` starts only after `staging` passed. See [tls](tls/README.md#automatic-certificate).
 
 ### By hand
 

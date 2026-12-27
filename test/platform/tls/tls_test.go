@@ -59,7 +59,8 @@ func spec(t *testing.T) Spec {
 	t.Helper()
 	s := Spec{Profile: "SIMULATED", Registry: "42", Minutes: 30, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32),
-		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)}}
+		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)},
+		Authority: Authority{Image: simulatedGo, Registry: "7", Source: write(t, "source")}}
 	return staged(t, proven(t, s, canary(s, simulated)), func(*Summary) {})
 }
 

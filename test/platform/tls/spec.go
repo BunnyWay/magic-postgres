@@ -56,6 +56,8 @@ type Spec struct {
 	// Staging is evidence/acme.json of a passed case staging with this image. Only the case
 	// production needs it.
 	Staging string `json:"staging,omitzero"`
+	// Authority is only for the case renewal.
+	Authority Authority `json:"authority,omitzero"`
 	// Allow is the public IPv4 address of this computer. It is the complete list, and
 	// nothing changes it during the run.
 	Allow string `json:"allow"`

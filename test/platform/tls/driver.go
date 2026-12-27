@@ -51,6 +51,9 @@ type Driver struct {
 	name string
 	// traced is the last state of the app in the log.
 	traced string
+	// authority is the second app of the case renewal, and unlock opens its folder.
+	authority *Driver
+	unlock    func()
 	// oneMinute is shorter in a test.
 	oneMinute time.Duration
 }
@@ -83,6 +86,8 @@ type Summary struct {
 	Cleanup   string              `json:"cleanup"`
 	Problems  string              `json:"problems,omitempty"`
 	Ledger    *reliability.Ledger `json:"ledger"`
+	// Authority is the second app of the case renewal.
+	Authority *reliability.Ledger `json:"authority,omitzero"`
 	Ended     time.Time           `json:"ended_at"`
 }
 
@@ -114,10 +119,15 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		return s, err
 	}
 	if d.Case != "" && notProvenACME[d.Case] == nil {
-		return s, platform.Plain("the case must be staging, domain, production, or no-port-80")
+		return s, platform.Plain("the case must be staging, domain, production, no-port-80, or renewal")
 	}
 	if d.Case == Production {
 		if err := spec.staged(d.Class); err != nil {
+			return s, err
+		}
+	}
+	if d.Case == Renewal {
+		if err := spec.Authority.check(); err != nil {
 			return s, err
 		}
 	}
@@ -146,7 +156,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	}
 	defer func() {
 		// Also after a panic.
-		left := d.cleanup(ctx, unlock)
+		left := errors.Join(d.endAuthority(ctx), d.cleanup(ctx, unlock))
 		s.Cleanup, s.Endpoint, s.Ledger, s.Ended = "complete", d.state.Endpoint.End, d.book, time.Now().UTC()
 		if left != nil {
 			s.Cleanup = "incomplete"
@@ -173,6 +183,9 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	defer cancel()
 	err = errors.New("the test did not end") // For a panic.
 	err = test(work)
+	if d.Case == Renewal && err != nil && ctx.Err() == nil { // The cleanup deletes the volume.
+		err = errors.Join(err, d.keep(ctx))
+	}
 	return s, err
 }
 
@@ -409,7 +422,7 @@ func (d *Driver) permitted(dir string, args []string) bool {
 }
 
 func (d *Driver) deployArgs() []string {
-	return []string{"apps", "deploy", "--container", database, "--profile", d.book.Config.Profile, "--output", "json"}
+	return []string{"apps", "deploy", "--container", d.container(), "--profile", d.book.Config.Profile, "--output", "json"}
 }
 
 func (d *Driver) call(ctx context.Context, dir string, limit time.Duration, args []string, shown string) (host.Reply, error) {
@@ -585,7 +598,7 @@ func (d *Driver) exact(ctx context.Context) error {
 func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 	password = randomHex(24)
 	if d.Case != "" {
-		settings, err := d.spec.file(d.book.App.Name, d.Case.endpoint(), d.settings())
+		settings, err := d.spec.file(d.book.App.Name, d.endpoint(), d.settings())
 		if err != nil {
 			return "", err
 		}

@@ -45,7 +45,7 @@ func framed(script string) string {
 }
 
 func (d *Driver) execArgs(script string) []string {
-	return []string{"apps", "console", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", database,
+	return []string{"apps", "console", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", d.container(),
 		"--profile", d.book.Config.Profile, "--", "bash", "-c", framed(script)}
 }
 
