@@ -35,7 +35,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP102` | WARNING | A name is unknown, probably a typing error. | Correct or remove it. |
 | `MP103` | WARNING | `TLS_DOMAIN` or `ACME_DIRECTORY` has no effect, because the app has no Anycast address for Postgres. | Add the [endpoint](outside.md#what-the-certificate-needs), or remove the setting. |
 | `MP104` | WARNING | The image ignores options of the official image. | See [Official Postgres image](official-image.md). |
-| `MP105` | REFUSED | `POSTGRES_PASSWORD` is the name of a secret, for example `SECRET_POSTGRES_PASSWORD`, and not its value. The file `.env` did not have this secret at the deploy. If other settings are wrong too, the log lists them. **The image `19.0-v1` does not refuse it, and uses the name as the password.** | Send the real password [with a file](magic-containers.md#a-secret). A correction of `.env` alone has no effect. If an existing database really has such a password, remove `POSTGRES_PASSWORD` or `POSTGRES_PASSWORD_FILE`. The database keeps its password. |
+| `MP105` | REFUSED | `POSTGRES_PASSWORD` is the name of a secret, for example `SECRET_POSTGRES_PASSWORD`, and not its value. The file `.env` did not have this secret at the deploy. If other settings are wrong too, the log lists them. | Send the real password [with a file](magic-containers.md#a-secret). A correction of `.env` alone has no effect. If an existing database really has such a password, remove `POSTGRES_PASSWORD` or `POSTGRES_PASSWORD_FILE`. The database keeps its password. |
 
 ## Start and stop
 
@@ -47,7 +47,7 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP204` | REFUSED | The database is in a different folder. | Set `PGDATA` to the folder in the log. |
 | `MP205` | REFUSED | The folder has files, but no complete database. | Look at the files, or attach the correct volume. |
 | `MP206` | WARNING | The database has no volume. You lose the data with the container. If the log names a folder, the database does not use it. | Attach a volume at `/var/lib/postgresql`. |
-| `MP207` | REFUSED | The volume is in the wrong folder, so the image creates no database. With Docker, a folder outside `/var/lib/postgresql` gives only `MP206`. **The image `19.0-v1` also shows only `MP206` for such a folder on Magic Containers, and starts without the volume.** | If the volume is for the database, set its path to `/var/lib/postgresql`. If it is for a different purpose, keep it, and add a volume at `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
+| `MP207` | REFUSED | The volume is in the wrong folder, so the image creates no database. With Docker, a folder outside `/var/lib/postgresql` gives only `MP206`. | If the volume is for the database, set its path to `/var/lib/postgresql`. If it is for a different purpose, keep it, and add a volume at `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
 | `MP208` | REFUSED | A different container uses the volume. | Stop the other container. |
 | `MP209` | REFUSED | `SORT_ORDER` has a language. | Remove it. See [Sort order](sort-order.md#a-new-database). |
 | `MP210` | REFUSED | The container does not start as root. | Remove the user option. |
@@ -142,7 +142,7 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP606` | WARNING | No usable certificate. New connections from outside are not possible. | Correct the problem in the log. Start the container again. |
 | `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one ends. |
 | `MP608` | INFO | Postgres uses a new certificate. | Replace copies of the old one. |
-| `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](outside.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. The image `19.0-v1` always needs `ALLOWED_IPS` for this. |
+| `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](outside.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
 | `MP610` | WARNING | The self-signed certificate on the volume has a problem. | Correct it. Compare the fingerprint after the next start. |
 | `MP611` | INFO | The image gets a certificate from the authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
 | `MP612` | WARNING | The authority gave no new certificate that works. Postgres keeps its certificate, also after its end. | Correct the problem in the log. The image tries again. |
