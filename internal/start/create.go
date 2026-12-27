@@ -1,5 +1,5 @@
 // Package start decides what to do with the volume at each start. It is the
-// only part that writes to an empty volume.
+// only part that creates a new database.
 package start
 
 import (

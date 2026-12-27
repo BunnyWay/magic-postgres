@@ -1,5 +1,5 @@
-// Package backup makes the backups. It is the only part that knows the backup
-// tool, pgBackRest.
+// Package backup makes the backups with the backup tool, pgBackRest. The package
+// restore uses this tool too.
 //
 // The tool uploads the files. This package decides if the place in S3 is safe
 // to use, when a backup is necessary, and if the files really arrived.

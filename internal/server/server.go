@@ -1,5 +1,5 @@
-// Package server runs the Postgres programs. It is the only part that knows
-// their options.
+// Package server runs the Postgres programs, and has their options. Only the
+// replay of the package restore starts Postgres on its own.
 package server
 
 import (

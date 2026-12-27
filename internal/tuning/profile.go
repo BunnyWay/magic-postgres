@@ -1,8 +1,8 @@
 // Package tuning recommends Postgres settings for a CPU and memory budget.
 //
-// It only recommends: no other part uses it yet, and it changes nothing. The
-// values are careful assumptions, and not measurements. See README.md for the
-// rules of the integration.
+// The image uses only the limits for the change files of a new database: Fresh and
+// InitArgs. No part of it uses the profiles. Their values are careful assumptions, and
+// not measurements. See README.md for the rules of the integration.
 package tuning
 
 import (
