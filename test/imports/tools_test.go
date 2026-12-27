@@ -152,9 +152,10 @@ const (
 	drill    = "test/manualrestore/host"
 	liveList = tree + "/live"
 	base     = tree + "/base"
-	// The next two are the planned places of the shared checks, one package for each
-	// subject, and of the test account.
-	checks  = tree + "/checks"
+	// checks has the shared checks, one package for each subject.
+	checks = tree + "/checks"
+	// account is the test account. Only tests can import it, so no live tool can take its answers
+	// for the ones of the platform.
 	account = base + "/standin"
 )
 
@@ -259,9 +260,9 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 				if f := brings(files, to, notForForm...); f != "" {
 					problems = append(problems, file+" imports "+to+": the form of the CLI must not need "+f)
 				}
-			case in(to, account) != "" && in(file, account) == "" && !strings.HasSuffix(file, "_test.go"):
+			case in(to, account) != "" && path.Dir(file) != account && !strings.HasSuffix(file, "_test.go"):
 				problems = append(problems, file+" imports the test account, but it is no test")
-			case from == base && to != tree: // The form has a stricter rule of its own.
+			case from == base && to != tree && to != base && to != account: // Each has its own report.
 				if f := brings(files, to, notForBase...); f != "" {
 					problems = append(problems, file+" imports "+to+": the base must not need "+f)
 				}
@@ -305,6 +306,10 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 		{base + "/runner.go", "test/between", "imports test/between: the base must not need test/scale"},
 		{base + "/runner.go", account, "it is no test"},
 		{checks + "/facts/facts.go", account, "it is no test"},
+		{tree + "/live/run.go", account, "it is no test"},
+		{"test/scale/new.go", account, "it is no test"},
+		{account + "/new/new.go", account, "it is no test"},
+		{account + "/account.go", tree + "/update", "the base must not need " + tree + "/update"},
 		{checks + "/facts/facts.go", tree + "/update", "a shared check must not need " + tree + "/update"},
 		{liveList + "/run.go", tree + "/tls", "the list only starts it"},
 		{liveList + "/run.go", tree + "/quickstart", "the list only starts it"},

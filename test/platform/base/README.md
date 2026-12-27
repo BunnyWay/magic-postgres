@@ -97,6 +97,21 @@ With `Own`, the tool can read an app directly before its deletion, and gives one
 
 A resource without this proof keeps the run open, and the error has its name. A run of the stand-in never uses the real CLI.
 
+## Test account
+
+[`standin`](standin) is the account of the CLI in memory, for the tests of the tools. `Account` answers each command in the recorded form. **Only `_test.go` files can import it.** `offline_test.go` checks this. It proves nothing about the platform.
+
+| The account has | The tool adds |
+|---|---|
+| Version, lists, creation, deletion, the 404 answers, volumes, the stop, and the file with the ID of the app | `Deployed`: what starts in the containers after a deployment |
+| One foreign app and one foreign zone. `Left` finds them if they are gone. | `Console` and `Logs`: the answers of the containers |
+| `Faults`: the list of the common faults | Its own faults, with `Fault`, `At`, and `Broken` |
+| `Calls`: all commands. `Hook` gets each one before its effect. `Lose` drops one answer. | The expected results |
+
+**Each tool with this account gives the complete list to its good run, with `Each`.** A table of the tool has the expected result of each row, or the reason why the row does not apply. A missing row fails the test, so a new row reaches all tools. A passed run must also show the fault, for example with one more command. `TestCommonFaults` of [`update`](../update) is an example.
+
+A test of the tool plants the rows with `Own`: the stop at each command, the end like SIGKILL, and too many open runs.
+
 ## What a session loads
 
 This counts the lines of Go code, without tests, of all packages below `test/` that a tool uses, with its own. Run it at the top of the repository:

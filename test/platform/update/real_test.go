@@ -14,6 +14,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
@@ -71,7 +72,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 	p := &realPlatform{fake: newFake()}
 	volume, app := docker.Volume(t), ""
 	var secrets []byte
-	p.hook = func(call string) {
+	p.Hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 			var err error
 			if p.store, err = s3.Start(words[3], fakeKey, "read-only-password"); err != nil {
@@ -79,7 +80,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 				return
 			}
 			t.Cleanup(p.store.Close)
-			p.endpoint = fmt.Sprintf("%s:%d", p.endpoint, p.store.Port)
+			p.Endpoint = fmt.Sprintf("%s:%d", p.Endpoint, p.store.Port)
 		}
 	}
 	p.started = func(dir string, a *fakeApp) {
@@ -119,13 +120,13 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 		if app != "" {
 			dockerDo(t, "rm", "-f", app)
 		}
-		o := docker.Options{Image: images[a.image], Env: file.App.Containers[database].Env, Ports: []string{},
+		o := docker.Options{Image: images[a.image(database)], Env: file.App.Containers[database].Env, Ports: []string{},
 			Volumes: map[string]string{volume: "/var/lib/postgresql"}}
 		if command := file.App.Containers[database].Command; len(command) > 0 {
 			o.Entrypoint, o.Args = command[0], command[1:]
 		}
 		if p.store != nil {
-			o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.id
+			o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.ID
 			o.Hosts, o.Files = []string{"de-s3.storage.bunnycdn.com"}, map[string][]byte{caFile: p.store.CA}
 		}
 		p.all = append(p.all, docker.Start(t, o))
@@ -134,7 +135,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 			for k, v := range side.Env {
 				args = append(args, "-e", k+"="+v)
 			}
-			app = dockerDo(t, append(append(args, images[a.app]), side.Command[1:]...)...)
+			app = dockerDo(t, append(append(args, images[a.image(client)]), side.Command[1:]...)...)
 			id := app
 			t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", id).Run() })
 		}
@@ -251,8 +252,8 @@ func TestRealFaults(t *testing.T) {
 			}
 			p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
 			d := p.driver(t)
-			zone, n := p.hook, 0
-			p.hook = func(call string) {
+			zone, n := p.Hook, 0
+			p.Hook = func(call string) {
 				if zone(call); strings.Contains(call, x.call) {
 					if n++; n == x.nth {
 						x.do(p, d)
@@ -272,14 +273,15 @@ func TestRealFaults(t *testing.T) {
 func inside(t *testing.T, c *docker.Container) *Driver {
 	t.Helper()
 	f := newFake()
-	f.apps = append(f.apps, &fakeApp{id: "SIM1"})
+	app := &standin.App{ID: "SIM1"}
+	f.Apps = append(f.Apps, app)
 	f.exec = func(_, script string) (string, int) { return inContainer(c, script) }
 	d := driver(f)
 	d.Time.Poll = 100 * time.Millisecond
 	d.spec = spec(t)
 	d.image = d.spec.Initial
 	d.open(root(t), base.NewLedger(d.spec.config(d.image), "0123abcd", simulated))
-	d.Book.App = &base.Resource{State: base.Owned, ID: "SIM1", Pod: f.apps[1].pod(), Volume: "v"}
+	d.Book.App = &base.Resource{State: base.Owned, ID: "SIM1", Pod: app.Pod(), Volume: "v"}
 	return d
 }
 

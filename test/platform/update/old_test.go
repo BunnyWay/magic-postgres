@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
 // TestOldRuns reads ledgers that the tool wrote before it used the base. A person can still have
@@ -33,8 +34,8 @@ func TestOldRuns(t *testing.T) {
 				t.Fatalf("%+v %v", l, err)
 			}
 			if name == "open" {
-				f.apps = append(f.apps, &fakeApp{id: l.App.ID, name: l.App.Name, volume: l.App.Volume})
-				f.zones[l.Zone.ID] = l.Zone.Name
+				f.Apps = append(f.Apps, &standin.App{ID: l.App.ID, Name: l.App.Name, Volumes: []standin.Volume{{ID: l.App.Volume, Name: volumeName}}})
+				f.Zones[l.Zone.ID] = l.Zone.Name
 			}
 			if err := d.Cleanup(t.Context()); err != nil {
 				t.Fatal(err)
@@ -46,8 +47,8 @@ func TestOldRuns(t *testing.T) {
 			if again, _ := os.ReadFile(path); !bytes.Equal(again, text) {
 				t.Errorf("the form changed: %s", again)
 			}
-			if !slices.Equal(f.calls, []string{"--version"}) {
-				t.Errorf("commands for a closed run: %q", f.calls)
+			if !slices.Equal(f.Calls, []string{"--version"}) {
+				t.Errorf("commands for a closed run: %q", f.Calls)
 			}
 		})
 	}
