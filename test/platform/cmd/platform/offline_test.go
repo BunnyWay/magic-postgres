@@ -21,6 +21,7 @@ const (
 	tree    = "test/platform"
 	planner = tree + "/cmd/platform"
 	pgx     = "github.com/jackc/pgx/v5"
+	pebble  = "github.com/letsencrypt/pebble/v2"
 )
 
 // planned has all packages of the project in the planning command, with their
@@ -59,6 +60,8 @@ var liveFiles = map[string][]string{
 	tree + "/tls/witness.go":           {"net/netip"},
 
 	tree + "/retention/cmd/retention/run.go": {"os/exec"},
+	// A test authority, which runs in its own app.
+	tree + "/tls/authority/main.go": {pebble + "/acme", pebble + "/ca", pebble + "/db", pebble + "/va", pebble + "/wfe", "net", "net/http", "net/netip"},
 }
 
 // live tells if an import can use the network, start a program, or avoid the
