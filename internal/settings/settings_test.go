@@ -3,9 +3,12 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/internal/start"
 )
 
 var s3 = []string{
@@ -125,6 +128,32 @@ func TestValues(t *testing.T) {
 		for _, value := range values {
 			if s.check(value) == "" {
 				t.Errorf("%s=%q is bad, but passes", name, value)
+			}
+		}
+	}
+}
+
+// TestSortOrderTexts: the texts name only values that can create a database, and
+// say that the image refuses a language.
+func TestSortOrderTexts(t *testing.T) {
+	creates := func(order string) bool {
+		action, _ := start.Decide(start.Facts{Volume: start.Empty, Backup: start.BackupNone, SortOrder: order})
+		return action == start.Create
+	}
+	if creates("sv") {
+		t.Fatal("the image accepts a language now: change the texts and this test")
+	}
+	s, _ := find(SortOrder)
+	for name, text := range map[string]string{"help": s.Help, "check": s.check("Swedish")} {
+		if !strings.Contains(text, "`builtin`") || !strings.Contains(text, "The image refuses a language") {
+			t.Errorf("the %s does not say what works: %s", name, text)
+		}
+		if strings.Count(text, "language") != 1 {
+			t.Errorf("the %s says more about a language than the refusal: %s", name, text)
+		}
+		for _, value := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(text, -1) {
+			if !creates(value[1]) {
+				t.Errorf("the %s offers %s, but the image refuses it: %s", name, value[1], text)
 			}
 		}
 	}

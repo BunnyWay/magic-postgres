@@ -310,6 +310,12 @@ func TestOutageOfTheAuthority(t *testing.T) {
 			t.Errorf("the events after the end are %v", got)
 		}
 
+		// The pauses have a random part. Directly after a request, the next one is
+		// hours away, so a message after the restart is an error.
+		for until := time.Now().Add(8 * time.Hour); p.log.String() == "" && time.Now().Before(until); {
+			p.sleep(time.Minute)
+		}
+		p.only("before the restart", "MP612")
 		p.stop()
 		p.start()
 		p.sleep(time.Minute)
