@@ -25,6 +25,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 const (
@@ -256,7 +257,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		case "more rules":
 			list["rule_4"] = "host_10.0.0.0_255.0.0.0_scram-sha-256"
 		case "self-signed inside":
-			print = fingerprint([]byte("other"))
+			print = witness.Fingerprint([]byte("other"))
 		}
 		out := "login text\n" + begin + "\nfingerprint=" + print + "\nsystem_id=" + system + "\n"
 		for k, v := range list {
@@ -302,13 +303,13 @@ func (f *fake) look(a *fakeApp) {
 		if f.fault != "wrong pair ends the old one" {
 			return
 		}
-		p, _ := newPair(serverName(a.name[8:16]), time.Now())
+		p, _ := newPair(witness.ServerName(a.name[8:16]), time.Now())
 		now = [2]string{p.certificate, p.key}
 	} else {
 		if f.fault != "no MP608" {
 			f.said = append(f.said, "[magic] INFO MP608: SIMULATED")
 		}
-		f.said = append(f.said, "[magic] - The SHA-256 fingerprint is "+fingerprint(pair.Certificate[0])+".")
+		f.said = append(f.said, "[magic] - The SHA-256 fingerprint is "+witness.Fingerprint(pair.Certificate[0])+".")
 	}
 	switch {
 	case first:
@@ -327,7 +328,7 @@ func (a *fakeApp) print() string {
 	if b == nil {
 		return "none"
 	}
-	return fingerprint(b.Bytes)
+	return witness.Fingerprint(b.Bytes)
 }
 
 var secretLine = regexp.MustCompile(`(?s)(SECRET_[A-Z_]+)=(?:"([^"\\]+)"|([^\s"#\\]+))\n`)
@@ -477,7 +478,7 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source string) {
 		certificate, key := a.secrets["SECRET_TLS_CERTIFICATE"], a.secrets["SECRET_TLS_KEY"]
 		if f.fault == "other certificate" {
 			// The same name, but from a different authority.
-			p, _ := newPair(serverName(a.name[8:16]), time.Now())
+			p, _ := newPair(witness.ServerName(a.name[8:16]), time.Now())
 			certificate, key = p.certificate, p.key
 		}
 		own, err := tls.X509KeyPair([]byte(certificate), []byte(key))

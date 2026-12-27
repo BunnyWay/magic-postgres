@@ -18,6 +18,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // Driver does one run. All exported fields are necessary.
@@ -270,13 +271,13 @@ func (d *Driver) test(ctx context.Context) error {
 		}},
 		{"The server refuses a connection without TLS", func() (map[string]string, error) {
 			return nil, d.expect(ctx, NeedsTLS, func() (Outcome, error) {
-				o, _, err := d.peer.knock(ctx, d.Dial, false)
+				o, _, err := d.peer.Knock(ctx, d.Dial, false)
 				return o, err
 			})
 		}},
 		{"The server refuses a wrong password with TLS", func() (map[string]string, error) {
 			return nil, d.expect(ctx, WrongPassword, func() (Outcome, error) {
-				_, o, _, err := d.peer.login(ctx, d.Dial, randomHex(24))
+				_, o, _, err := login(ctx, d.peer, d.Dial, randomHex(24))
 				return o, err
 			})
 		}},
@@ -376,9 +377,9 @@ func (d *Driver) enter(ctx context.Context, password, system string) (map[string
 		var o Outcome
 		var seen netip.Addr
 		var err error
-		s, o, seen, err = d.peer.login(ctx, d.Dial, password)
+		s, o, seen, err = login(ctx, d.peer, d.Dial, password)
 		switch {
-		case o == Denied && publicIPv4(seen):
+		case o == Denied && witness.PublicIPv4(seen):
 			return stop("the server sees a different public address for this computer. Correct allow, and start a new run")
 		case o == Denied:
 			return stop("the platform hides the address of the client, so ALLOWED_IPS cannot work")
@@ -398,16 +399,16 @@ func (d *Driver) enter(ctx context.Context, password, system string) (map[string
 
 // controls show that the check of the server can fail. They send no password.
 func (d *Driver) controls(ctx context.Context) error {
-	other, err := newPair(d.peer.name, time.Now())
+	other, err := newPair(d.peer.Name, time.Now())
 	if err != nil {
 		return err
 	}
-	authority, err := newPeer(d.peer.address, d.peer.name, d.peer.print, other.ca)
+	authority, err := witness.NewPeer(d.peer.Address, d.peer.Name, d.peer.Print, other.ca)
 	if err != nil {
 		return err
 	}
 	name := d.peer
-	name.name = "other-" + name.name
+	name.Name = "other-" + name.Name
 	for _, x := range []struct {
 		peer peer
 		is   func(error) bool
@@ -416,7 +417,7 @@ func (d *Driver) controls(ctx context.Context) error {
 		{name, func(err error) bool { _, ok := errors.AsType[x509.HostnameError](err); return ok }},
 	} {
 		if err := d.expect(ctx, WrongPeer, func() (Outcome, error) {
-			o, _, err := x.peer.knock(ctx, d.Dial, true)
+			o, _, err := x.peer.Knock(ctx, d.Dial, true)
 			if o == WrongPeer && !x.is(err) {
 				return Unknown, nil
 			}

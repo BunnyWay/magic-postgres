@@ -19,6 +19,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // The case production-renewal keeps the app of the case production until the image renews the
@@ -175,9 +176,9 @@ const addressChanged = "The public address of this computer is not the one from 
 // allowed looks if the server refuses this computer because of a new address. The client
 // trusts exactly the certificate that the server shows, and sends no password.
 func (d *Driver) allowed(ctx context.Context, p peer) error {
-	o, seen, _ := p.knock(ctx, d.Dial, true)
+	o, seen, _ := p.Knock(ctx, d.Dial, true)
 	switch {
-	case o == Denied && publicIPv4(seen) && seen.String() != d.spec.Allow:
+	case o == Denied && witness.PublicIPv4(seen) && seen.String() != d.spec.Allow:
 		d.move()
 		return platform.Plain(addressChanged)
 	case o == AsksPassword && d.away:
@@ -200,7 +201,7 @@ func (d *Driver) accepted() (text []byte, c lifetime, err error) {
 	if err != nil {
 		return nil, c, err
 	}
-	return text, lifetime{fingerprint(leaf.Raw), leaf.NotBefore, leaf.NotAfter}, nil
+	return text, lifetime{witness.Fingerprint(leaf.Raw), leaf.NotBefore, leaf.NotAfter}, nil
 }
 
 // first keeps the certificate from before the renewal.
@@ -221,7 +222,7 @@ func (d *Driver) restored() error {
 	}
 	roots, err := d.authorities()
 	if err == nil && last.Print != "" {
-		d.peer = peer{address: d.postgres(), name: d.host(), print: last.Print, roots: roots}
+		d.peer = peer{Address: d.postgres(), Name: d.host(), Print: last.Print, Roots: roots}
 	}
 	return err
 }
@@ -340,7 +341,7 @@ func (d *Driver) selfRenewal(ctx context.Context, password *string) []task {
 				switch {
 				case shown == nil:
 					return platform.Plain("the last answer of the address: " + string(o))
-				case fingerprint(shown[0].Raw) == l.First.Print:
+				case witness.Fingerprint(shown[0].Raw) == l.First.Print:
 					return platform.Plain("the server shows the same certificate as before the wait")
 				case !trusted:
 					return platform.Plain("verify-full refuses the new certificate")
@@ -395,7 +396,7 @@ var ipv4 = regexp.MustCompile(`\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b`)
 // a refused client, and this computer can have a new one that the run never saw.
 func (d *Driver) strangers(text string) string {
 	return ipv4.ReplaceAllStringFunc(text, func(s string) string {
-		if a, err := netip.ParseAddr(s); err != nil || !publicIPv4(a) || s == d.state.Endpoint.Address {
+		if a, err := netip.ParseAddr(s); err != nil || !witness.PublicIPv4(a) || s == d.state.Endpoint.Address {
 			return s
 		}
 		return "ADDRESS"

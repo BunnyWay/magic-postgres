@@ -17,6 +17,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // The folder of a run has the form of the package reliability, so all tools can share
@@ -63,22 +64,19 @@ type endpoint struct {
 	End string `json:"end,omitempty"`
 }
 
-var (
-	runName  = regexp.MustCompile(`^[0-9a-f]{8}\z`)
-	identity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\z`)
-)
+var identity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\z`)
 
 // loadState also compares each value that can become a part of a command.
 func loadState(dir string) (state, error) {
 	var s state
 	text, err := readFile(filepath.Join(dir, stateFile))
 	if err != nil || json.Unmarshal(text, &s, json.RejectUnknownMembers(true)) != nil || s.Run != filepath.Base(dir) ||
-		s.Name != serverName(s.Run) ||
+		s.Name != witness.ServerName(s.Run) ||
 		!slices.Contains([]reliability.State{reliability.Planned, reliability.Creating, reliability.Owned, reliability.Gone}, s.Endpoint.State) ||
 		s.Endpoint.ID != "" && !identity.MatchString(s.Endpoint.ID) {
 		return state{}, platform.Plain("the file state.json is missing or damaged")
 	}
-	if a, err := netip.ParseAddr(s.Endpoint.Address); s.Endpoint.Address != "" && (err != nil || !publicIPv4(a)) {
+	if a, err := netip.ParseAddr(s.Endpoint.Address); s.Endpoint.Address != "" && (err != nil || !witness.PublicIPv4(a)) {
 		return state{}, platform.Plain("the file state.json is missing or damaged")
 	}
 	return s, nil
@@ -111,7 +109,7 @@ func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledg
 	}
 	open := 0
 	for _, e := range entries {
-		if e.Name() == "lock" || !e.IsDir() && !runName.MatchString(e.Name()) {
+		if e.Name() == "lock" || !e.IsDir() && !witness.RunName.MatchString(e.Name()) {
 			continue
 		}
 		old, err := loadLedger(filepath.Join(root, e.Name()))
@@ -128,7 +126,7 @@ func reserve(root string, s Spec, class string) (dir string, l *reliability.Ledg
 	run := randomHex(4)
 	l = &reliability.Ledger{Run: run, Class: class, Config: s.config(), Began: time.Now().UTC(),
 		App: &reliability.Resource{Kind: platform.App, Name: appName(run), State: reliability.Planned}}
-	st = state{Run: run, Name: serverName(run), Endpoint: endpoint{State: reliability.Planned}}
+	st = state{Run: run, Name: witness.ServerName(run), Endpoint: endpoint{State: reliability.Planned}}
 	dir = filepath.Join(root, run)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", nil, st, err

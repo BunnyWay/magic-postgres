@@ -5,7 +5,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -19,13 +18,11 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // certificateLife is longer than the longest run with its deployment.
 const certificateLife = 3 * time.Hour
-
-// serverName is reserved, so it never exists in DNS and no public authority signs it.
-func serverName(run string) string { return "db-" + run + ".test" }
 
 // pair is a certificate for one name, from an authority for only this name. The key of
 // the authority exists only in newPair, so nobody can sign a second certificate.
@@ -61,17 +58,12 @@ func newPair(name string, now time.Time) (p pair, err error) {
 	if err != nil {
 		return p, err
 	}
-	return pair{block("CERTIFICATE", ca), block("CERTIFICATE", leaf), block("PRIVATE KEY", private), fingerprint(leaf)}, nil
+	return pair{block("CERTIFICATE", ca), block("CERTIFICATE", leaf), block("PRIVATE KEY", private), witness.Fingerprint(leaf)}, nil
 }
 
 // block has no line break at the end, so the last line in .env has the closing quote.
 func block(kind string, der []byte) string {
 	return strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der})))
-}
-
-// fingerprint has the form of openssl and of the image.
-func fingerprint(der []byte) string {
-	return strings.ReplaceAll(fmt.Sprintf("% X", sha256.Sum256(der)), " ", ":")
 }
 
 // The own certificate in files --------------------------------------------------
@@ -125,7 +117,7 @@ func newChains(name string, now time.Time, keys []*ecdsa.PublicKey) (root string
 		if err != nil {
 			return "", nil, err
 		}
-		chains = append(chains, chain{block("CERTIFICATE", leaf) + "\n" + block("CERTIFICATE", middle) + "\n", fingerprint(leaf), fingerprint(middle)})
+		chains = append(chains, chain{block("CERTIFICATE", leaf) + "\n" + block("CERTIFICATE", middle) + "\n", witness.Fingerprint(leaf), witness.Fingerprint(middle)})
 	}
 	return block("CERTIFICATE", first), chains, nil
 }
@@ -212,7 +204,7 @@ func (d *Driver) shows(ctx context.Context, c chain, old string) error {
 		}
 		var prints []string
 		for _, x := range shown {
-			prints = append(prints, fingerprint(x.Raw))
+			prints = append(prints, witness.Fingerprint(x.Raw))
 		}
 		switch {
 		case prints[0] == old:
@@ -264,7 +256,7 @@ func (o *own) use(ctx context.Context, d *Driver, password, system string) (map[
 // change replaces the files with a good pair. The connection from before stays open.
 func (o *own) change(ctx context.Context, d *Driver, password, system string) (map[string]string, error) {
 	if err := d.until(ctx, d.Time.Ready, "connection before the change", func() (err error) {
-		o.held, o.before, _, _, err = d.peer.open(ctx, d.Dial, password)
+		o.held, o.before, _, _, err = open(ctx, d.peer, d.Dial, password)
 		return err
 	}); err != nil {
 		return nil, err

@@ -19,6 +19,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // localApp is one container that has the public addresses of the platform.
@@ -268,7 +269,7 @@ func (l *local) test(missing bool) {
 	s := spec(t)
 	s.Allow, s.Minutes, s.Authority = three+".1", 60, Authority{Image: startImage(t), Registry: "7", Source: source}
 	s = proven(t, s, canary(s, "local-image"))
-	d := &Driver{CLI: l, Class: "local-image", Case: Renewal, Time: host.Normal, Dial: Direct, Log: func(s string) { t.Log(time.Now().UTC().Format(time.TimeOnly), s) }}
+	d := &Driver{CLI: l, Class: "local-image", Case: Renewal, Time: host.Normal, Dial: witness.Direct, Log: func(s string) { t.Log(time.Now().UTC().Format(time.TimeOnly), s) }}
 	d.Time.Poll, d.Time.Gone = 2*time.Second, time.Minute
 	got, err := d.Run(t.Context(), root(t), s)
 	for _, step := range got.Passed {

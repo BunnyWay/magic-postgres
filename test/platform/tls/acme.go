@@ -24,6 +24,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // Case is one flow of the automatic certificate. Each one has its own app.
@@ -301,7 +302,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 					return nil, err
 				}
 				return facts, d.until(ctx, d.Time.Ready, "connection before the renewal", func() (err error) {
-					held.held, held.before, _, _, err = d.peer.open(ctx, d.Dial, password)
+					held.held, held.before, _, _, err = open(ctx, d.peer, d.Dial, password)
 					return err
 				})
 			}},
@@ -498,7 +499,7 @@ func (d *Driver) settled(ctx context.Context, system string) (map[string]string,
 		switch {
 		case system != "" && got["system_id"] != system:
 			return stop("this is a different database")
-		case got["fingerprint"] != d.peer.print, !maps.Equal(list, rules(d.spec.Allow)):
+		case got["fingerprint"] != d.peer.Print, !maps.Equal(list, rules(d.spec.Allow)):
 			return platform.Plain("Postgres does not use the certificate and the list yet")
 		case got["port80"] != "closed":
 			return platform.Plain("port 80 is open in the container")
@@ -713,7 +714,7 @@ func (d *Driver) pin(c *x509.Certificate) peer {
 		name = c.DNSNames[0]
 	}
 	roots.AddCert(c)
-	return peer{address: d.postgres(), name: name, print: fingerprint(c.Raw), roots: roots}
+	return peer{Address: d.postgres(), Name: name, Print: witness.Fingerprint(c.Raw), Roots: roots}
 }
 
 func selfSigned(c *x509.Certificate) bool {
@@ -761,13 +762,13 @@ func (d *Driver) sight(ctx context.Context) (o Outcome, trusted bool, shown []*x
 	} else {
 		trusted, shown = true, secure.ConnectionState().PeerCertificates
 	}
-	if print := fingerprint(shown[0].Raw); !slices.Contains(d.state.Shown, print) {
+	if print := witness.Fingerprint(shown[0].Raw); !slices.Contains(d.state.Shown, print) {
 		d.state.Shown = append(d.state.Shown, print)
 		if err := d.saveState(); err != nil {
 			return Unknown, trusted, shown, err
 		}
 	}
-	o, _, err = d.pin(shown[0]).knock(ctx, d.Dial, true)
+	o, _, err = d.pin(shown[0]).Knock(ctx, d.Dial, true)
 	return o, trusted, shown, err
 }
 
@@ -807,7 +808,7 @@ func (d *Driver) arrive(ctx context.Context, began time.Time, password, system s
 			}
 		}
 		if early == "" && o == AsksPassword && kind == "with_self_signed" {
-			s, _, _, err := d.pin(shown[0]).login(ctx, d.Dial, password)
+			s, _, _, err := login(ctx, d.pin(shown[0]), d.Dial, password)
 			if err == nil && (system == "" || s.system == system) {
 				early = s.started
 			}
@@ -887,8 +888,8 @@ func (d *Driver) accept(chain []*x509.Certificate) (map[string]string, error) {
 		public = append(public, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
 	}
 	life := leaf.NotAfter.Sub(leaf.NotBefore)
-	d.peer = peer{address: d.postgres(), name: d.host(), print: fingerprint(leaf.Raw), roots: roots}
-	return map[string]string{"issuer": leaf.Issuer.CommonName, "fingerprint": d.peer.print, "valid_hours": fmt.Sprintf("%.0f", life.Hours()),
+	d.peer = peer{Address: d.postgres(), Name: d.host(), Print: witness.Fingerprint(leaf.Raw), Roots: roots}
+	return map[string]string{"issuer": leaf.Issuer.CommonName, "fingerprint": d.peer.Print, "valid_hours": fmt.Sprintf("%.0f", life.Hours()),
 		"renewal_not_before": leaf.NotAfter.Add(-life / 2).UTC().Format(time.RFC3339)}, os.WriteFile(filepath.Join(d.dir, "evidence/chain.pem"), public, 0o600)
 }
 
@@ -966,7 +967,7 @@ func (d *Driver) silentACME(ctx context.Context) error {
 	shown, looks := slices.Clone(d.state.Shown), 0
 	return d.until(ctx, d.Time.Gone, "proof that the public address is closed", func() error {
 		o, _, now, err := d.sight(ctx)
-		other := len(shown) > 0 && now != nil && !slices.Contains(shown, fingerprint(now[0].Raw))
+		other := len(shown) > 0 && now != nil && !slices.Contains(shown, witness.Fingerprint(now[0].Raw))
 		if now == nil && !closed(o, err) || now != nil && !other {
 			looks = 0
 			return platform.Plain("the last answer of the address: " + string(o))

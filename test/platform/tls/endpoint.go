@@ -13,6 +13,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // addArgs opens only port 5432, and only as Anycast. The answer of the command has only
@@ -79,7 +80,7 @@ func (x listed) address(port uint16) (string, error) {
 		return "", platform.Plain("the endpoint has no address yet")
 	case err == nil && to.Port() != port:
 		form = "an address with a different port"
-	case err == nil && publicIPv4(to.Addr()):
+	case err == nil && witness.PublicIPv4(to.Addr()):
 		return to.Addr().String(), nil
 	case err == nil && to.Addr().Is4():
 		form = "an address that is not public"
@@ -206,7 +207,7 @@ func (d *Driver) publish(ctx context.Context) error {
 }
 
 func (d *Driver) connectTo(address string) (err error) {
-	d.peer, err = newPeer(netip.AddrPortFrom(netip.MustParseAddr(address), port).String(), d.state.Name, d.state.Print, d.state.CA)
+	d.peer, err = witness.NewPeer(netip.AddrPortFrom(netip.MustParseAddr(address), port).String(), d.state.Name, d.state.Print, d.state.CA)
 	return err
 }
 
@@ -266,7 +267,7 @@ func (d *Driver) silent(ctx context.Context) error {
 	}
 	looks := 0
 	return d.until(ctx, d.Time.Gone, "proof that the public address is closed", func() error {
-		if o, _, err := d.peer.knock(ctx, d.Dial, true); !closed(o, err) {
+		if o, _, err := d.peer.Knock(ctx, d.Dial, true); !closed(o, err) {
 			looks = 0
 			return platform.Plain("the last answer of the address: " + string(o))
 		}
