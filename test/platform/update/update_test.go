@@ -17,6 +17,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
 const simulated = "simulated"
@@ -99,7 +100,7 @@ func driver(f *fake) *Driver {
 // changed a foreign app.
 func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	all := strings.Join(f.calls, "\n")
+	all := strings.Join(f.Calls, "\n")
 	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
 			text, _ := os.ReadFile(path)
@@ -110,26 +111,23 @@ func safe(t *testing.T, f *fake, d *Driver) {
 	if strings.Contains(all, hunter) || strings.Contains(all, fakeKey) || d.Leaks(all) {
 		t.Error("a secret is in a command or in the folder")
 	}
-	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|credentials).*(foreign1| 11 ).*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|credentials).*(foreign[12]| 11 | 9012 ).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign app is in %q", m)
 	}
 }
 
 func clean(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	if len(f.apps) != 1 || f.apps[0].id != "foreign1" {
-		t.Errorf("left: %d apps", len(f.apps))
-	}
-	if len(f.zones) != 1 || f.zones["11"] == "" {
-		t.Errorf("left: zones %v", f.zones)
+	if own, gone := f.Left(); len(own)+len(gone) > 0 {
+		t.Errorf("left: %q, foreign and gone: %q", own, gone)
 	}
 	if l, err := base.Load[Config](d.dir); err != nil || !l.Closed || l.App.State != base.Gone && l.App.State != base.Planned {
 		t.Errorf("the ledger is open: %v", err)
 	} else if l.Config.Region != d.spec.Region {
 		t.Errorf("the ledger has the region %q", l.Config.Region)
 	}
-	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
-		t.Errorf("an app was deployed in %s", f.regions[i])
+	if i := slices.IndexFunc(f.Regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.Regions[i])
 	}
 	safe(t, f, d)
 }
@@ -207,7 +205,7 @@ func TestCrashes(t *testing.T) {
 				}
 			}
 			waits := 0
-			for _, call := range f.calls {
+			for _, call := range f.Calls {
 				if strings.Contains(call, "test-s3-is-closed") && strings.Contains(call, "touch ") {
 					waits++
 				}
@@ -270,7 +268,7 @@ func faults(t *testing.T, c Spec) {
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.fault, f.at = x.fault, x.at
+			f.Fault, f.At = x.fault, x.at
 			d := driver(f)
 			s, err := d.Run(t.Context(), root(t), c)
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || strings.Contains(err.Error(), hunter) {
@@ -279,6 +277,118 @@ func faults(t *testing.T, c Spec) {
 			clean(t, f, d)
 		})
 	}
+}
+
+// expected is what this tool does for a common fault of the account.
+type expected struct {
+	want string // The text in the error of the run. Without it, the run passes.
+	open bool   // The cleanup has no proof, so the run stays open.
+	// waits is for a fault that ends the run only at a time limit.
+	waits bool
+	// again is the command that a passed run sends one more time than without the fault.
+	again   string
+	only    string           // The tool sends no other command.
+	foreign bool             // The account has one more foreign app, and one more foreign zone for a run with a zone.
+	test    func(*testing.T) // This test of the tool plants the fault.
+	not     string           // Why the tool cannot have the fault.
+}
+
+var common = map[string]expected{
+	"public":                    {want: "no endpoint"},
+	"pull zone":                 {want: "no pull zone"},
+	"second app":                {want: "more than one app"},
+	"other name of the app":     {want: "do not belong together", open: true},
+	"other name of the zone":    {want: "do not belong together", open: true},
+	"volume stays attached":     {not: "the tool stops an app only directly before its deletion, and then proves that the volume is gone"},
+	"lost creation of the app":  {want: "no answer"},
+	"lost creation of the zone": {want: "no answer"},
+	"lost stop":                 {again: "apps undeploy"},
+	"lost deletion of the app":  {again: "apps list"},
+	"lost deletion of the zone": {again: "storage zones list"},
+	"app stays":                 {want: "NOT REMOVED: app", open: true, waits: true},
+	"zone stays":                {want: "NOT REMOVED: zone", open: true, waits: true},
+	"404 for a different app":   {want: "does not say that the app is gone", open: true, waits: true},
+	"volume stays":              {want: "the volume still exists", open: true, waits: true},
+	"second volume":             {want: "second or a different volume", open: true},
+	"new volume":                {want: "second or a different volume", open: true},
+	"stop at each command":      {test: TestInterrupted},
+	"killed, then cleanup":      {test: TestKilled},
+	"too many open runs":        {test: TestOpenRuns},
+	"foreign names":             {foreign: true},
+	"secret in an answer":       {want: "unknown line", waits: true},
+	"other version":             {want: "does not have the version", waits: true, only: "--version"},
+}
+
+// TestCommonFaults does the complete list of the common faults on the good run of each case.
+func TestCommonFaults(t *testing.T) { cases(t, commonFaults) }
+
+func commonFaults(t *testing.T, c Spec) {
+	good := newFake()
+	if _, err := driver(good).Run(t.Context(), root(t), c); err != nil {
+		t.Fatal(err)
+	}
+	standin.Each(t, common, func(t *testing.T, x standin.Fault, e expected) {
+		switch {
+		case x.Own != (e.test != nil):
+			t.Fatal("a test of the tool must plant exactly the faults that the account cannot plant")
+		case x.Own:
+			t.Skip("a different test of this tool has it")
+		case e.not != "":
+			t.Skip(e.not)
+		case x.Zone && !c.backups():
+			t.Skip("this case has no zone")
+		}
+		t.Parallel()
+		f := newFake()
+		x.Plant(f.Account)
+		d := driver(f)
+		var shown strings.Builder // What the operator sees.
+		d.Log = func(line string) { shown.WriteString(line + "\n") }
+		if e.waits {
+			d.Time.Ready, d.Time.Gone = time.Second, time.Second
+		}
+		s, err := d.Run(t.Context(), root(t), c)
+		fmt.Fprint(&shown, err)
+		if text := shown.String(); strings.Contains(text, hunter) || strings.Contains(text, fakeKey) || d.Leaks(text) {
+			t.Error("the error or the log shows a secret")
+		}
+		sent := func(f *fake, command string) (n int) {
+			for _, call := range f.Calls {
+				if strings.HasPrefix(call, command+" ") {
+					n++
+				}
+			}
+			return n
+		}
+		switch {
+		case e.want != "":
+			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), e.want) || e.open != (s.Cleanup == "incomplete") {
+				t.Fatalf("%s, cleanup %s: %v", s.Result, s.Cleanup, err)
+			}
+		case err != nil:
+			t.Fatal(err)
+		case e.again != "" && sent(f, e.again) != sent(good, e.again)+1:
+			t.Errorf("%s: %d times, and %d without the fault", e.again, sent(f, e.again), sent(good, e.again))
+		case e.foreign && len(f.Foreign) != len(good.Foreign)+map[bool]int{false: 1, true: 2}[c.backups()], e.again == "" && !e.foreign:
+			t.Error("nothing shows the fault")
+		}
+		if e.only != "" && slices.ContainsFunc(f.Calls, func(call string) bool { return call != e.only }) {
+			t.Errorf("more than %s: %q", e.only, f.Calls)
+		}
+		for _, command := range []string{"apps deploy", "storage zones create"} {
+			if sent(f, command) > sent(good, command) {
+				t.Errorf("a creation repeats: %s", command)
+			}
+		}
+		if !e.open {
+			clean(t, f, d)
+			return
+		}
+		if l, err := base.Load[Config](d.dir); err != nil || l.Closed {
+			t.Errorf("the ledger is closed: %v", err)
+		}
+		safe(t, f, d)
+	})
 }
 
 // onlyIn has the faults that only some cases can see.
@@ -308,7 +418,7 @@ func TestNotProvenCleanup(t *testing.T) {
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.fault, f.at = x.fault, x.at
+			f.Fault, f.At = x.fault, x.at
 			d := driver(f)
 			c := spec(t)
 			c.Case = Backups
@@ -330,7 +440,7 @@ func TestLogsNeverDecide(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.fault = fault
+			f.Fault = fault
 			d := driver(f)
 			s, err := d.Run(t.Context(), root(t), spec(t))
 			if err != nil || len(s.Logs) != 3 || s.Logs[1].State != want {
@@ -345,7 +455,7 @@ func TestLogsNeverDecide(t *testing.T) {
 // counts the refusal, and only the end of the change decides.
 func TestRefusedStart(t *testing.T) {
 	f := newFake()
-	f.fault = "refused start"
+	f.Fault = "refused start"
 	d := driver(f)
 	s, err := d.Run(t.Context(), root(t), spec(t))
 	if err != nil || len(s.Logs) != 3 || s.Logs[1].Refusals != 1 || s.Logs[2].Refusals != 2 || len(s.Events) != 7 {
@@ -361,14 +471,14 @@ func TestLostAnswers(t *testing.T) {
 		t.Run(lose, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.lose = lose
+			f.Lose = lose
 			d := driver(f)
 			if _, err := d.Run(t.Context(), root(t), spec(t)); passes != (err == nil) {
 				t.Errorf("%v", err)
 			}
 			clean(t, f, d)
-			if want := map[bool]int{true: 3, false: 1}[passes]; f.deploys != want {
-				t.Errorf("%d deployments", f.deploys)
+			if want := map[bool]int{true: 3, false: 1}[passes]; f.Deploys != want {
+				t.Errorf("%d deployments", f.Deploys)
 			}
 		})
 	}
@@ -395,13 +505,13 @@ func TestOtherVersion(t *testing.T) {
 			d, c := driver(f), spec(t)
 			c.Case, d.Time.Gone = Backups, 100*time.Millisecond
 			d.CLI = bent{f, func(call string, r *base.Reply) {
-				if call == "--version" && f.deploys > 0 {
+				if call == "--version" && f.Deploys > 0 {
 					r.Out = []byte("0.0.1 linux-x64\n")
 				}
 			}}
-			f.hook = func(call string) {
+			f.Hook = func(call string) {
 				if stop == "panic" && strings.HasPrefix(call, "apps console") {
-					f.hook = nil
+					f.Hook = nil
 					panic("stop")
 				}
 			}
@@ -409,9 +519,9 @@ func TestOtherVersion(t *testing.T) {
 				defer func() { recover() }()
 				d.Run(t.Context(), root(t), c)
 			}()
-			first := slices.Index(f.calls[1:], "--version") + 1
-			if first == 0 || slices.ContainsFunc(f.calls[first:], func(call string) bool { return call != "--version" }) {
-				t.Errorf("commands for the unknown CLI: %q", f.calls[first:])
+			first := slices.Index(f.Calls[1:], "--version") + 1
+			if first == 0 || slices.ContainsFunc(f.Calls[first:], func(call string) bool { return call != "--version" }) {
+				t.Errorf("commands for the unknown CLI: %q", f.Calls[first:])
 			}
 			var s Summary
 			text, _ := os.ReadFile(filepath.Join(d.dir, ResultFile))
@@ -456,20 +566,23 @@ func interrupted(t *testing.T, c Spec) {
 	if _, err := driver(f).Run(t.Context(), root(t), c); err != nil {
 		t.Fatal(err)
 	}
-	for i := range f.calls {
+	for i := range f.Calls {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			n := 0
-			f.hook = func(string) {
+			f.Hook = func(string) {
 				if n++; n == i+1 {
 					cancel()
 				}
 			}
 			d := driver(f)
 			d.Run(ctx, root(t), c)
+			if ctx.Err() == nil {
+				t.Error("nothing stopped the run")
+			}
 			clean(t, f, d)
 		})
 	}
@@ -487,8 +600,8 @@ func killed(t *testing.T, c Spec) {
 	changes := func(call string) bool {
 		return strings.HasPrefix(call, "apps deploy") || strings.HasPrefix(call, "storage zones cre")
 	}
-	for at, call := range f.calls {
-		if !changes(call) && (at == 0 || !changes(f.calls[at-1])) {
+	for at, call := range f.Calls {
+		if !changes(call) && (at == 0 || !changes(f.Calls[at-1])) {
 			continue
 		}
 		t.Run(fmt.Sprint(at+1), func(t *testing.T) {
@@ -496,13 +609,17 @@ func killed(t *testing.T, c Spec) {
 			f := newFake()
 			d := driver(f)
 			n := 0
-			f.hook = func(call string) {
+			f.Hook = func(call string) {
 				if n++; n == at+1 {
 					panic("killed")
 				}
 			}
 			func() {
-				defer func() { recover() }()
+				defer func() {
+					if recover() != "killed" {
+						t.Error("nothing killed the run")
+					}
+				}()
 				// The cleanup of Run cannot happen after SIGKILL, so call the test alone.
 				d.spec, d.result = c, &Summary{}
 				dir, book, err := base.Reserve(root(t), c.config(c.Initial), d.Class)
@@ -512,7 +629,7 @@ func killed(t *testing.T, c Spec) {
 				d.open(dir, book)
 				d.test(t.Context())
 			}()
-			f.hook = nil
+			f.Hook = nil
 			// The new process knows only the folder.
 			again := driver(f)
 			again.open(d.dir, nil)
@@ -588,8 +705,8 @@ func TestRefusedProofs(t *testing.T) {
 	f := newFake()
 	d := driver(f)
 	d.Class = base.ClassPlatform
-	if _, err := d.Run(t.Context(), root(t), good); err == nil || !strings.Contains(err.Error(), "class simulated") || len(f.calls) > 0 {
-		t.Errorf("%v, %d commands", err, len(f.calls))
+	if _, err := d.Run(t.Context(), root(t), good); err == nil || !strings.Contains(err.Error(), "class simulated") || len(f.Calls) > 0 {
+		t.Errorf("%v, %d commands", err, len(f.Calls))
 	}
 }
 
@@ -602,6 +719,14 @@ func TestOpenRuns(t *testing.T) {
 	}
 	if _, _, err := base.Reserve(dir, s.config(s.Initial), simulated); err == nil || !strings.Contains(err.Error(), "open") {
 		t.Errorf("a run too many: %v", err)
+	}
+	// The tool itself refuses it too, before its first command.
+	for _, name := range Cases {
+		f, c := newFake(), s
+		c.Case = name
+		if _, err := driver(f).Run(t.Context(), dir, c); err == nil || !strings.Contains(err.Error(), "open") || len(f.Calls) > 0 {
+			t.Errorf("%s: a run too many: %v, %d commands", name, err, len(f.Calls))
+		}
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {

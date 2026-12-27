@@ -5,9 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // setup is a configuration of a tool with one app and one zone.
@@ -54,6 +57,35 @@ func TestTwoResources(t *testing.T) {
 	_, err := s.Find(t.Context(), s.Book.App)
 	if _, final := errors.AsType[Fatal](err); !final || !strings.Contains(err.Error(), "more than one") || s.Book.App.ID != "" {
 		t.Errorf("%v, ID %q", err, s.Book.App.ID)
+	}
+}
+
+// TestVersion has answers of a CLI that nobody recorded. The commands of a tool are only for the
+// known version.
+func TestVersion(t *testing.T) {
+	const good = platform.HelpVersion + " linux-x64\n"
+	for name, x := range map[string]struct {
+		reply Reply
+		err   error
+	}{
+		"good":            {reply: Reply{Out: []byte(good)}},
+		"older":           {reply: Reply{Out: []byte("0.0.1 linux-x64\n")}},
+		"longer number":   {reply: Reply{Out: []byte(platform.HelpVersion + "0 linux-x64\n")}},
+		"no number":       {reply: Reply{Out: []byte("linux-x64\n")}},
+		"a notice before": {reply: Reply{Out: []byte("new version\n" + good)}},
+		"nothing":         {},
+		"failed":          {reply: Reply{Out: []byte(good), Code: 1}},
+		"no answer":       {reply: Reply{Out: []byte(good)}, err: errors.New("no answer")},
+	} {
+		s := session(t, func(_ context.Context, _ string, args []string) (Reply, error) {
+			if !slices.Equal(args, []string{"--version"}) {
+				t.Errorf("%s: the command %q", name, args)
+			}
+			return x.reply, x.err
+		})
+		if err := s.Version(t.Context()); (err == nil) != (name == "good") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
