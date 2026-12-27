@@ -5,6 +5,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +135,7 @@ func TestCompare(t *testing.T) {
 		"no size":            {"volumes", `"size"`, `"bytes"`, "different size"},
 		"not attached":       {"volumes", `"attachedInstancesCount": 1`, `"attachedInstancesCount": 0`, "not attached"},
 		"no count":           {"volumes", "attachedInstancesCount", "count", "not attached"},
-		"two instances":      {"volumes", `"volumeInstances": [`, `"volumeInstances": [{},`, "not attached"},
+		"two instances":      {"volumes", `"volumeInstances": [`, `"volumeInstances": [{"region": "DE", "status": "attached"},`, "not attached"},
 		"other region":       {"volumes", `"DE"`, `"NY"`, "not attached"},
 		"other state":        {"volumes", `"attached"`, `"detached"`, "not attached"},
 		"no volume":          {"volumes", answer(t, "volumes"), "[]", "exactly one volume"},
@@ -159,6 +160,18 @@ func TestCompare(t *testing.T) {
 		if got.App != "" {
 			t.Errorf("%s: a result with an error: %+v", name, got)
 		}
+		// An app that starts can have a different state, but no other difference.
+		err = target().CompareStarting(a)
+		if slices.Contains([]string{"not active", "no pod", "no instances", "pod is an option", "not attached", "other state"}, name) {
+			if err != nil {
+				t.Errorf("%s: refused for an app that starts: %v", name, err)
+			}
+			continue
+		}
+		if name == "two pods" {
+			c.want = "more than one pod"
+		}
+		refuses(t, name+", starting", err, c.want)
 	}
 
 	// Two containers of one instance share the pod.

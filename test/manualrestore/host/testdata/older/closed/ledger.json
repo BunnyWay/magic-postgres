@@ -1,0 +1,86 @@
+{
+  "run": "f66b2504",
+  "simulated": true,
+  "config": {
+    "profile": "SIMULATED",
+    "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+    "registry": "42",
+    "gb": 2,
+    "scale": {
+      "size": "75000000B",
+      "seed": "magic",
+      "allow_large": false,
+      "disposable": true,
+      "region": "DE",
+      "runtime": "magic-containers",
+      "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+      "source_volume": "2000000000B",
+      "restore_volume": "2000000000B",
+      "volume_speed": "10000000B",
+      "max_hours": 1,
+      "budget": {
+        "currency": "USD",
+        "limit": 1,
+        "allowance": {
+          "usd": 1,
+          "source": "Invented for a test"
+        },
+        "volume_gb_hour": null,
+        "storage_gb_hour": null,
+        "compute_hour": null,
+        "transfer_gb": null
+      }
+    }
+  },
+  "zone": {
+    "kind": "zone",
+    "name": "mpg-drill-f66b2504-s3",
+    "state": "gone",
+    "id": "5001",
+    "began": "2026-12-27T14:14:51.948902547Z",
+    "absent": [
+      "2026-12-27T14:14:59.329827569Z",
+      "2026-12-27T14:14:59.356620768Z",
+      "2026-12-27T14:14:59.368702946Z"
+    ]
+  },
+  "source": {
+    "kind": "app",
+    "name": "mpg-drill-f66b2504-src",
+    "dir": "source",
+    "state": "gone",
+    "id": "SIM2",
+    "volume": "volume-SIM2",
+    "pod": "pod-SIM2-2",
+    "began": "2026-12-27T14:14:51.99989057Z",
+    "jobs": [
+      "load-parts",
+      "tail",
+      "check-parts",
+      "archived"
+    ],
+    "absent": [
+      "2026-12-27T14:14:55.886427167Z",
+      "2026-12-27T14:14:55.904890455Z",
+      "2026-12-27T14:14:55.924227959Z"
+    ]
+  },
+  "destination": {
+    "kind": "app",
+    "name": "mpg-drill-f66b2504-dst",
+    "dir": "destination",
+    "state": "gone",
+    "id": "SIM3",
+    "volume": "volume-SIM3",
+    "pod": "pod-SIM3-2",
+    "began": "2026-12-27T14:14:55.952160881Z",
+    "jobs": [
+      "check-parts"
+    ],
+    "absent": [
+      "2026-12-27T14:14:59.15862894Z",
+      "2026-12-27T14:14:59.21461512Z",
+      "2026-12-27T14:14:59.274968657Z"
+    ]
+  }
+}

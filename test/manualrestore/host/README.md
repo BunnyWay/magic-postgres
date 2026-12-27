@@ -34,6 +34,7 @@ go build -o "$up/drill" ./test/manualrestore/host/cmd/drill
 | `plan` | Shows the names, both `bunny.jsonc`, and the gaps. Starts nothing. |
 | `rehearse` | Does a complete run with a stand-in, and shows each command. The class is `simulated`. |
 | `run` | Does the drill and the cleanup. A line in `Blockers` prevents it. |
+| `continue` | Goes on with a [large run](#continue-a-run) whose driver died. |
 | `cleanup` | Removes what a dead run left. It creates nothing, and no blocker stops it. |
 
 ## Order
@@ -63,9 +64,9 @@ If a restore fails, `evidence/MODE-failure.json` has the reason before step 8 st
 | Creation without an answer | It can still have an effect. The cleanup looks for the name for 15 minutes. |
 | Deletion | Needs the same ID **and** name directly before. For an app, also only the planned volume. |
 | Proof of a deletion | 3 looks. For an app: not in the list, the recorded 404 for the exact ID, and no volume. For a zone: only the list. |
-| Interruption | Ctrl-C and SIGTERM start the cleanup, and cannot stop it. After SIGKILL, use `cleanup`: it needs only the folder. |
+| Interruption | Ctrl-C and SIGTERM start the cleanup, and cannot stop it. After SIGKILL, use `cleanup`: it needs only the folder. A large run [can continue](#continue-a-run), and keeps its resources after SIGTERM. |
 | Stop of the source | Only a condition of this drill. It does not prove that a takeover is safe. |
-| Secrets | Only in files of the folder `private` with mode 600, never in a command. The driver deletes each file after its use. It never evaluates or shows an output of the CLI. |
+| Secrets | Only in files of the folder `private` with mode 600, never in a command. The driver deletes each file after its use. A large run keeps `secrets.json` there until its cleanup. The driver never evaluates or shows an output of the CLI. |
 | Time | 90 minutes for the drill, and 60 for the cleanup |
 
 `NOT REMOVED` in the error names each resource that a person must look at.
@@ -86,6 +87,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 
 - Fill in the image and `"allowance"`: see [Specification](../../scale/README.md#1-specification). The example is refused until then.
 - `cleanup` is the same command as above, and needs no specification.
+- After a restart of the computer that runs the test, use [`continue`](#continue-a-run).
 - The [list of the live tests](../../platform/README.md) has this run with 2 GB, and then with 10 GB. It has 80 GB only [after a material change](../../platform/README.md#sizes-of-the-restore).
 
 | Limit | Value |
@@ -109,6 +111,56 @@ No step has a target for its speed. The limits only end a step that hangs. `plan
 7. Set `RESTORE_APPROVAL`. The image restores one time, and starts.
 8. Compare all rows, sums, and indexes with the manifest, and all orders with the journal.
 9. Wait for the next full backup of the new app.
+
+### Continue a run
+
+The jobs, the backup, and the restore run in the containers, also without the driver. After the death of the driver, start a new one with the same folder and the same built program:
+
+```sh
+"$up/drill" continue -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD"
+```
+
+**The resources cost money until `continue` or `cleanup` ends.** Nothing continues without a command.
+
+| End of the driver | What happens |
+|---|---|
+| Ctrl-C | A person stops the run: the cleanup starts. |
+| SIGTERM or SIGHUP, for example at the end of the computer | No cleanup. The resources stay, and the exit code is 3. |
+| SIGKILL, or no power | The resources stay. |
+| During the cleanup | `continue` or `cleanup` completes it. |
+
+Before the first step, `continue` proves these points. If one is not sure, it refuses, and changes no resource. Then correct the cause and try again, or use `cleanup`.
+
+- **Run:** no other driver uses the folder. The ledger, the specification, the time limit, and the scripts are the ones of the start. `max_hours` counts from the first start, and is not over after the proofs.
+- **Image:** each app has exactly the digest and the registry of the ledger.
+- **Resources:** each one has its ID and its name, and no other one has a planned name. An app has one instance, one attached volume, and no endpoint. In the steps `source`, `backups on`, `new app`, `approval`, and `restore`, the instance can still start. Before the settings of the backups, the source must run. Before the approval, the driver proves the digest and the volume of the new app.
+- **Saved progress:** `progress.json` fits the other files. A folder of an older build does not have it, so only `cleanup` works there.
+
+Then it goes on with the first step without a saved result:
+
+| Step | After the death of the driver |
+|---|---|
+| `zone` | Continues, but fails if the creation has no answer |
+| `passwords` | Continues: reads the password of the zone again |
+| `source` | Continues, but fails if the creation has no answer |
+| `load` | Continues: follows the same job |
+| `backups on` | Continues, but never sends the settings again. The container must have them. |
+| `last chunks` | Continues: follows the same job |
+| `check of the source` | Continues: follows the same job |
+| `full backup` | Continues: waits for the backup |
+| `last upload` | Continues: follows the same job |
+| `loss` | Continues: completes the deletion |
+| `new app` | Continues, and looks for the app after a creation without an answer. Without a sign of it, the run fails. |
+| `approval` | Continues, but never sends the approval again. The log must show its effect. |
+| `restore` | Continues: waits for the image |
+| `end of the restore` | Continues: waits for the image |
+| `check of the copy` | Continues: follows the same job |
+| `next full backup` | Continues: waits for the backup |
+| `cleanup` | Continues: completes only the cleanup, with the known version of the CLI |
+
+- **No job starts again.** With `absent` or `lost`, the run fails. A run that fails names the step, and cleans up.
+- **A new container needs a look in 140 seconds.** Its small program for the free space starts with the first look. So the run fails if the driver is dead for longer directly after `backups on` or the approval.
+- **Evidence:** `continued` counts the new drivers, and `continued_in` has the step of each one. All checks stay the same. Without a driver, no order goes out, and `not_proven` says for how long.
 
 ### Result
 
@@ -166,7 +218,7 @@ go test ./test/manualrestore/host/...                         # all tests, with 
 go test -run RealImage -v ./test/manualrestore/host/          # 1 minute, plus the build of the image
 ```
 
-Without `-short`, `DRILL_TESTS` changes nothing. **After a change of the driver, run the second one.** It stops a run at each different command, and kills the driver during creations and deletions. It also breaks each answer of a job, tests `job.sh` with the real bash, and uses the real `run` and `cleanup` with the stand-in. `TestRealImage` and `TestScaleRealImage` run the same scripts in the real image with the local S3 stand-in. The first one uses the real `recover.sh`. The second one has 75 MB, and the image restores itself. **None of them is evidence for bunny.net, or for an automatic failover.**
+Without `-short`, `DRILL_TESTS` changes nothing. **After a change of the driver, run the second one.** It stops a run at each different command, and kills the driver during creations and deletions. It also kills the driver of a large run in each step, and continues. It also breaks each answer of a job, tests `job.sh` with the real bash, and uses the real `run` and `cleanup` with the stand-in. `TestRealImage` and `TestScaleRealImage` run the same scripts in the real image with the local S3 stand-in. The first one uses the real `recover.sh`. The second one has 75 MB, and the image restores itself. `TestContinueRealImage` also kills the driver during the load. **None of them is evidence for bunny.net, or for an automatic failover.**
 
 ## Jobs
 

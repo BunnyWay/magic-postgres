@@ -149,7 +149,18 @@ type Answers struct {
 // Compare compares the answers with the target, and completes the IDs of the volume
 // and of the pod. An error names each difference, but never a value from the
 // platform.
-func (t Target) Compare(a Answers) (Target, error) {
+func (t Target) Compare(a Answers) (Target, error) { return t.compare(a, true) }
+
+// CompareStarting is Compare for an app that starts, stops, or waits for an approval. So its
+// state can be different, and it can be without a pod or an attached volume. All other
+// differences are errors, also a volume in a different region.
+func (t Target) CompareStarting(a Answers) error {
+	t.Pod = ""
+	_, err := t.compare(a, false)
+	return err
+}
+
+func (t Target) compare(a Answers, runs bool) (Target, error) {
 	if err := t.Check(); err != nil {
 		return Target{}, err
 	}
@@ -178,7 +189,7 @@ func (t Target) Compare(a Answers) (Target, error) {
 	}
 
 	need(app.ID == t.App && app.Name == t.Name, "the app does not have this ID and this name")
-	need(app.Status == "active", "the app is not active")
+	need(app.Status == "active" || !runs, "the app is not active")
 	// Only this answer makes a later "not found" believable: it proves the path
 	// and the account.
 	need(exact.ID == t.App && exact.Name == t.Name, "the exact read of the app does not have this ID and this name")
@@ -195,7 +206,9 @@ func (t Target) Compare(a Answers) (Target, error) {
 	for _, i := range app.Instances {
 		pods[i.Pod] = true
 	}
-	if need(len(pods) == 1 && word.MatchString(app.Instances[0].Pod), "the app does not have exactly one pod") {
+	if !runs {
+		need(len(pods) <= 1, "the app has more than one pod")
+	} else if need(len(pods) == 1 && word.MatchString(app.Instances[0].Pod), "the app does not have exactly one pod") {
 		pod := app.Instances[0].Pod
 		need(t.Pod == "" || t.Pod == pod, "the app has a different pod")
 		t.Pod = pod
@@ -206,9 +219,10 @@ func (t Target) Compare(a Answers) (Target, error) {
 		need(word.MatchString(v.ID) && (t.Volume.ID == "" || t.Volume.ID == v.ID), "the volume has a different ID")
 		need(v.Name == t.Volume.Name, "the volume has a different name")
 		need(v.Size != nil && *v.Size == float64(t.Volume.GB), "the volume has a different size")
-		need(v.Attached != nil && *v.Attached == 1 && len(v.Instances) == 1 &&
-			v.Instances[0].Region == t.Region && v.Instances[0].Status == "attached",
-			"the volume is not attached exactly one time in the region of the target")
+		known := v.Attached != nil && len(v.Instances) <= 1 && (len(v.Instances) == 0 || v.Instances[0].Region == t.Region)
+		attached := known && *v.Attached == 1 && len(v.Instances) == 1 && v.Instances[0].Status == "attached"
+		moves := !runs && known && (*v.Attached == 0 || *v.Attached == 1)
+		need(attached || moves, "the volume is not attached exactly one time in the region of the target")
 		t.Volume.ID = v.ID
 	}
 	need(len(endpoints) == 0, "the app has a public endpoint")

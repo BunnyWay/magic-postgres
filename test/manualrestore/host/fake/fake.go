@@ -158,6 +158,8 @@ type Faults struct {
 	Running bool
 	// OtherImage reports a different digest.
 	OtherImage bool
+	// Volume shows the volume of each app in a different "region", or with a "second" instance.
+	Volume string
 	// Renamed gives each new "app" or "zone" a different name after its first list.
 	Renamed string
 	// Second adds one more app with the name of the first new app, at the next list.
@@ -568,6 +570,12 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 		attached, instances := 1, []object{{"region": a.config.App.Regions[0], "status": "attached"}}
 		if a.Stopped && !p.Faults.Attached {
 			attached, instances = 0, []object{}
+		}
+		switch p.Faults.Volume {
+		case "region":
+			instances = []object{{"region": "NY", "status": "attached"}}
+		case "second":
+			instances = append(instances, object{"region": a.config.App.Regions[0], "status": "attached"})
 		}
 		v := a.config.App.Containers["db"].Volumes[0]
 		return answer([]object{{"id": "volume-" + a.ID, "name": v.Name, "size": v.Size, "attachedInstancesCount": attached, "volumeInstances": instances}})
@@ -1101,6 +1109,9 @@ func large(path string, args []string) int {
 		if fault == "full" && set["middle"] == "on" && part == parts-1 {
 			fmt.Println("psql:" + path + ":9: ERROR:  53100\n" + Hunter)
 			return 3
+		}
+		if fault == "slow load" && set["middle"] == "on" {
+			time.Sleep(3 * time.Second)
 		}
 		if set["first"] == "on" {
 			fmt.Println("began=" + now())

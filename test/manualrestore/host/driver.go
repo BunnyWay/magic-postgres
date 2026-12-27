@@ -69,14 +69,14 @@ type Summary struct {
 	Loss *rpo.Verdict `json:"loss,omitzero"`
 }
 
-// Run does the drill, and always the cleanup. The end of ctx stops the drill, but
-// not the cleanup.
+// Run does the drill, and then the cleanup. The end of ctx stops the drill, but not the
+// cleanup. Only a large run keeps its resources, and only if the cause is Suspended.
 func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 	if err := d.Config.Check(); err != nil {
 		return s, err
 	}
-	if !d.Simulated && (len(Blockers) > 0 || d.Shape != Recorded || d.Class != RealClass) {
-		return s, platform.Plain("a real run is not possible with these values, or a blocker stops it")
+	if err := d.possible(); err != nil {
+		return s, err
 	}
 	run := randomHex(4)
 	if d.Config.Loss != nil {
@@ -106,19 +106,9 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		return s, err
 	}
 
-	s = Summary{Class: d.Class, Failover: "not-tested", StopMeans: "only a condition of this drill, not a safe takeover", Ledger: d.book, StartedAt: now()}
 	if d.Config.Scale != nil {
-		if d.large, err = newLarge(d); err != nil {
+		if err := d.newLarge(); err != nil {
 			return s, err // No command started yet.
-		}
-		// The run takes hours, so it looks less often.
-		s.Scale, d.Time.Work, d.Time.Poll = &d.large.out, d.large.hours(), 3*d.Time.Poll
-		if !d.Simulated {
-			s.Class = imageClass
-		}
-		if d.Config.full() {
-			// A deletion can take longer than usual.
-			d.Time.Cleanup, d.Time.Gone = fullCleanup, 3*d.Time.Gone
 		}
 	}
 	if d.Config.Loss != nil {
@@ -127,33 +117,74 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		}
 		d.Time.Work, d.Time.Cleanup = time.Duration(d.Config.Loss.Minutes)*time.Minute, time.Duration(d.Config.Loss.Cleanup)*time.Minute
 	}
-	defer func() {
-		// Also after a panic.
-		left := d.cleanup(ctx)
-		s.Cleanup, s.Result, s.EndedAt = "complete", "pass", now()
-		if left != nil {
-			s.Cleanup = "incomplete"
-		}
-		if d.loss != nil {
-			err = errors.Join(err, d.loss.finish(err == nil && left == nil, &s))
-		}
-		if err = errors.Join(err, left); err != nil || len(s.Passed) != len(d.modes()) {
-			s.Result = "fail"
-		}
-		if err != nil {
-			s.Problems = err.Error()
-		}
-		if text, bad := json.Marshal(s, jsontext.WithIndent("  "), nano.FormatDurationAsNano(true)); bad == nil {
-			err = errors.Join(err, d.keep("summary.json", string(text)))
-		} else {
-			err = errors.Join(err, bad)
-		}
-	}()
-	work, cancel := context.WithTimeout(ctx, d.Time.Work)
-	defer cancel()
-	err = d.drill(work, drill, &s)
-	return s, err
+	return d.toEnd(ctx, func(ctx context.Context, s *Summary) error { return d.drill(ctx, drill, s) })
 }
+
+// possible refuses a real run with a value of the stand-in, or with a blocker.
+func (d *Driver) possible() error {
+	if !d.Simulated && (len(Blockers) > 0 || d.Shape != Recorded || d.Class != RealClass) {
+		return platform.Plain("a real run is not possible with these values, or a blocker stops it")
+	}
+	return nil
+}
+
+// toEnd does the work, and then the cleanup, also after a panic.
+func (d *Driver) toEnd(ctx context.Context, work func(context.Context, *Summary) error) (s Summary, err error) {
+	s = Summary{Class: d.Class, Failover: "not-tested", StopMeans: "only a condition of this drill, not a safe takeover", Ledger: d.book, StartedAt: now()}
+	if l := d.large; l != nil {
+		s.Scale, s.StartedAt = &l.out, l.saved.Began.Format(time.RFC3339)
+		if !d.Simulated {
+			s.Class = imageClass
+		}
+	}
+	defer func() { err = d.finish(ctx, &s, err) }()
+	end := time.Now().Add(d.Time.Work)
+	if d.large != nil {
+		end = d.large.report.Expires // Also after long proofs of a new driver.
+	}
+	limited, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
+	return s, work(limited, &s)
+}
+
+// finish does the cleanup, and saves the summary.
+func (d *Driver) finish(ctx context.Context, s *Summary, err error) error {
+	if l := d.large; l != nil {
+		if d.suspended(ctx) && !l.saved.Closed {
+			s.Result, s.Cleanup = "stopped", "not started"
+			if errors.Is(err, context.Canceled) {
+				err = nil
+			}
+			return errors.Join(Suspended, err)
+		}
+		err = errors.Join(err, l.close(err))
+		s.Stopped = l.saved.Stopped
+		if l.complete() {
+			s.Passed = []string{imageRestore}
+		}
+	}
+	left := d.cleanup(ctx)
+	s.Cleanup, s.Result, s.EndedAt = "complete", "pass", now()
+	if left != nil {
+		s.Cleanup = "incomplete"
+	}
+	if d.loss != nil {
+		err = errors.Join(err, d.loss.finish(err == nil && left == nil, s))
+	}
+	if err = errors.Join(err, left); err != nil || len(s.Passed) != len(d.modes()) {
+		s.Result = "fail"
+	}
+	if err != nil {
+		s.Problems = err.Error()
+	}
+	text, bad := json.Marshal(s, jsontext.WithIndent("  "), nano.FormatDurationAsNano(true))
+	if bad != nil {
+		return errors.Join(err, bad)
+	}
+	return errors.Join(err, d.keep(summaryFile, string(text)))
+}
+
+const summaryFile = "summary.json"
 
 // modes are the restores of this run.
 func (d *Driver) modes() []string {
@@ -181,27 +212,12 @@ func (d *Driver) files() (f drillFiles, err error) {
 
 // drill has the order of README.md in the folder above.
 func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
-	zone, source, destination := d.book.Zone, d.book.Source, d.book.Destination
-
-	d.say("Prove that no resource has a planned name")
-	if err := d.version(ctx); err != nil {
-		return err
-	}
-	for _, r := range d.book.all() {
-		if there, err := d.find(ctx, r); err != nil || there {
-			return cmp.Or[error](err, platform.Plain("a resource already has the name "+r.Name))
-		}
-	}
-
-	d.say("Create the zone, without a pull zone")
-	if err := d.create(ctx, zone, emptyDir, d.command(platform.CreateZone, *zone)); err != nil {
-		return err
-	}
-	if err := d.isolated(ctx, zone); err != nil {
-		return err
-	}
 	if d.large != nil {
-		return d.large.run(ctx, s)
+		return d.large.run(ctx)
+	}
+	zone, source, destination := d.book.Zone, d.book.Source, d.book.Destination
+	if err := d.begins(ctx); err != nil {
+		return err
 	}
 	d.say("Save the two passwords of the zone in separate private folders")
 	write, err := d.credentials(ctx, zone, writeDir)
@@ -272,6 +288,25 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 		s.Passed = append(s.Passed, mode)
 	}
 	return nil
+}
+
+// begins proves that all names are free, and creates the zone.
+func (d *Driver) begins(ctx context.Context) error {
+	d.say("Prove that no resource has a planned name")
+	if err := d.version(ctx); err != nil {
+		return err
+	}
+	for _, r := range d.book.all() {
+		if there, err := d.find(ctx, r); err != nil || there {
+			return cmp.Or[error](err, platform.Plain("a resource already has the name "+r.Name))
+		}
+	}
+	d.say("Create the zone, without a pull zone")
+	zone := d.book.Zone
+	if err := d.create(ctx, zone, emptyDir, d.command(platform.CreateZone, *zone)); err != nil {
+		return err
+	}
+	return d.isolated(ctx, zone)
 }
 
 // stop stops the source cleanly, and proves it.
@@ -579,24 +614,9 @@ func (d *Driver) launch(ctx context.Context, r *Resource, env, secrets map[strin
 // live proves the ID, the name, the digest, the registry, one pod, one attached
 // volume, and no endpoint. It learns the IDs of the pod and of the volume.
 func (d *Driver) live(ctx context.Context, r *Resource) (bool, error) {
-	var a platform.Answers
-	for _, x := range []struct {
-		op   platform.Op
-		into *[]byte
-	}{{platform.ListEndpoints, &a.Endpoints}, {platform.ShowApp, &a.Show}, {platform.GetApp, &a.Get}, {platform.ListVolumes, &a.Volumes}} {
-		reply, err := d.read(ctx, x.op, *r)
-		if err != nil {
-			return false, err
-		}
-		*x.into = reply.Out
-		if x.op == platform.ListEndpoints && emptyList(reply.Out) != nil {
-			return false, stop(r.Name + ": there is no proof that the app has no endpoint")
-		}
-		if x.op == platform.GetApp && reply.Code == 0 {
-			if err := same(reply.Out, r); err != nil {
-				return false, err
-			}
-		}
+	a, err := d.observe(ctx, r)
+	if err != nil {
+		return false, err
 	}
 	found, err := d.Config.target(*r).Compare(a)
 	if err != nil {
@@ -607,6 +627,29 @@ func (d *Driver) live(ctx context.Context, r *Resource) (bool, error) {
 		d.loss.live(r, found)
 	}
 	return true, d.book.save(d.Dir)
+}
+
+// observe reads all answers about an app. An app with an endpoint is a final error.
+func (d *Driver) observe(ctx context.Context, r *Resource) (a platform.Answers, err error) {
+	for _, x := range []struct {
+		op   platform.Op
+		into *[]byte
+	}{{platform.ListEndpoints, &a.Endpoints}, {platform.ShowApp, &a.Show}, {platform.GetApp, &a.Get}, {platform.ListVolumes, &a.Volumes}} {
+		reply, err := d.read(ctx, x.op, *r)
+		if err != nil {
+			return a, err
+		}
+		*x.into = reply.Out
+		if x.op == platform.ListEndpoints && emptyList(reply.Out) != nil {
+			return a, stop(r.Name + ": there is no proof that the app has no endpoint")
+		}
+		if x.op == platform.GetApp && reply.Code == 0 {
+			if err := same(reply.Out, r); err != nil {
+				return a, err
+			}
+		}
+	}
+	return a, nil
 }
 
 func emptyList(text []byte) error {

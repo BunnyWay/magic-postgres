@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -45,6 +46,8 @@ func TestCommands(t *testing.T) {
 		{"rehearse -repo ../../../../.. -dir relative", "absolute path", 1},
 		{"cleanup -dir /nowhere", "not usable", 1},
 		{"cleanup -dir /nowhere extra", "", 2},
+		{"continue -repo ../../../../.. -dir /nowhere", "not usable", 1},
+		{"continue -dir /nowhere -spec other", "", 2},
 		{"other", "Dry run", 2},
 	} {
 		if code, out := do(strings.Fields(c.args)...); code != c.code || !strings.Contains(out, c.want) {
@@ -195,12 +198,35 @@ func TestScale(t *testing.T) {
 	if code, out := do("rehearse", "-dir", dir+"-rehearsal", "-repo", "../../../../..", "-spec", spec); code != 0 || !strings.Contains(out, "SIMULATED result=pass modes=[restore-approval] cleanup=complete") {
 		t.Errorf("%d\n%s", code, out)
 	}
-	code, out := do(append(append([]string{"run", "-spec", spec, "-repo", "../../../../.."}, who...), program...)...)
-	if code != 0 || !strings.Contains(out, "modes=[restore-approval] cleanup=complete\ndata=75.0 MB integrity=good rpo=not-measured\n") {
+	// This process gets the signal during the load, like at the end of the computer.
+	during := func(p *fake.Platform, s syscall.Signal) {
+		var once sync.Once
+		p.Set(func(p *fake.Platform) {
+			p.Hook = func(call string) {
+				if strings.Contains(call, "job.sh status load-parts") {
+					once.Do(func() { syscall.Kill(os.Getpid(), s) })
+				}
+			}
+		})
+	}
+	during(p, syscall.SIGTERM)
+	args := append(append([]string{"run", "-spec", spec, "-repo", "../../../../.."}, who...), program...)
+	if code, out := do(args...); code != kept || !strings.Contains(out, "its resources stay") || len(p.Left()) != 4 {
+		t.Fatalf("SIGTERM: %d %q\n%s", code, p.Left(), out)
+	}
+	code, out := do(append([]string{"continue", "-repo", "../../../../.."}, program...)...)
+	if code != 0 || !strings.Contains(out, "modes=[restore-approval] cleanup=complete\ndata=75.0 MB integrity=good rpo=not-measured continued=1\n") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	if left := p.Left(); !slices.Equal(left, foreign) {
 		t.Errorf("left: %q", left)
+	}
+
+	p, _, program = account(t)
+	during(p, syscall.SIGINT)
+	args = append(append([]string{"run", "-spec", spec, "-repo", "../../../../.."}, who...), program...)
+	if code, out := do(args...); code != 1 || !slices.Equal(p.Left(), foreign) {
+		t.Errorf("Ctrl-C: %d %q\n%s", code, p.Left(), out)
 	}
 }
 

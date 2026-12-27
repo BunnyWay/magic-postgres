@@ -96,7 +96,7 @@ func (l *large) room(ctx context.Context, r *Resource) (free scale.Bytes, _ erro
 	}
 	into, since := &l.out.Source, time.Unix(v.began, 0).UTC()
 	if r == l.d.book.Destination { // Until the approval, the volume was empty.
-		into, since = &l.out.Destination, l.approved
+		into, since = &l.out.Destination, l.saved.Approved
 	}
 	if *into == nil {
 		*into = &Space{Volume: scale.Bytes(v.volume), FirstUsed: scale.Bytes(v.used), LeastFree: scale.Bytes(v.free), Began: since, Ended: since}
@@ -108,7 +108,8 @@ func (l *large) room(ctx context.Context, r *Resource) (free scale.Bytes, _ erro
 	if floor := l.report.Spec.Floor(); s.LeastFree < floor {
 		return 0, stop(fmt.Sprintf("the volume has only %v of free space, and %v must stay free", s.LeastFree, floor))
 	}
-	return scale.Bytes(v.free), nil
+	// A new driver needs the time of this look, for example if the container is a new one then.
+	return scale.Bytes(v.free), l.save()
 }
 
 // prove reads the free space before the load. Both volumes have the same size, so the

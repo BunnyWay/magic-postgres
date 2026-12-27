@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 		syscall.Exit(code) // With -race, os.Exit sleeps for a second.
 	}
 	syscall.Umask(0o077) // Like the command drill.
+	if filepath.Base(os.Args[0]) == "large" {
+		large(os.Args[1])
+	}
 	if filepath.Base(os.Args[0]) == "driver" {
 		// A driver in its own process, for the tests with signals.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
