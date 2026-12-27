@@ -223,10 +223,21 @@ A deploy does not add a volume to an existing app, and does not move one to a di
 | Problem | Log | Correction |
 |---|---|---|
 | The volume is in a folder below `/var/lib/postgresql` | `MP207`, and the database does not start | **...**, **Manage mounts**: set the path to `/var/lib/postgresql` |
-| The volume is in a folder outside `/var/lib/postgresql` | `MP206`, and the database starts **without the volume** | The same |
+| The only volume is in a folder outside `/var/lib/postgresql`. It is empty, or it has a database. | `MP207` with the folder, and the database does not start | **For the database:** set its path to `/var/lib/postgresql`. **For a different purpose:** keep it, and use **Add Volume** with the path `/var/lib/postgresql` |
+| The same, but the volume has other files, or its size is not clear | `MP206` with the folder, and the database starts **without a volume** | The same |
+| The same, but the container already has a database | `MP206` with the folder, and the database starts **without a volume** | The same |
+| The size of the volume at `/var/lib/postgresql` is not clear | `MP223`, and the database starts | Make sure that the app has a volume at `/var/lib/postgresql` |
 | The app has no volume | `MP206`, and the database starts | **Add Volume**, with the path `/var/lib/postgresql` |
 
 **With `MP206`, the change deletes the database,** because its data is only in the container. Copy the data with `pg_dump` first.
+
+**Before you change the path of a volume,** look for a setting or a configuration file that names a path in it, for example `POSTGRES_PASSWORD_FILE`. Correct that path too. If not, the database does not start.
+
+**An empty volume for a different purpose also stops a new database,** if no volume is at `/var/lib/postgresql`. This is also true if a setting or a configuration file names a path in it. The image does not read them to find the purpose of a volume. Add a volume at `/var/lib/postgresql`.
+
+With a volume at `/var/lib/postgresql`, a second volume in a different folder gives no message.
+
+The refusal for a folder outside `/var/lib/postgresql` has a local test with recorded data of the platform. It has no test on Magic Containers yet.
 
 The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. Nobody tested them with this image. Correct `bunny.jsonc` too, for a new app.
 

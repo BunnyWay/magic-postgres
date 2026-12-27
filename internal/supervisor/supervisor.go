@@ -43,6 +43,8 @@ type supervisor struct {
 	data string
 	// volume is where the customer attached the volume, or empty.
 	volume string
+	// unused names the volumes that the database does not use.
+	unused []string
 	// version is the version of Postgres, for example "19.0".
 	version string
 	outside outside
@@ -174,7 +176,12 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	if err != nil {
 		return because(message.VolumeUnreadable, err)
 	}
-	wrong, err := s.attach(string(mounts), root, start.Size)
+	return s.decide(ctx, major, string(mounts), root, start.Size)
+}
+
+// decide has the start decision for a list of mounts, and does what it says.
+func (s *supervisor) decide(ctx context.Context, major, mounts, root string, size func(string) (int64, error)) error {
+	wrong, err := s.attach(mounts, root, size)
 	if err != nil {
 		return err
 	}
@@ -188,8 +195,11 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		details = []string{"The database is from Postgres " + detail + ". This image has Postgres " + major + "."}
 	case detail != "":
 		details = []string{detail}
-	case (volume == start.Empty || volume == start.Restoring) && wrong != "":
-		volume, details = start.WrongMount, []string{"The volume is at " + wrong + "."}
+	case (volume == start.Empty || volume == start.Restoring) && len(wrong) > 0:
+		volume = start.WrongMount
+		for _, mount := range wrong {
+			details = append(details, "The volume is at "+mount+".")
+		}
 	}
 
 	facts := start.Facts{

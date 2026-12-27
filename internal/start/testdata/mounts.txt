@@ -1,0 +1,233 @@
+=== Magic Containers, no volume
+--- /proc/self/mountinfo
+48 47 0:49 / / rw - overlay none rw
+50 48 0:50 / /dev rw,nosuid - dev none rw,mode=0755
+51 48 0:51 / /sys ro,nosuid,noexec - sysfs none ro,dentry_cache_limit=1000
+52 48 0:52 / /proc rw,nosuid,noexec - proc none rw,dentry_cache_limit=1000
+53 50 0:53 / /dev/pts rw,nosuid,noexec - devpts none rw
+54 50 0:26 / /dev/shm rw - tmpfs none rw,size=65536k
+55 48 0:55 / /etc/hosts rw - 9p none rw,trans=fd,rfdno=77,wfdno=77,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+56 48 0:59 / /etc/hostname rw - 9p none rw,trans=fd,rfdno=76,wfdno=76,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+57 51 0:60 / /sys/fs/cgroup ro,nosuid,noexec - tmpfs none ro
+58 57 0:10 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/cpu rw - cgroup none rw,cpu
+59 57 0:11 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/cpuacct rw - cgroup none rw,cpuacct
+60 57 0:12 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/cpuset rw - cgroup none rw,cpuset
+61 57 0:13 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/devices rw - cgroup none rw,devices
+62 57 0:14 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/job rw - cgroup none rw,job
+63 57 0:15 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/memory rw - cgroup none rw,memory
+64 57 0:16 /0101010101010101010101010101010101010101010101010101010101010101 /sys/fs/cgroup/pids rw - cgroup none rw,pids
+65 48 0:62 / /etc/resolv.conf rw - 9p none rw,trans=fd,rfdno=78,wfdno=78,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+66 48 0:64 / /var/lib/postgresql rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+67 48 0:65 / /tmp rw - tmpfs none rw,mode=01777
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|2251799813685247|4096|9223372036854771712|drwxr-xr-x root:root 80
+/dev|folder|tmpfs|16377346|4096|67081609216|drwxr-xr-x root:root 360
+/sys|folder|sysfs|0|4096|0|drwxr-xr-x root:root 0
+/proc|folder|proc|0|4096|0|dr-xr-xr-x root:root 0
+/dev/pts|folder|devpts|0|4096|0|drwxr-xr-x root:root 0
+/dev/shm|folder|tmpfs|16384|4096|67108864|drwxrwxrwt root:root 80
+/etc/hosts|file|v9fs|922669018|4096|3779252297728|-rw-r--r-- root:root 51
+/etc/hostname|file|v9fs|922669018|4096|3779252297728|-rw-r--r-- root:root 13
+/sys/fs/cgroup|folder|tmpfs|16377346|4096|67081609216|drwxrwxrwt root:root 180
+/sys/fs/cgroup/cpu|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/sys/fs/cgroup/cpuacct|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/sys/fs/cgroup/cpuset|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/sys/fs/cgroup/devices|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/sys/fs/cgroup/job|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/sys/fs/cgroup/memory|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/sys/fs/cgroup/pids|folder|cgroupfs|0|4096|0|drwxr-xr-x root:root 0
+/etc/resolv.conf|file|v9fs|922669018|4096|3779252297728|-rw-r--r-- root:root 83
+/var/lib/postgresql|folder|v9fs|922669018|4096|3779252297728|drwxrwxrwt postgres:postgres 4096
+/tmp|folder|tmpfs|16377346|4096|67081609216|drwxrwxrwt root:root 40
+
+=== Magic Containers, 1 GB volume at /data
+--- /proc/self/mountinfo
+48 47 0:49 / / rw - overlay none rw
+53 48 0:54 / /data rw - 9p none rw,trans=fd,rfdno=77,wfdno=77,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+56 48 0:58 / /etc/hosts rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+57 48 0:62 / /etc/hostname rw - 9p none rw,trans=fd,rfdno=78,wfdno=78,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+66 48 0:65 / /etc/resolv.conf rw - 9p none rw,trans=fd,rfdno=80,wfdno=80,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+67 48 0:67 / /var/lib/postgresql rw - 9p none rw,trans=fd,rfdno=81,wfdno=81,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+68 48 0:68 / /tmp rw - tmpfs none rw,mode=01777
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|2251799813685247|4096|9223372036854771712|drwxr-xr-x root:root 80
+/data|folder|v9fs|235607|4096|965046272|drwxrwsr-t root:UNKNOWN 4096
+/etc/hosts|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 52
+/etc/hostname|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 13
+/etc/resolv.conf|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 83
+/var/lib/postgresql|folder|v9fs|922680794|4096|3779300532224|drwxrwxrwt postgres:postgres 4096
+/tmp|folder|tmpfs|16477922|4096|67493568512|drwxrwxrwt root:root 40
+
+=== Magic Containers, 1 GB volume at /var/lib/postgresql and 1 GB volume at /data
+--- /proc/self/mountinfo
+48 47 0:49 / / rw - overlay none rw
+53 48 0:54 / /data rw - 9p none rw,trans=fd,rfdno=77,wfdno=77,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+56 48 0:58 / /etc/hosts rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+57 48 0:62 / /etc/hostname rw - 9p none rw,trans=fd,rfdno=78,wfdno=78,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+66 48 0:65 / /etc/resolv.conf rw - 9p none rw,trans=fd,rfdno=80,wfdno=80,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+67 48 0:67 / /var/lib/postgresql rw - 9p none rw,trans=fd,rfdno=81,wfdno=81,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+68 48 0:69 / /tmp rw - tmpfs none rw,mode=01777
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|2251799813685247|4096|9223372036854771712|drwxr-xr-x root:root 80
+/data|folder|v9fs|235607|4096|965046272|drwxrwsr-t root:UNKNOWN 4096
+/etc/hosts|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 51
+/etc/hostname|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 13
+/etc/resolv.conf|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 83
+/var/lib/postgresql|folder|v9fs|235607|4096|965046272|drwxrwsr-t root:UNKNOWN 4096
+/tmp|folder|tmpfs|16477922|4096|67493568512|drwxrwxrwt root:root 40
+
+=== Magic Containers, 1 GB volume at /var/lib and 1 GB volume at /docker-entrypoint-initdb.d
+--- /proc/self/mountinfo
+48 47 0:49 / / rw - overlay none rw
+55 48 0:55 / /var/lib rw - 9p none rw,trans=fd,rfdno=82,wfdno=82,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+56 48 0:58 / /etc/hosts rw - 9p none rw,trans=fd,rfdno=80,wfdno=80,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+57 48 0:62 / /etc/hostname rw - 9p none rw,trans=fd,rfdno=79,wfdno=79,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+66 48 0:65 / /etc/resolv.conf rw - 9p none rw,trans=fd,rfdno=81,wfdno=81,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+67 55 0:67 / /var/lib/postgresql rw - 9p none rw,trans=fd,rfdno=83,wfdno=83,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+68 48 0:70 / /docker-entrypoint-initdb.d rw - 9p none rw,trans=fd,rfdno=78,wfdno=78,aname=/,dfltuid=4294967294,dfltgid=4294967294,dcache=1000,cache=remote_revalidating,disable_fifo_open,directfs
+69 48 0:72 / /tmp rw - tmpfs none rw,mode=01777
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|2251799813685247|4096|9223372036854771712|drwxr-xr-x root:root 80
+/var/lib|folder|v9fs|235607|4096|965046272|drwxrwsr-t root:UNKNOWN 4096
+/etc/hosts|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 51
+/etc/hostname|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 13
+/etc/resolv.conf|file|v9fs|922680794|4096|3779300532224|-rw-r--r-- root:root 83
+/var/lib/postgresql|folder|v9fs|922680794|4096|3779300532224|drwxrwxrwt postgres:postgres 4096
+/docker-entrypoint-initdb.d|folder|v9fs|235607|4096|965046272|drwxrwsr-t root:UNKNOWN 4096
+/tmp|folder|tmpfs|16477922|4096|67493568512|drwxrwxrwt root:root 40
+
+=== Docker, named volume at /data
+--- /proc/self/mountinfo
+716 672 0:63 / / rw,relatime - overlay overlay rw,lowerdir=/layers/2/fs:/layers/1/fs,upperdir=/layers/3/fs,workdir=/layers/3/work,nouserxattr
+757 716 0:105 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+760 716 0:106 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755,inode64
+762 760 0:108 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+764 716 0:109 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro
+766 764 0:29 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting
+768 760 0:97 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw
+769 760 0:110 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=65536k,inode64
+771 716 8:1 /var/lib/docker/volumes/shop-data/_data /data rw,relatime master:1 - ext4 /dev/x rw
+773 716 8:1 /var/lib/docker/containers/0505050505050505050505050505050505050505050505050505050505050505/hostname /etc/hostname rw,relatime - ext4 /dev/x rw
+774 716 8:1 /var/lib/docker/containers/0505050505050505050505050505050505050505050505050505050505050505/hosts /etc/hosts rw,relatime - ext4 /dev/x rw
+775 716 8:1 /var/lib/docker/containers/0505050505050505050505050505050505050505050505050505050505050505/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/x rw
+776 716 8:1 /var/lib/docker/volumes/0606060606060606060606060606060606060606060606060606060606060606/_data /var/lib/postgresql rw,relatime master:1 - ext4 /dev/x rw
+675 757 0:105 /bus /proc/bus ro,nosuid,nodev,noexec,relatime - proc proc rw
+678 757 0:105 /fs /proc/fs ro,nosuid,nodev,noexec,relatime - proc proc rw
+679 757 0:105 /irq /proc/irq ro,nosuid,nodev,noexec,relatime - proc proc rw
+680 757 0:105 /sys /proc/sys ro,nosuid,nodev,noexec,relatime - proc proc rw
+681 757 0:105 /sysrq-trigger /proc/sysrq-trigger ro,nosuid,nodev,noexec,relatime - proc proc rw
+682 757 0:119 / /proc/acpi ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+684 757 0:119 / /proc/asound ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+685 757 0:106 /null /proc/interrupts rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755,inode64
+686 757 0:106 /null /proc/kcore rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755,inode64
+687 757 0:106 /null /proc/keys rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755,inode64
+688 757 0:106 /null /proc/latency_stats rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755,inode64
+689 757 0:119 / /proc/scsi ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+690 757 0:106 /null /proc/timer_list rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755,inode64
+693 764 0:119 / /sys/devices/virtual/powercap ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+694 764 0:119 / /sys/firmware ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+695 764 0:119 / /sys/devices/system/cpu/cpu0/thermal_throttle ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+696 764 0:119 / /sys/devices/system/cpu/cpu1/thermal_throttle ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+697 764 0:119 / /sys/devices/system/cpu/cpu2/thermal_throttle ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+698 764 0:119 / /sys/devices/system/cpu/cpu3/thermal_throttle ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+700 764 0:119 / /sys/devices/system/cpu/cpu4/thermal_throttle ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+701 764 0:119 / /sys/devices/system/cpu/cpu5/thermal_throttle ro,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,inode64
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|60984407|4096|249792131072|drwxr-xr-x root:root 4096
+/proc|folder|proc|0|4096|0|dr-xr-xr-x root:root 0
+/dev|folder|tmpfs|16384|4096|67108864|drwxr-xr-x root:root 340
+/dev/pts|folder|devpts|0|4096|0|drwxr-xr-x root:root 0
+/sys|folder|sysfs|0|4096|0|dr-xr-xr-x root:root 0
+/sys/fs/cgroup|folder|cgroup2fs|0|4096|0|drwxr-xr-x root:root 0
+/dev/mqueue|folder|mqueue|0|4096|0|drwxrwxrwt root:root 40
+/dev/shm|folder|tmpfs|16384|4096|67108864|drwxrwxrwt root:root 80
+/data|folder|ext2/ext3|60984407|4096|249792131072|drwxr-xr-x root:root 4096
+/etc/hostname|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 13
+/etc/hosts|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 172
+/etc/resolv.conf|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 246
+/var/lib/postgresql|folder|ext2/ext3|60984407|4096|249792131072|drwxrwxrwt postgres:postgres 4096
+/proc/bus|folder|proc|0|4096|0|dr-xr-xr-x root:root 0
+/proc/fs|folder|proc|0|4096|0|dr-xr-xr-x root:root 0
+/proc/irq|folder|proc|0|4096|0|dr-xr-xr-x root:root 0
+/proc/sys|folder|proc|0|4096|0|dr-xr-xr-x root:root 0
+/proc/sysrq-trigger|file|proc|0|4096|0|--w------- root:root 0
+/proc/acpi|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/proc/asound|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/proc/interrupts|other|tmpfs|16384|4096|67108864|crw-rw-rw- root:root 0
+/proc/kcore|other|tmpfs|16384|4096|67108864|crw-rw-rw- root:root 0
+/proc/keys|other|tmpfs|16384|4096|67108864|crw-rw-rw- root:root 0
+/proc/latency_stats|other|tmpfs|16384|4096|67108864|crw-rw-rw- root:root 0
+/proc/scsi|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/proc/timer_list|other|tmpfs|16384|4096|67108864|crw-rw-rw- root:root 0
+/sys/devices/virtual/powercap|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/firmware|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/devices/system/cpu/cpu0/thermal_throttle|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/devices/system/cpu/cpu1/thermal_throttle|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/devices/system/cpu/cpu2/thermal_throttle|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/devices/system/cpu/cpu3/thermal_throttle|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/devices/system/cpu/cpu4/thermal_throttle|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+/sys/devices/system/cpu/cpu5/thermal_throttle|folder|tmpfs|1|4096|4096|drwxrwxrwt root:root 40
+
+=== Docker, folder of the host at /data
+--- /proc/self/mountinfo
+815 718 0:74 / / rw,relatime - overlay overlay rw,lowerdir=/layers/2/fs:/layers/1/fs,upperdir=/layers/3/fs,workdir=/layers/3/work,nouserxattr
+824 815 0:42 /shop/folder /data rw,nosuid,nodev - tmpfs tmpfs rw,nr_inodes=1048576,inode64,usrquota
+825 815 8:1 /var/lib/docker/containers/0707070707070707070707070707070707070707070707070707070707070707/hostname /etc/hostname rw,relatime - ext4 /dev/x rw
+826 815 8:1 /var/lib/docker/containers/0707070707070707070707070707070707070707070707070707070707070707/hosts /etc/hosts rw,relatime - ext4 /dev/x rw
+827 815 8:1 /var/lib/docker/containers/0707070707070707070707070707070707070707070707070707070707070707/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/x rw
+828 815 8:1 /var/lib/docker/volumes/0808080808080808080808080808080808080808080808080808080808080808/_data /var/lib/postgresql rw,relatime master:1 - ext4 /dev/x rw
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|60984407|4096|249792131072|drwxr-xr-x root:root 4096
+/data|folder|tmpfs|4025533|4096|16488583168|drwxrwxr-x UNKNOWN:UNKNOWN 40
+/etc/hostname|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 13
+/etc/hosts|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 172
+/etc/resolv.conf|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 246
+/var/lib/postgresql|folder|ext2/ext3|60984407|4096|249792131072|drwxrwxrwt postgres:postgres 4096
+
+=== Docker, one read-only file of the host for POSTGRES_PASSWORD_FILE
+--- /proc/self/mountinfo
+711 634 0:61 / / rw,relatime - overlay overlay rw,lowerdir=/layers/2/fs:/layers/1/fs,upperdir=/layers/3/fs,workdir=/layers/3/work,nouserxattr
+763 711 8:1 /var/lib/docker/containers/0909090909090909090909090909090909090909090909090909090909090909/hostname /etc/hostname rw,relatime - ext4 /dev/x rw
+765 711 8:1 /var/lib/docker/containers/0909090909090909090909090909090909090909090909090909090909090909/hosts /etc/hosts rw,relatime - ext4 /dev/x rw
+767 711 8:1 /var/lib/docker/containers/0909090909090909090909090909090909090909090909090909090909090909/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/x rw
+770 711 0:42 /shop/password /run/secrets/password ro,nosuid,nodev - tmpfs tmpfs rw,nr_inodes=1048576,inode64,usrquota
+772 711 8:1 /var/lib/docker/volumes/0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a/_data /var/lib/postgresql rw,relatime master:1 - ext4 /dev/x rw
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|60984407|4096|249792131072|drwxr-xr-x root:root 4096
+/etc/hostname|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 13
+/etc/hosts|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 172
+/etc/resolv.conf|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 246
+/run/secrets/password|file|tmpfs|4025533|4096|16488583168|-rw-rw-r-- UNKNOWN:UNKNOWN 20
+/var/lib/postgresql|folder|ext2/ext3|60984407|4096|249792131072|drwxrwxrwt postgres:postgres 4096
+
+=== Docker, read-only folder of the host at /data
+--- /proc/self/mountinfo
+673 777 0:65 / / rw,relatime - overlay overlay rw,lowerdir=/layers/2/fs:/layers/1/fs,upperdir=/layers/3/fs,workdir=/layers/3/work,nouserxattr
+704 673 0:42 /shop/ro /data ro,nosuid,nodev - tmpfs tmpfs rw,nr_inodes=1048576,inode64,usrquota
+635 673 8:1 /var/lib/docker/containers/0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b/hostname /etc/hostname rw,relatime - ext4 /dev/x rw
+636 673 8:1 /var/lib/docker/containers/0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b/hosts /etc/hosts rw,relatime - ext4 /dev/x rw
+638 673 8:1 /var/lib/docker/containers/0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/x rw
+644 673 8:1 /var/lib/docker/volumes/0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c/_data /var/lib/postgresql rw,relatime master:1 - ext4 /dev/x rw
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|60984407|4096|249792131072|drwxr-xr-x root:root 4096
+/data|folder|tmpfs|4025533|4096|16488583168|drwxrwxr-x UNKNOWN:UNKNOWN 60
+/etc/hostname|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 13
+/etc/hosts|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 172
+/etc/resolv.conf|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 246
+/var/lib/postgresql|folder|ext2/ext3|60984407|4096|249792131072|drwxrwxrwt postgres:postgres 4096
+
+=== Docker, --tmpfs /data
+--- /proc/self/mountinfo
+579 544 0:61 / / rw,relatime - overlay overlay rw,lowerdir=/layers/2/fs:/layers/1/fs,upperdir=/layers/3/fs,workdir=/layers/3/work,nouserxattr
+588 579 0:82 / /data rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,inode64
+589 579 8:1 /var/lib/docker/containers/0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d/hostname /etc/hostname rw,relatime - ext4 /dev/x rw
+590 579 8:1 /var/lib/docker/containers/0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d/hosts /etc/hosts rw,relatime - ext4 /dev/x rw
+591 579 8:1 /var/lib/docker/containers/0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/x rw
+592 579 8:1 /var/lib/docker/volumes/0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e/_data /var/lib/postgresql rw,relatime master:1 - ext4 /dev/x rw
+--- mount|kind|file system|blocks|block size|bytes|mode owner size
+/|folder|overlayfs|60984407|4096|249792131072|drwxr-xr-x root:root 4096
+/data|folder|tmpfs|4025533|4096|16488583168|drwxrwxrwt root:root 40
+/etc/hostname|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 13
+/etc/hosts|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 172
+/etc/resolv.conf|file|ext2/ext3|60984407|4096|249792131072|-rw-r--r-- root:root 246
+/var/lib/postgresql|folder|ext2/ext3|60984407|4096|249792131072|drwxrwxrwt postgres:postgres 4096
