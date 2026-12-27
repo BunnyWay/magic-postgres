@@ -256,7 +256,7 @@ func (d *Driver) unpublish(ctx context.Context) error {
 // the run any more. The address can belong to a different customer then, so the test
 // sends no password, and stops before the login.
 func (d *Driver) silent(ctx context.Context) error {
-	if d.state.ACME {
+	if d.state.ACME || len(d.state.Shown) > 0 { // The server showed more than one certificate.
 		return d.silentACME(ctx)
 	}
 	if err := d.connectTo(d.state.Endpoint.Address); err != nil {

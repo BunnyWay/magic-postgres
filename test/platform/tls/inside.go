@@ -100,7 +100,7 @@ func (d *Driver) canary(ctx context.Context) (string, error) {
 // logLimit is the most lines that one request asks for.
 const logLimit = "100"
 
-// needles are the only texts that the run looks for in the log. The first one is the
+// needles are the texts that the run counts in the log. The first one is the
 // search word, and the second one is the text that a line must have.
 var needles = [4][2]string{
 	{"MP605", "[magic] INFO MP605:"},

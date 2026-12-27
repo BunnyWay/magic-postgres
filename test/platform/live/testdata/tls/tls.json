@@ -4,5 +4,6 @@
  "cleanup": "complete",
  "image": "IMAGE",
  "denial_from_second_computer": "proven",
+ "certificate_change": "proven",
  "endpoint_end": "removed"
 }

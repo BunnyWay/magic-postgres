@@ -72,8 +72,10 @@ type Summary struct {
 	Passed []reliability.Step `json:"passed_steps"`
 	// Denial is the refusal of a second computer by ALLOWED_IPS, and SourceIP is if the
 	// server sees the real address of a client.
-	Denial    string              `json:"denial_from_second_computer"`
-	SourceIP  string              `json:"source_ip_preserved"`
+	Denial   string `json:"denial_from_second_computer"`
+	SourceIP string `json:"source_ip_preserved"`
+	// Change is the change of an own certificate in files, without a stop of Postgres.
+	Change    string              `json:"certificate_change,omitzero"`
 	Missing   []string            `json:"missing_inputs"`
 	Logs      LogCounts           `json:"log_counts"`
 	NotProven []string            `json:"not_proven"`
@@ -139,6 +141,8 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	s = Summary{Class: d.Class, Case: d.Case, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
 	if d.Case != "" {
 		s.Denial, s.NotProven = "not-tested", notProvenACME[d.Case]
+	} else {
+		s.Change = "not-proven"
 	}
 	defer func() {
 		// Also after a panic.
@@ -177,6 +181,8 @@ func (d *Driver) test(ctx context.Context) error {
 		return err
 	}
 	var password, system string
+	var files own
+	defer func() { files.close() }()
 	if err := d.follow([]task{
 		{"Deploy the private app", func() (_ map[string]string, err error) {
 			password, err = d.deploy(ctx)
@@ -190,6 +196,9 @@ func (d *Driver) test(ctx context.Context) error {
 				return err
 			})
 			return map[string]string{"system_id": system, "fingerprint": d.state.Print, "pod": d.book.App.Pod}, err
+		}},
+		{"Two chains and their keys on the volume, and one certificate with a wrong key. Nothing uses them yet", func() (map[string]string, error) {
+			return nil, files.prepare(ctx, d)
 		}},
 		{"Open port 5432 on one Anycast address", func() (map[string]string, error) {
 			err := d.publish(ctx)
@@ -240,6 +249,19 @@ func (d *Driver) test(ctx context.Context) error {
 			}
 			facts, err := d.enter(ctx, password, system)
 			facts["pod"] = d.book.App.Pod
+			return facts, err
+		}},
+		{"The certificate comes from files. A client gets the complete chain, and logs in with only the root", func() (map[string]string, error) {
+			return files.use(ctx, d, password, system)
+		}},
+		{"Replace both files. A new client gets the new certificate, and Postgres did not stop", func() (map[string]string, error) {
+			return files.change(ctx, d, password, system)
+		}},
+		{"Replace both files with a wrong pair. The certificate from before stays, and a client logs in", func() (map[string]string, error) {
+			facts, err := files.refuse(ctx, d, password, system)
+			if err == nil {
+				d.result.Change = "proven"
+			}
 			return facts, err
 		}},
 	}); err != nil {
@@ -303,7 +325,7 @@ func (d *Driver) enter(ctx context.Context, password, system string) (map[string
 		}
 		return nil
 	})
-	return map[string]string{"system_id": s.system, "tls": s.tls, "address_seen_by_server": "exactly the one on the list"}, err
+	return map[string]string{"system_id": s.system, "tls": s.tls, "address_seen_by_server": "exactly the one on the list", "postgres_start": s.started}, err
 }
 
 // controls show that the check of the server can fail. They send no password.

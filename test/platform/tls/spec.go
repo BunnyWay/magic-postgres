@@ -38,6 +38,7 @@ const (
 // NotProven is in each plan and each result.
 var NotProven = []string{
 	"A certificate of a public authority, ACME, its terms, and a renewal.",
+	"A chain in the setting TLS_CERTIFICATE: the chain is only in a file.",
 	"A domain in DNS: the client connects to the IP address, and checks a reserved name.",
 	"CDN endpoints, and other regions.",
 	"Load, or an attack on the public port.",
@@ -247,7 +248,8 @@ func (s Spec) Plan() (string, error) {
 		second = "NO SECOND COMPUTER: the result is \"partial\" at most."
 	}
 	return fmt.Sprintf("Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\n"+
-		"1. Private app without an endpoint:\n%s\n\n2. Only after its proofs, PUBLIC:\nbunny %s\n\n%s\n"+
+		"1. Private app without an endpoint:\n%s\n\n2. Only after its proofs, PUBLIC:\nbunny %s\n\n%s\n\n"+
+		"3. The certificate from files on the volume, a good change, and a wrong one.\n\n"+
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nNot proven by a pass:\n- %s\n",
 		text, strings.Join(addArgs("APP_ID", s.Profile), " "), second, s.Minutes, s.Allowance, strings.Join(NotProven, "\n- ")), nil
 }
