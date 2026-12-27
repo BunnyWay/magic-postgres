@@ -90,8 +90,8 @@ type Shape struct {
 	Endpoint, Bucket, Secret, Region string
 }
 
-// Recorded has the names of the storage preflight of 2026-12-24 with the CLI
-// 0.22.0. It did not record the values, so the driver compares them.
+// Recorded has the names of a storage preflight with the CLI 0.22.0. It did not
+// record the values, so the driver compares them.
 var Recorded = Shape{Endpoint: "AWS_ENDPOINT_URL", Bucket: "AWS_ACCESS_KEY_ID", Secret: "AWS_SECRET_ACCESS_KEY", Region: "AWS_REGION"}
 
 // Timing has all time limits of a run.

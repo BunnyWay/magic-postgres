@@ -21,7 +21,7 @@ type nativeFake struct {
 	*fake
 	// broken is one wrong fact about the second app or a log.
 	broken string
-	// code is the refusal of the image. MP401 is only for the old image e8159a0.
+	// code is the refusal of the image. MP401 is only for an older image.
 	code string
 	// looks counts the requests for each app: a line is late.
 	looks map[string]int

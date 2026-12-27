@@ -34,7 +34,7 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	b := &bench{t, newGate(dir, false), newLedger(Config{Profile: "p", Registry: "1249", GB: 2,
+	b := &bench{t, newGate(dir, false), newLedger(Config{Profile: "p", Registry: "42", GB: 2,
 		Image: platform.PublicRepository + ":v1@sha256:" + strings.Repeat("ab", 32)}, "0123abcd", false)}
 	b.save()
 	b.look()
@@ -558,7 +558,7 @@ func fullConfig(t *testing.T) Config {
 	s.Full, s.Size, s.SourceVolume, s.RestoreVolume, s.MaxHours = true, scale.FullSize, scale.FullVolume, scale.FullVolume, scale.FullHours
 	s.Image = platform.PublicRepository + ":test@sha256:" + strings.Repeat("ab", 32)
 	s.Budget.Limit, s.Budget.Allowance = 270, &scale.Allowance{USD: 270, Source: "test"}
-	c := ScaleConfig("p", "1249", s)
+	c := ScaleConfig("p", "42", s)
 	if err := c.Check(); err != nil {
 		t.Fatal(err)
 	}

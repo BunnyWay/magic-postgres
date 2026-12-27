@@ -26,7 +26,7 @@ var (
 func target() Target {
 	return Target{
 		Profile: "magic-test", App: "app1", Name: "run-db", Region: "DE",
-		Containers: []TargetContainer{{container, PublicRepository + ":v1@sha256:" + digest, "1249"}},
+		Containers: []TargetContainer{{container, PublicRepository + ":v1@sha256:" + digest, "42"}},
 		Volume:     TargetVolume{Name: "postgres-data", GB: 1},
 	}
 }
@@ -111,14 +111,14 @@ func TestCompare(t *testing.T) {
 		"other image":        {"show", "bunnyway/magic-postgres@", "bunnyway/magic-postgres-candidate@", "name of the image"},
 		"no digest":          {"show", "imageDigest", "digest", "digest"},
 		"digest in capitals": {"show", digest, strings.ToUpper(digest), "digest"},
-		"other registry":     {"show", `"1249"`, `"1250"`, "registry"},
+		"other registry":     {"show", `"42"`, `"43"`, "registry"},
 		"other container":    {"show", `"name": "db"`, `"name": "strange"`, "container db"},
 		"one more container": {"show", `"containerTemplates": [`, `"containerTemplates": [{"name": "strange"},`, "number of containers"},
 		"no pod":             {"show", `"podId"`, `"pod"`, "one pod"},
 		"no instances":       {"show", `"containerInstances"`, `"instances"`, "one pod"},
 		"two pods":           {"show", pod, pod + `}, {"podId": "strange"`, "one pod"},
 		"pod is an option":   {"show", pod, `"podId": "--strange"`, "one pod"},
-		"registry a number":  {"show", `"1249"`, `1249`, "known form"},
+		"registry a number":  {"show", `"42"`, `42`, "known form"},
 		"field twice":        {"show", `"id": "app1"`, `"id": "app1", "id": "strange"`, "known form"},
 		"text after it":      {"show", answer(t, "show"), answer(t, "show") + "strange", "known form"},
 		"error":              {"show", answer(t, "show"), `{"error": "hunter2", "status": 404}`, "known form"},

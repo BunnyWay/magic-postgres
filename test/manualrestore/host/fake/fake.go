@@ -73,7 +73,7 @@ complete=yes
 var Shape = host.Shape{Endpoint: "FAKE_ENDPOINT", Bucket: "FAKE_BUCKET", Secret: "FAKE_SECRET", Region: "FAKE_REGION"}
 
 // Config is a complete configuration with invented values.
-var Config = host.Config{Profile: "SIMULATED", Registry: "1249", GB: 2,
+var Config = host.Config{Profile: "SIMULATED", Registry: "42", GB: 2,
 	Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 
 // Large returns the smallest specification of a large run: two chunks, so 75 MB. Its

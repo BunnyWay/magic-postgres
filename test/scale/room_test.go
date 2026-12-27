@@ -42,7 +42,7 @@ func TestFull(t *testing.T) {
 	}
 }
 
-// TestRoom compares the bounds with the 10 GB run of 2026-12-25.
+// TestRoom compares the bounds with a run with 10 GB.
 func TestRoom(t *testing.T) {
 	const (
 		config, usable = 30e9, 17025499136 + 10806464512

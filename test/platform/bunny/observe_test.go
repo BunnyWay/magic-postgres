@@ -27,7 +27,7 @@ func target() platform.Target {
 	return platform.Target{
 		Profile: profile, App: "app1", Name: "run-db", Region: "DE",
 		Containers: []platform.TargetContainer{{
-			Name: "db", Image: platform.PublicRepository + ":v1@sha256:" + strings.Repeat("0123456789abcdef", 4), Registry: "1249",
+			Name: "db", Image: platform.PublicRepository + ":v1@sha256:" + strings.Repeat("0123456789abcdef", 4), Registry: "42",
 		}},
 		Volume: platform.TargetVolume{Name: "postgres-data", GB: 1},
 	}

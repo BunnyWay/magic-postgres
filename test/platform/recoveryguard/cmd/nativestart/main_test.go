@@ -10,7 +10,7 @@ const image = "bunnyway/magic-postgres:19.0-v2.rc1@sha256:ababababababababababab
 
 // TestCommand starts no program: each run ends before its first command.
 func TestCommand(t *testing.T) {
-	good := []string{"-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "2"}
+	good := []string{"-profile", "p", "-registry", "42", "-image", image, "-allowance-usd", "2"}
 	nowhere := []string{"-cli", "/nowhere/bunny", "-home", "/nowhere"}
 	for _, x := range []struct {
 		args []string

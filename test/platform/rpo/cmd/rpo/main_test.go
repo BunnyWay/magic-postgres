@@ -11,7 +11,7 @@ import (
 
 func TestCodes(t *testing.T) {
 	image := platform.PublicRepository + ":v1@sha256:" + strings.Repeat("ab", 32)
-	spec := []string{"-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "5"}
+	spec := []string{"-profile", "p", "-registry", "42", "-image", image, "-allowance-usd", "5"}
 	with := func(command string, more ...string) []string {
 		return append(append([]string{command}, spec...), more...)
 	}
@@ -33,7 +33,7 @@ func TestCodes(t *testing.T) {
 		"too late":        {with("plan", "-hold-seconds", "31"), 1, "hold_seconds"},
 		"no writer":       {with("plan", "-pause-ms", "3001"), 1, "pause_ms"},
 		"plan and folder": {with("plan", "-dir", "x"), 2, "rpo plan"},
-		"unknown cost":    {[]string{"plan", "-profile", "p", "-registry", "1249", "-image", image}, 1, "allowance"},
+		"unknown cost":    {[]string{"plan", "-profile", "p", "-registry", "42", "-image", image}, 1, "allowance"},
 		"no digest":       {with("plan", "-image", platform.PublicRepository+":v1"), 1, "digest"},
 		"run, no folder":  {with("run"), 2, "rpo run"},
 		"run, no digest":  {with("run", "-dir", created, "-image", "x", "-repo", "../../../../.."), 1, "digest"},

@@ -52,7 +52,7 @@ func image(t *testing.T, name string, manifest []byte, run string) Image {
 	i := Image{Name: fmt.Sprintf("%s:%s@sha256:%x", platform.PublicRepository, name, sha256.Sum256(manifest)), Registry: "7",
 		Manifest: write(t, "manifest", manifest), Anonymous: 200, Checked: time.Now().Add(-time.Hour)}
 	if name == "one" {
-		i.Name, i.Registry, i.Anonymous = strings.Replace(i.Name, platform.PublicRepository, platform.Repository, 1), "1249", 401
+		i.Name, i.Registry, i.Anonymous = strings.Replace(i.Name, platform.PublicRepository, platform.Repository, 1), "42", 401
 	}
 	i.Canary = proof(t, canary(i, run, simulated))
 	return i
@@ -499,7 +499,7 @@ func TestRefusedProofs(t *testing.T) {
 		"failed canary":   {with(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
 		"open canary":     {with(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
 		"other track":     {with(func(c *reliability.Summary) { c.Track = reliability.Sidecar }), "not from a persistence run"},
-		"other registry":  {with(func(c *reliability.Summary) { c.Ledger.Config.Registry = "1249" }), "registry"},
+		"other registry":  {with(func(c *reliability.Summary) { c.Ledger.Config.Registry = "42" }), "registry"},
 		"other class":     {with(func(c *reliability.Summary) { c.Class = "local-image" }), "class"},
 		"option as value": {func(s *Spec) { s.Profile = "--api-key" }, "target"},
 	} {
