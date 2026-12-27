@@ -20,6 +20,7 @@ func TestParseList(t *testing.T) {
 	}{
 		{ListApps, apps + "\n", []Resource{{ID: "a1", Name: "one"}, {ID: "a2", Name: "two"}}},
 		{ListZones, zones, []Resource{{ID: "77", Name: "one"}}},
+		{ListApps, answer(t, "apps"), []Resource{{ID: "foreign-id", Name: "production"}}},
 		{ListApps, "[]", nil},
 	} {
 		if got, err := ParseList(c.op, []byte(c.text)); err != nil || !slices.Equal(got, c.want) {
@@ -59,6 +60,7 @@ func TestParseListRefuses(t *testing.T) {
 		"apps as zones":    {ListZones, apps},
 		"volumes":          {ListVolumes, apps}, // Nobody saw this answer yet.
 		"creation":         {DeployApp, apps},
+		"missing app":      {ListApps, answer(t, "missing")},
 	} {
 		got, err := ParseList(c.op, []byte(c.text))
 		if err == nil || got != nil {

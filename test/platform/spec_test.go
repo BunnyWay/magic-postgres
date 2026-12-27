@@ -12,6 +12,12 @@ func testSpec() Spec {
 	}
 }
 
+func TestRoundLimit(t *testing.T) {
+	if RoundLimit != 1000 {
+		t.Errorf("one round can cost %d USD. Only the owner of the budget can change it", RoundLimit)
+	}
+}
+
 // TestShown has names that Magic Containers showed after a deploy with the name before them.
 func TestShown(t *testing.T) {
 	const digest = "@sha256:0123"

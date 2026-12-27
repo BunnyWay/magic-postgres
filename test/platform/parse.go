@@ -19,9 +19,9 @@ var wholeNumber = regexp.MustCompile(`^[0-9]+\z`)
 
 // ParseList reads the standard output of a list. It accepts exactly one JSON
 // value, so an update notice in the output is an error, and never an empty list.
-// The answer does not say if a page is missing: a caller must not set Complete
-// because of it. An error never shows the output, because the list of zones has
-// passwords. The result has names of other people. Observe does not save them.
+// The answer does not say if a page is missing. An error never shows the output,
+// because the list of zones has passwords. The result has names of other people: a
+// caller must not save them.
 func ParseList(op Op, stdout []byte) ([]Resource, error) {
 	fields, known := listFields[op]
 	if !known {

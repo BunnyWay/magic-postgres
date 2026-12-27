@@ -36,7 +36,7 @@ Magic Postgres is a container image with one PostgreSQL database for bunny.net M
 | `test/acme` | Stand-in for the authority of the certificates | `test/acme/server.go` |
 | `test/reference` | A plain Postgres that tests the test tools. It is not the product. | `test/reference/reference.go` |
 | `test/docs` | The guides, the public texts, and this file | `test/docs/public_test.go` |
-| `test/imports` | Which parts of the product can import each other | `test/imports/imports_test.go` |
+| `test/imports` | Which parts of the product can import each other, and which live tools | `test/imports/imports_test.go`, `test/imports/tools_test.go` |
 | `test/scale` | Backup and restore of a large database | `test/scale/README.md` |
 | `test/tuning` | Compares limits for the change files. It measures only. | `test/tuning/README.md` |
 | `test/manualrestore` | A restore by hand with a script, and the commands of `docs/own-server.md`. Its folder `host` has the live tool `drill`, also for the big restore by the image. | `test/manualrestore/host/README.md` |
@@ -74,7 +74,7 @@ Run the tests of the package that you change, and these:
 | `internal/restore` | `go test ./test/restore` | Docker, some minutes |
 | `internal/collation` | `go test ./test/collation` | Docker |
 | `Dockerfile` | `make test-image` | Docker, slow |
-| A live tool | `go test -short ./test/platform/...`, and the test with Docker from its README | Go, then Docker |
+| A live tool | `go test -short ./test/platform/... ./test/imports`, and the test with Docker from its README | Go, then Docker |
 | `docs/own-server.md` | `go test -run TestOwnServer ./test/manualrestore` | Docker, some minutes |
 | `test/manualrestore/host`, or a package that it imports | Only the test functions that the change can affect: `DRILL_TESTS=1 go test -short -run 'TestGate' ./test/manualrestore/host`. All of them need 3 minutes and much CPU. Without the variable, `-short` skips its slow tests. `TestJobIgnores` runs only without `-short`. | Go |
 | A text, a template, or a workflow | `go test ./test/docs`, and `.github/scripts/test.sh` for a workflow | Go |

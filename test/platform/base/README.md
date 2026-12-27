@@ -2,7 +2,7 @@
 
 Read this page, and not the code, if you change a tool.
 
-**The base knows no tool.** It has no list of commands, no SQL, no test case, and no field of a result. It needs no tool, no shared check, and not `test/scale`, also not through a different package. `offline_test.go` in [`cmd/platform`](../cmd/platform) checks this, and also that no tool imports a different one.
+**The base knows no tool.** It has no list of commands, no SQL, no test case, and no field of a result. It needs no tool, no shared check, and not `test/scale`, also not through a different package. `tools_test.go` in [`test/imports`](../../imports) checks this, and also that no tool imports a different one.
 
 ## Runner
 
