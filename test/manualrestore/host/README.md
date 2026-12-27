@@ -86,7 +86,7 @@ go run ./test/manualrestore/host/cmd/drill rehearse -spec "$up/spec.json" -dir /
 
 - Fill in the image and `"allowance"`: see [Specification](../../scale/README.md#1-specification). The example is refused until then.
 - `cleanup` is the same command as above, and needs no specification.
-- The [list of the live tests](../../platform/README.md) has this run with 2 GB, and then with 80 GB.
+- The [list of the live tests](../../platform/README.md) has this run with 2 GB, and then with 10 GB. It has 80 GB only [after a material change](../../platform/README.md#sizes-of-the-restore).
 
 | Limit | Value |
 |---|---|

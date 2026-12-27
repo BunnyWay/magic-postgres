@@ -28,7 +28,7 @@ func TestList(t *testing.T) {
 	// Without one of these, a release passes without its proof.
 	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume", "basic/wrong-folder",
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
-		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/80gb",
+		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/10gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/image", "retention/default-days", "soak/24h",
 		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "certificate/renewal", "tls/outside", "update/plain", "update/backups", "long-outage/update-and-crash", "crash-restart/update-and-rollback", "events/all", "moves/all"} {
 		if !known[key] {
@@ -85,10 +85,11 @@ func TestComplete(t *testing.T) {
 			t.Errorf("%d runs at the same time", open)
 		}
 	}
-	for first, later := range map[string]string{"end update-persistence": "start update-plain", "end update-persistence-previous": "start update-backups",
-		"end restore-size-2gb": "start restore-size-80gb", "end certificate-staging": "start certificate-production", "deploy witness": "delete witness"} {
-		if a, b := slices.Index(calls, first), slices.Index(calls, later); a < 0 || b < a {
-			t.Errorf("%q must come before %q: %q", first, later, calls)
+	for _, x := range [][2]string{{"end update-persistence", "start update-plain"}, {"end update-persistence-previous", "start update-backups"},
+		{"end restore-size-2gb", "start restore-size-10gb"}, {"end restore-size-2gb", "start restore-size-80gb"},
+		{"end certificate-staging", "start certificate-production"}, {"deploy witness", "delete witness"}} {
+		if a, b := slices.Index(calls, x[0]), slices.Index(calls, x[1]); a < 0 || b < a {
+			t.Errorf("%q must come before %q: %q", x[0], x[1], calls)
 		}
 	}
 	// Evidence that no run uses can mean that a file of the list is gone.
@@ -216,6 +217,8 @@ func TestCheck(t *testing.T) {
 		"previous, a different repository": {func(c *Config) { c.Previous = strings.Replace(c.Previous, "magic-postgres", "other", 1) }, "need the form"},
 		"previous, no digest":              {func(c *Config) { c.Previous, _, _ = strings.Cut(c.Previous, "@") }, "need the form"},
 		"previous is the image":            {func(c *Config) { c.Previous = c.Image }, "the same digest"},
+		"80 GB without a reason":           {func(c *Config) { c.Restore80GB = &Answer{Yes: true, Reason: " "} }, "needs a reason"},
+		"80 GB with two lines":             {func(c *Config) { c.Restore80GB = &Answer{Reason: "a\nb"} }, "needs a reason"},
 	} {
 		c := good
 		x.change(&c)
@@ -252,6 +255,101 @@ func TestNoPrevious(t *testing.T) {
 	if calls := r.calls(); calls[0] != "" {
 		t.Errorf("started %q", calls)
 	}
+}
+
+// TestSizes does the restores with each answer about 80 GB. The list has only these runs, so they
+// decide the verdict.
+func TestSizes(t *testing.T) {
+	r := newRig(t)
+	yes, no := r.Restore80GB, &Answer{Reason: "The product did not change."}
+	runs := slices.DeleteFunc(must(List()), func(o *Run) bool { return !strings.HasPrefix(o.Key, sizes) })
+	start := func(answer *Answer, verdict, result string, calls ...string) Report {
+		t.Helper()
+		r.Restore80GB = answer
+		report := must(r.Start(t.Context(), runs))
+		r.want(report, verdict, map[string]string{"restore-size/2gb": passed, "restore-size/10gb": passed, large: result})
+		if got := r.calls(); !slices.Equal(got, append([]string{}, calls...)) && !(len(calls) == 0 && got[0] == "") {
+			t.Errorf("got %q, and not %q", got, calls)
+		}
+		return report
+	}
+
+	// Without an answer, nothing of this test starts. All others do not need one.
+	r.Restore80GB = nil
+	for _, only := range [][]string{nil, {"restore-size"}, {"restore-size/10gb"}} {
+		r.Only = only
+		_, started := r.Start(t.Context(), must(List()))
+		_, planned := r.Plan(must(List()))
+		for _, err := range []error{started, planned} {
+			if err == nil || !strings.Contains(err.Error(), "Give it with -restore-80gb") {
+				t.Errorf("%q: got %v", only, err)
+			}
+		}
+	}
+	r.Only = []string{"basic"}
+	must(r.Plan(must(List())))
+	r.Restore80GB, r.Only = no, []string{large}
+	if _, err := r.Start(t.Context(), runs); err == nil || !strings.Contains(err.Error(), "is no") {
+		t.Errorf("80 GB by its name with the answer no: got %v", err)
+	}
+	if calls := r.calls(); calls[0] != "" {
+		t.Errorf("started %q", calls)
+	}
+
+	// The plan has only the selected sizes.
+	r.Only = nil
+	usd := map[string]float64{}
+	for _, run := range runs {
+		usd[run.Key] = run.USD
+	}
+	small := usd["restore-size/2gb"] + usd["restore-size/10gb"]
+	for _, x := range []struct {
+		answer *Answer
+		usd    float64
+		rows   []string
+	}{
+		{no, small, []string{"restore-size/2gb after ", "restore-size/10gb after restore-size/2gb"}},
+		{yes, small + usd[large], []string{"restore-size/2gb after ", "restore-size/80gb after restore-size/2gb", "restore-size/10gb after restore-size/2gb"}},
+	} {
+		r.Restore80GB = x.answer
+		text, rows := must(r.Plan(runs)), []string{}
+		for line := range strings.Lines(text) {
+			if cells := strings.Split(line, " | "); strings.HasPrefix(line, "| restore-size/") {
+				rows = append(rows, strings.TrimPrefix(cells[0], "| ")+" after "+strings.TrimSpace(cells[4]))
+			}
+		}
+		if !slices.Equal(rows, x.rows) || !strings.Contains(text, "Open: "+short(x.usd)+" USD.") || !strings.Contains(text, "Reason: "+x.answer.Reason) {
+			t.Errorf("%+v: got %q\n%s", *x.answer, rows, text)
+		}
+	}
+
+	text := start(no, passed, "not selected", "start restore-size-2gb", "end restore-size-2gb", "start restore-size-10gb", "end restore-size-10gb").Text()
+	for _, want := range []string{"Restore of 80 GB: **no**. Reason: The product did not change.", "| restore-size/80gb | 4 | not selected |"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the table does not have %q:\n%s", want, text)
+		}
+	}
+	for _, answer := range []*Answer{nil, yes} { // Only a "no" leaves out 80 GB.
+		r.Restore80GB = answer
+		r.want(must(r.Table(runs)), "open", map[string]string{large: "missing"})
+	}
+
+	// The answer changes to yes, and 80 GB fails. A new "no" hides nothing. It cleans up, but starts nothing.
+	r.mode("restore-size-80gb", "left")
+	start(yes, failed, failed, "start restore-size-80gb", "end restore-size-80gb", "cleanup restore-size-80gb")
+	r.mode("restore-size-80gb", "")
+	if report := start(no, failed, failed, "cleanup restore-size-80gb"); len(report.Left) > 0 {
+		t.Errorf("left: %q", report.Left)
+	}
+	r.Profile = "other" // The result of a different account is not readable here, but it is still there.
+	r.want(must(r.Table(runs)), "open", map[string]string{large: "missing"})
+	r.Profile = "test"
+	r.Only = []string{large}
+	start(yes, passed, passed, "start restore-size-80gb", "end restore-size-80gb")
+	r.Only = nil
+	start(no, passed, passed)
+	r.Image = hub("19.0-v2.rc2")
+	r.want(must(r.Table(runs)), "open", map[string]string{large: "not selected"})
 }
 
 // TestAccess gives each wrong answer about the readers. No run starts, also not one whose own

@@ -28,8 +28,10 @@ live record OPTIONS -only TEST/RUN -result pass|fail -evidence FILE -gone FILE [
                       Saves the result of a test by hand.
 OPTIONS: -image NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
          -profile NAME -registry ID -public-registry ID [-previous NAME:TAG@sha256:DIGEST]
+         [-restore-80gb "yes: REASON" or "no: REASON"]
          [-only TEST[/RUN],...] [-parallel 4] [-cli PATH] [-home PATH] [-repo .]
 An image is bunnyway/magic-postgres:TAG@sha256:DIGEST. -previous is the last release. Only the runs with an update need it.
+-restore-80gb selects the restore of 80 GB, or not. restore-size needs this answer. The reason is a public text.
 -registry and -public-registry are the same ID: Docker Hub without a login.
 The code is 0 if the verdict is pass, 1 for a failure, 2 for a wrong command, and 3 if a result is missing.
 `
@@ -60,6 +62,7 @@ func run(args []string, out, problems io.Writer) int {
 	flags.StringVar(&c.Home, "home", os.Getenv("HOME"), "")
 	flags.StringVar(&c.Repo, "repo", ".", "")
 	flags.Func("only", "", func(s string) error { c.Only = append(c.Only, strings.Split(s, ",")...); return nil })
+	flags.Func("restore-80gb", "", func(s string) (err error) { c.Restore80GB, err = live.ParseAnswer(s); return err })
 	var result, evidence, gone string
 	var values []live.Measured
 	if args[0] == "record" {

@@ -299,7 +299,7 @@ func newRig(t *testing.T) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	r.Config = Config{Image: hub(testedTag), Previous: hub(previousTag), Commit: strings.Repeat("1", 40),
-		Root: filepath.Join(home, "root"), Profile: "test", Registry: "7", PublicRegistry: "7", Parallel: 4,
+		Root: filepath.Join(home, "root"), Profile: "test", Registry: "7", PublicRegistry: "7", Parallel: 4, Restore80GB: &Answer{Yes: true, Reason: "The backup changed."},
 		CLI: filepath.Join(home, "path", "bunny"), Home: filepath.Join(home, "login"), Repo: must(filepath.Abs("../../..")), Out: r.out, Bin: filepath.Join(home, "bin"), Poll: 50 * time.Millisecond}
 	self := must(os.Executable())
 	commands := string(must(os.ReadFile("start.sh")))

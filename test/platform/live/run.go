@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
@@ -34,13 +35,46 @@ type Config struct {
 	Profile, Registry, PublicRegistry string
 	Parallel                          int
 	// Only has names of tests or runs. Empty means all.
-	Only            []string
+	Only []string
+	// Restore80GB selects the run with 80 GB, or not. Nil is no answer, and never a "no".
+	Restore80GB     *Answer
 	CLI, Home, Repo string
 	Out             io.Writer `json:"-"`
 	// Bin has the tools. Without it, Run builds them.
 	Bin string
 	// Poll is the time between two looks at a run of a different process.
 	Poll time.Duration `json:"-"`
+}
+
+// The test restore-size needs an Answer, because its largest run is not in each round.
+const (
+	sizes = "restore-size/"
+	large = sizes + "80gb"
+)
+
+// Answer tells if this round has the run with 80 GB, and why. The reason is a public text.
+type Answer struct {
+	Yes    bool
+	Reason string
+}
+
+// ParseAnswer reads "yes: REASON" or "no: REASON".
+func ParseAnswer(text string) (*Answer, error) {
+	word, reason, _ := strings.Cut(text, ":")
+	a := &Answer{Yes: word == "yes", Reason: strings.TrimSpace(reason)}
+	if word != "yes" && word != "no" || !a.good() {
+		return nil, errors.New(`the answer about 80 GB is "yes: REASON" or "no: REASON", with a reason in one line`)
+	}
+	return a, nil
+}
+
+func (a *Answer) good() bool {
+	return strings.TrimSpace(a.Reason) != "" && !strings.ContainsFunc(a.Reason, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// selects tells if a new attempt of this run can start.
+func (c Config) selects(r *Run) bool {
+	return r.Key != large || c.Restore80GB != nil && c.Restore80GB.Yes
 }
 
 // Attempt is one start of a run, or a result by hand. It is on the disk before the start.
@@ -100,15 +134,22 @@ func (c Config) Check() error {
 		return errors.New("1 to 4 runs at the same time")
 	case !filepath.IsAbs(c.Root) || strings.ContainsAny(c.Root+c.Repo, " \n"):
 		return errors.New("the root folder needs an absolute path without spaces")
+	case c.Restore80GB != nil && !c.Restore80GB.good():
+		return errors.New("the answer about 80 GB needs a reason in one line")
 	}
 	return nil
 }
 
-// selected returns the named runs, and all that they need. named has only the first ones.
+// selected returns the named runs, and all that they need. named has only the first ones. With
+// the answer "no", the run with 80 GB stays in it: its old attempts can need a cleanup.
 func (c Config) selected(runs []*Run) (chosen, named []*Run, err error) {
 	defer func() {
 		if i := slices.IndexFunc(chosen, (*Run).previous); c.Previous == "" && i >= 0 {
 			chosen, named, err = nil, nil, fmt.Errorf("%s needs the previous image. Give it with -previous", chosen[i].Key)
+		} else if c.Restore80GB == nil && slices.ContainsFunc(chosen, func(r *Run) bool { return strings.HasPrefix(r.Key, sizes) }) {
+			chosen, named, err = nil, nil, errors.New("restore-size needs an answer: does this round restore 80 GB, and why? Give it with -restore-80gb")
+		} else if c.Restore80GB != nil && !c.Restore80GB.Yes && slices.Contains(c.Only, large) {
+			chosen, named, err = nil, nil, errors.New("-only names "+large+", but the answer of -restore-80gb is no")
 		}
 	}()
 	if len(c.Only) == 0 {
@@ -476,6 +517,9 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 		return true, nil
 	case !slices.Contains(s.named, r):
 		return false, errors.New("failed before. Find the reason, and then start it alone with -only " + r.Key)
+	}
+	if !s.selects(r) {
+		return false, errors.New("not started: not selected")
 	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()
