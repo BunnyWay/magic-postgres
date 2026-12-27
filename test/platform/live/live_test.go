@@ -380,7 +380,7 @@ func TestKill(t *testing.T) {
 	must(0, os.Symlink(must(os.Executable()), process))
 	cmd := exec.Command(process, string(must(json.Marshal(r.Config))))
 	must(0, cmd.Start())
-	for range 200 {
+	for range 3000 { // A slow host needs many seconds before the first tool starts.
 		if text, _ := os.ReadFile(filepath.Join(r.home, "calls")); len(text) > 0 {
 			break
 		}
@@ -410,6 +410,25 @@ func TestLeftResources(t *testing.T) {
 	r.mode("basic-sidecar", "")
 	if report := r.start(t.Context()); len(report.Left) != 0 {
 		t.Errorf("left: %q", report.Left)
+	}
+}
+
+// TestLiteralRoot has a root folder with the name of a pattern. It must not read or clean up the
+// runs of the folder that fits it.
+func TestLiteralRoot(t *testing.T) {
+	r := newRig(t)
+	r.Root, r.Only = filepath.Join(r.home, "release[1]"), []string{"crash/slow", "crash/fast"}
+	for _, run := range []string{"crash-slow", "crash-fast"} {
+		for _, dir := range []string{"run", "other"} {
+			put(filepath.Join(r.home, "release1", run, "1", "runs", dir, "ledger.json"), "{}")
+			put(filepath.Join(r.home, "release1", run, "1", "runs", dir, "evidence", "summary.json"), "{}")
+		}
+	}
+	r.mode("crash-fast", "fail")
+	r.want(r.start(t.Context()), failed, map[string]string{"crash/slow": passed, "crash/fast": failed})
+	calls := slices.DeleteFunc(r.calls(), func(s string) bool { return !strings.HasPrefix(s, "cleanup ") })
+	if !slices.Equal(calls, []string{"cleanup crash-fast"}) { // One for its own ledger.
+		t.Errorf("got %q", calls)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -507,9 +508,20 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 
 func (a *Attempt) log() string { return filepath.Join(a.dir, "log.txt") }
 
+// find returns the files of an attempt that fit a pattern below runs. The folder itself is no
+// pattern: a root like "release[1]" must not match the runs of "release1".
+func (a *Attempt) find(pattern string) ([]string, error) {
+	runs := filepath.Join(a.dir, "runs")
+	files, err := fs.Glob(os.DirFS(runs), pattern)
+	for i, f := range files {
+		files[i] = filepath.Join(runs, f)
+	}
+	return files, err
+}
+
 // judge reads the evidence. Without an error, the attempt has all proofs of a pass.
 func (s *session) judge(r *Run, a *Attempt) error {
-	files, err := filepath.Glob(filepath.Join(a.dir, "runs", r.File))
+	files, err := a.find(r.File)
 	if err != nil || len(files) != 1 {
 		return fmt.Errorf("%d evidence files, and not one", len(files))
 	}
@@ -537,7 +549,7 @@ func (s *session) clean(r *Run, a *Attempt, held *os.File) error {
 		// Each tool writes this file before it creates something.
 		dirs = nil
 		for _, name := range []string{"ledger.json", "zone.json"} {
-			found, _ := filepath.Glob(filepath.Join(a.dir, "runs", "*", name))
+			found, _ := a.find("*/" + name)
 			for _, f := range found {
 				dirs = append(dirs, filepath.Dir(f))
 			}
