@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -146,8 +147,16 @@ func (s *supervisor) settings(environ, args []string) error {
 	} else if restore.Reserved(s.data) {
 		problems = append(problems, "PGDATA must not have a folder that ends with `.restoring`, because only a restore uses such folders.")
 	}
+	// This problem has its own message, so the list has only the others.
+	name := slices.Index(problems, settings.PasswordIsName)
+	if name >= 0 {
+		problems = slices.Delete(problems, name, name+1)
+	}
 	if len(problems) == 0 {
 		s.backup, problems = backup.New(values, environ, s.data)
+	}
+	if name >= 0 {
+		return &problem{message.PasswordIsName, problems}
 	}
 	if len(problems) > 0 {
 		return &problem{message.SettingsWrong, problems}

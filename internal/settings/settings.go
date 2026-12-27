@@ -61,7 +61,7 @@ const (
 var All = []Setting{
 	{Name: User, First: true, Default: "postgres", check: userName,
 		Help: "The user that your app connects with."},
-	{Name: Password, First: true, DefaultText: "Generated", Secret: true,
+	{Name: Password, First: true, DefaultText: "Generated", Secret: true, check: password,
 		Help: "The password of the user. A generated password appears in the logs one time."},
 	{Name: Database, First: true, DefaultText: "Same as the user", check: identifier,
 		Help: "The name of the database."},

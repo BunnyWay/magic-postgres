@@ -164,6 +164,39 @@ func TestFile(t *testing.T) {
 	}
 }
 
+// TestPasswordIsName: the CLI sends the name of a secret that .env does not have.
+func TestPasswordIsName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password")
+	for value, name := range map[string]bool{
+		"SECRET_POSTGRES_PASSWORD":   true,
+		"SECRET_A":                   true,
+		"SECRET_2_B":                 true,
+		"SECRET_":                    false,
+		"SECRET_abc":                 false,
+		"SECRET_POSTGRES_PASSWORd":   false,
+		"SECRET_A-B":                 false,
+		"SECRET_A ":                  false,
+		"SECRET_A\nB":                false,
+		"secret_POSTGRES_PASSWORD":   false,
+		"MY_SECRET_A":                false,
+		"x SECRET_POSTGRES_PASSWORD": false,
+		"POSTGRES_PASSWORD":          false,
+	} {
+		if err := os.WriteFile(path, []byte(value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range []string{Password + "=" + value, Password + "_FILE=" + path} {
+			v, problems, _ := Load([]string{line})
+			if name && !slices.Equal(problems, []string{PasswordIsName}) {
+				t.Errorf("%q: problems %q", line, problems)
+			}
+			if !name && (len(problems) != 0 || v.Get(Password) != value) {
+				t.Errorf("%q: password %q, problems %q", line, v.Get(Password), problems)
+			}
+		}
+	}
+}
+
 func TestUnknownNameWarns(t *testing.T) {
 	for name, want := range map[string]string{
 		"BACKUP_DAY":        "Did you mean BACKUP_DAYS?",

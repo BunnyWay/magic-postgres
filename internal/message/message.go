@@ -69,6 +69,11 @@ var (
 		Data: "The options above have no effect.",
 		Next: "Remove them. Use POSTGRES_CONFIG for the configuration, and SQL for your first tables.",
 	})
+	PasswordIsName = add(Message{
+		Code: "MP105", Level: Refusal,
+		What: "POSTGRES_PASSWORD is the name of a secret, and not its value. The file .env did not have this secret when the CLI sent the settings.",
+		Next: "Give each setting above its real value. On Magic Containers, send it with bunny apps env push. If this is the real password of an existing database, remove the setting. The database keeps its password.",
+	})
 
 	Ready = add(Message{
 		Code: "MP201", Level: Info,
