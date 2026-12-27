@@ -30,7 +30,7 @@ OPTIONS: -image NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
          [-regions R,R] [-only TEST[/RUN],...] [-parallel 4] [-cli PATH] [-home PATH] [-repo .]
 An image is bunnyway/magic-postgres:TAG@sha256:DIGEST. -previous is the last release. Only the runs with an update need it.
 -restore-80gb selects the restore of 80 GB, or not. restore-size needs this answer. The reason is a public text.
-The runs use the regions of the setting in test/platform/base/region.go in turn. -regions selects some of them. The root folder keeps them.
+The runs use the regions of the setting in test/platform/region.go in turn. -regions selects some of them. The root folder keeps them.
 With -only TEST/RUN and one region, this run gets a new attempt in that region. The setting also has the region of each storage zone.
 -registry and -public-registry are the same ID: Docker Hub without a login.
 The code is 0 if the verdict is pass, 1 for a failure, 2 for a wrong command, and 3 if a result is missing.
