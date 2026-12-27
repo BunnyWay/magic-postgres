@@ -13,13 +13,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 )
 
 const usage = `retention plan -spec FILE
       Checks all inputs, and shows the plan. Starts nothing.
-retention run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P [-image NAME@sha256:DIGEST] [-passphrase] [-repo .]
+retention run -dir NEW_FOLDER -cli /PATH/bunny -home /HOME -profile P -region R [-image NAME@sha256:DIGEST] [-passphrase] [-repo .]
       Creates one storage zone, does the test in it with local containers, and removes it.
       Without -image, it builds the project. With -passphrase, the backups are encrypted.
 retention cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile P
@@ -74,6 +75,8 @@ func run(args []string, out, problems io.Writer) int {
 	case "run":
 		zone()
 		l := live{out: out, connect: retention.Bunny, pause: 2 * time.Second}
+		var region base.Place
+		flags.StringVar((*string)(&region), "region", "", platform.RegionHelp())
 		flags.StringVar(&l.image, "image", "", "image with a digest")
 		flags.BoolVar(&l.encrypted, "passphrase", false, "encrypt the backups")
 		flags.StringVar(&l.repo, "repo", ".", "this repository")
@@ -81,6 +84,7 @@ func run(args []string, out, problems io.Writer) int {
 			return wrong()
 		}
 		l.sandbox = sandbox(cli, profile, dir, out)
+		l.sandbox.Region = region
 		err := l.run(ctx)
 		if err != nil {
 			return fail(err)

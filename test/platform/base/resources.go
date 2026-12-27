@@ -16,15 +16,6 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
-// All tests have one kind of zone.
-const (
-	// Region has all zones, and the apps of a run without a Place.
-	Region = "DE"
-	Tier   = "ssd"
-	// S3Host is the address of the zones in Region.
-	S3Host = "de-s3.storage.bunnycdn.com"
-)
-
 // Find looks in the complete account for exactly this resource, and learns its ID.
 // The name is random, and no resource had it before the run.
 func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
@@ -317,14 +308,14 @@ func (s *Session[C]) NewZone(ctx context.Context) (endpoint, key string, err err
 	if err := s.Create(ctx, s.Book.Zone, EmptyDir, args); err != nil {
 		return "", "", err
 	}
-	if err := s.Isolated(ctx, s.Book.Zone, Region); err != nil {
+	if err := s.Isolated(ctx, s.Book.Zone); err != nil {
 		return "", "", err
 	}
 	return s.credentials(ctx)
 }
 
-// Isolated proves the region of the zone, and that it has no pull zone.
-func (s *Session[C]) Isolated(ctx context.Context, r *Resource, region string) error {
+// Isolated proves that the zone is in its recorded region, and that it has no pull zone.
+func (s *Session[C]) Isolated(ctx context.Context, r *Resource) error {
 	reply, err := s.Read(ctx, platform.ListZones, &Resource{})
 	if err != nil {
 		return err
@@ -339,7 +330,7 @@ func (s *Session[C]) Isolated(ctx context.Context, r *Resource, region string) e
 	}
 	for _, z := range zones {
 		if strings.Trim(string(z.ID), `"`) == r.ID {
-			if z.Region != region || z.PullZones == nil || len(*z.PullZones) > 0 {
+			if z.Region != r.Region.Code() || z.PullZones == nil || len(*z.PullZones) > 0 {
 				return platform.Plain("the zone has a different region, or there is no proof that it has no pull zone")
 			}
 			return nil
@@ -357,10 +348,7 @@ type Shape struct {
 // record the values, so the tools compare them.
 var Recorded = Shape{Endpoint: "AWS_ENDPOINT_URL", Bucket: "AWS_ACCESS_KEY_ID", Secret: "AWS_SECRET_ACCESS_KEY", Region: "AWS_REGION"}
 
-var (
-	password  = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
-	localPort = regexp.MustCompile(`^` + regexp.QuoteMeta(S3Host) + `:[0-9]{1,5}\z`)
-)
+var password = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
 
 // credentials lets the CLI save the password in a private file, reads the file as
 // text, and deletes it.
@@ -393,9 +381,10 @@ func (s *Session[C]) credentials(ctx context.Context) (endpoint, key string, err
 	}
 	s.Hide(key)
 	endpoint, https := strings.CutPrefix(values[s.Shape.Endpoint], "https://")
-	local := s.Class != ClassPlatform && localPort.MatchString(endpoint)
+	place := s.Book.Zone.Region
+	local := s.Class != ClassPlatform && place.S3Port(endpoint)
 	// The tool knows each value. A fifth line is the address of a pull zone, for example.
-	if !once || !https || endpoint != S3Host && !local || len(values) != 4 || values[s.Shape.Bucket] != s.Book.Zone.Name || values[s.Shape.Region] != strings.ToLower(Region) {
+	if !once || !https || endpoint != place.S3Host() && !local || len(values) != 4 || values[s.Shape.Bucket] != s.Book.Zone.Name || values[s.Shape.Region] != place.S3Region() {
 		return "", "", unknown
 	}
 	return endpoint, key, nil

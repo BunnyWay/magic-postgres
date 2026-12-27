@@ -49,6 +49,7 @@ The live tools share these parts. Use them, and do not write a copy:
 | Part | File |
 |---|---|
 | `Spec.Command`: the commands of the CLI that list, create, or delete a resource. `HelpVersion`: the version of the CLI. | `test/platform/command.go` |
+| `Regions`: the one setting for the regions of new runs, and of their storage zones | `test/platform/region.go` |
 | `ParseList`: reads a list of apps or zones, and refuses an unknown form | `test/platform/parse.go` |
 | `Target.Compare`: proves that exactly the planned app runs | `test/platform/observe.go` |
 | `Plain`: an error with only our own text. The output of the CLI can have secrets, so it never goes into an error or a log. | `test/platform/command.go` |

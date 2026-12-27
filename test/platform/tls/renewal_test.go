@@ -117,7 +117,7 @@ func (f *renewalFake) Run(ctx context.Context, dir string, args []string) (host.
 		_, digest, _ := strings.Cut(simulatedGo, "@")
 		runs := f.apps[1].region
 		if f.fault == "the authority runs elsewhere" {
-			runs = "DE"
+			runs = "XX"
 		}
 		return answer(text(object{"id": issuerID, "name": f.apps[1].name, "containerInstances": []object{{"podId": "pod-issuer"}},
 			"containerTemplates": []object{{"name": issuer, "imageDigest": digest, "imageRegistryId": "7"}},
@@ -245,7 +245,7 @@ func TestRenewalKeeps(t *testing.T) {
 func TestAuthorityElsewhere(t *testing.T) {
 	f, d := newACME(t, Renewal, "the authority runs elsewhere")
 	d.Time.Ready = time.Second
-	if s, err := d.Run(t.Context(), root(t), spec(t)); err == nil || !strings.Contains(err.Error(), "runs in a different region than ES") || s.Cleanup != "complete" {
+	if s, err := d.Run(t.Context(), root(t), spec(t)); err == nil || !strings.Contains(err.Error(), "runs in a different region than ") || s.Cleanup != "complete" {
 		t.Fatalf("%+v %v", s, err)
 	}
 	clean(t, f.fake, d)

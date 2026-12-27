@@ -24,6 +24,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const (
@@ -100,14 +101,17 @@ type fakeVolume struct {
 // fake is bunny.net in memory. The recorded forms are the ones of the package host.
 // It proves nothing about the platform.
 type fake struct {
-	mu     sync.Mutex
-	apps   []*fakeApp
-	zones  map[string]string
+	mu    sync.Mutex
+	apps  []*fakeApp
+	zones map[string]string
+	// places has the region of each new zone, by its name. A zone of an old run is in DE.
+	places map[string]string
 	number int
 	calls  []string
 	// regions has the region of each deployment.
-	regions  []string
-	endpoint string
+	regions []string
+	// port is the one of an S3 stand-in, with ":".
+	port string
 	// fault breaks one thing. lose is a part of a command that works, but has no
 	// answer, one time. hook gets each command before it has an effect.
 	fault, lose string
@@ -122,7 +126,15 @@ type fake struct {
 }
 
 func newFake() *fake {
-	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, endpoint: s3Host, host: "mc-simulated.bunny.example"}
+	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app"}}, zones: map[string]string{"11": "production-zone"}, places: map[string]string{}, host: "mc-simulated.bunny.example"}
+}
+
+// s3Host is the address of the zone of the run. No answer is there for a different one.
+func (f *fake) s3Host() string {
+	for _, region := range f.places {
+		return base.Place(region).S3Host()
+	}
+	return "no zone"
 }
 
 func (f *fake) left() (names []string) {
@@ -196,20 +208,24 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		for id, name := range f.zones {
 			n, _ := strconv.Atoi(id)
-			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": pull, "Password": hunter})
+			list = append(list, object{"Id": n, "Name": name, "Region": base.Place(f.places[name]).Code(), "PullZones": pull, "Password": hunter})
 		}
 		return text(list)
 	case is("storage zones create"):
-		if !strings.Contains(call, " --region DE --tier ssd ") { // Also for apps in a different region.
+		i := slices.Index(args, "--region")
+		if i < 0 || !strings.Contains(call, " --tier ssd ") {
 			return hunter, 1
+		}
+		if f.places[args[3]] = args[i+1]; f.fault == "zone elsewhere" {
+			f.places[args[3]] = "XX"
 		}
 		f.number++
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
 	case is("storage zones credentials"):
-		s := host.Recorded
-		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=de\n",
-			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, f.endpoint, s.Region), 0o600)
+		s, place := host.Recorded, base.Place(f.places[f.zones[args[3]]])
+		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=%s\n",
+			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, place.S3Host()+f.port, s.Region, place.S3Region()), 0o600)
 		return fakeKey, 0
 	case is("storage zones delete"):
 		if f.fault != "zone stays" {
@@ -248,8 +264,11 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 				id = v.Name + "-" + a.id
 			}
 			instances := instances
+			if f.fault == "first volume elsewhere" {
+				instances = []object{{"region": "XX", "status": "attached"}}
+			}
 			if v.Name != volumeName && (f.fault == "volume elsewhere" && a.refuses || f.fault == "second volume elsewhere" && !a.refuses) {
-				instances = []object{{"region": "DE", "status": "attached"}}
+				instances = []object{{"region": "XX", "status": "attached"}}
 			}
 			if a.volume == "" || v.Name == volumeName || f.fault != "no second volume" {
 				list = append(list, object{"id": id, "name": v.Name, "size": v.Size, "attachedInstancesCount": attached, "volumeInstances": instances,
@@ -293,9 +312,9 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		allowed, runs := []string{a.region}, a.region
 		switch {
 		case f.fault == "allowed elsewhere" && a.volume == "":
-			allowed = append(allowed, "DE")
+			allowed = append(allowed, "XX")
 		case f.fault == "runs elsewhere" && a.volume == "":
-			runs = "DE"
+			runs = "XX"
 		}
 		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances, "containerTemplates": containers,
 			"regionSettings": object{"allowedRegionIds": allowed, "requiredRegionIds": []string{a.region}},
@@ -690,7 +709,7 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		return "", 137 // The connection ends with the container.
 	case is(refuseScript):
 		out = cmp.Or(map[string]string{"no refusal": "refusal=none\ncode=0\n"}[f.fault], "refusal=MP208\ncode=1\n")
-	case is("/dev/tcp/" + s3Host):
+	case is("/dev/tcp/" + f.s3Host()):
 		out = "s3=open\n"
 		if a.closed {
 			out = "s3=closed\n"

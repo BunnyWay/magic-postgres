@@ -17,11 +17,11 @@ import (
 )
 
 const usage = `quickstart run -dir FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TAG@sha256:DIGEST
-               -public-registry ID [-template sidecar|standalone] [-region DE] [-repo .]
+               -public-registry ID -region R [-template sidecar|standalone] [-repo .]
       Creates one zone and one app for each template, and removes them. This costs money.
 quickstart cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile P
       Removes what a dead run left. It creates nothing.
--public-registry is Docker Hub without a login.
+-public-registry is Docker Hub without a login. R is one region of the setting in test/platform/region.go.
 `
 
 func main() {
@@ -46,7 +46,7 @@ func run(args []string, out, problems io.Writer) int {
 	if args[0] == "run" {
 		flags.StringVar(&c.Image, "image", "", "")
 		flags.StringVar(&c.PublicRegistry, "public-registry", "", "")
-		flags.StringVar(&c.Region, "region", "DE", "")
+		flags.StringVar((*string)(&c.Region), "region", "", "")
 		flags.StringVar(&c.Repo, "repo", ".", "")
 		flags.StringVar(&template, "template", quickstart.Sidecar+","+quickstart.Standalone, "")
 	}

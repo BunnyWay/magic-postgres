@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
@@ -42,14 +43,14 @@ func newRealPlatform(t *testing.T, image string) *realPlatform {
 				return
 			}
 			t.Cleanup(f.store.Close)
-			f.endpoint = fmt.Sprintf("%s:%d", s3Host, f.store.Port)
+			f.port = fmt.Sprintf(":%d", f.store.Port)
 		}
 	}
 	f.started = func(a *fakeApp) {
 		if f.volumes[a.id] == "" {
 			f.volumes[a.id] = docker.Volume(t)
 		}
-		o := docker.Options{Image: image, Ports: []string{}, Env: maps.Clone(a.db.Env), Hosts: []string{s3Host}, Files: map[string][]byte{caFile: f.store.CA},
+		o := docker.Options{Image: image, Ports: []string{}, Env: maps.Clone(a.db.Env), Hosts: []string{f.place.S3Host()}, Files: map[string][]byte{caFile: f.store.CA},
 			Volumes: map[string]string{f.volumes[a.id]: mount}}
 		o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.id
 		if a.db.Command != nil {
@@ -159,7 +160,7 @@ func TestRealRestore(t *testing.T) {
 		})}
 	}
 	local := runs[groupDeletion]
-	local.Connect = func(zone, key string) (*retention.Zone, error) {
+	local.Connect = func(_ base.Place, zone, key string) (*retention.Zone, error) {
 		store := platforms[groupDeletion].store
 		return retention.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
 	}

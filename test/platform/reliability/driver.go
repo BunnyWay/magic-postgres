@@ -170,7 +170,7 @@ func (d *Driver) permitted(dir string, args []string) bool {
 		if d.Closing && z.State == Owned && is(emptyDir, "storage zones delete", z.ID, "--force") {
 			return true
 		}
-		if !d.Closing && (z.State == Creating && is(emptyDir, "storage zones create", z.Name, "--region", region, "--tier", base.Tier, "--s3", "--no-link", "--force") ||
+		if !d.Closing && (z.State == Creating && is(emptyDir, "storage zones create", z.Name, "--region", string(z.Region), "--tier", base.Tier, "--s3", "--no-link", "--force") ||
 			z.State == Owned && is(keyDir, "storage zones credentials", z.ID, "--connection", "s3", "--save-env")) {
 			return true
 		}

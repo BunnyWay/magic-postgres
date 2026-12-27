@@ -31,6 +31,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
@@ -74,13 +75,13 @@ complete=yes
 var Shape = host.Shape{Endpoint: "FAKE_ENDPOINT", Bucket: "FAKE_BUCKET", Secret: "FAKE_SECRET", Region: "FAKE_REGION"}
 
 // Config is a complete configuration with invented values.
-var Config = host.Config{Profile: "SIMULATED", Registry: "42", GB: 2,
+var Config = host.Config{Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, GB: 2,
 	Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 
 // Large returns the smallest specification of a large run: two chunks, so 75 MB. Its
 // amounts are invented.
 func Large() scale.Spec {
-	return scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: "DE", Runtime: "magic-containers", Image: Config.Image,
+	return scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: string(platform.Regions[0].Apps), Runtime: "magic-containers", Image: Config.Image,
 		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1,
 		Budget: &scale.Budget{Currency: "USD", Limit: 1,
 			Allowance: &scale.Allowance{USD: 1, Source: "Invented for a test"}}}
@@ -116,7 +117,9 @@ type App struct {
 
 type zone struct {
 	id, name string
-	hidden   int
+	// place is empty for a zone of a different owner.
+	place  base.Place
+	hidden int
 }
 
 type settings struct {
@@ -195,9 +198,9 @@ type Platform struct {
 	// settings, and Logs returns the log of its containers.
 	Deployed, Undeployed, Changed func(a *App)
 	Logs                          func(a *App) []string
-	// Endpoint is the S3 address in .env, and Shape has the names there.
-	Endpoint string
-	Shape    host.Shape
+	// Port is the one of an S3 stand-in, with ":". Shape has the names in .env.
+	Port  string
+	Shape host.Shape
 	// Class is what the stand-in for recover.sh reports.
 	Class string
 	// Pace is the time between two orders of the writer.
@@ -235,7 +238,7 @@ func Start() (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Platform{Dir: dir, parts: map[string][]string{}, Endpoint: "de-s3.storage.bunnycdn.com", Shape: Shape, Class: Class, Pace: 3 * time.Millisecond,
+	p := &Platform{Dir: dir, parts: map[string][]string{}, Shape: Shape, Class: Class, Pace: 3 * time.Millisecond,
 		apps: []*App{{ID: "foreign1", Name: "production-app"}}, zones: []*zone{{id: "11", name: "production-zone"}}}
 	self, err := os.Executable()
 	if err == nil {
@@ -482,7 +485,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 			if p.Faults.PullZone {
 				pull = append(pull, object{"Id": 1})
 			}
-			list = append(list, object{"Id": z.id, "Name": z.name, "Region": "DE", "PullZones": pull, "Password": WriteKey, "ReadOnlyPassword": ReadKey})
+			list = append(list, object{"Id": z.id, "Name": z.name, "Region": z.place.Code(), "PullZones": pull, "Password": WriteKey, "ReadOnlyPassword": ReadKey})
 			if p.Faults.Renamed == "zone" && z.id != "11" {
 				z.name = "renamed-by-somebody"
 			}
@@ -491,8 +494,8 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 
 	case has("storage", "zones", "create"):
 		p.number++
-		z := &zone{id: fmt.Sprint(5000 + p.number), name: args[3], hidden: p.Faults.Late}
-		if !slices.Contains(args, "--s3") || !slices.Contains(args, "--force") || option("--region") != "DE" {
+		z := &zone{id: fmt.Sprint(5000 + p.number), name: args[3], place: base.Place(option("--region")), hidden: p.Faults.Late}
+		if !slices.Contains(args, "--s3") || !slices.Contains(args, "--force") || z.place == "" {
 			return broken, nil
 		}
 		p.zones = append(p.zones, z)
@@ -506,7 +509,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 		if slices.Contains(args, "--read-only") && !p.Faults.SameKey {
 			key = ReadKey
 		}
-		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=https://%s\n%s=de\n", p.Shape.Bucket, p.zones[i].name, p.Shape.Secret, key, p.Shape.Endpoint, p.Endpoint, p.Shape.Region)
+		text := fmt.Sprintf("%s=%s\n%s=%s\n%s=https://%s\n%s=%s\n", p.Shape.Bucket, p.zones[i].name, p.Shape.Secret, key, p.Shape.Endpoint, p.zones[i].place.S3Host()+p.Port, p.Shape.Region, p.zones[i].place.S3Region())
 		if p.Faults.MoreEnv != "" {
 			text += p.Faults.MoreEnv + "\n"
 		}
@@ -573,7 +576,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 		}
 		switch p.Faults.Volume {
 		case "region":
-			instances = []object{{"region": "NY", "status": "attached"}}
+			instances = []object{{"region": "XX", "status": "attached"}}
 		case "second":
 			instances = append(instances, object{"region": a.config.App.Regions[0], "status": "attached"})
 		}

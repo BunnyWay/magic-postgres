@@ -19,6 +19,8 @@ import (
 
 const tail = " --profile p --output json"
 
+var s3Host = platform.Regions[0].Zone.S3Host()
+
 // bench has a run folder with a ledger, and a gate that knows the account.
 type bench struct {
 	*testing.T
@@ -34,7 +36,7 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	b := &bench{t, newGate(dir, false), newLedger(Config{Profile: "p", Registry: "42", GB: 2,
+	b := &bench{t, newGate(dir, false), newLedger(Config{Profile: "p", Registry: "42", Region: platform.Regions[0].Apps, GB: 2,
 		Image: platform.PublicRepository + ":v1@sha256:" + strings.Repeat("ab", 32)}, "0123abcd", false)}
 	b.save()
 	b.look()
@@ -122,7 +124,7 @@ func TestGateReads(t *testing.T) {
 func TestGateZone(t *testing.T) {
 	b := newBench(t)
 	z := b.book.Zone
-	create := "storage zones create " + z.Name + " --region DE --tier ssd --s3 --no-link --force" + tail
+	create := "storage zones create " + z.Name + " --region " + string(platform.Regions[0].Zone) + " --tier ssd --s3 --no-link --force" + tail
 	b.want(false, emptyDir, create) // The ledger has no intent.
 	z.State = Creating
 	b.save()
@@ -338,7 +340,7 @@ func TestGateLedger(t *testing.T) {
 func TestGateScale(t *testing.T) {
 	b := newBench(t)
 	c := b.book.Config
-	b.book.Config = ScaleConfig(c.Profile, c.Registry, scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: region, Runtime: runtime, Image: c.Image,
+	b.book.Config = ScaleConfig(c.Profile, c.Registry, scale.Spec{Size: 75e6, Seed: "magic", Disposable: true, Region: string(platform.Regions[0].Apps), Runtime: runtime, Image: c.Image,
 		SourceVolume: 2e9, RestoreVolume: 2e9, VolumeSpeed: 10e6, MaxHours: 1, Budget: &scale.Budget{Currency: "USD", Limit: 1, Allowance: &scale.Allowance{USD: 1, Source: "test"}}})
 	source, destination, zone := b.book.Source, b.book.Destination, b.book.Zone
 	b.own(zone, "50")
@@ -593,6 +595,7 @@ func fullConfig(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	s.Full, s.Size, s.SourceVolume, s.RestoreVolume, s.MaxHours = true, scale.FullSize, scale.FullVolume, scale.FullVolume, scale.FullHours
+	s.Region = string(platform.Regions[0].Apps)
 	s.Image = platform.PublicRepository + ":test@sha256:" + strings.Repeat("ab", 32)
 	s.Budget.Limit, s.Budget.Allowance = 270, &scale.Allowance{USD: 270, Source: "test"}
 	c := ScaleConfig("p", "42", s)

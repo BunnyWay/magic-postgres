@@ -34,10 +34,10 @@ go build -o "$up/recoveryguard" ./test/platform/recoveryguard/cmd/recoveryguard
 image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 
 "$up/recoveryguard" help
-"$up/recoveryguard" plan -profile default -registry REGISTRY_ID -image $image -allowance-usd 2    # starts nothing
+"$up/recoveryguard" plan -profile default -registry REGISTRY_ID -region REGION -image $image -allowance-usd 2    # starts nothing
 
 # This creates resources that cost money.
-"$up/recoveryguard" run -profile default -registry REGISTRY_ID -image $image -allowance-usd 2 \
+"$up/recoveryguard" run -profile default -registry REGISTRY_ID -region REGION -image $image -allowance-usd 2 \
   -minutes 30 -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. The first line of the run shows both folders, with the source first.
@@ -46,7 +46,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 
 - The run needs two of the three places for open runs in the root folder.
 - The test has 30 minutes. The cleanup has up to 60 more for each app. Ctrl-C starts the cleanup.
-- `-region` has the apps: `DE` (the default), `PL`, or `ES`. The zone is always in `DE`.
+- `-region` is necessary, and is one of the [shared setting](../README.md#regions). The setting also has the region of the zone.
 - Exit code 0 is a pass, 1 a failure, and 2 a wrong option.
 - The result is `evidence/recoveryguard.json` in the folder of the source.
 

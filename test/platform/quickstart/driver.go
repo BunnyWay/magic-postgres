@@ -33,10 +33,11 @@ type Config struct {
 	CLI, Home, Profile string
 	// Image is the image on Docker Hub, and PublicRegistry is Docker Hub without a login.
 	Image, PublicRegistry string
-	Region                string
-	Templates             []string
-	Log                   io.Writer
-	Time                  Timing
+	// Region goes in the place of the example region of the text. The setting gives the one of the zone.
+	Region    base.Place
+	Templates []string
+	Log       io.Writer
+	Time      Timing
 	// Dial connects to a public address after the deletion of its app. Only tests set it.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
@@ -134,8 +135,10 @@ type App struct {
 type Summary struct {
 	Result string `json:"result"`
 	Image  string `json:"image"`
-	CLI    string `json:"cli_version"`
-	Wanted string `json:"readme_cli_version"`
+	// Region has all apps and volumes. The run fails if the platform shows a different one.
+	Region base.Place `json:"region"`
+	CLI    string     `json:"cli_version"`
+	Wanted string     `json:"readme_cli_version"`
 	// Sum is the one of the files with the text.
 	Sum         string          `json:"text_sha256"`
 	Revision    string          `json:"revision"`
@@ -167,10 +170,13 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 	switch {
 	case !number.MatchString(c.PublicRegistry):
 		return s, errors.New("the registry needs a number")
-	case c.Profile == "" || c.Region == "" || len(c.Templates) == 0:
-		return s, errors.New("the run needs a profile, a region, and a template")
+	case c.Profile == "" || len(c.Templates) == 0:
+		return s, errors.New("the run needs a profile and a template")
 	case !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.Home) || !filepath.IsAbs(c.Repo):
 		return s, errors.New("the CLI, the home folder and the repository need absolute paths")
+	}
+	if _, err := c.Region.New(); err != nil {
+		return s, err
 	}
 	for _, name := range c.Templates {
 		if startParts[name] == nil {
@@ -187,7 +193,7 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 	if r.Dir, err = outside(c.Dir); err != nil {
 		return s, err
 	}
-	s = Summary{Image: c.Image, Wanted: r.text.CLI, Sum: sum, Began: time.Now().UTC(), Apps: map[string]*App{}, Cleanup: "nothing was created",
+	s = Summary{Image: c.Image, Region: c.Region, Wanted: r.text.CLI, Sum: sum, Began: time.Now().UTC(), Apps: map[string]*App{}, Cleanup: "nothing was created",
 		NotProven: []string{"The time of a person who reads the text, and fills in the values of the guide.", "The steps to install the CLI and psql, and to add a registry.",
 			"The sections \"The image\" and \"The volume\" of the guide, and the steps with a copied template.",
 			"A restore of the backup of the standalone app. The row from before is only read in the running database.",
@@ -318,7 +324,7 @@ func (r *run) permit(_ string, args []string) error {
 			ok = ok || closing && is("storage zones delete", x.ID, "--force")
 			continue
 		}
-		ok = ok || is("apps volumes list --id", x.ID) || is("apps endpoints list --id", x.ID) || is("api GET", "/mc/apps/"+x.ID) || closing && is("apps delete --id", x.ID, "--force")
+		ok = ok || is("apps show --id", x.ID) || is("apps volumes list --id", x.ID) || is("apps endpoints list --id", x.ID) || is("api GET", "/mc/apps/"+x.ID) || closing && is("apps delete --id", x.ID, "--force")
 	}
 	if !ok {
 		return base.Stop("the command is not permitted at this moment of the run")
@@ -560,7 +566,8 @@ func (r *run) begin(ctx context.Context, kind platform.Kind, name string) (*Reso
 	return x, err
 }
 
-// created waits for the ID, and for the volume of an app.
+// created waits for the ID, and for the volume of an app. The platform must show that the app runs in
+// the region of the run, and that its volume is there. It comes after the first good query.
 func (r *run) created(ctx context.Context, x *Resource) error {
 	s := r.session()
 	return s.Until(ctx, s.Time.Ready, "sign of "+x.Name, func() (bool, error) {
@@ -573,7 +580,28 @@ func (r *run) created(ctx context.Context, x *Resource) error {
 			return false, errors.Join(err, fmt.Errorf("the app has %d volumes, and not one", len(list)))
 		}
 		x.Volume = list[0].ID
-		return true, r.Save()
+		if err := r.Save(); err != nil {
+			return false, err
+		}
+		if len(list[0].Instances) == 0 {
+			return false, platform.Plain("the platform does not name the region of the volume yet")
+		}
+		if err := base.Holds(r.Region, list[0].Instances); err != nil {
+			return false, err
+		}
+		show, err := s.Read(ctx, platform.ShowApp, &x.Resource)
+		if err != nil {
+			return false, err
+		}
+		var app struct {
+			Pods []struct {
+				ID string `json:"podId"`
+			} `json:"containerInstances"`
+		}
+		if json.Unmarshal(show.Out, &app) != nil || len(app.Pods) == 0 || app.Pods[0].ID == "" {
+			return false, platform.Plain("the platform shows no instance of the app yet")
+		}
+		return true, base.Proves(r.Region, show.Out, app.Pods[0].ID)
 	})
 }
 
@@ -591,7 +619,7 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 	if err != nil {
 		return err
 	}
-	maps.Copy(values, map[string]string{"REPLACE_APP_NAME": resource, "REPLACE_REGION": r.Region, "REPLACE_SIZE_GB": "1",
+	maps.Copy(values, map[string]string{"REPLACE_APP_NAME": resource, "REPLACE_REGION": string(r.Region), "REPLACE_SIZE_GB": "1",
 		"REPLACE_DOCKERHUB_REGISTRY_ID": r.PublicRegistry, "REPLACE_POSTGRES_PASSWORD": r.secret(), "REPLACE_BACKUP_PASSPHRASE": r.secret(),
 		"REPLACE_APP_IMAGE": appImage, "REPLACE_APP_TAG": appTag, "REPLACE_APP_DIGEST": appDigest, "REPLACE_APP_REGISTRY_ID": r.PublicRegistry})
 	began := time.Now()
@@ -719,18 +747,27 @@ func (p *person) ownComputer(ctx context.Context, x *Resource, password string) 
 	return nil
 }
 
-// newZone makes the zone with the commands of the guide. It says: choose your own name.
+// newZone makes the zone with the commands of the guide. It says: choose your own name. The region
+// comes from the setting, and not from the example of the guide.
 func (p *person) newZone(ctx context.Context, name string) (map[string]string, error) {
 	words := strings.Fields(p.text.zone[0])
 	example := words[slices.Index(words, "create")+1]
 	if !strings.Contains(p.text.zone[1], " "+example+" ") {
 		return nil, fmt.Errorf("%s, %q: the two commands have different names", guide, zonePart.section)
 	}
-	line := func(i int) string { return strings.Replace(p.text.zone[i], " "+example+" ", " "+name+" ", 1) }
+	region, err := p.Region.New()
+	if err != nil {
+		return nil, err
+	}
+	place := "--region " + words[slices.Index(words, "--region")+1] + " " // The space before it belongs to the name.
+	line := func(i int) string {
+		return strings.NewReplacer(" "+example+" ", " "+name+" ", place, "--region "+string(region)+" ").Replace(p.text.zone[i])
+	}
 	x, err := p.begin(ctx, platform.Zone, name)
 	if err != nil {
 		return nil, err
 	}
+	x.Region = region
 	p.dir = p.home
 	defer func() { p.dir = p.Repo }()
 	if _, err := p.must(ctx, line(0), true); err != nil {
@@ -739,7 +776,7 @@ func (p *person) newZone(ctx context.Context, name string) (map[string]string, e
 	if err := p.created(ctx, x); err != nil {
 		return nil, err
 	}
-	if err := p.session().Isolated(ctx, &x.Resource, words[slices.Index(words, "--region")+1]); err != nil {
+	if err := p.session().Isolated(ctx, &x.Resource); err != nil {
 		return nil, err
 	}
 	out, err := p.must(ctx, line(1), true)
@@ -755,6 +792,9 @@ func (p *person) newZone(ctx context.Context, name string) (map[string]string, e
 		values[value] = m[1]
 	}
 	p.hide(values["REPLACE_S3_SECRET_KEY"])
+	if values["REPLACE_S3_ENDPOINT"] != "https://"+region.S3Host() {
+		return nil, errors.New("the CLI does not show the S3 address of the region of the zone")
+	}
 	return values, nil
 }
 
@@ -812,7 +852,7 @@ func (p *person) deploy(ctx context.Context, name, resource, query string, value
 		if err := os.WriteFile(config, []byte(p.text.Config), 0o600); err != nil {
 			return nil, nil, err
 		}
-	} else if err := example(config, resource, p.Region); err != nil {
+	} else if err := example(config, resource, string(p.Region)); err != nil {
 		return nil, nil, err
 	}
 	if _, err := p.complete(config, p.Image, values); err != nil {

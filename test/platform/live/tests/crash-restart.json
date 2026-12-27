@@ -1,7 +1,7 @@
 {"name": "crash-restart", "gate": 3, "about": "A crash of Postgres, and then an update, a start on the same volume, and a rollback", "runs": [
   {"name": "update-and-rollback", "cases": ["MC-CRASH-RESTART", "MC-CRASH-UPDATE-ROLLBACK"], "minutes": 10, "usd": 2,
    "needs": ["update/persistence", "update/persistence-previous"],
-   "regions": ["DE", "PL", "ES"], "region_in": ["ledger.config.region"],
+   "region_in": ["ledger.config.region"],
    "command": "{repo}/test/platform/live/start.sh update case=crash {start} previous={previous} canary={evidence:update/persistence} previous_canary={evidence:update/persistence-previous}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/update.json",

@@ -61,7 +61,7 @@ About 10 minutes, some MB of storage, and no manual step. It needs Docker and th
 
 ```sh
 go run ./test/platform/retention/cmd/retention run -dir /NEW/FOLDER -cli /PATH/bunny -home /HOME \
-  -profile default -image NAME@sha256:DIGEST
+  -profile default -region REGION -image NAME@sha256:DIGEST
 ```
 
 - `-passphrase` encrypts the backups. Do one run with it, and one without. They can run at the same time.

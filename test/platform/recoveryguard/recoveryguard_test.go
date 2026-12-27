@@ -19,7 +19,7 @@ import (
 )
 
 func config() Config {
-	return Config{Profile: "SIMULATED", Registry: "42", Region: "ES", Minutes: 5, Allowance: 2,
+	return Config{Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 }
 
@@ -77,7 +77,33 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.config.Region.Code() }); i >= 0 {
 		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
+	if zone, _ := d.config.Region.New(); f.place != "" && f.place != zone {
+		t.Errorf("the zone is in %s, and not in %s", f.place, zone)
+	}
 	safe(t, f, d)
+}
+
+// TestSetting has a setting with only one region, and its zone in a different one.
+func TestSetting(t *testing.T) {
+	c, before := config(), platform.Regions
+	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
+	t.Cleanup(func() { platform.Regions = before })
+	if err := c.Check(); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") {
+		t.Errorf("a region that is not in the setting: got %v", err)
+	}
+	c.Region = "XA"
+	f := newFake()
+	d := driver(f)
+	if _, err := d.Run(t.Context(), root(t), c); err != nil || f.place != "XB" {
+		t.Fatalf("the zone is in %q: %v", f.place, err)
+	}
+	clean(t, f, d)
+
+	of, r := deletionRun(t, "")
+	if _, err := r.Run(t.Context(), root(t), c); err != nil || of.place != "XB" {
+		t.Fatalf("the zone is in %q: %v", of.place, err)
+	}
+	clean(t, of, r.Driver)
 }
 
 func TestRun(t *testing.T) {
@@ -292,8 +318,8 @@ func TestPermitted(t *testing.T) {
 // no secret is there. Each script fits into one command: 2400 bytes passed live.
 func TestSettings(t *testing.T) {
 	c := config()
-	one, _ := c.settings("x", s3Host, "z", named("p"), nil)
-	two, _ := c.settings("x", s3Host, "z", named("p"), idle)
+	one, _ := c.settings("x", platform.Regions[0].Zone.S3Host(), "z", named("p"), nil)
+	two, _ := c.settings("x", platform.Regions[0].Zone.S3Host(), "z", named("p"), idle)
 	if !platform.NameFirst(one) || !platform.NameFirst(two) {
 		t.Error("the guard of the test host refuses the order of the fields")
 	}
@@ -313,7 +339,7 @@ func TestSettings(t *testing.T) {
 	if string(x) != string(y) || strings.Contains(string(two), "RESTORE_") {
 		t.Errorf("%s\n%s", x, y)
 	}
-	scripts := []string{lookScript(placeName("0123abcd")), closeScript(s3Host), openScript, heldScript}
+	scripts := []string{lookScript(placeName("0123abcd")), closeScript(platform.Regions[0].Zone.S3Host()), openScript, heldScript}
 	for _, x := range cases("0123abcd") {
 		scripts = append(scripts, caseScript(x.env, x.until, x.seconds))
 	}

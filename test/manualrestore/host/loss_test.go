@@ -15,12 +15,13 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
 func lossOf(d *host.Driver, class rpo.Class) *host.Driver {
 	c := fake.Config
-	d.Config = host.LossConfig(rpo.Spec{Class: class, Profile: c.Profile, Registry: c.Registry, Region: "PL", Image: c.Image, Minutes: 30, Cleanup: 10, Allowance: 1})
+	d.Config = host.LossConfig(rpo.Spec{Class: class, Profile: c.Profile, Registry: c.Registry, Region: platform.Regions[0].Apps, Image: c.Image, Minutes: 30, Cleanup: 10, Allowance: 1})
 	return d
 }
 

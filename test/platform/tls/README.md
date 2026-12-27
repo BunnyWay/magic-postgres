@@ -78,7 +78,7 @@ The last three steps use the same app. `certificate_change` in the result is `pr
 4. **Your decision to open the port:** `"publish": "anycast"`.
 5. **A second computer** with the program `witness` (`go build ./test/platform/tls/cmd/witness`), a different public IPv4 address, and a clock with an error below 5 minutes. Without it, set `witness_minutes` to 0. The result is then `partial`.
 
-`region` is optional. The apps are in `DE` (the default), `PL`, or `ES`. The zone is always in `DE`. A run that continues keeps its region.
+`region` is necessary, and is one of the [shared setting](../README.md#regions). The setting also has the region of the zone. A run that continues keeps its region.
 
 Both computers need a direct way out to TCP port 5432, without a proxy. A blocked port gives `unreachable`, and that is no proof.
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // TestLive is the rehearsal in a real zone of bunny.net. Only "retention run" starts it,
@@ -26,7 +27,7 @@ func TestLive(t *testing.T) {
 	if file == "" {
 		t.Skip("needs a zone of bunny.net: use the command retention run")
 	}
-	zone, err := Bunny(os.Getenv("BUNNY_S3_ZONE"), os.Getenv("BUNNY_S3_KEY"))
+	zone, err := Bunny(base.Place(os.Getenv("BUNNY_S3_REGION")), os.Getenv("BUNNY_S3_ZONE"), os.Getenv("BUNNY_S3_KEY"))
 	if err != nil {
 		t.Fatal(err)
 	}

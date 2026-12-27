@@ -64,7 +64,7 @@ func liveOptions(d *host.Driver) {
 		s.AllowLarge = true
 	}
 	if s := d.Config.Loss; s != nil {
-		s.PauseMS, s.Region = 200, "" // The live run did not select a region.
+		s.PauseMS = 200
 	}
 }
 
@@ -92,7 +92,11 @@ func sameFields(t *testing.T, d *host.Driver, folder string) {
 		for _, name := range strings.Fields(names) {
 			want[name] = true
 		}
-		if file == "summary.json" {
+		if file == "summary.json" { // The live runs did not select a region.
+			want["ledger.zone.region"] = true
+			if d.Config.Loss != nil {
+				want["ledger.config.loss.region"] = true
+			}
 			if s := d.Config.Loss; s != nil && s.HoldS == 0 {
 				delete(want, "ledger.config.loss.hold_seconds") // The slow live run does not have it.
 			}

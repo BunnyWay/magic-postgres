@@ -82,12 +82,11 @@ var (
 )
 
 var (
-	seed          = regexp.MustCompile(`^[a-z0-9-]{1,32}\z`)
-	appRegionCode = regexp.MustCompile(`^[A-Z]{2,3}\z`)
-	backupID      = regexp.MustCompile(`(?m)^Backup ID +(\S+)\s*$`)
-	lastFull      = regexp.MustCompile(`(?m)^Last backup +([0-9]{8}-[0-9]{6}F), from ([0-9TZ:-]{20})\s*$`)
-	calmFiles     = regexp.MustCompile(`(?m)^Changes +[0-9]+ files wait for S3\s*$`)
-	noGaps        = regexp.MustCompile(`(?m)^Gaps +none\s*$`)
+	seed      = regexp.MustCompile(`^[a-z0-9-]{1,32}\z`)
+	backupID  = regexp.MustCompile(`(?m)^Backup ID +(\S+)\s*$`)
+	lastFull  = regexp.MustCompile(`(?m)^Last backup +([0-9]{8}-[0-9]{6}F), from ([0-9TZ:-]{20})\s*$`)
+	calmFiles = regexp.MustCompile(`(?m)^Changes +[0-9]+ files wait for S3\s*$`)
+	noGaps    = regexp.MustCompile(`(?m)^Gaps +none\s*$`)
 	// logWords are the only words that the driver looks for in the log of the copy.
 	logWords = []string{codeCreating, codeReady, codeBegins, codeRestored, codeNeeded, AnyRefusal, ApprovalName, "setting"}
 )
@@ -106,7 +105,6 @@ func (c Config) checkScale() error {
 	add(s.Layout().Chunks < 2, "size: the run needs two chunks, so 75 MB")
 	add(!seed.MatchString(s.Seed), "seed: use small letters and numbers")
 	add(s.Runtime != runtime, "runtime: only %s", runtime)
-	add(!appRegionCode.MatchString(s.Region) || c.full() && s.Region != region, "region: use a code such as %s, and only %s for 80 GB", region, region)
 	add(s.Image != c.Image, "image: not the one of the apps")
 	add(s.SourceVolume != scale.Bytes(c.GB)*1e9 || s.RestoreVolume != s.SourceVolume, "source_volume and restore_volume: use the same number of whole GB")
 	if c.full() {

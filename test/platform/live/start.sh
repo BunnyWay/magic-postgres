@@ -7,31 +7,36 @@ umask 077
 what=$1; shift
 for pair in "$@"; do declare "$pair"; done
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
-spec=$folder/spec.json runs=$folder/runs witness=$folder/witness pause=${LIVE_PAUSE:-10}
+spec=$folder/spec.json runs=$folder/runs witness=$folder/witness pause=${LIVE_PAUSE:-10} tries=${LIVE_TRIES:-60}
 name=$witness/name pod=$witness/pod
 golang=docker.io/library/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
 bunny=(env -i HOME="$home" NO_COLOR=1 PATH=/usr/bin:/bin "$cli") # Like the tools: only the login in the folder home.
 
 json() { timeout 60 "${bunny[@]}" "$@" --profile "$profile" --output json </dev/null 2>/dev/null; }
 
-# The second computer: an app in UK without an endpoint. Its name is on the disk before the deploy.
+# The second computer: an app without an endpoint. The command live selects its region. Its name is on the disk before the deploy.
 witness_id() { jq -er .id "$witness/.bunny/app.json" 2>/dev/null; }
 make_witness() {
   local want have # The tool compares the version too, but only after this deploy.
   read -r want _ <"$repo/test/platform/testdata/help/version.txt"
   have=$(timeout 60 "${bunny[@]}" --version </dev/null 2>/dev/null) && read -r have _ <<<"$have" && [ "$have" = "$want" ] || { echo "the CLI does not have the version $want"; return 1; }
+  [ -n "${witness_region:-}" ] || { echo "the second computer has no region"; return 1; }
   mkdir "$witness"
   echo "mpg-tls-witness-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ')" >"$name"
-  jq -n --arg name "$(<"$name")" --arg registry "$public_registry" --arg image "$golang" '{version: "2026-05-11", app: {name: $name, regions: ["UK"], scaling: {min: 1, max: 1},
+  jq -n --arg name "$(<"$name")" --arg registry "$public_registry" --arg image "$golang" --arg region "$witness_region" '{version: "2026-05-11", app: {name: $name, regions: [$region], scaling: {min: 1, max: 1},
     containers: {go: {registry: $registry, command: ["sleep", "infinity"],
       image: $image}}}}' >"$witness/bunny.jsonc"
   echo "makes the second computer $(<"$name")"
   (cd "$witness" && json apps deploy --container go >/dev/null) || return 1
   local try
-  for try in {1..60}; do
-    json apps show --id "$(witness_id)" | jq -er '.containerInstances[0].podId' >"$pod" 2>/dev/null && break
+  for ((try = 0; try < tries; try++)); do # The platform must show that it runs in the selected region, and only there.
+    json apps show --id "$(witness_id)" | jq -er --arg region "$witness_region" '.containerInstances[0].podId as $pod | .overview.regions as $all |
+      select($pod != null and ([.regionSettings | .allowedRegionIds[], .requiredRegionIds[]] | unique) == [$region] and
+        ([$all[] | select(.pods | length > 0) | .region] | unique) == [$region] and any($all[].pods[]?; .name == $pod)) | $pod' >"$pod" 2>/dev/null && break
     sleep "$pause"
   done
+  [ -s "$pod" ] || { echo "no proof that the second computer runs in $witness_region"; return 1; }
+  echo "the second computer runs in $witness_region"
   tar -C "$repo" -czf "$witness/src.tar.gz" --exclude='*_test.go' go.mod go.sum internal/tlsconfig test/platform/tls/witness test/platform/tls/cmd/witness
   send "$witness/src.tar.gz" /root/src.tar.gz &&
     limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/witness ./test/platform/tls/cmd/witness' >/dev/null &&
@@ -107,10 +112,10 @@ public() { # The specification has the address of this computer, so it does not 
   "${bunny[@]}" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
     --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" --argjson limit "$limit" --argjson authority "$authority" \
-    --arg key "$(cat "$witness/public-key" 2>/dev/null)" --arg region "${region:-}" '
-    {profile: $profile, registry: $registry, minutes: $limit, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
+    --arg key "$(cat "$witness/public-key" 2>/dev/null)" --arg region "$region" '
+    {profile: $profile, registry: $registry, region: $region, minutes: $limit, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
      allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}} +
-    if $authority then {authority: $authority} else {} end + if $region != "" then {region: $region} else {} end + if $key != "" then {witness_key: $key} else {} end' >"$spec"
+    if $authority then {authority: $authority} else {} end + if $key != "" then {witness_key: $key} else {} end' >"$spec"
 }
 
 # image_of NAME IMAGE CANARY makes the part of the specification for one image, with the answer of
@@ -165,16 +170,15 @@ access) access ;;
 update)
   initial=$(image_of initial "$previous" "$previous_canary")
   target=$(image_of target "$image" "$canary")
-  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --arg region "${region:-}" \
-    '{profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target} +
-    if $region != "" then {region: $region} else {} end' >"$spec"
+  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --arg region "$region" \
+    '{profile: $profile, registry: $registry, region: $region, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target}' >"$spec"
   exec "$bin/update" run -case "$case" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
   ;;
 drill)
-  jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" --arg region "${region:-}" '
-    .image = $image | .size = $size | .source_volume = $volume | .restore_volume = $volume | .max_hours = $hours |
+  jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" --arg region "$region" '
+    .image = $image | .region = $region | .size = $size | .source_volume = $volume | .restore_volume = $volume | .max_hours = $hours |
     .budget.limit = $usd | .budget.allowance = {usd: $usd, source: "The list of the live tests"} |
-    if $size == "80GB" then .full_volume = true else . end | if $region != "" then .region = $region else . end' \
+    if $size == "80GB" then .full_volume = true else . end' \
     "$repo/test/manualrestore/host/scale.example.json" >"$spec"
   exec "$bin/drill" run -dir "$runs/run" -spec "$spec" -cli "$cli" -home "$home" -repo "$repo" -profile "$profile" -registry "$registry"
   ;;

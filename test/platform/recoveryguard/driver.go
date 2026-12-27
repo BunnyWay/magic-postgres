@@ -327,7 +327,7 @@ func (d *Driver) deployArgs() []string {
 }
 
 func (d *Driver) zoneArgs() []string {
-	return append([]string{"storage", "zones", "create", d.source.book.Zone.Name, "--region", region, "--tier", tier, "--s3", "--no-link", "--force"}, d.tail()...)
+	return append([]string{"storage", "zones", "create", d.source.book.Zone.Name, "--region", string(d.source.book.Zone.Region), "--tier", base.Tier, "--s3", "--no-link", "--force"}, d.tail()...)
 }
 
 func (d *Driver) keyArgs() []string {
@@ -733,17 +733,14 @@ func (d *Driver) isolated(ctx context.Context) error {
 		return platform.Plain("the list of the zones does not have the known form")
 	}
 	for _, z := range zones {
-		if strings.Trim(string(z.ID), `"`) == d.source.book.Zone.ID && z.Region == region && z.PullZones != nil && len(*z.PullZones) == 0 {
+		if strings.Trim(string(z.ID), `"`) == d.source.book.Zone.ID && z.Region == d.source.book.Zone.Region.Code() && z.PullZones != nil && len(*z.PullZones) == 0 {
 			return nil
 		}
 	}
 	return platform.Plain("the zone has a different region, or there is no proof that it has no pull zone")
 }
 
-var (
-	usable    = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
-	localPort = regexp.MustCompile(`^` + regexp.QuoteMeta(s3Host) + `:[0-9]{1,5}\z`)
-)
+var usable = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
 
 // credentials lets the CLI save the password in a private file, reads the file as text,
 // and deletes it.
@@ -787,8 +784,9 @@ func (d *Driver) credentials(ctx context.Context) error {
 	}
 	d.secrets = append(d.secrets, key)
 	endpoint, https := strings.CutPrefix(values[shape.Endpoint], "https://")
-	local := d.Class != reliability.ClassPlatform && localPort.MatchString(endpoint)
-	if !https || endpoint != s3Host && !local || len(values) != 4 || values[shape.Bucket] != d.source.book.Zone.Name || values[shape.Region] != strings.ToLower(region) {
+	place := d.source.book.Zone.Region
+	local := d.Class != reliability.ClassPlatform && place.S3Port(endpoint)
+	if !https || endpoint != place.S3Host() && !local || len(values) != 4 || values[shape.Bucket] != d.source.book.Zone.Name || values[shape.Region] != place.S3Region() {
 		return unknown
 	}
 	d.endpoint, d.key = endpoint, key

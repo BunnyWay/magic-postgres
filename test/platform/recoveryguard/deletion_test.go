@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
@@ -88,7 +89,10 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 		d.Time.Ready = short
 	}
 	r := &Restore{Driver: d, Group: groupDeletion, Files: 1}
-	r.Connect = func(zone, key string) (*retention.Zone, error) {
+	r.Connect = func(region base.Place, zone, key string) (*retention.Zone, error) {
+		if region != f.place {
+			t.Errorf("the tool looks for the zone in %s, and it is in %s", region, f.place)
+		}
 		return retention.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
 	}
 	r.Test = func(ctx context.Context, name string, _ ...string) (string, error) {

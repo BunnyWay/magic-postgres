@@ -613,6 +613,23 @@ func TestOlderFolder(t *testing.T) {
 	}
 }
 
+// TestContinueOldZone has a record from before the region of the zone, and no zone yet.
+func TestContinueOldZone(t *testing.T) {
+	host.SkipSlow(t)
+	t.Parallel()
+	p, d := startLarge(t, fake.Large())
+	die(t, p, d, false, "", "apps list", kill, nil)
+	if count(p, "storage zones create") != 0 {
+		t.Fatal("the zone is there")
+	}
+	edit(t, d, "ledger.json", `("name":\s*"`+planned(t, d, "s3")+`",\s*)"region":\s*"[A-Z]+",`, "$1")
+	s, err := d.Continue(t.Context())
+	good(t, d, s, err)
+	if count(p, "storage zones create") != 1 || count(p, "--region DE --tier ssd") != 1 {
+		t.Errorf("the zone is not in the region of an old record: %q", p.Calls())
+	}
+}
+
 // TestContinueGuide compares the table of the guide with the steps.
 func TestContinueGuide(t *testing.T) {
 	t.Parallel()

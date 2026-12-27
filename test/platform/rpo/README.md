@@ -30,10 +30,10 @@ go build -o /tmp/rpo ./test/platform/rpo/cmd/rpo    # go run does not pass the e
 
 ```sh
 up=~/.local/state/magic-postgres-rpo && mkdir -p -m 700 "$up" && run="$up/run1"    # a new folder for each run
-/tmp/rpo plan -profile default -registry REGISTRY_ID -image IMAGE -allowance-usd 5    # starts nothing
+/tmp/rpo plan -profile default -registry REGISTRY_ID -region REGION -image IMAGE -allowance-usd 5    # starts nothing
 
 /tmp/rpo run -dir "$run" -cli "$(command -v bunny)" -home "$HOME" -repo "$PWD" \
-  -profile default -registry REGISTRY_ID -image IMAGE -allowance-usd 5
+  -profile default -registry REGISTRY_ID -region REGION -image IMAGE -allowance-usd 5
 
 /tmp/rpo cleanup -dir "$run" -cli "$(command -v bunny)" -home "$HOME"    # only after a dead run
 ```
@@ -124,7 +124,7 @@ All commands go through the gate of the drill. It permits only exact commands an
 
 The limits are 60 minutes for the test, and 60 for the cleanup. `-allowance-usd` is 5 at most.
 
-`-region` has the apps: `DE` (the default), `PL`, or `ES`. The zone is always in `DE`.
+`-region` is necessary, and is one of the [shared setting](../README.md#regions). The setting also has the region of the zone.
 
 ## Files of a run
 

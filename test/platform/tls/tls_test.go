@@ -21,6 +21,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
@@ -67,7 +68,7 @@ func canary(s Spec, class string) reliability.Summary {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Profile: "SIMULATED", Registry: "42", Region: "ES", Minutes: 30, Allowance: 2,
+	s := Spec{Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, Minutes: 30, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32),
 		Allow: first, Publish: anycast, Witness: 10, WitnessKey: witnessKey, Help: Help{write(t, addHelp), write(t, removeHelp)},
 		Authority: Authority{Image: simulatedGo, Registry: "7", Source: write(t, "source")}}
@@ -179,6 +180,28 @@ func clean(t *testing.T, f *fake, d *Driver) {
 		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
 	safe(t, f, d)
+}
+
+// TestSetting refuses a region that is not in the setting, before the first command.
+func TestSetting(t *testing.T) {
+	before := platform.Regions
+	t.Cleanup(func() { platform.Regions = before })
+	s, f, dir := spec(t), newFake(), root(t)
+	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
+	for _, region := range []base.Place{"", "DE", s.Region} {
+		s.Region = region
+		_, err := driver(f).Run(t.Context(), dir, s)
+		if made, _ := os.ReadDir(dir); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") || len(made)+len(f.calls) > 0 {
+			t.Errorf("%q: %v, made %v, commands %q", region, err, made, f.calls)
+		}
+	}
+	s.Region = "XA"
+	d := driver(f)
+	helper(t, f, d, second, nil)
+	if got, err := d.Run(t.Context(), root(t), s); err != nil || got.Ledger.Config.Region != "XA" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	clean(t, f, d)
 }
 
 func TestPass(t *testing.T) {

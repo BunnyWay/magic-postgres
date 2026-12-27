@@ -278,7 +278,7 @@ func TestLongEnds(t *testing.T) {
 		t.Errorf("a different registry: %v", err)
 	}
 	other = s
-	other.Region = "DE"
+	other.Region = "XX"
 	if _, _, err := again(d).resume(dir, &other); err == nil || !strings.Contains(err.Error(), "or region. End it first") {
 		t.Errorf("a different region: %v", err)
 	}

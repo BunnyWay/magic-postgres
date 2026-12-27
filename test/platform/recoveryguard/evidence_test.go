@@ -74,7 +74,6 @@ func TestEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := config()
-	c.Region = "" // The recorded runs did not select a region.
 	group := func(name string) func(*testing.T) (*Driver, error) {
 		return func(t *testing.T) (*Driver, error) {
 			r := restore(newRestoreFake(""), name)
@@ -115,6 +114,13 @@ func TestEvidence(t *testing.T) {
 			got, want := fieldsOf(t, filepath.Join(d.source.dir, x.file)), map[string][]string{}
 			for entry, names := range live[folder] {
 				want[entry] = strings.Fields(names)
+				for _, name := range want[entry] { // The recorded runs did not select a region.
+					if of, ok := strings.CutSuffix(name, "config.registry"); ok {
+						want[entry] = append(want[entry], of+"config.region")
+					} else if of, ok := strings.CutSuffix(name, "zone.id"); ok {
+						want[entry] = append(want[entry], of+"zone.region")
+					}
+				}
 			}
 			absent(t, "missing", want, got)
 			absent(t, "extra", got, want)

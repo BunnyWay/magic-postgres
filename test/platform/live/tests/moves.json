@@ -1,6 +1,6 @@
 {"name": "moves", "gate": 3, "about": "A volume of the official image, import and export with pg_dump, and an almost full volume without backups", "runs": [
   {"name": "all", "cases": ["MC-OFFICIAL-VOLUME", "MC-PG-DUMP", "MC-ALMOST-FULL-NO-BACKUPS"], "minutes": 5, "usd": 2,
-   "regions": ["DE", "PL", "ES"], "region_in": ["ledger.config.region"],
+   "region_in": ["ledger.config.region"],
    "command": "{bin}/reliability run -track moves {common} -public-registry {public_registry} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",

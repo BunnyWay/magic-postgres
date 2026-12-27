@@ -143,9 +143,8 @@ func TestEvidence(t *testing.T) {
 	for track := range tracks {
 		t.Run(track, func(t *testing.T) {
 			t.Parallel()
-			d, c := driver(newFake()), config(Track(track))
-			c.Region = "" // The recorded runs did not select a region.
-			if _, err := d.Run(t.Context(), root(t), c); err != nil {
+			d := driver(newFake())
+			if _, err := d.Run(t.Context(), root(t), config(Track(track))); err != nil {
 				t.Fatal(err)
 			}
 			got := evidence(t, filepath.Join(d.dir, evidenceDir))
@@ -183,6 +182,10 @@ func TestEvidence(t *testing.T) {
 						got.add("passed_steps.Judge the log, the samples, and the webhook", "facts."+name)
 					}
 				}
+			}
+			want.add("", "ledger.config.region") // The recorded runs did not select a region.
+			if slices.Contains(want[""], "ledger.zone.id") {
+				want.add("", "ledger.zone.region")
 			}
 			want.absent(t, "missing", got)
 			got.absent(t, "extra", want)

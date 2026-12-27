@@ -175,6 +175,11 @@ type rig struct {
 
 func newRig(t *testing.T, mode string) *rig {
 	t.Parallel()
+	return serial(t, mode)
+}
+
+// serial is for a test that changes the setting of the regions.
+func serial(t *testing.T, mode string) *rig {
 	home := t.TempDir()
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	cli := filepath.Join(home, "the cli") // Also the quotes in the command "bunny" must be correct.
@@ -188,7 +193,7 @@ func newRig(t *testing.T, mode string) *rig {
 
 func config(home string) Config {
 	return Config{Dir: filepath.Join(home, "run"), Repo: must(filepath.Abs("../../..")), CLI: filepath.Join(home, "the cli"), Home: home, Profile: "test",
-		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: "DE",
+		Image: platform.PublicRepository + ":19.0-v2.rc1" + digest, PublicRegistry: "7", Region: platform.Regions[0].Apps,
 		Templates: []string{Sidecar, Standalone}, Dial: dial(home), Time: Timing{Poll: 10 * time.Millisecond, Call: 30 * time.Second, Change: 30 * time.Second,
 			Prompt: time.Minute, Query: time.Minute, Ready: time.Minute, Late: 100 * time.Millisecond, Gone: time.Minute, Work: 10 * time.Minute}}
 }
@@ -234,6 +239,9 @@ func TestPass(t *testing.T) {
 	r.clean()
 	s := r.summary()
 	side, alone := s.Apps[Sidecar], s.Apps[Standalone]
+	if s.Region != r.Region || !strings.Contains(r.out.String(), "--region "+string(platform.Regions[0].Zone)+" ") {
+		t.Errorf("the evidence has the region %q", s.Region)
+	}
 	if s.Result != "pass" || s.Cleanup != "complete" || s.Image != r.Image || s.CLI != fakeVersion || s.Sum != must(guides.Sum(r.Repo)) || side.Result != "pass" || alone.Result != "pass" ||
 		side.FirstQuery <= 0 || side.FirstBackup < side.FirstQuery || side.OwnComputer != "" || alone.Days != "14" || len(s.Resources) != 4 ||
 		alone.FirstQuery <= 0 || alone.OwnComputer != "pass" || alone.OwnComputerTime < alone.FirstQuery || alone.FirstBackup < alone.OwnComputerTime {
@@ -290,6 +298,36 @@ func TestPass(t *testing.T) {
 	}
 	if !strings.Contains(r.out.String(), "<secret>") {
 		t.Error("the stand-in showed no password, so this test proves nothing")
+	}
+}
+
+// TestSetting has a different setting. The text has DE for the app and for the zone.
+func TestSetting(t *testing.T) {
+	old := platform.Regions
+	t.Cleanup(func() { platform.Regions = old })
+	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
+	r := serial(t, "")
+	r.Templates = []string{Standalone}
+	apps := map[string]bool{}
+	r.Log = watch{r.out, func() {
+		for _, app := range r.account().Apps {
+			apps[app.Region] = true
+		}
+	}}
+	if _, err := Run(t.Context(), r.Config); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	r.clean()
+	zones := slices.Collect(maps.Values(r.account().Places))
+	if s := r.summary(); !maps.Equal(apps, map[string]bool{"XA": true}) || !slices.Equal(zones, []string{"XB"}) || s.Region != "XA" || s.Result != "pass" {
+		t.Errorf("apps in %v, zones in %q, and the evidence has %s in %q", apps, zones, s.Result, s.Region)
+	}
+	for _, region := range []platform.Place{"", "DE", old[0].Apps} {
+		r := serial(t, "")
+		r.Region = region
+		if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") || len(r.account().Calls) > 0 {
+			t.Errorf("%q: got %v, with %q", region, err, r.account().Calls)
+		}
 	}
 }
 
@@ -552,6 +590,12 @@ func TestFailure(t *testing.T) {
 		{"time limit", "slow", Standalone, "stop"},
 		{"public app", "public", Sidecar, "no proof that the app has no endpoint"},
 		{"pull zone", "pull zone", Sidecar, "no proof that it has no pull zone"},
+		{"app in a different region", "app elsewhere", Standalone, "the app can run in a different region"},
+		{"volume in a different region", "volume elsewhere", Standalone, "a volume is in a different region"},
+		{"instance in a different region", "app runs elsewhere", Standalone, "the app runs in a different region"},
+		{"no instance of the app", "no instance", Standalone, "shows no instance of the app"},
+		{"no region of the instance", "no location", Sidecar, "does not name the region of the pod"},
+		{"no region of the volume", "volume without a location", Sidecar, "does not name the region of the volume"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.mode)
@@ -561,7 +605,7 @@ func TestFailure(t *testing.T) {
 			} else if c.mode == "slow" {
 				r.Time.Query = 2 * time.Second
 			}
-			if c.mode == "backups before" || c.mode == "data lost" {
+			if slices.Contains([]string{"backups before", "data lost", "no instance", "no location", "volume without a location"}, c.mode) {
 				r.Time.Ready = 2 * time.Second
 			}
 			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), c.problem) {
@@ -987,7 +1031,7 @@ func TestWrongZone(t *testing.T) {
 	const name = "mpg-qs-0123abcd-sidecar"
 	for _, c := range []struct{ name, old, text, problem string }{
 		{"good", "", "", ""},
-		{"a different region", `"Region":"DE"`, `"Region":"UK"`, "the zone has a different region"},
+		{"a different region", `"Region":"` + string(platform.Regions[0].Zone) + `"`, `"Region":"XX"`, "the zone has a different region"},
 		{"no zone", `"Id":123`, `"Id":124`, "the zone is not in the list"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -27,6 +27,8 @@ type Sandbox struct {
 	// Shape has the names in the .env file of the credentials.
 	Shape   base.Shape
 	Profile string
+	// Region is only for a new run. The setting gives the one of the zone.
+	Region base.Place
 	// Dir is the folder of the run. The CLI starts in its folder "empty".
 	Dir string
 	// Log gets each command.
@@ -85,7 +87,7 @@ func (s *Sandbox) permit(dir string, args []string) error {
 	switch dir {
 	case base.EmptyDir:
 		ok = slices.Equal(args, []string{"--version"}) || is(z.State, "storage zones list") ||
-			is(base.Creating, "storage zones create "+z.Name+" --region "+base.Region+" --tier "+base.Tier+" --s3 --no-link --force") ||
+			is(base.Creating, "storage zones create "+z.Name+" --region "+string(z.Region)+" --tier "+base.Tier+" --s3 --no-link --force") ||
 			s.shared.Closing && is(base.Owned, "storage zones delete "+z.ID+" --force")
 	case base.KeyDir:
 		ok = is(base.Owned, "storage zones credentials "+z.ID+" --connection s3 --save-env")
@@ -163,11 +165,15 @@ func (s *Sandbox) Frame(ctx context.Context, test func(context.Context) error, s
 // Create makes the zone, and returns its password. Its ID is on the disk before anybody
 // can write a file. After an error, the zone can exist: Frame and Remove look for it.
 func (s *Sandbox) Create(ctx context.Context) (key string, err error) {
+	region, err := s.Region.New()
+	if err != nil {
+		return "", err
+	}
 	s.Book = Book{Name: "mpg-ret-" + strings.ToLower(rand.Text()[:12])}
 	if err := s.session().Version(ctx); err != nil {
 		return "", err
 	}
-	s.zone = base.Resource{Kind: platform.Zone, Name: s.Book.Name, State: base.Planned}
+	s.zone = base.Resource{Kind: platform.Zone, Name: s.Book.Name, Region: region, State: base.Planned}
 	private := filepath.Join(s.Dir, base.PrivateDir)
 	defer os.RemoveAll(private)
 	if err := os.Mkdir(private, 0o700); err != nil {

@@ -14,11 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-region DE] [-minutes 45] [-load-minutes N]
+const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-minutes 45] [-load-minutes N]
       Dry run: shows the names and the settings. Starts nothing.
 reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Creates the resources of one test, and removes them.
@@ -50,7 +51,7 @@ func run(args []string, out, problems io.Writer) int {
 		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
 		flags.StringVar(&c.PublicRegistry, "public-registry", "", "ID of the registry for Docker Hub, only for events and moves")
-		flags.StringVar((*string)(&c.Region), "region", "", "region of all apps: DE (the default), PL, or ES")
+		flags.StringVar((*string)(&c.Region), "region", "", platform.RegionHelp())
 		flags.IntVar(&c.Minutes, "minutes", 45, "time limit of the test, without the cleanup")
 		flags.IntVar(&c.Load, "load-minutes", 0, "how long the soak writes, as a part of -minutes")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")

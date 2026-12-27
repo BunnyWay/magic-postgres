@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
@@ -143,7 +144,7 @@ func (g *gate) permit(dir string, args []string) error {
 	}
 	planned, owned := l.Source.State == Planned && l.Destination.State == Planned, zone.State == Owned
 	switch {
-	case is(emptyDir, "storage zones create", zone.Name, "--region", region, "--tier", tier, "--s3", "--no-link", "--force") &&
+	case is(emptyDir, "storage zones create", zone.Name, "--region", string(zone.Region), "--tier", base.Tier, "--s3", "--no-link", "--force") &&
 		zone.State == Creating && planned:
 		return g.change(zone, "zone")
 	case is(folder(writeDir), "storage zones credentials", zone.ID, "--connection", "s3", "--save-env") && owned && planned:
@@ -243,7 +244,7 @@ func (g *gate) deploy(l *Ledger, r *Resource) error {
 	case r == l.Source && large:
 		env = loadEnv()
 	case r == l.Source || large:
-		endpoint := s3Host
+		endpoint := l.Zone.Region.S3Host()
 		var have appFile
 		if l.Simulated && json.Unmarshal(text, &have) == nil {
 			endpoint = have.App.Containers[container].Env["S3_ENDPOINT"]
@@ -344,11 +345,9 @@ func noSettings(dir string) error {
 
 // s3 tells if this is the only permitted S3 address. The local stand-in has a port.
 func (l *Ledger) s3(endpoint string) bool {
-	host, port, _ := strings.Cut(endpoint, ":")
-	return endpoint == s3Host || l.Simulated && host == s3Host && portNumber.MatchString(port)
+	zone := l.Zone.Region
+	return endpoint == zone.S3Host() || l.Simulated && zone.S3Port(endpoint)
 }
-
-var portNumber = regexp.MustCompile(`^[0-9]{1,5}\z`)
 
 // maxTyped is the limit for one script. The CLI accepts less, so Process sends a long
 // script in parts. This limit keeps the number of the parts small.
@@ -414,7 +413,7 @@ func inContainer(l *Ledger, r *Resource, args []string) bool {
 	for _, job := range jobs {
 		var more []string
 		if slices.Contains(modes, job) {
-			endpoint := s3Host
+			endpoint := l.Zone.Region.S3Host()
 			if m := usedEndpoint.FindStringSubmatch(script); m != nil && l.s3(m[1]) {
 				endpoint = m[1]
 			}

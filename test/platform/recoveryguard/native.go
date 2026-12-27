@@ -15,6 +15,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
@@ -231,7 +232,7 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	if len(app.Containers) != 1 || app.Containers[0].Name != database || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.config.Registry {
 		return nil, platform.Plain("the app does not have exactly the image and the registry of the run")
 	}
-	if err := d.config.Region.Proves(out, ""); err != nil { // At some moments, it has no pod.
+	if err := base.Proves(d.config.Region, out, ""); err != nil { // At some moments, it has no pod.
 		return nil, err
 	}
 	if out, err = d.read(ctx, u, platform.ListVolumes); err != nil {
@@ -244,7 +245,7 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	if len(list) != 1 || !identity.MatchString(list[0].ID) {
 		return nil, platform.Plain("the app has no volume with a known ID yet")
 	}
-	if err := d.config.Region.Holds(list[0].Instances); err != nil {
+	if err := base.Holds(d.config.Region, list[0].Instances); err != nil {
 		return nil, err
 	}
 	if u != d.source && list[0].ID == d.source.book.App.Volume {
@@ -378,15 +379,15 @@ func NativePlan(c Config) (string, error) {
 	}
 	part := c.parts(2)
 	source, guard := newUnit("", "RUN1", "", part[0]), newUnit("", "RUN2", "", part[1])
-	text, err := c.settings(guard.book.App.Name, s3Host, source.book.Zone.Name, named(placeName("RUN1")), nil)
+	text, err := c.settings(guard.book.App.Name, source.book.Zone.Region.S3Host(), source.book.Zone.Name, named(placeName("RUN1")), nil)
 	if err != nil {
 		return "", err
 	}
 	guard.book.App.ID = "ID"
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN1 and RUN2 are random texts.\n\nOwned by the run:\n")
-	fmt.Fprintf(&b, "- zone %s\n- app  %s (source, stops before the next app exists)\n- app  %s (second app, new volume)\n\n",
-		source.book.Zone.Name, source.book.App.Name, guard.book.App.Name)
+	fmt.Fprintf(&b, "- zone %s in %s\n- app  %s (source, stops before the next app exists)\n- app  %s (second app, new volume)\n\n",
+		source.book.Zone.Name, source.book.Zone.Region, source.book.App.Name, guard.book.App.Name)
 	fmt.Fprintf(&b, "Searches in the log of the second app, %d looks after the refusal:\n", quietLooks)
 	for _, word := range searches {
 		want := "must have no line"

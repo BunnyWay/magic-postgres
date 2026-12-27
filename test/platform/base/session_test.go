@@ -3,14 +3,13 @@ package base
 import (
 	"context"
 	"errors"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // setup is a configuration of a tool with one app and one zone.
@@ -18,7 +17,9 @@ type setup struct{}
 
 func (setup) Check() error    { return nil }
 func (setup) Account() string { return "SIMULATED" }
-func (setup) Parts() Parts    { return Parts{App: "app", Zone: true, Volume: "data"} }
+func (setup) Parts() Parts {
+	return Parts{App: "app", Zone: true, Volume: "data", Region: platform.Regions[0].Apps}
+}
 
 // session is a run that permits everything. The tests here have only what the stand-ins of the
 // tools do not have.
@@ -91,7 +92,7 @@ func TestVersion(t *testing.T) {
 
 // TestCredentials has files .env with a different form or a different value.
 func TestCredentials(t *testing.T) {
-	const good = "AWS_ENDPOINT_URL=https://" + S3Host + "\nAWS_ACCESS_KEY_ID=mpg-rel-0123abcd-s3\nAWS_SECRET_ACCESS_KEY=SIMULATED-password\nAWS_REGION=de\n"
+	good := "AWS_ENDPOINT_URL=https://" + platform.Regions[0].Zone.S3Host() + "\nAWS_ACCESS_KEY_ID=mpg-rel-0123abcd-s3\nAWS_SECRET_ACCESS_KEY=SIMULATED-password\nAWS_REGION=" + platform.Regions[0].Zone.S3Region() + "\n"
 	for name, text := range map[string]string{
 		"good":            good,
 		"quotes":          strings.Replace(good, "SIMULATED-password", `"SIMULATED-password"`, 1),
@@ -100,9 +101,9 @@ func TestCredentials(t *testing.T) {
 		"a fifth line":    good + "PULL_ZONE=https://zone.example\n",
 		"short password":  strings.Replace(good, "SIMULATED-password", "s3", 1),
 		"different zone":  strings.Replace(good, "0123abcd", "0123abce", 1),
-		"different place": strings.Replace(good, "=de", "=uk", 1),
+		"different place": strings.Replace(good, "AWS_REGION=", "AWS_REGION=x", 1),
 		"no TLS":          strings.Replace(good, "https://", "", 1),
-		"different host":  strings.Replace(good, S3Host, "s3.example", 1),
+		"different host":  strings.Replace(good, platform.Regions[0].Zone.S3Host(), "s3.example", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := session(t, func(_ context.Context, dir string, _ []string) (Reply, error) {
@@ -113,7 +114,7 @@ func TestCredentials(t *testing.T) {
 				t.Fatal(err)
 			}
 			host, key, err := s.credentials(t.Context())
-			if ok := name == "good" || name == "quotes"; ok != (err == nil) || ok && (host != S3Host || key != "SIMULATED-password" || !s.Leaks(key)) {
+			if ok := name == "good" || name == "quotes"; ok != (err == nil) || ok && (host != platform.Regions[0].Zone.S3Host() || key != "SIMULATED-password" || !s.Leaks(key)) {
 				t.Errorf("%q %v", host, err)
 			}
 			if s.Leaks("storage zones delete --profile s3") {

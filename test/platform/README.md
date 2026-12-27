@@ -18,7 +18,7 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
   -registry REGISTRY_ID                                                        # Docker Hub without a login, from "bunny apps registries list"
   -public-registry REGISTRY_ID                                                 # the same ID
   -restore-80gb "no: REASON")                                                  # or "yes: REASON", see "Sizes of the restore"
-# options+=(-regions DE,PL,ES)                                                 # spreads the runs, see "Regions"
+# options+=(-regions PL,ES)                                                    # only a part of the setting, see "Regions"
 
 /tmp/live plan "${options[@]}"     # shows order, time, cost, and region. Starts nothing.
 /tmp/live run "${options[@]}"
@@ -42,20 +42,27 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 
 ### Regions
 
-`-regions DE,PL,ES` spreads the runs over these regions, in turn. `plan` shows the region of each run. Without the option, each run is in `DE`. **Only stand-ins tested the option.**
+**`Regions` in [`region.go`](region.go) is the one setting for all live tools.** `plan` shows its regions. No tool, no test, and no run has its own list, default, or exception.
+
+| Value of an entry | Meaning |
+|---|---|
+| `Apps` | The region of all apps and volumes of a run |
+| `Zone` | The region of its storage zone, of the S3 address, and of the signature. An entry without it is refused. Today it is `DE` for each entry: the SSD tier with S3 exists only there. |
+
+**To add, remove, or replace a region,** change only this list. The region must have the runtime and an Anycast address. The region of its zone must have the SSD tier with S3.
+
+**The command gives the regions of the setting to the runs in turn.** `plan` shows the region of each run, and the region of its zone. `-regions PL,ES` selects a part of the setting, and cannot add a region. **Only stand-ins tested this selection.**
 
 - **One run has one region,** from its first deploy to its cleanup. A run that uses the evidence of a different run has its region.
+- **All regions have the same steps and the same pass criteria.** The evidence must name the region of the run.
+- **A new attempt starts only in a region of the setting.** All else is refused before the first cost.
+- **The second computer** of `tls/outside` and `certificate/production` is in the next region of the setting. With only one region, both are in the same one. The platform must show it there, or the run fails.
+- **`quick-start/readme` and `retention/default-days`** put the region of the run in the place of the region in the text. All else of the text stays the same.
+- **`retention/plain` and `retention/passphrase` have only a zone.** Their containers run on your computer. The region of the run selects the region of the zone.
 - **The root folder keeps the regions.** A later start needs no option. It refuses a different list: use a new root folder.
-- **The storage zone is always in `DE`.** So the backups of an app in `PL` or `ES` go to a different region.
-- A region that is not `DE`, `PL`, or `ES` is refused.
+- **An older run keeps its recorded region,** also if the setting does not have it. So it can continue, and its checks and its cleanup work. A record without a region is in `DE`. A new attempt uses the setting.
 
-These runs permit only `DE`. If the list has no `DE`, select other tests with `-only`.
-
-| Run | Reason |
-|---|---|
-| `restore-size/80gb` | The drill permits 80 GB only in `DE` |
-| `quick-start/readme`, `retention/default-days` | They prove the text of the README, and it names `DE` |
-| `retention/plain`, `retention/passphrase` | They have no app. Their containers run on your computer. |
+**Not tested on the platform:** a volume of 100 GB outside of `DE`, the quick start outside of `DE`, all runs in `IT`, and the second computer in a region of the setting.
 
 **If the platform refuses a deploy,** no tool waits or changes the region. Start a new attempt of this run in a different region:
 
@@ -64,7 +71,8 @@ These runs permit only `DE`. If the list has no `DE`, select other tests with `-
 ```
 
 - `-only` needs `TEST/RUN`, and `-regions` exactly one region. This value replaces the one in `options`.
-- The folder of the earlier attempt stays. The table shows the regions of all attempts.
+- The folder of the earlier attempt stays. The table shows the region and the result of each attempt.
+- **A pass counts only for its own region.** After a failure in one region and a pass in a different one, the verdict stays `open`. The run must pass in the region of the failure, or the setting must lose this region. An interrupted attempt does not remove the failure.
 - The runs that give the evidence start again in this region too, also after a pass. `plan` shows them with their cost.
 - **A run that can still have resources refuses a different region.** After a dead start, use the command one time without `-regions`: it cleans up, and starts again in the old region. A run of `restore-size` [continues](#after-a-restart-of-the-computer) in the old region instead: Ctrl-C ends it, and cleans up. After a failed cleanup, no new attempt starts before the cleanup works.
 - Later starts keep this region for the run. All other runs keep theirs. So a run can have a different region than the evidence that it uses. Then it refuses to start: use `-only` with this run and one region.
@@ -112,7 +120,7 @@ After a "no", the answer can change to "yes" for the same digest. Then only 80 G
 |---|---|---|
 | `pass` | 0 | Each selected test of the list passed with exactly this digest, the runs with the commands of the README also with exactly this text, and all resources are gone |
 | `fail` | 1 | The last result of a test is a failure |
-| `open` | 3 | A result is missing, a run did not start in its new region, or resources can be left. The table names each one. `not selected` is no missing result. |
+| `open` | 3 | A result is missing, a run failed in one region and passed only in a different one, a run did not start in its new region, or resources can be left. The table names each one. `not selected` is no missing result. |
 
 The code 1 also means that the command refused to start. The table is in `ROOT/table-DIGEST.md`. The log of each attempt is in `ROOT/TEST-RUN/NUMBER/log.txt`.
 
@@ -174,7 +182,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 - `needs` has the runs that must pass first. All others can run at the same time.
 - **Set `max` for a time only if a longer time breaks a promise:** 30 seconds for a stop, one minute of lost writes, 60 seconds for the archive, and 900 seconds for the first certificate.
 - Make a run as short as its check permits.
-- **`regions` has the regions that the run permits,** always with `DE`. If one is missing, `region_limit` has the reason. With more than one, the command has `{common}`, `{start}`, or `{region}`, and `region_in` has each path in the evidence that names the region of an app.
+- **A run names no region, and has no limit for one.** Its command has `{common}`, `{start}`, `{readme}`, or `{region}`. `region_in` has each path in the evidence that names the region of an app.
 - Write no profile, no ID, and no other data of an account. `{common}` and `{start}` have the options of the command.
 
 ## Tools

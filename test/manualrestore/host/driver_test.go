@@ -22,6 +22,8 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -146,7 +148,7 @@ func TestOrder(t *testing.T) {
 
 	tail := " --profile SIMULATED --output json"
 	want := []string{
-		"storage zones create RUN-s3 --region DE --tier ssd --s3 --no-link --force" + tail,
+		"storage zones create RUN-s3 --region " + string(platform.Regions[0].Zone) + " --tier ssd --s3 --no-link --force" + tail,
 		"storage zones credentials 5001 --connection s3 --save-env" + tail,
 		"storage zones credentials 5001 --connection s3 --read-only --save-env" + tail,
 		"apps deploy --container db" + tail,
@@ -791,7 +793,7 @@ func realImage(t *testing.T) (*fake.Platform, *host.Driver) {
 
 func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 	t.Helper()
-	const name, ca = "de-s3.storage.bunnycdn.com", "/etc/s3-ca.pem"
+	name, ca := platform.Regions[0].Zone.S3Host(), "/etc/s3-ca.pem"
 	p, d := start(t)
 	d.Class, d.Time.Poll, d.Time.Ready = "local-stand-in", 200*time.Millisecond, 3*time.Minute
 
@@ -849,7 +851,7 @@ func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 			mu.Lock()
 			store = s
 			mu.Unlock()
-			p.Set(func(p *fake.Platform) { p.Endpoint = fmt.Sprintf("%s:%d", name, s.Port) })
+			p.Set(func(p *fake.Platform) { p.Port = fmt.Sprintf(":%d", s.Port) })
 		}
 	}
 	p.Set(func(p *fake.Platform) {
@@ -858,4 +860,48 @@ func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 	})
 	t.Cleanup(func() { clean(t, p, d.Dir) })
 	return p, d
+}
+
+// TestSetting has a setting with only one region, and its zone in a different one. The large run
+// has no other limit for its volumes of 100 GB.
+func TestSetting(t *testing.T) {
+	host.SkipSlow(t)
+	before := platform.Regions
+	t.Cleanup(func() { platform.Regions = before })
+	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
+	small, full := fake.Config, fake.Full()
+	for _, region := range []base.Place{"", "DE", before[0].Apps, "XA"} {
+		small.Region, full.Region = region, string(region)
+		for _, c := range []host.Config{small, host.ScaleConfig(small.Profile, small.Registry, full), host.LossConfig(rpo.Spec{Class: rpo.Simulated, Profile: small.Profile,
+			Registry: small.Registry, Region: region, Image: small.Image, Minutes: 30, Cleanup: 10, Allowance: 1})} {
+			plan, err := host.Plan(c)
+			if region == "XA" {
+				if err != nil || strings.Count(plan, " in XA\n") != 2 || strings.Count(plan, " in XB\n") != 1 {
+					t.Errorf("%v\n%s", err, plan)
+				}
+				continue
+			}
+			p, d := start(t)
+			d.Config = c
+			_, run := d.Run(t.Context())
+			for _, err := range []error{err, run} {
+				if err == nil || !strings.Contains(err.Error(), "must be one of [XA]") && !strings.Contains(err.Error(), "region: not set") {
+					t.Errorf("%q: %v", region, err)
+				}
+			}
+			if _, err := os.Stat(d.Dir); !os.IsNotExist(err) || len(p.Calls()) > 0 {
+				t.Errorf("%q: commands %q, and the folder: %v", region, p.Calls(), err)
+			}
+		}
+	}
+	p, d := start(t)
+	d.Config = small
+	s, err := d.Run(t.Context())
+	if err != nil || s.Result != "pass" || s.Cleanup != "complete" {
+		t.Fatalf("%+v\n%v", s, err)
+	}
+	clean(t, p, d.Dir)
+	if count(p, "storage zones create") != 1 || count(p, "--region XB --tier ssd") != 1 {
+		t.Errorf("the zone is in a different region: %q", p.Calls())
+	}
 }

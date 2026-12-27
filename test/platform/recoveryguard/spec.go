@@ -36,9 +36,6 @@ type Config struct {
 }
 
 const (
-	region     = "DE" // Of the zone.
-	tier       = "ssd"
-	s3Host     = "de-s3.storage.bunnycdn.com"
 	database   = "db"
 	volumeName = "postgres-data"
 	volumeGB   = 1
@@ -82,8 +79,11 @@ func (c Config) parts(apps int) []reliability.Config {
 	return list
 }
 
-// Check refuses a configuration that is not complete.
+// Check refuses a new run that is not complete, or in a region that the setting does not have.
 func (c Config) Check() error {
+	if _, err := c.Region.New(); err != nil {
+		return err
+	}
 	if c.Minutes > maxMinutes {
 		return platform.Plain(fmt.Sprintf("the test can have %d minutes at most", maxMinutes))
 	}
@@ -121,7 +121,8 @@ func newUnit(root, run, class string, c reliability.Config) *unit {
 	l := &reliability.Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
 		App: &reliability.Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: reliability.Planned}}
 	if c.Track == reliability.S3Outage {
-		l.Zone = &reliability.Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", State: reliability.Planned}
+		zone, _ := c.Region.New() // Without a region, no command can create the zone.
+		l.Zone = &reliability.Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", Region: zone, State: reliability.Planned}
 	}
 	return &unit{dir: filepath.Join(root, run), book: l}
 }
@@ -291,7 +292,7 @@ func (c Config) settings(app, endpoint, zone string, more map[string]string, com
 		Scaling    object   `json:"scaling"`
 		Containers object   `json:"containers"`
 	}
-	return json.Marshal(object{"version": "2026-05-11", "app": body{app, []string{c.Region.Code()}, object{"min": 1, "max": 1}, object{database: container}}},
+	return json.Marshal(object{"version": "2026-05-11", "app": body{app, []string{string(c.Region)}, object{"min": 1, "max": 1}, object{database: container}}},
 		jsontext.WithIndent("  "), json.Deterministic(true))
 }
 
@@ -307,14 +308,14 @@ func Plan(c Config) (string, error) {
 	}
 	part := c.parts(2)
 	source, guard := newUnit("", "RUN1", "", part[0]), newUnit("", "RUN2", "", part[1])
-	text, err := c.settings(guard.book.App.Name, s3Host, source.book.Zone.Name, named(placeName("RUN1")), idle)
+	text, err := c.settings(guard.book.App.Name, source.book.Zone.Region.S3Host(), source.book.Zone.Name, named(placeName("RUN1")), idle)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN1 and RUN2 are random texts.\n\nOwned by the run:\n")
-	fmt.Fprintf(&b, "- zone %s\n- app  %s (source, stops before the next app exists)\n- app  %s (guard, new volume)\n\nCases in the guard app:\n",
-		source.book.Zone.Name, source.book.App.Name, guard.book.App.Name)
+	fmt.Fprintf(&b, "- zone %s in %s\n- app  %s (source, stops before the next app exists)\n- app  %s (guard, new volume)\n\nCases in the guard app:\n",
+		source.book.Zone.Name, source.book.Zone.Region, source.book.App.Name, guard.book.App.Name)
 	for _, x := range cases("RUN1") {
 		fmt.Fprintf(&b, "- %s: %s\n", x.name, x.expect)
 	}

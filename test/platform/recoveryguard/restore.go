@@ -16,6 +16,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/retention"
 	"github.com/BunnyWay/magic-postgres/test/platform/update"
@@ -35,7 +36,7 @@ type Restore struct {
 	// Test runs one test of the package retention on this computer. Connect opens the zone.
 	// Nil is the real one.
 	Test    func(ctx context.Context, run string, env ...string) (string, error)
-	Connect func(zone, key string) (*retention.Zone, error)
+	Connect func(region base.Place, zone, key string) (*retention.Zone, error)
 
 	// place is the generated name of the backups of the source, and label is its last
 	// backup. moment is between the second and the third part of the rows.
@@ -805,6 +806,10 @@ func RestorePlan(c Config, groups []string) (string, error) {
 	if err := c.Check(); err != nil {
 		return "", err
 	}
+	zone, err := c.Region.New()
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN1 to RUN3 are random texts, and different in each group.\n")
 	for _, group := range groups {
@@ -814,7 +819,7 @@ func RestorePlan(c Config, groups []string) (string, error) {
 			d.units[i].book.App.ID = fmt.Sprintf("ID%d", i+1)
 		}
 		d.source = d.units[0]
-		fmt.Fprintf(&b, "\nGroup %s, in the folder %[1]s of the root folder:\n- zone %s\n", group, d.source.book.Zone.Name)
+		fmt.Fprintf(&b, "\nGroup %s, in the folder %[1]s of the root folder:\n- zone %s in %s\n", group, d.source.book.Zone.Name, zone)
 		if group == groupDeletion {
 			fmt.Fprintf(&b, "- app  %s: the backup name of the invented backups, no passphrase, and a program that waits for the database\n", d.source.book.App.Name)
 			continue
@@ -835,7 +840,7 @@ func RestorePlan(c Config, groups []string) (string, error) {
 	if slices.Contains(groups, groupInterrupted) {
 		fmt.Fprintf(&b, "\nThe group %s has no BACKUP_PASSPHRASE. It also starts the source again two times, and the image must refuse.\n", groupInterrupted)
 	}
-	text, err := c.settings("NAME", s3Host, "ZONE", map[string]string{"BACKUP_NAME": "ID1"}, nil)
+	text, err := c.settings("NAME", zone.S3Host(), "ZONE", map[string]string{"BACKUP_NAME": "ID1"}, nil)
 	var missing []string
 	for _, group := range groups {
 		for _, line := range notProven(group) {

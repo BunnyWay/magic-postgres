@@ -15,11 +15,12 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/recoveryguard"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `recoveryguard plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-region DE] [-minutes 30]
+const usage = `recoveryguard plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-minutes 30]
       Dry run: shows the names, the cases, and the settings. Starts nothing.
 recoveryguard run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one zone and two private apps, tests the refusal, and removes everything.
@@ -57,7 +58,7 @@ func run(args []string, out, problems io.Writer) int {
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
-		flags.StringVar((*string)(&c.Region), "region", "", "region of all apps: DE (the default), PL, or ES")
+		flags.StringVar((*string)(&c.Region), "region", "", platform.RegionHelp())
 		flags.IntVar(&c.Minutes, "minutes", 30, "time limit of the test, without the cleanup")
 		flags.Float64Var(&c.Allowance, "allowance-usd", 0, "careful guess for this run")
 	case "cleanup":

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -109,7 +110,7 @@ func TestRealImage(t *testing.T) {
 						return
 					}
 					t.Cleanup(store.Close)
-					f.endpoint = fmt.Sprintf("%s:%d", s3Host, store.Port)
+					f.port = fmt.Sprintf(":%d", store.Port)
 				}
 			}
 			// beside starts a container in the network of the database, as in a pod.
@@ -156,7 +157,7 @@ func TestRealImage(t *testing.T) {
 				}
 				if store != nil {
 					o.Env["BUNNYNET_MC_APPID"] = a.id
-					o.Env["SSL_CERT_FILE"], o.Hosts, o.Files = ca, []string{s3Host}, map[string][]byte{ca: append(slices.Clone(store.CA), trust...)}
+					o.Env["SSL_CERT_FILE"], o.Hosts, o.Files = ca, []string{platform.Regions[0].Zone.S3Host()}, map[string][]byte{ca: append(slices.Clone(store.CA), trust...)}
 				}
 				containers[database] = docker.Start(t, o)
 				if public != nil {

@@ -58,12 +58,9 @@ func (z *Zone) note(r *http.Request, what any) {
 	z.trouble = append(z.trouble, fmt.Sprintf("%s %s %s: %v", time.Now().UTC().Format(time.TimeOnly), r.Method, r.URL.Path, what))
 }
 
-// Host is the only real address.
-const Host = base.S3Host
-
 // Bunny connects to the real zone of a run.
-func Bunny(name, key string) (*Zone, error) {
-	z, err := files.Bunny(name, key)
+func Bunny(region base.Place, name, key string) (*Zone, error) {
+	z, err := files.Bunny(region, name, key)
 	return own(name, z, err)
 }
 

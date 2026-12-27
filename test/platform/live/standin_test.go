@@ -39,9 +39,8 @@ func TestMain(m *testing.M) {
 		os.Exit(tool(name, args))
 	case name == "live-process":
 		c := Config{Out: os.Stdout, Poll: 50 * time.Millisecond}
-		if err := json.Unmarshal([]byte(args[0]), &c); err != nil {
-			panic(err)
-		}
+		must(0, json.Unmarshal([]byte(args[0]), &c))
+		must(0, json.Unmarshal([]byte(args[1]), &platform.Regions))
 		if _, err := c.Run(must(List())); err != nil {
 			panic(err)
 		}
@@ -138,7 +137,7 @@ func tool(name string, args []string) int {
 	}
 	region, _ := spec["region"].(string)
 	if region = cmp.Or(option("-region"), region); region != "" && mode(key) == "ignores the region" {
-		region = "DE"
+		region = "XX"
 	}
 	put(filepath.Join(os.Getenv("STANDIN"), "deployed", key), region)
 	put(filepath.Join(os.Getenv("STANDIN"), "command", key), all+"\n"+string(must(json.Marshal(spec))))
@@ -300,15 +299,22 @@ func bunny(args []string) int {
 	case strings.HasPrefix(all, "apps deploy "):
 		var file struct {
 			App struct {
-				Name string `json:"name"`
+				Name    string   `json:"name"`
+				Regions []string `json:"regions"`
 			} `json:"app"`
 		}
 		must(0, json.Unmarshal(must(os.ReadFile("bunny.jsonc")), &file))
-		put(filepath.Join(apps, file.App.Name), "") // The ID is the name.
+		put(filepath.Join(apps, file.App.Name), strings.Join(file.App.Regions, " ")) // The ID is the name.
+		run := filepath.Base(filepath.Dir(filepath.Dir(must(os.Getwd()))))           // The folder is RUN/N/witness.
+		put(filepath.Join(home, "witnesses", run), strings.Join(file.App.Regions, " "))
 		put(".bunny/app.json", `{"id": "`+file.App.Name+`"}`)
 		note("deploy witness")
 	case strings.HasPrefix(all, "apps show "):
-		fmt.Println(`{"containerInstances": [{"podId": "p1"}]}`)
+		region := string(must(os.ReadFile(filepath.Join(apps, id))))
+		asked := cmp.Or(map[string]string{"permitted elsewhere": "XX"}[mode("witness")], region)
+		pods := map[string]string{"": `{"region": "` + region + `", "pods": [{"name": "p1"}]}`, "no region": "",
+			"elsewhere": `{"region": "` + region + `", "pods": []}, {"region": "XX", "pods": [{"name": "p1"}]}`}[strings.TrimPrefix(mode("witness"), "permitted elsewhere")]
+		fmt.Printf(`{"containerInstances": [{"podId": "p1"}], "regionSettings": {"allowedRegionIds": ["%s"], "requiredRegionIds": ["%s"]}, "overview": {"regions": [%s]}}`, asked, region, pods)
 	case strings.HasPrefix(all, "apps registries list "):
 		login := map[bool]string{true: `"robot"`, false: "null"}[mode("access") == "registry with a login"]
 		fmt.Printf(`[{"id": 7, "hostname": "docker.io", "username": %s, "public": %t}, {"id": 42, "hostname": "ghcr.io", "username": "robot", "public": false}]`, login, login == "null")

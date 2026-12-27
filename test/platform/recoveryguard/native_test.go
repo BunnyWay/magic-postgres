@@ -74,14 +74,14 @@ func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (host.R
 		json.Unmarshal(reply.Out, &v)
 		v["status"], v["containerInstances"] = "failing", []object{}
 		if f.broken == "runs elsewhere" {
-			v["overview"] = object{"regions": []object{{"region": "DE", "pods": []object{{"name": "pod-" + a.id}}}}}
+			v["overview"] = object{"regions": []object{{"region": "XX", "pods": []object{{"name": "pod-" + a.id}}}}}
 		}
 		if f.broken == "other image" {
 			v["containerTemplates"].([]any)[0].(object)["imageDigest"] = "sha256:0"
 		}
 		reply.Out, _ = json.Marshal(v)
 	case strings.HasPrefix(call, "apps volumes list") && f.broken == "volume elsewhere":
-		reply.Out = []byte(strings.Replace(string(reply.Out), `"region":"ES"`, `"region":"DE"`, 1))
+		reply.Out = []byte(strings.Replace(string(reply.Out), `"region":"`+a.region+`"`, `"region":"XX"`, 1))
 	case strings.HasPrefix(call, "apps endpoints list") && f.broken == "public second app":
 		reply.Out = []byte(`[{"id":"e1"}]`)
 	}
@@ -213,8 +213,8 @@ func TestNativeFaults(t *testing.T) {
 		"other image":           "exactly the image",
 		"public second app":     "no endpoint",
 		"same volume":           "volume of the source",
-		"runs elsewhere":        "runs in a different region than ES",
-		"volume elsewhere":      "a volume is in a different region than ES",
+		"runs elsewhere":        "runs in a different region than ",
+		"volume elsewhere":      "a volume is in a different region than ",
 		"attached":              "still attached",
 		"no backup":             "no first backup",
 	} {

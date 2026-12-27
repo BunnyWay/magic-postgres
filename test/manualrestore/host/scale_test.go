@@ -53,9 +53,7 @@ func good(t *testing.T, d *host.Driver, s host.Summary, err error) {
 func TestScale(t *testing.T) {
 	host.SkipSlow(t)
 	t.Parallel()
-	small := fake.Large()
-	small.Region = "NY" // The stand-in still wants the zone in DE.
-	p, d := startLarge(t, small)
+	p, d := startLarge(t, fake.Large())
 	s, err := d.Run(t.Context())
 	good(t, d, s, err)
 	clean(t, p, d.Dir)
@@ -259,7 +257,8 @@ func TestScaleRefused(t *testing.T) {
 		"source_volume: 6.0 GB":  func(s *scale.Spec) { s.Size, s.AllowLarge = 2e9, true },
 		"40 GB at most":          func(s *scale.Spec) { s.SourceVolume, s.RestoreVolume = 41e9, 41e9 },
 		"same number":            func(s *scale.Spec) { s.RestoreVolume = 3e9 },
-		"only magic-containers":  func(s *scale.Spec) { s.Region, s.Runtime = "local", "docker" },
+		"must be one of":         func(s *scale.Spec) { s.Region = "XX" },
+		"only magic-containers":  func(s *scale.Spec) { s.Runtime = "docker" },
 		"max_hours: 12":          func(s *scale.Spec) { s.MaxHours = 13 },
 		"25 USD at most":         func(s *scale.Spec) { s.Budget.Limit = 26 },
 		"budget: not set":        func(s *scale.Spec) { s.Budget = nil },
@@ -270,7 +269,7 @@ func TestScaleRefused(t *testing.T) {
 	full := map[string]func(*scale.Spec){
 		"size: 10.0 GB at most": func(s *scale.Spec) { s.Full = false },
 		"300 USD":               func(s *scale.Spec) { s.Budget.Limit = 301 },
-		"only DE for 80 GB":     func(s *scale.Spec) { s.Region = "NY" },
+		"must be one of":        func(s *scale.Spec) { s.Region = "XX" },
 		"platform":              func(s *scale.Spec) { s.SourceVolume, s.RestoreVolume = 120e9, 120e9 },
 		"max_hours: 21":         func(s *scale.Spec) { s.MaxHours = 22 },
 	}

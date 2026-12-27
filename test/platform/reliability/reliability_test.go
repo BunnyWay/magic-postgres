@@ -22,7 +22,7 @@ import (
 var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
-	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Region: "PL", Minutes: 5, Allowance: 2,
+	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 	switch t {
 	case Soak:
@@ -104,7 +104,7 @@ func TestTracks(t *testing.T) {
 			}
 			clean(t, f, d)
 			// The receiver of the soak uses the same function.
-			if settings, _, _ := settings(d.Book, s3Host); !platform.NameFirst(settings) {
+			if settings, _, _ := settings(d.Book, platform.Regions[0].Zone.S3Host()); !platform.NameFirst(settings) {
 				t.Error("the guard of the test host refuses the order of the fields")
 			}
 			text, _ := os.ReadFile(filepath.Join(d.dir, evidenceDir, "summary.json"))
@@ -132,6 +132,8 @@ func TestFaults(t *testing.T) {
 		{Persistence, "no refusal", "MP208"},
 		{S3Outage, "pull zone", "pull zone"},
 		{S3Outage, "hosts", "S3 is open"},
+		{S3Outage, "zone elsewhere", "the zone has a different region"},
+		{S3Outage, "first volume elsewhere", "in the region of the target"},
 		{S3Outage, "no archive", "in S3"},
 		{S3Outage, "gap", "normal status"},
 		{Sidecar, "open login", "not denied"},
@@ -161,12 +163,12 @@ func TestFaults(t *testing.T) {
 		{Events, "no gap_closed", "gap_closed MP315"},
 		{Events, "no restore_failed", "restore_failed MP408"},
 		{Events, "open password", "generated password"},
-		{NoVolume, "runs elsewhere", "runs in a different region than PL"},
-		{NoVolume, "allowed elsewhere", "can run in a different region than PL"},
-		{Events, "runs elsewhere", "runs in a different region than PL"},
-		{WrongFolder, "runs elsewhere", "runs in a different region than PL"},
-		{WrongFolder, "volume elsewhere", "a volume is in a different region than PL"},
-		{WrongFolder, "second volume elsewhere", "a volume is in a different region than PL"},
+		{NoVolume, "runs elsewhere", "runs in a different region than "},
+		{NoVolume, "allowed elsewhere", "can run in a different region than "},
+		{Events, "runs elsewhere", "runs in a different region than "},
+		{WrongFolder, "runs elsewhere", "runs in a different region than "},
+		{WrongFolder, "volume elsewhere", "a volume is in a different region than "},
+		{WrongFolder, "second volume elsewhere", "a volume is in a different region than "},
 		{Moves, "new files", "change files of the official image"},
 		{Moves, "different copy", "COPY OF THE DATABASE"},
 		{Moves, "two warnings", "more than 1 time"},
@@ -178,7 +180,7 @@ func TestFaults(t *testing.T) {
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
 			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed",
-				"no folder", "two volumes refused", "no second volume":
+				"no folder", "two volumes refused", "no second volume", "first volume elsewhere":
 				d.Time.Ready = short
 			case "no arrival":
 				d.pace.event = 5 * time.Second
@@ -404,7 +406,7 @@ func TestRefusedConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"track":              func(c *Config) { c.Track = "failover" },
 		"minutes":            func(c *Config) { c.Minutes = 61 },
-		"region":             func(c *Config) { c.Region = "UK" },
+		"region":             func(c *Config) { c.Region = "a region" },
 		"load":               func(c *Config) { c.Load = 1 },
 		"no load":            func(c *Config) { c.Track = Soak },
 		"long load":          func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },

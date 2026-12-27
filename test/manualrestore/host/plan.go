@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
@@ -31,6 +32,8 @@ type Config struct {
 	Registry string `json:"registry"`
 	// GB is the size of each of the two volumes.
 	GB int `json:"gb"`
+	// Region is only for the small drill. Scale and Loss have their own. See place.
+	Region base.Place `json:"region,omitzero"`
 	// Scale turns the drill into the large run. See scale.go.
 	Scale *scale.Spec `json:"scale,omitzero"`
 	// Loss turns the drill into the crash test. See loss.go.
@@ -38,19 +41,21 @@ type Config struct {
 }
 
 const (
-	// region has the zone, because the tier ssd exists only there. The apps are there
-	// too, but see Config.appRegion.
-	region     = "DE"
-	s3Host     = "de-s3.storage.bunnycdn.com"
-	tier       = "ssd"
 	container  = "db"
 	volumeName = "postgres-data"
 	backupName = "drill"
 	maxGB      = 5
 )
 
-// Check refuses a configuration that is not complete.
+// Check refuses a configuration that is not complete. An older run also needs it, so it accepts
+// a region that the setting does not have: see platform.Place.New.
 func (c Config) Check() error {
+	if err := c.place().Check(); err != nil {
+		return err
+	}
+	if c.Region != "" && (c.Loss != nil || c.Scale != nil) {
+		return platform.Plain("the crash test and the large run have the region in their specification")
+	}
 	if c.Loss != nil {
 		return c.checkLoss()
 	}
@@ -64,22 +69,21 @@ func (c Config) Check() error {
 	return c.target(Resource{ID: "check", Name: "check"}).Check()
 }
 
-// appRegion is the region of both apps. Only the crash test and the run with up to 10 GB can
-// use a different one than the zone, which stays in DE.
-func (c Config) appRegion() string {
+// place is the region of both apps and their volumes.
+func (c Config) place() base.Place {
 	if c.Scale != nil {
-		return c.Scale.Region
+		return base.Place(c.Scale.Region)
 	}
 	if c.Loss != nil {
-		return c.Loss.Region.Code()
+		return c.Loss.Region
 	}
-	return region
+	return c.Region
 }
 
 // target describes the exact private app that must run.
 func (c Config) target(r Resource) platform.Target {
 	return platform.Target{
-		Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.appRegion(), Pod: r.Pod,
+		Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.place().Code(), Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: container, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: c.GB},
 	}
@@ -114,7 +118,7 @@ type (
 // an empty list of endpoints. A secret is only the name of a line in .env.
 func (c Config) app(name string, env map[string]string) ([]byte, error) {
 	return json.Marshal(appFile{"2026-05-11", appBody{
-		Name: name, Regions: []string{c.appRegion()}, Scaling: map[string]int{"min": 1, "max": 1},
+		Name: name, Regions: []string{c.place().Code()}, Scaling: map[string]int{"min": 1, "max": 1},
 		Containers: map[string]containerBody{container: {
 			Image: c.Image, Registry: c.Registry, Env: env, Endpoints: []string{},
 			Volumes: []volumeBody{{volumeName, "/var/lib/postgresql", c.GB}},
@@ -157,15 +161,23 @@ func Plan(c Config) (string, error) {
 	if err := c.Check(); err != nil {
 		return "", err
 	}
+	zone, err := c.place().New()
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	l := newLedger(c, "RUN", false)
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\nOwned by the run:\n")
 	for _, r := range l.all() {
-		fmt.Fprintf(&b, "- %-4s %s\n", r.Kind, r.Name)
+		place := c.place()
+		if r.Kind == platform.Zone {
+			place = zone
+		}
+		fmt.Fprintf(&b, "- %-4s %s in %s\n", r.Kind, r.Name, place)
 	}
-	from, to := sourceEnv(s3Host, l.Zone.Name), destinationEnv()
+	from, to := sourceEnv(zone.S3Host(), l.Zone.Name), destinationEnv()
 	if c.Scale != nil {
-		from, to = loadEnv(), copyEnv(s3Host, l.Zone.Name, "ID-OF-THE-SOURCE")
+		from, to = loadEnv(), copyEnv(zone.S3Host(), l.Zone.Name, "ID-OF-THE-SOURCE")
 	}
 	for _, f := range []struct {
 		name string

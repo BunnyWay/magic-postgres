@@ -58,8 +58,6 @@ type Config struct {
 }
 
 const (
-	region       = base.Region
-	s3Host       = base.S3Host
 	database     = "db"
 	client       = "app"
 	receiver     = "hook"
@@ -179,7 +177,7 @@ func (c Config) Account() string { return c.Profile }
 
 // Parts has the resources of a track.
 func (c Config) Parts() base.Parts {
-	p := base.Parts{App: string(c.Track), Zone: c.backups(), Hook: c.hook(), Bare: c.Track == NoVolume || c.Track == WrongFolder, Volume: volumeName}
+	p := base.Parts{Region: c.Region, App: string(c.Track), Zone: c.backups(), Hook: c.hook(), Bare: c.Track == NoVolume || c.Track == WrongFolder, Volume: volumeName}
 	if c.Track == WrongFolder {
 		p.Other = otherName
 	}
@@ -247,8 +245,12 @@ func Plan(c Config) (string, error) {
 	if err := c.Check(); err != nil {
 		return "", err
 	}
+	zone, err := c.Region.New()
+	if err != nil {
+		return "", err
+	}
 	l := newLedger(c, "RUN", ClassPlatform)
-	text, _, err := settings(l, s3Host)
+	text, _, err := settings(l, zone.S3Host())
 	if err != nil {
 		return "", err
 	}
@@ -269,7 +271,11 @@ func Plan(c Config) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\nOwned by the run:\n")
 	for _, r := range l.All() {
-		fmt.Fprintf(&b, "- %s %s\n", r.Kind, r.Name)
+		place := c.Region
+		if r.Kind == platform.Zone {
+			place = r.Region
+		}
+		fmt.Fprintf(&b, "- %s %s in %s\n", r.Kind, r.Name, place)
 	}
 	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
 		c.Minutes, c.Allowance, text, strings.Join(notProven(c.Track), "\n- "))

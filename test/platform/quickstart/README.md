@@ -7,7 +7,7 @@ This tool does the quick start on Magic Containers with the commands from the te
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 /tmp/quickstart run -dir "$HOME/.local/state/magic-postgres-quickstart/NAME" -cli /PATH/bunny -home "$HOME" -profile PROFILE \
-  -image NAME:TAG@sha256:DIGEST -public-registry REGISTRY_ID
+  -image NAME:TAG@sha256:DIGEST -public-registry REGISTRY_ID -region REGION
 /tmp/quickstart cleanup -dir FOLDER -cli /PATH/bunny -home "$HOME" -profile PROFILE    # after a kill
 ```
 
@@ -19,6 +19,7 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 | `-cli` | The CLI with the version that the README names. With a different version, nothing starts. |
 | `-image` | The image under test: `bunnyway/magic-postgres:TAG@sha256:DIGEST` |
 | `-public-registry` | The registry of Docker Hub without a login, for the image and for the test app |
+| `-region` | One region of the [shared setting](../README.md#regions). It replaces the region of the text. The setting also has the region of the zone. |
 | `-template` | `sidecar` or `standalone`. The default is both, one after the other. |
 
 ## What it does
