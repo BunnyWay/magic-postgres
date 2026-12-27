@@ -75,7 +75,7 @@ func run(args []string, out, problems io.Writer) int {
 		return 0
 	case "run":
 		zone()
-		l := live{out: out}
+		l := live{out: out, connect: retention.Bunny, pause: 2 * time.Second}
 		flags.StringVar(&l.image, "image", "", "image with a digest")
 		flags.BoolVar(&l.encrypted, "passphrase", false, "encrypt the backups")
 		flags.StringVar(&l.repo, "repo", ".", "this repository")
