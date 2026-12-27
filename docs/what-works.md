@@ -51,6 +51,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | [Unclear place in S3](backups.md#the-place-in-s3-is-not-clear-mp307), `MP307` | The same on Bunny Storage |
 | Update and rollback during the first full backup | The same on the platform |
 | The events `backups_kept` and `deletion_wrong` of the [webhook](webhook.md) | The same on the platform |
+| [Restore on your own PostgreSQL server](own-server.md), on Debian 13 | The same with Bunny Storage, and with a large database |
 
 ## Does not work
 
