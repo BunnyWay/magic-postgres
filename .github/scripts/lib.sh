@@ -132,7 +132,8 @@ need_full_suite() {
 }
 
 # All tags on Docker Hub, as a list of {tag, digest}. It needs no login.
-# An empty list is an answer only if Docker Hub clearly counts zero tags.
+# An empty list is an answer only if Docker Hub clearly counts zero tags. After a push,
+# the count can stay too low for minutes. This hides no tag. A higher count is a refusal.
 hub_tags() {
   local page=1 answer state='{"tags":[],"more":true}'
   while [[ $(jq .more <<<"$state") == true ]]; do
@@ -144,7 +145,7 @@ hub_tags() {
         then .[0] else error("not clear") end
       | ($before.tags + [.results[] | {tag: .name, digest}]) as $tags
       | if ($tags | map(.tag) | length == (unique | length))
-          and (if .next == null then ($tags | length) == .count
+          and (if .next == null then ($tags | length) >= .count
             else (.next | type == "string") and (.results | length > 0) and ($tags | length) < .count end)
         then {tags: $tags, more: (.next != null)} else error("not clear") end' <<<"$answer" 2>/dev/null) \
       || refuse "The list of the tags is not clear."

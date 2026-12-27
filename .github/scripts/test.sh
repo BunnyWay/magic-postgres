@@ -261,8 +261,9 @@ clear_list() { # script, tag of the good list, changes
   one=$(hub "c $2")
   shift 2
   accepts "$script: two pages" "$script" "$@" "TAGS=$(hub count=2 "$other_tag")" "TAGS_2=${one/\"count\":1/\"count\":2}"
-  # Page 2 repeats page 1, is empty, does not agree with the count, or fails.
-  for answer in "$(hub count=2 "$other_tag")" '{"count":2,"next":null,"previous":null,"results":[]}' "$one" ""; do
+  accepts "$script: the count is late" "$script" "$@" "TAGS=${full/\"count\":2/\"count\":0}"
+  # Page 2 repeats page 1, is empty, has a higher count, or fails.
+  for answer in "$(hub count=2 "$other_tag")" '{"count":2,"next":null,"previous":null,"results":[]}' "${one/\"count\":1/\"count\":3}" ""; do
     refuses "$script: page 2 '$answer'" "list of the tags is not clear" "$script" "$@" "TAGS=$(hub count=2 "$other_tag")" "TAGS_2=$answer"
   done
   for answer in "" "{" null "[]" "[$full]" "$full$full" '{"message":"object not found","errinfo":{}}' '{"count":0,"results":[]}' \
