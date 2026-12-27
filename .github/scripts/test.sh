@@ -151,6 +151,15 @@ can_push='{"access":[{"type":"repository","name":"bunnyway/magic-postgres","acti
 other_tag="1 test" # A tag that is no version does not count.
 candidate=19.0-v1.rc1 release=19.0-v1
 
+# The texts of this repository, as if they were for the release of these tests.
+source_files() { # folder, tag of a different release
+  mkdir -p "$1"
+  cp ../../Dockerfile "$1"
+  sed -E "s/[0-9]+\.[0-9]+-v[0-9]+/${2-$release}/g" ../../README.md >"$1/README.md"
+}
+source_files "$work/source"
+source_for() { source_files "$work/source-$1" "$1" && printf 'SOURCE=%s' "$work/source-$1"; } # tag of a release
+
 # The good state. Each case changes one thing.
 good=(
   "PATH=$work/bin:$PATH" "CALLS=$work/calls" "HOME=$work" "TMPDIR=$work"
@@ -164,7 +173,7 @@ good=(
   # The branch release/v1 exists, without the commit. No other branch of a release exists.
   "RELEASE=$(branch_is release/v1 "$release_next")" "RELEASE_NEXT=$release_next" BRANCH=
   "RELEASE_COMPARE=$(compare diverged 3 1 "$(repeat d 40)" "$release_next")"
-  "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" SOURCE=source
+  "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" "SOURCE=$work/source"
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
   "METADATA=$(metadata "${base#*:}")"
@@ -189,8 +198,6 @@ run() { # script, changes. MAIN_NOW and SUITE_NOW are the answers about main and
   # A release starts in the public repository, after its candidate.
   [[ $script != release-* ]] || set -- "REPOSITORY_ANSWER=$public_repository" "$listed" "TAG=$release" "$@"
   [[ $script != verify ]] || set -- "$listed" "$@"
-  # The real texts of this repository.
-  [[ $script != release-page ]] || set -- SOURCE=../.. "$@"
   rm -rf "$work/calls" "$work/calls.page" "$work/calls.registry" "$work/calls.builds" "$work/output" "$work/summary"
   mkdir "$work/calls.registry"
   while read -r tag tagged; do [[ -z $tag ]] || echo "$tagged" >"$work/calls.registry/$tag"; done <<<"${HAS-}"
@@ -341,7 +348,7 @@ release_tags() { # script
   refuses "$script: no digest" "digest has a wrong format" "$script" DIGEST=
   refuses "$script: a tag as the digest" "digest has a wrong format" "$script" "DIGEST=$release"
   accepts "$script: second candidate" "$script" "$(images "4 $candidate" "c 19.0-v1.rc2")"
-  accepts "$script: second release" "$script" "$second" TAG=19.0-v2
+  accepts "$script: second release" "$script" "$second" TAG=19.0-v2 "$(source_for 19.0-v2)"
   for tag in 19.0-v2 19.1-v3; do
     refuses "$script: $tag as the first release" "not the next one" "$script" "TAG=$tag"
   done
@@ -372,6 +379,56 @@ bad_facts() { # script, changes
   refuses "$1: the image does not run" "does not show its versions" "$@" RUN_FAILS=yes
   refuses "$1: a version is missing" "are not clear" "$@" "VERSION_ROWS=${rows%$'\n'*}"
   refuses "$1: a version is empty" "are not clear" "$@" "VERSION_ROWS=${rows/pgBackRest 2.60.2/}"
+}
+
+# The README or the short text is not correct for the release. The scripts say it before a tag
+# exists, because nobody can change the commit of an image.
+bad_texts() { # script, text after the reason
+  local script=$1 after=${2-} name reason text broken=$work/broken
+  text_fails() { # name, reason
+    refuses "$script: $1" "$2" "$script" "SOURCE=$broken"
+    [[ $(<"$work/log") == *"$after"* ]] || fail "$script: $1: it does not say what this means"
+  }
+  source_files "$broken"
+  rm "$broken/README.md"
+  text_fails "no README" "has no README"
+  while IFS='|' read -r name reason text; do
+    source_files "$broken"
+    printf '%b\n' "$text" >>"$broken/README.md"
+    text_fails "$name" "$reason"
+  done <<END
+image of an older release|a different tag|docker run bunnyway/magic-postgres:19.0-v7
+image with the moving tag|a different tag|docker run bunnyway/magic-postgres:19
+text about a different release|a different tag|The image 19.0-v7 is older.
+candidate|a different tag|Use $release.rc1.
+address without TLS|has a link|[a](http://example.com)
+path from the root|has a link|[a](/docs/a.md)
+path outside|has a link|[a](docs/../../a.md)
+link with a title|has a link|[a](a.md "Title")
+link in angle brackets|has a link|[a](<a.md>)
+definition of a link|has a link|[a][b]\\n\\n[b]: a.md
+link in HTML|has a link|<a href="a.md">a</a>
+image in HTML|has a link|<img src=a.png>
+copy into a different folder|copy of the repository|git clone https://github.com/BunnyWay/magic-postgres other
+copy with an option|copy of the repository|git clone --depth 1 https://github.com/BunnyWay/magic-postgres
+copy with a different tool|copy of the repository|gh repo clone BunnyWay/magic-postgres
+copy as an archive|copy of the repository|https://github.com/BunnyWay/magic-postgres/archive/refs/heads/main.zip
+open code block|has a link|\`\`\`
+END
+  source_files "$broken"
+  sed -i '/magic-postgres:/d; /19\.0-v/d' "$broken/README.md"
+  text_fails "no image" "a different tag, or none"
+  source_files "$broken"
+  sed -i 's/^| Setting | Default /| Default | Setting /' "$broken/README.md"
+  text_fails "different table" "no table of the settings"
+  source_files "$broken"
+  repeat a 25000 >>"$broken/README.md"
+  text_fails "long README" "too long for Docker Hub"
+  source_files "$broken"
+  for text in "" "$(repeat a 101)" $'a"\norg.opencontainers.image.description="b'; do
+    echo "LABEL org.opencontainers.image.description=\"$text\"" >"$broken/Dockerfile"
+    text_fails "short text '$text'" "has no correct short text"
+  done
 }
 
 # The live state of main and of the full suite, at the authorization and before the push.
@@ -509,6 +566,8 @@ case $group in
     refuses "no user name" "no user name or no token" publish DOCKERHUB_USERNAME=
     refuses "no token" "no user name or no token" publish DOCKERHUB_TOKEN=
     accepts "publish" publish
+    # Only a release changes the page on Docker Hub.
+    if grep -E '^curl .*(PATCH|PUT|POST|--data)' "$work/calls"; then fail "publish: changes the page"; fi
     [[ $(grep -E "$writes" "$work/calls") == "docker tag magic-postgres-build:$sha $remote:$candidate
 docker push --quiet $remote:$candidate" ]] || fail "not exactly one push of the built image"
     [[ $(grep -B2 '^docker push' "$work/calls" | head -2) == "gh api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/main
@@ -548,11 +607,13 @@ digest=$digest" ]] || fail "wrong result"
     accepts "build" build
     grep -q '^image-id=sha256:' "$work/output" || fail "build: no image ID"
     if grep -qE '^docker (push|login)|^gh|^go|^curl' "$work/calls"; then fail "build: used the registry, or ran tests"; fi
-    [[ $(grep -c '^docker build .* source$' "$work/calls") == 2 && $(grep -c '^docker build' "$work/calls") == 2 ]] || fail "build: not from the source"
-    grep -q "^docker build .*image.revision=$sha .*image.base.digest=$base -t magic-postgres-build:$sha source$" "$work/calls" || fail "build: wrong labels or tag"
+    [[ $(grep -c '^docker build .*/source$' "$work/calls") == 2 && $(grep -c '^docker build' "$work/calls") == 2 ]] || fail "build: not from the source"
+    grep -q "^docker build .*image.revision=$sha .*image.base.digest=$base -t magic-postgres-build:$sha $work/source$" "$work/calls" || fail "build: wrong labels or tag"
     accepts "build without a tag" build TAG=
+    accepts "build without a tag, from the work for a later release" build TAG= "$(source_for 19.0-v2)"
+    bad_texts build
     for tag in 18.0-v1.rc1 19.1-v1.rc1; do
-      refuses "build: version of $tag" "PostgreSQL version in the image is different" build "TAG=$tag"
+      refuses "build: version of $tag" "PostgreSQL version in the image is different" build "TAG=$tag" "$(source_for "${tag%.rc1}")"
     done
     refuses "source of a different commit" "source is from a different commit" build "SOURCE_COMMIT=$scripts_sha"
     refuses "no commit" "wrong format" build COMMIT=
@@ -572,8 +633,10 @@ digest=$digest" ]] || fail "wrong result"
     release_history release-check "$second" TAG=19.0-v2
     release_tags release-check
     bad_facts release-check
+    bad_texts release-check
+    refuses "source of a different commit" "source is from a different commit" release-check "SOURCE_COMMIT=$scripts_sha"
     for tag in 18.0-v1 19.1-v1 1.0-v1; do
-      refuses "version of $tag" "PostgreSQL version in the image is different" release-check "$(images "c $tag.rc1")" "TAG=$tag"
+      refuses "version of $tag" "PostgreSQL version in the image is different" release-check "$(images "c $tag.rc1")" "TAG=$tag" "$(source_for "$tag")"
     done
     for version in 19beta1 19rc1 20devel; do
       refuses "version $version" "no stable PostgreSQL version" release-check "VERSION_ROWS=${rows/(PostgreSQL) 19.0/(PostgreSQL) $version}"
@@ -651,14 +714,7 @@ $look $remote:19" ]] || fail "the release does more than two tags, or in a diffe
 
     # Each failure of the page is visible, and says that the image is ready.
     ready="The image has both tags, and is ready. Only the page on Docker Hub is not."
-    mkdir -p "$work/source/docs"
-    cp ../../Dockerfile "$work/source"
-    refuses "page: no page in the commit" "$ready The commit has no page" release-page "SOURCE=$work/source"
-    cp ../../docs/docker-hub.md "$work/source/docs"
-    for text in "" "$(repeat a 101)" $'a"\norg.opencontainers.image.description="b'; do
-      echo "LABEL org.opencontainers.image.description=\"$text\"" >"$work/source/Dockerfile"
-      refuses "page: short text '$text'" "$ready The commit has no correct short text" release-page "SOURCE=$work/source"
-    done
+    bad_texts release-page "$ready The commit has no correct text for it."
     refuses "page: no session" "$ready Docker Hub does not accept the token" release-page HUB_FAILS=session
     page_fails() { # name, message, change
       if run release-page "$3"; then fail "page: $1: accepted"; fi
@@ -671,14 +727,36 @@ $look $remote:19" ]] || fail "the release does more than two tags, or in a diffe
     page_fails "old text" "It does not show the new text" 'SHOWN={"description":"old","full_description":"old"}'
     page_fails "unclear answer" "It does not show the new text" 'SHOWN={}'
 
+    # The summary has the README at the commit of the release, also if this README has a clone.
+    summary_links() {
+      grep -qxF "https://hub.docker.com/r/bunnyway/magic-postgres has the [README of \`$release\`]($files/README.md)." "$work/summary" || fail "page: the summary has no link to the README $1"
+    }
     accepts "page" release-page
-    [[ $(jq -r .full_description "$work/calls.page") == "$(cat ../../docs/docker-hub.md)" ]] || fail "page: a different text"
+    page=$(jq -r .full_description "$work/calls.page")
+    files=https://github.com/BunnyWay/magic-postgres/blob/$sha
+    # Only the links to files change, and each of them does.
+    [[ ${page//"]($files/"/"]("} == "$(<"$work/source/README.md")" ]] || fail "page: more than the links is different"
+    if grep -oE '\]\([^)]*\)' <<<"$page" | grep -vE '^\]\((https://[^ ]+|#[a-z0-9-]+)\)$'; then fail "page: a link does not work on Docker Hub"; fi
+    [[ $page == *"]($files/docs/restore.md#a-lost-volume-restore_approval)"* && $page == *"](#quick-start)"* ]] || fail "page: wrong links"
+    # Each form of a link, and a code block.
+    source_files "$work/forms"
+    printf '%s\n' '![a](docs/a.png) [![b](b.png)](docs/b.md#c-d) [e](https://example.com/e)' '```sh' 'echo [f](docs/f.md)' '```' '- a copy: `git clone https://github.com/BunnyWay/magic-postgres`;' >>"$work/forms/README.md"
+    accepts "page: forms of links" release-page "SOURCE=$work/forms"
+    images=https://raw.githubusercontent.com/BunnyWay/magic-postgres/$sha
+    [[ $(jq -r .full_description "$work/calls.page" | tail -6) == "![a]($images/docs/a.png) [![b]($images/b.png)]($files/docs/b.md#c-d) [e](https://example.com/e)
+\`\`\`sh
+echo [f](docs/f.md)
+\`\`\`
+- a copy: \`git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres checkout $sha\`;" ]] || fail "page: wrong form of a link"
+    summary_links "with a clone"
+    accepts "page" release-page
+    [[ $(<"$work/source/README.md") != *"git clone"* ]] || fail "page: no test of a README without a clone"
+    summary_links "without a clone"
     grep -qF "image.description=\"$(jq -r .description "$work/calls.page")\"" ../../Dockerfile || fail "page: a different short text"
     [[ $(jq -c keys "$work/calls.page") == '["description","full_description"]' ]] || fail "page: it changes more than the texts"
     if grep -qE "^docker login|$writes" "$work/calls"; then fail "page: has a login for images, or writes a tag"; fi
     [[ $(grep -c -- '-X PATCH' "$work/calls") == 1 && $(grep -n -- '-X PATCH' "$work/calls" | cut -d: -f1) -gt $(grep -n '^docker buildx imagetools inspect' "$work/calls" | tail -1 | cut -d: -f1) ]] \
       || fail "page: not one change after the check of both tags"
-    grep -qF "text of commit \`$sha\`" "$work/summary" || fail "page: no result in the summary"
     no_leak "page"
     ;;
 
@@ -776,7 +854,7 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
       if sed -n '/^  verify:/,/^  page:/p' "$file" | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
     done
     # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
-    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
+    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page,page-text}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
     [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 2 && $(grep -c ' ref:' candidate.yml) == 2 ]] || fail "the source is not the input commit"
     [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
@@ -788,6 +866,7 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
       [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 4 ]] || fail "a release script does not get the input $name"
     done
     [[ $(grep -c ' run:' release.yml) == 4 ]] || fail "the release has a different number of steps"
+    [[ $(sed -n '/^  check:/,/^  tag:/p' release.yml | grep -cE '^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 3 ]] || fail "the check of a release reads a different README"
     # The page is a separate job after the check of both tags. Its text comes from the commit of the image.
     [[ $(sed -n '/^  page:/,$p' release.yml | grep -cE '^    needs: verify$|^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 4 ]] || fail "the page has a different place or source"
     for file in ./*.yml; do

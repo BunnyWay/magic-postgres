@@ -24,8 +24,6 @@ const (
 
 	readme = "README.md"
 	guide  = "docs/magic-containers.md"
-	// The page with all settings and their defaults.
-	hub = "docs/docker-hub.md"
 )
 
 // part is one section of the text. Each command of the section must have its shape, in this
@@ -65,7 +63,7 @@ var (
 		Standalone: {pastePart, createPart},
 	}
 	// No run starts these commands. Only their text is checked.
-	templatePart = part{guide, "Deploy with a template", []string{"mkdir -m 700 ~/NAME ~/NAME/.bunny && echo '{}' > ~/NAME/.bunny/app.json", "cp templates/standalone/app.template.jsonc ~/NAME/bunny.jsonc", "install -m 600 templates/standalone/env.template ~/NAME/.env",
+	templatePart = part{guide, "Deploy with a template", []string{"git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres checkout REVISION", "mkdir -m 700 ~/NAME ~/NAME/.bunny && echo '{}' > ~/NAME/.bunny/app.json", "cp templates/standalone/app.template.jsonc ~/NAME/bunny.jsonc", "install -m 600 templates/standalone/env.template ~/NAME/.env",
 		"sh templates/check.sh ~/NAME", "cd ~/NAME && bunny apps deploy --dry-run", "bunny apps deploy --container db", "bunny apps console --container db -- magic-postgres status"}}
 	checkPart = part{guide, "Check that it works", []string{"bunny apps console --container db -- magic-postgres status",
 		`bunny apps console --container db -- bash -c "psql -U postgres -P pager=off -c 'select version()'"`}}
@@ -113,7 +111,7 @@ var (
 // Read reads the texts and the templates below repo. An error names what is missing or unknown.
 func Read(repo string) (*Text, error) {
 	files := map[string]string{}
-	for _, name := range []string{readme, guide, hub} {
+	for _, name := range []string{readme, guide} {
 		text, err := os.ReadFile(filepath.Join(repo, name))
 		if err != nil {
 			return nil, err
@@ -155,7 +153,7 @@ func Read(repo string) (*Text, error) {
 	t.CLI = fact(readme, "Quick start", "the install command with the version of the CLI", cliVersion)
 	t.Postgres = fact(readme, queryPart.section, "the version of a good query", goodQuery)
 	t.Config = fact(guide, filesPart.section, "bunny.jsonc", configBlock)
-	t.Days = fact(hub, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
+	t.Days = fact(readme, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
 	if err != nil {
 		return nil, err
 	}

@@ -116,6 +116,21 @@ func forbidden(text string) (found []string) {
 	return found
 }
 
+// releaseFile is the address of a file at the commit of a release.
+var releaseFile = regexp.MustCompile(`https://github\.com/BunnyWay/magic-postgres/blob/([0-9a-f]{40})/`)
+
+// withoutReleaseCommits removes the only permitted commits from the changelog: the one in the
+// address of a file, and the same one in the command that copies the files of this release.
+func withoutReleaseCommits(text string) string {
+	entries := strings.Split(text, "\n## ")
+	for i, entry := range entries {
+		for _, m := range releaseFile.FindAllStringSubmatch(entry, -1) {
+			entries[i] = strings.NewReplacer(m[0], "", "git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres checkout "+m[1]+"`", "`").Replace(entries[i])
+		}
+	}
+	return strings.Join(entries, "\n## ")
+}
+
 // publicTexts returns all READMEs and guides, the templates, and the messages.
 func publicTexts(t *testing.T, root string) map[string]string {
 	t.Helper()
@@ -141,6 +156,9 @@ func publicTexts(t *testing.T, root string) map[string]string {
 			return err
 		}
 		texts[name] = string(text)
+		if name == "CHANGELOG.md" {
+			texts[name] = withoutReleaseCommits(texts[name])
+		}
 		if code {
 			texts[name], err = literals(text)
 		}
@@ -199,6 +217,12 @@ func TestPublicTexts(t *testing.T) {
 	}
 }
 
+const (
+	releaseCommit = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+	releaseLink   = "[a](https://github.com/BunnyWay/magic-postgres/blob/" + releaseCommit + "/README.md) "
+	releaseCopy   = "`git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres checkout " + releaseCommit + "`"
+)
+
 // TestForbiddenTexts puts each kind of forbidden text into a file.
 func TestForbiddenTexts(t *testing.T) {
 	for _, c := range []struct{ file, kind, text string }{
@@ -209,6 +233,13 @@ func TestForbiddenTexts(t *testing.T) {
 		{"docs/a.md", "commit", "See https://example.com/commit/1234567."},
 		{"docs/a.md", "commit", "The revision is abcdefa."},
 		{"docs/a.md", "commit", "It passed with 0765432."},
+		{"CHANGELOG.md", "commit", "From commit `1a2b3c4`."},
+		{"CHANGELOG.md", "commit", "https://github.com/BunnyWay/magic-postgres/commit/" + releaseCommit},
+		{"CHANGELOG.md", "commit", "https://github.com/BunnyWay/magic-postgres/blob/1a2b3c4/README.md"},
+		{"CHANGELOG.md", "commit", releaseLink + strings.Replace(releaseCopy, "0a", "0b", 1)},
+		{"CHANGELOG.md", "commit", releaseLink + "\n## 1.0-v1\n" + releaseCopy},
+		{"CHANGELOG.md", "commit", releaseLink + "Tested on " + releaseCommit},
+		{"docs/a.md", "commit", releaseLink},
 		{"docs/a.md", "digest", "Use `name:tag@sha256:12345678…`."},
 		{"docs/a.md", "date of a run", "Measured on 5 March 2031."},
 		{"docs/a.md", "date of a run", "Measured on March 5, 2031."},
@@ -265,7 +296,7 @@ func TestForbiddenTexts(t *testing.T) {
 		{"CONTRIBUTING.md", "promise of support", "The response time is one day."},
 		{"README.md", "old status", "This is an alpha."},
 		{"README.md", "old status", "It is experimental."},
-		{"docs/docker-hub.md", "old status", "Do not use it for production."},
+		{"docs/a.md", "old status", "Do not use it for production."},
 		{"docs/a.md", "old status", "Use no data that you cannot lose."},
 		{"CONTRIBUTING.md", "old status", "Nobody promises an answer."},
 		{"docs/a.md", "old status", "Everything can change, without a migration path."},

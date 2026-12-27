@@ -26,7 +26,7 @@ The examples show the form. They are not a list of releases.
 
 The PostgreSQL version in the tag must be the version **inside the image**. The build time is not in the tag. It stays in the image and in the release evidence, together with the base image digest, the Debian release, the versions of PostgreSQL, the extensions and pgBackRest, the Git revision, and the digest of the image.
 
-The digest is the identity of the content. The templates use only the fixed release tag, without a digest. A rollback uses the complete old name of the image from `bunny.jsonc`.
+The digest is the identity of the content. The README and the templates use only the fixed release tag, without a digest: the tag of [the release that their commit is for](publishing.md#make-a-candidate). A rollback uses the complete old name of the image from `bunny.jsonc`.
 
 ## Upgrade and rollback
 

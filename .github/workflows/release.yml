@@ -39,11 +39,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Only the README and the short text come from the commit of the image.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          path: source
+          persist-credentials: false
       - run: bash .github/scripts/release-check.sh
         env:
           COMMIT: ${{ inputs.commit }}
           DIGEST: ${{ inputs.digest }}
           TAG: ${{ inputs.tag }}
+          SOURCE: source
           GH_TOKEN: ${{ github.token }}
 
   # The only job that can write. It does not run the image.

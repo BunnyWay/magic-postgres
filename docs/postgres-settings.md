@@ -2,7 +2,7 @@
 
 A database setting is an option of PostgreSQL itself, for example `work_mem`. This page lists each one that has a different value than in PostgreSQL 19. All others keep the value of PostgreSQL.
 
-`POSTGRES_USER`, `BACKUP_INTERVAL`, and the other environment variables are not database settings. They configure the image, and are in [Settings](docker-hub.md#settings).
+`POSTGRES_USER`, `BACKUP_INTERVAL`, and the other environment variables are not database settings. They configure the image, and are in [Settings](../README.md#settings).
 
 ## Change a setting
 

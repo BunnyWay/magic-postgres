@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
+
+// releaseImage is the image in the templates. Its tag changes with each release.
+var releaseImage = regexp.MustCompile(`bunnyway/magic-postgres:[^"]+`)
 
 // filled returns a template of this repository, with invented values.
 func filled(t *testing.T, path string, r *rig, name string) string {
@@ -21,13 +25,12 @@ func filled(t *testing.T, path string, r *rig, name string) string {
 	spec := r.run().Spec
 	return strings.NewReplacer(
 		"REPLACE_APP_NAME", name, "REPLACE_REGION", spec.Region,
-		"bunnyway/magic-postgres:19.0-v1", spec.Image,
 		"REPLACE_DOCKERHUB_REGISTRY_ID", "11", "REPLACE_APP_REGISTRY_ID", "12",
 		"REPLACE_S3_ENDPOINT", "https://s3.example.com",
 		"REPLACE_STORAGE_ZONE", r.run().ID+"-backup", `"REPLACE_SIZE_GB"`, "5",
 		"REPLACE_ALLOWED_IPS", "192.0.2.1", "REPLACE_APP_IMAGE", "ghcr.io/example/app",
 		"REPLACE_APP_TAG", "v2", "REPLACE_APP_DIGEST", strings.Repeat("ab", 32),
-	).Replace(string(text))
+	).Replace(releaseImage.ReplaceAllLiteralString(string(text), spec.Image))
 }
 
 // configured has a zone, and a plan for an app.

@@ -63,7 +63,7 @@ ports "own certificate" 0 "{ \"type\": \"anycast\", \"ports\": [$db] }" '"TLS_CE
 # Only a version of Magic Postgres can be without a digest.
 # image NAME CODE IMAGE
 image() {
-	sed "s|bunnyway/magic-postgres:19.0-v1|$3|" "$dir/external" >"$dir/bunny.jsonc"
+	sed "s|bunnyway/magic-postgres:[^\"]*|$3|" "$dir/external" >"$dir/bunny.jsonc"
 	code=0
 	out=$(sh "$here/check.sh" "$dir" 2>&1) || code=$?
 	case "$code$out" in

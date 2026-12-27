@@ -33,6 +33,10 @@ need_commit() {
   need_format "${COMMIT:-}" '[0-9a-f]{40}' "The commit input"
 }
 
+need_source() {
+  [[ $(git -C "$SOURCE" rev-parse HEAD) == "$COMMIT" ]] || refuse "The source is from a different commit."
+}
+
 need_start() {
   [[ ${GITHUB_REPOSITORY:-} == "$REPOSITORY" ]] || refuse "This is a different repository."
   [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]] || refuse "Only a person can start this."

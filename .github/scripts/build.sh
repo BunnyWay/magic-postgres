@@ -6,7 +6,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_commit
-[[ $(git -C "$SOURCE" rev-parse HEAD) == "$COMMIT" ]] || refuse "The source is from a different commit."
+need_source
+# A release is its last candidate, so the README must already be the one of the release.
+[[ -z ${TAG:-} ]] || TAG=${TAG%.rc*} bash "$(dirname "${BASH_SOURCE[0]}")/page-text.sh" >/dev/null
 
 # An attestation contains the time, so each build would have a different ID.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1

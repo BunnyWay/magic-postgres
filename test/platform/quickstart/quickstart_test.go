@@ -38,7 +38,7 @@ func TestText(t *testing.T) {
 // texts copies what the script reads.
 func texts(t *testing.T) string {
 	repo := t.TempDir()
-	for _, name := range []string{readme, guide, hub} {
+	for _, name := range []string{readme, guide} {
 		must(0, os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o700))
 		must(0, os.WriteFile(filepath.Join(repo, name), must(os.ReadFile("../../../"+name)), 0o600))
 	}
@@ -84,7 +84,7 @@ func TestChangedText(t *testing.T) {
 		{"a different first deploy", readme, "\nbunny apps deploy\n", "\nbunny apps up\n", `does not understand "bunny apps up"`},
 		{"no TLS", readme, "sslmode=require", "sslmode=disable", `"4. Connect from your computer"`},
 		{"no version of the query", readme, "The query must show PostgreSQL 19", "Look at the query", "version of a good query is missing"},
-		{"no default of the days", hub, "| `BACKUP_DAYS` | `14` |", "| `BACKUP_DAYS` | None |", "the default of BACKUP_DAYS is missing"},
+		{"no default of the days", readme, "| `BACKUP_DAYS` | `14` |", "| `BACKUP_DAYS` | None |", "the default of BACKUP_DAYS is missing"},
 		{"two instances", readme, `"max": 1`, `"max": 2`, "not the simple form"},
 		{"no port 80", readme, `, { "public": 80, "container": 80 }`, "", "not the simple form"},
 		{"no volume", readme, `/var/lib/postgresql", "size"`, `/data", "size"`, "not the simple form"},

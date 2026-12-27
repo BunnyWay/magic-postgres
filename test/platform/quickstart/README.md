@@ -47,7 +47,7 @@ No run starts the commands of "Deploy with a template". `TestText` only compares
 - **First query:** `first_query_s` is the time from the first command to the first good query. The zone of the sidecar exists before. A slow query is no failure. The tool stops after 15 minutes without a good query, because the run then hangs.
 - **First backup:** `first_backup_s` is the time when the tool saw the backup. It looks only after the first good query, so the backup can be earlier. For the standalone app, it includes the connection from the own computer and the new zone. This time has no limit.
 - **Folder:** the deploy starts only in the new folder, and only if its `.bunny/app.json` is empty. So it changes no foreign app. Without this file, the CLI can use the app of a folder above.
-- **Days:** the line `Deletion` must show the default number of `BACKUP_DAYS` from the [page with the settings](../../../docs/docker-hub.md#settings).
+- **Days:** the line `Deletion` must show the default number of `BACKUP_DAYS` from the [README](../../../README.md#settings).
 - **Passwords:** after a change, only the new one works.
 - **Two instances:** after a change of a setting, the old and the new instance exist for about 25 seconds. `apps console` then ends with `Pass --pod`, or asks which one. The tool tries again.
 - **Restarts of the app:** the test app stops if it cannot connect. In the live runs, it connected 45 seconds to 2 minutes after the creation of the user or the change of the password.
