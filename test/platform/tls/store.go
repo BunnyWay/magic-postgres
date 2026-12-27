@@ -48,6 +48,8 @@ type state struct {
 	// Ports are the public ports of the app of the authority. Empty is an app with Postgres.
 	Ports []int    `json:"ports,omitempty"`
 	Shown []string `json:"shown,omitempty"`
+	// Long is only for the case production-renewal.
+	Long *long `json:"long,omitempty"`
 }
 
 type endpoint struct {

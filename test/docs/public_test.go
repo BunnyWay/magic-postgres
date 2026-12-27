@@ -57,8 +57,8 @@ var rules = []rule{
 	{name: "date of a run", found: regexp.MustCompile(`\b[0-9]{1,2}\.? ` + months + `\b|\b` + months + `\.? [0-9]{1,4}\b|(?:"version": ")?\b20[0-9]{2}-[0-9]{2}-[0-9]{2}|\b20[0-9]{6}[-T][0-9]{4,6}`),
 		allowed: regexp.MustCompile(`^"version"|^2025-01-31$|^2006-?01-?02`)},
 	{name: "private image", found: regexp.MustCompile(`(?i)\bghcr\.io/bunnyway/[\w./-]+|\bmagic-postgres-candidate\b|\bprivate\s+(?:test|candidate)|\bcandidate\s+image|\bthe\s+candidate\b`)},
-	{name: "old test image", found: regexp.MustCompile(`(?i)\bold(?:er)?\s+test\s+image|\bcanary\b`)},
-	// The test tools have options and fields with these names.
+	// The test tools have options and fields with the next names.
+	{name: "old test image", found: regexp.MustCompile(`(?i)\bold(?:er)?\s+test\s+image|\bcanary\b=?`), allowed: regexp.MustCompile(`^canary=$`)},
 	{name: "budget", found: regexp.MustCompile(`(?i)[-"]?\b(?:budgets?|allowances?)\b(?:-usd|")?|\b[0-9]+ USD\b`), allowed: regexp.MustCompile(`^-allowance-usd$|^"(?:budget|allowance)"$`)},
 	{name: "internal ID", found: regexp.MustCompile(`(?i)\bregistry(?:\s+ID)?["'\x60:=\s]+[0-9]+\b|\bt_[0-9a-f]{8}\b|\bfactory\b|/home/[a-z]`)},
 	// The prefix of a tool, or its invented name, is no real resource.
@@ -286,6 +286,7 @@ func TestForbiddenTexts(t *testing.T) {
 		"See [Official Postgres image](official-image.md).",
 		"Start the old volume with its old image.",
 		"Use `-registry REGISTRY_ID -allowance-usd 2`, or the field \"budget\".",
+		"start.sh acme canary=FILE",
 		"It creates one zone `mpg-ret-*`, for example `mpg-ret-abcdefghijkl`.",
 		`"registry": "REPLACE_DOCKERHUB_REGISTRY_ID"`,
 		`"S3_BUCKET": "REPLACE_STORAGE_ZONE",`,

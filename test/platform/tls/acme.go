@@ -41,6 +41,8 @@ const (
 	NoPort80 Case = "no-port-80"
 	// Renewal has a test authority in a second app, in renewal.go.
 	Renewal Case = "renewal"
+	// Long is production, and then the wait for the renewal, in long.go.
+	Long Case = "production-renewal"
 )
 
 const (
@@ -81,16 +83,19 @@ var notProvenACME = map[Case][]string{
 	Production: {notRenewed, "The access before the certificate, and a restart. The case staging proves them.", "A domain.", notDenied},
 	NoPort80:   {"A certificate of an authority.", notDenied},
 	Renewal:    {"Let's Encrypt, its limits, and the real time of a renewal: the certificates of the test authority live 5 minutes.", "A domain.", notDenied},
+	Long:       {"The access before the certificate, and a restart. The case staging proves them.", "A failed renewal. The case renewal proves it.", "A domain.", notDenied},
 }
 
 const (
-	notRenewed = "A renewal: the image renews after half of the 160 hours, and no setting makes this shorter. The case renewal has a test authority."
+	notRenewed = "A renewal: the image renews after half of the 160 hours, and no setting makes this shorter. The case renewal has a test authority, and production-renewal waits."
 	notDenied  = "The refusal of a second computer. The command run of this package proves it."
 )
 
 func (d *Driver) testACME(ctx context.Context) error {
-	if err := d.version(ctx); err != nil {
-		return err
+	if d.Case != Long { // Run did it.
+		if err := d.version(ctx); err != nil {
+			return err
+		}
 	}
 	var password, system string
 	var before map[string]string
@@ -306,6 +311,47 @@ func (d *Driver) testACME(ctx context.Context) error {
 			{"The certificate arrives without a TLS setting", func() (map[string]string, error) { return arrives(false) }},
 			closed, login, refuse,
 		})
+	case Long:
+		l := d.state.Long
+		password, before, system = d.kept.Password, l.Before, l.Before["system_id"]
+		if err := d.restored(); err != nil {
+			return err
+		}
+		return d.follow(append([]task{
+			{deploy.name, func() (map[string]string, error) {
+				if d.book.App.State == reliability.Planned {
+					return deploy.do()
+				}
+				return nil, d.until(ctx, d.Time.Ready, "live app", func() error { return d.same(ctx) })
+			}},
+			{"The certificate arrives without a TLS setting", func() (map[string]string, error) {
+				known := !began.IsZero()
+				if !known { // A process from before deployed the app.
+					began = time.Now()
+				}
+				facts, err := arrives(false)
+				if err != nil {
+					return nil, err
+				}
+				if !known {
+					delete(facts, firstCertificate)
+				}
+				return facts, d.first()
+			}},
+			{closed.name, func() (map[string]string, error) {
+				facts, err := closed.do()
+				if err != nil {
+					return nil, err
+				}
+				l.Before = map[string]string{}
+				for _, k := range []string{"system_id", "fingerprint", "started", "issued"} { // The list has the address of this computer.
+					l.Before[k] = before[k]
+				}
+				l.Renewal.First, err = moment(before["issued"])
+				return facts, err
+			}},
+			login, refuse,
+		}, d.selfRenewal(ctx, &password)...))
 	}
 	return d.follow([]task{deploy,
 		{"A client gets the self-signed certificate", func() (map[string]string, error) {
@@ -502,7 +548,7 @@ func (d *Driver) endpoint() []map[string]any {
 // production directory, so only the case for it, and the one without port 80, leave it out.
 func (d *Driver) settings() map[string]any {
 	env := map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
-	if d.Case == Production || d.Case == NoPort80 {
+	if d.Case == Production || d.Case == NoPort80 || d.Case == Long {
 		env["ALLOWED_IPS"] = d.spec.Allow
 	} else {
 		env["ACME_DIRECTORY"] = noDirectory
@@ -874,6 +920,11 @@ func (d *Driver) said(ctx context.Context, word, text string) (found []string, e
 	if err != nil || reply.Code != 0 || json.Unmarshal(reply.Out, &v) != nil {
 		return nil, errors.Join(err, platform.Plain("the log has no answer"))
 	}
+	return linesWith(v, text), nil
+}
+
+// linesWith returns the different lines with this text in all texts of an answer.
+func linesWith(v any, text string) (found []string) {
 	var walk func(any)
 	walk = func(v any) {
 		switch v := v.(type) {
@@ -894,7 +945,7 @@ func (d *Driver) said(ctx context.Context, word, text string) (found []string, e
 		}
 	}
 	walk(v)
-	return found, nil
+	return found
 }
 
 // reasons reads why requests of the image failed. The message of the image never has a text

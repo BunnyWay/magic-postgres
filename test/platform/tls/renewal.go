@@ -304,6 +304,9 @@ func (d *Driver) clean(text string) string {
 	for _, s := range d.secrets {
 		text = strings.ReplaceAll(text, s, "SECRET")
 	}
+	if d.state.Long != nil {
+		text = d.strangers(text)
+	}
 	return strings.ReplaceAll(text, d.spec.Allow, "ADDRESS")
 }
 

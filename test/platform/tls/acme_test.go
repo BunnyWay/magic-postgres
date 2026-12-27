@@ -54,7 +54,7 @@ func newAuthority(t *testing.T) (root string, sign func(signed bool, host string
 	}
 	name := func(n int64, life time.Duration, c x509.Certificate) *x509.Certificate {
 		c.SerialNumber, c.Subject = big.NewInt(n), pkix.Name{CommonName: "SIMULATED"}
-		c.NotBefore, c.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(life)
+		c.NotBefore, c.NotAfter = time.Now().Add(-min(life, time.Hour)), time.Now().Add(life)
 		return &c
 	}
 	parent := name(1, 159*time.Hour, x509.Certificate{IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign})
@@ -93,6 +93,11 @@ type acmeFake struct {
 	listens string
 	// atLook starts at the first look from outside while the image asks, or without port 80.
 	atLook func()
+	// source is the address of the client. door tells that port 80 is open in the container.
+	source string
+	door   bool
+	// more has other lines of the log.
+	more []string
 }
 
 func (f *acmeFake) app() *fakeApp { return f.apps[len(f.apps)-1] }
@@ -160,7 +165,7 @@ func logged(address string, lines []string) []object {
 	list := []object{}
 	for i, l := range lines {
 		if strings.Contains(l, u.Query().Get("search")) {
-			list = append(list, object{"logId": strconv.Itoa(i), "message": object{"log": l}})
+			list = append(list, object{"logId": strconv.Itoa(i), "timestamp": "2026-12-25T10:00:00Z", "message": object{"log": l}})
 		}
 	}
 	limit, _ := strconv.Atoi(u.Query().Get("limit"))
@@ -215,7 +220,7 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 		}
 		return reply(hunter)
 	case is("api GET") && strings.Contains(call, "/logs?"):
-		lines := []string{"[magic] - The reason: SIMULATED."}
+		lines := append([]string{"[magic] - The reason: SIMULATED."}, f.more...)
 		if !strings.Contains(f.app().ports, "80\u219280") && f.fault != "silent log" {
 			lines = append(lines, "[magic] WARNING MP614: SIMULATED", "[magic] - Add port 80 to the Anycast endpoint. SIMULATED")
 		}
@@ -239,7 +244,7 @@ func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 			out = "written=" + n[:1] + "\n"
 		} else {
 			door := "closed"
-			if f.fault == "port 80 stays open in the container" && f.issued > 0 {
+			if f.fault == "port 80 stays open in the container" && f.issued > 0 || f.door {
 				door = "open"
 			}
 			out = "system_id=" + system + "\nfingerprint=" + f.app().print() + "\nstarted=" + at(f.started) + "\nport80=" + door +
@@ -285,18 +290,18 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 			f.arrive()
 		}
 	}
-	open := f.app().allow != "" || f.fault == "open without the list" && f.issued > 0
+	open, source := f.app().allow != "" || f.fault == "open without the list" && f.issued > 0, f.source
 	f.mu.Unlock()
 	if !open {
 		return nil, refused
 	}
-	return f.fake.dial(first)(ctx, network, address)
+	return f.fake.dial(source)(ctx, network, address)
 }
 
 // newACME has the certificate that arrives later, because its authority must be known.
 func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
-	f := &acmeFake{fake: newFake(), t: t}
-	f.fault, f.production = fault, c == Production
+	f := &acmeFake{fake: newFake(), t: t, source: first}
+	f.fault, f.production = fault, c == Production || c == Long
 	name := public
 	if c == Domain {
 		name = publicName
@@ -317,8 +322,11 @@ func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 	case "port 80 of a different app", "port 80 stays open", "port 80 stays open in the container", "silent log":
 		d.Time.Ready = 3 * time.Second
 	}
-	if c == Renewal {
+	switch c {
+	case Renewal:
 		withAuthority(t, f, d)
+	case Long:
+		withWait(t, f, d)
 	}
 	return f, d
 }
@@ -379,6 +387,19 @@ func TestACME(t *testing.T) {
 			"self-signed after the restart":  "does not use the certificate",
 			"no request after the return":    "no new certificate of the authority",
 		}},
+		{Long, 9, start, both, map[string]string{
+			"no certificate":        "no certificate of the authority",
+			"never renews":          "did not renew the certificate before",
+			"same certificate":      "Postgres shows the same certificate as before the wait",
+			"late renewal":          "only after the limit",
+			"earlier certificate":   "does not start later",
+			"refused":               "verify-full refuses the new certificate",
+			"new start":             "Postgres started again for the renewal",
+			"new start in the wait": "Postgres started again during the wait",
+			"port 80 outside":       "no closed port 80",
+			"port 80 inside":        "port 80 is open in the container",
+			"new address":           "The public address of this computer is not the one",
+		}},
 	} {
 		for _, fault := range append([]string{""}, slices.Sorted(maps.Keys(x.faults))...) {
 			t.Run(string(x.is)+"/"+fault, func(t *testing.T) {
@@ -398,6 +419,13 @@ func TestACME(t *testing.T) {
 					t.Error("the run asked the authority without a way to it")
 				}
 				if fault != "" {
+					if x.is == Long {
+						for _, name := range []string{"plans.txt", "image-log.json"} {
+							if _, err := os.Stat(filepath.Join(d.dir, "evidence", name)); err != nil {
+								t.Error(err)
+							}
+						}
+					}
 					if fault == "port 80 of a different app" && f.asked > 0 {
 						t.Error("the run asked the authority without a proof of port 80")
 					}
@@ -432,6 +460,9 @@ func TestACME(t *testing.T) {
 // TestACMEStop ends the run at different moments. The cleanup must always finish.
 func TestACMEStop(t *testing.T) {
 	for _, is := range slices.Sorted(maps.Keys(notProvenACME)) {
+		if is == Long { // Its app stays: TestLongContinues.
+			continue
+		}
 		moments := []string{"bunny apps deploy", "first look", "bunny apps console"}
 		if is == Renewal {
 			moments = append(moments, "# Deploy the app with its endpoint", "# Start the authority", "# The certificate renews", "# The authority stops", "# The authority comes back")
