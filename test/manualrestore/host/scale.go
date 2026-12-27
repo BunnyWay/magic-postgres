@@ -279,7 +279,7 @@ func (l *large) run(ctx context.Context, s *Summary) error {
 		return err
 	}
 	password, passphrase := randomHex(24), randomHex(24)
-	d.secrets = append(d.secrets, password, passphrase)
+	d.runner.Hide(password, passphrase)
 
 	d.say("Deploy the source, still without backups")
 	if err := d.deploy(ctx, source, loadEnv(), map[string]string{"SECRET_POSTGRES_PASSWORD": password}); err != nil {
@@ -670,7 +670,7 @@ func (l *large) restore(ctx context.Context, r *Resource, place string) error {
 				value, err = LogApproval(answer, r.ID, place)
 			}
 			if errors.Is(err, ErrOtherApproval) {
-				return false, fatal{err}
+				return false, fatal{Err: err}
 			}
 			if err != nil || value != "" {
 				return err == nil, err

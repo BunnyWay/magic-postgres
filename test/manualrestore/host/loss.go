@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -197,7 +196,7 @@ func (o *answers) Write(p []byte) (int, error) {
 		o.text = rest
 		text := strings.TrimSuffix(string(line), "\r")
 		if !o.began {
-			o.began = text == begin
+			o.began = text == marks.Begin()
 			continue
 		}
 		if o.err = o.stream.Line(text, at); o.err == nil && strings.HasPrefix(text, "confirmed=") {
@@ -223,21 +222,8 @@ func (o *answers) ready(long time.Duration) (bool, error) {
 // start starts a script without a wait for its end, and closes the channel then. Its
 // output goes to out.
 func (d *Driver) start(ctx context.Context, r *Resource, label, script string, out *answers) (<-chan struct{}, error) {
-	cli, ok := d.CLI.(Process)
-	if !ok {
-		return nil, stop("the writer needs a real program")
-	}
 	args, shown := d.exec(r, label, script)
-	if err := d.admit(ctx, emptyDir, args, shown); err != nil {
-		return nil, err
-	}
-	cli.Out = out
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		cli.Run(ctx, filepath.Join(d.Dir, emptyDir), args) // Only the lines count.
-	}()
-	return ended, nil
+	return d.runner.Start(ctx, emptyDir, args, shown, out)
 }
 
 // The crash -------------------------------------------------------------------
@@ -286,7 +272,7 @@ func (l *loss) crash(ctx context.Context, r *Resource) (err error) {
 		default:
 		}
 		if err != nil {
-			return false, fatal{fmt.Errorf("the writer: %w", err)}
+			return false, fatal{Err: fmt.Errorf("the writer: %w", err)}
 		}
 		return done, nil
 	})
@@ -397,7 +383,7 @@ func (l *loss) clean() error {
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(l.d.secrets, func(s string) bool { return bytes.Contains(text, []byte(s)) }) {
+		if l.d.leaks(string(text)) {
 			return errors.Join(platform.Plain("a secret was in the evidence, so the file is deleted: "+f.Name()), os.Remove(l.path(f.Name())))
 		}
 	}

@@ -8,8 +8,6 @@
 package host
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -222,12 +220,6 @@ func Plan(c Config) (string, error) {
 	}
 	b.WriteString("\n" + GapText())
 	return b.String(), nil
-}
-
-func randomHex(bytes int) string {
-	b := make([]byte, bytes)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // usable is a value that .env can have without quotes, for each reader.

@@ -1,4 +1,4 @@
-package host
+package base
 
 import (
 	"context"
@@ -38,7 +38,7 @@ func TestProcess(t *testing.T) {
 			t.Errorf("%+v started", p)
 		}
 	}
-	if _, err := (Process{Program: "/bin/sh", Home: "/"}).Run(t.Context(), "relative", nil); err == nil {
+	if _, err := (Process{Program: "/bin/sh", Home: "/"}).Run(t.Context(), ".", nil); err == nil {
 		t.Error("a relative folder")
 	}
 
@@ -87,11 +87,16 @@ func TestLongScript(t *testing.T) {
 while [ "$1" != -- ]; do shift; done; shift
 [ $(($(printf ' %q' "$@" | wc -c) + 76)) -le 1024 ] && [[ "$3" != *[[:cntrl:]]* ]] || { echo refused; exit 1; }
 echo . >>"$HOME/calls"; n=$(wc -l <"$HOME/calls")
-[ ! -e "$HOME/fail-$n" ] || exit 1
+[ ! -e "$HOME/fail-$n" ] || { echo noise; exit 1; }
 [ ! -e "$HOME/lose-$n" ] || exit 0
+[ ! -e "$HOME/hang-$n" ] || { mv "$HOME/hang-$n" "$HOME/hangs"; exec sleep 60; }
 exec "${@//\/tmp\//$HOME/}"
 `), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	cli := Process{Program: bunny, Home: dir}
+	console := func(script string) []string {
+		return []string{"apps", "console", "--id", "a", "--", "bash", "-c", script}
 	}
 	run := func(script string, marks ...string) (Reply, error, int) {
 		files, _ := filepath.Glob(filepath.Join(dir, "*-*"))
@@ -101,13 +106,13 @@ exec "${@//\/tmp\//$HOME/}"
 		for _, mark := range marks {
 			os.WriteFile(filepath.Join(dir, mark), nil, 0o600)
 		}
-		r, err := Process{Program: bunny, Home: dir}.Run(t.Context(), dir, []string{"apps", "console", "--id", "a", "--", "bash", "-c", script})
+		r, err := cli.Run(t.Context(), dir, console(script))
 		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
 		return r, err, len(calls) / 2
 	}
 	noise := strings.Builder{} // It must not become short with gzip.
 	for i := range 60 {
-		noise.WriteString(randomHex(16) + strconv.Itoa(i))
+		noise.WriteString(RandomHex(16) + strconv.Itoa(i))
 	}
 	long := "x='" + noise.String() + "'\nprintf '%s|%s' \"${#x}\" 'a\"b$HOME'; exit 7"
 	want := strconv.Itoa(noise.Len()) + `|a"b$HOME`
@@ -118,6 +123,9 @@ exec "${@//\/tmp\//$HOME/}"
 	}
 	if r, err, calls := run("echo short"); err != nil || string(r.Out) != "short\n" || calls != 1 {
 		t.Errorf("a short script: %q, %v, %d calls", r.Out, err, calls)
+	}
+	if r, err, _ := run(strings.ReplaceAll(long, "\n", "; ")); err != nil || string(r.Out) != want {
+		t.Errorf("a long script in one line: %q, %v", r.Out, err)
 	}
 	if r, err, _ := run("echo a\necho b\n"); err != nil || string(r.Out) != "a\nb\n" {
 		t.Errorf("two lines: %q, %v", r.Out, err)
@@ -130,5 +138,27 @@ exec "${@//\/tmp\//$HOME/}"
 	}
 	if r, err, _ := run(long, "lose-1"); err != nil || r.Code == 0 || r.Code == 7 || len(r.Out) > 0 {
 		t.Errorf("a part is lost: %q, %d, %v", r.Out, r.Code, err)
+	}
+	var live strings.Builder
+	cli.Out = &live
+	if _, err, _ := run(long, "fail-1"); err != nil || live.String() != want {
+		t.Errorf("the live output also has the parts: %q, %v", live.String(), err)
+	}
+	// The run ends during the second part.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	os.Remove(filepath.Join(dir, "calls"))
+	os.WriteFile(filepath.Join(dir, "hang-2"), nil, 0o600)
+	go func() {
+		defer cancel()
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(dir, "hangs")); err == nil {
+				return
+			}
+		}
+	}()
+	_, err = cli.Run(ctx, dir, console(long))
+	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); !errors.Is(err, context.Canceled) || len(calls) != 4 {
+		t.Errorf("the end of the run during a part: %v, %q", err, calls)
 	}
 }

@@ -53,7 +53,7 @@ The live tools share these parts. Use them, and do not write a copy:
 | `Target.Compare`: proves that exactly the planned app runs | `test/platform/observe.go` |
 | `Plain`: an error with only our own text. The output of the CLI can have secrets, so it never goes into an error or a log. | `test/platform/workflow.go` |
 | `Public`, `Shown`, `Digest`: names of images | `test/platform/spec.go` |
-| `Process`: runs the CLI, and sends a long script in parts | `test/manualrestore/host/cli.go` |
+| The runner: starts the CLI with a time limit, looks for secrets, asks the tool if a command is permitted, and sends a long script in parts | `test/platform/base/README.md` |
 | `Ledger`: the names of all resources, on the disk before each creation, for the cleanup | `test/platform/reliability/ledger.go` |
 
 ## Which tests to run

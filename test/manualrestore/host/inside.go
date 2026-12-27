@@ -19,14 +19,12 @@ import (
 const (
 	// Inside is the folder of the drill in both containers.
 	Inside = "/tmp/drill"
-	begin  = "@drill begin"
 	// piece is the longest part of a file in one command. With more, Process needs several
-	// commands for it: see maxLine.
+	// commands for it.
 	piece = 650
 )
 
 var (
-	ended  = regexp.MustCompile(`^@drill exit=([0-9]{1,3})\z`)
 	reason = regexp.MustCompile(`(?m)^reason=([A-Za-z0-9 .,'_=-]{1,200})$`)
 	line   = regexp.MustCompile(`^([a-z_0-9]+)=([0-9A-Za-z_:/. +-]{1,64})\z`)
 	first  = regexp.MustCompile(`(?m)^Last backup +[0-9]{8}-[0-9]{6}F\b`)
@@ -36,7 +34,7 @@ var (
 // inside runs a script in the container, and returns its output. The script and its
 // values have no secret. label is for the log.
 //
-// The exit code of the CLI is only a second sign: see framed. Without both signs, the
+// The exit code of the CLI is only a second sign: see base.Marks. Without both signs, the
 // error is unknown: the connection can end while the script still runs.
 func (d *Driver) inside(ctx context.Context, r *Resource, limit time.Duration, label, script string) (string, error) {
 	args, shown := d.exec(r, label, script)
@@ -46,16 +44,12 @@ func (d *Driver) inside(ctx context.Context, r *Resource, limit time.Duration, l
 	} else if err != nil {
 		return "", unknown{fmt.Errorf("%s: %w", label, err)}
 	}
-	_, text, ok := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), begin+"\n")
-	text = strings.TrimRight(text, "\n")
-	last := strings.LastIndex(text, "\n") + 1
-	code := ended.FindStringSubmatch(text[last:])
-	if !ok || code == nil || code[1] == "0" && reply.Code != 0 {
+	text, code, ok := marks.Read(reply)
+	if !ok {
 		return "", unknown{platform.Plain(label + ": the command did not end normally")}
 	}
-	text = text[:last]
-	if code[1] != "0" {
-		return "", platform.Plain(label + " failed with the code " + code[1] + d.why(text))
+	if code != "0" {
+		return "", platform.Plain(label + " failed with the code " + code + d.why(text))
 	}
 	return text, nil
 }

@@ -12,11 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
@@ -38,9 +38,9 @@ type Driver struct {
 	// Log gets each step and each command, but never an output.
 	Log func(string)
 
-	book    *Ledger
-	gate    *gate
-	secrets []string
+	book   *Ledger
+	gate   *gate
+	runner *base.Runner
 	// large is nil in the small drill.
 	large *large
 	// loss is nil without the crash test.
@@ -68,13 +68,6 @@ type Summary struct {
 	// Loss is only for the crash test.
 	Loss *rpo.Verdict `json:"loss,omitzero"`
 }
-
-// fatal is an error that a new look cannot change.
-type fatal struct{ error }
-
-func (f fatal) Unwrap() error { return f.error }
-
-func stop(text string) error { return fatal{platform.Plain(text)} }
 
 // Run does the drill, and always the cleanup. The end of ctx stops the drill, but
 // not the cleanup.
@@ -107,7 +100,8 @@ func (d *Driver) Run(ctx context.Context) (s Summary, err error) {
 		return s, err
 	}
 	defer unlock()
-	d.book, d.gate = newLedger(d.Config, run, d.Simulated), newGate(d.Dir, false)
+	d.book = newLedger(d.Config, run, d.Simulated)
+	d.connect(false)
 	if err := d.book.save(d.Dir); err != nil {
 		return s, err
 	}
@@ -224,7 +218,7 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 
 	d.say("Deploy the source")
 	password, passphrase := randomHex(24), randomHex(24)
-	d.secrets = append(d.secrets, password, passphrase)
+	d.runner.Hide(password, passphrase)
 	err = d.deploy(ctx, source, sourceEnv(write.endpoint, zone.Name), map[string]string{
 		"SECRET_POSTGRES_PASSWORD": password, "SECRET_BACKUP_PASSPHRASE": passphrase, "SECRET_S3_SECRET_KEY": write.secret})
 	if err != nil {
@@ -250,7 +244,7 @@ func (d *Driver) drill(ctx context.Context, f drillFiles, s *Summary) error {
 
 	d.say("Deploy the destination, only with the read-only password")
 	password = randomHex(24)
-	d.secrets = append(d.secrets, password)
+	d.runner.Hide(password)
 	err = d.deploy(ctx, destination, destinationEnv(), map[string]string{
 		"SECRET_POSTGRES_PASSWORD": password, "SECRET_DRILL_PASSPHRASE": passphrase, "SECRET_DRILL_S3_READ_KEY": read.secret})
 	if err != nil {
@@ -306,31 +300,8 @@ func (d *Driver) command(op platform.Op, r Resource) []string {
 	return c.Args()
 }
 
-// admit has all checks before a command starts.
-func (d *Driver) admit(ctx context.Context, dir string, args []string, shown string) error {
-	if len(args) == 0 {
-		return stop("a command has a wrong value")
-	}
-	if d.leaks(strings.Join(args, "\x00")) {
-		return stop("a secret must not be in a command")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := d.gate.permit(dir, args); err != nil {
-		return err
-	}
-	d.Log("bunny " + shown)
-	return nil
-}
-
 func (d *Driver) call(ctx context.Context, dir string, limit time.Duration, args []string, shown string) (Reply, error) {
-	if err := d.admit(ctx, dir, args, shown); err != nil {
-		return Reply{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	reply, err := d.CLI.Run(ctx, filepath.Join(d.Dir, dir), args)
+	reply, err := d.runner.Call(ctx, dir, limit, args, shown)
 	if err == nil {
 		d.gate.note(args, reply)
 	}
@@ -347,22 +318,11 @@ func (d *Driver) read(ctx context.Context, op platform.Op, r Resource) (Reply, e
 	return reply, err
 }
 
-// change drops the output, because it can have secrets and proves nothing. The end
-// of ctx does not cut a change that started: it could still have an effect later.
 func (d *Driver) change(ctx context.Context, dir string, args []string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	reply, err := d.call(context.WithoutCancel(ctx), dir, d.Time.Change, args, strings.Join(args, " "))
-	if err == nil && reply.Code != 0 {
-		err = platform.Plain(fmt.Sprintf("%s: the CLI ended with the code %d. Its text is not shown", strings.Join(args[:2], " "), reply.Code))
-	}
-	return err
+	return d.runner.Change(ctx, dir, d.Time.Change, args)
 }
 
-func (d *Driver) leaks(text string) bool {
-	return slices.ContainsFunc(d.secrets, func(s string) bool { return strings.Contains(text, s) })
-}
+func (d *Driver) leaks(text string) bool { return d.runner.Leaks(text) }
 
 // keep saves evidence, but never a secret.
 func (d *Driver) keep(name, text string) error {
@@ -540,7 +500,7 @@ func (d *Driver) credentials(ctx context.Context, zone *Resource, folder string,
 	endpoint, https := strings.CutPrefix(values[d.Shape.Endpoint], "https://")
 	c = credential{endpoint, values[d.Shape.Secret]}
 	if c.secret != "" {
-		d.secrets = append(d.secrets, c.secret)
+		d.runner.Hide(c.secret)
 	}
 	// A fifth line is the address of a pull zone, for example.
 	if !https || !d.book.s3(endpoint) || len(values) != 4 || values[d.Shape.Region] != strings.ToLower(region) ||
