@@ -25,6 +25,7 @@ import (
 
 // The stand-ins are this test program with a different name. A tool gives the evidence in
 // testdata, with the image that it got. It is from the last live run of this tool.
+// Only the evidence of the tracks no-volume and wrong-folder is simulated, until their first live run.
 
 func TestMain(m *testing.M) {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]

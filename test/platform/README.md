@@ -92,7 +92,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 
 | Folder | Runs of the list |
 |---|---|
-| [reliability](reliability/README.md) | Restart, sidecar, outage of S3, missing volume, events, extensions, data moves, and soak |
+| [reliability](reliability/README.md) | Restart, sidecar, outage of S3, missing volume, volume in a wrong folder, events, extensions, data moves, and soak |
 | [recoveryguard](recoveryguard/README.md) | Guard of an empty volume |
 | [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, the restore by the image, the write load, and the deletion of old backups |
 | [update](update/README.md) | Update and rollback, also after a crash and during an outage of S3 |

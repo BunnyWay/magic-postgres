@@ -1,0 +1,15 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "wrong-folder",
+ "product_refusal": "MP207: a new volume outside the database folder",
+ "ledger": {
+  "config": {
+   "track": "wrong-folder",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 1
+  }
+ }
+}

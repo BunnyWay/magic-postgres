@@ -109,6 +109,8 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 		for _, step := range d.steps {
 			if step.Facts["refusal"] != "" {
 				s.Refusal = step.Facts["refusal"] + ": a second start in the same container"
+			} else if step.Facts["refused"] != "" {
+				s.Refusal = step.Facts["refused"] + ": a new volume outside the database folder"
 			}
 		}
 		if err = errors.Join(err, left); err != nil {
@@ -145,6 +147,8 @@ func (d *Driver) test(ctx context.Context) error {
 		return d.soak(ctx)
 	case NoVolume:
 		return d.noVolume(ctx)
+	case WrongFolder:
+		return d.wrongFolder(ctx)
 	case Events:
 		return d.allEvents(ctx)
 	case Moves:
@@ -469,7 +473,11 @@ func (d *Driver) live(ctx context.Context) error {
 	if len(list) == 0 && r.Volume != "" {
 		return platform.Plain("the volume is not in the list")
 	}
-	a.Volumes = text
+	if a.Volumes = text; d.book.Config.Track == WrongFolder {
+		if a.Volumes, err = d.elsewhere(r, list, text); err != nil {
+			return err
+		}
+	}
 	want := *r
 	want.Pod = "" // A restart can give a new pod.
 	found, err := d.book.target(want).Compare(a)
@@ -494,9 +502,15 @@ func (d *Driver) noEndpoint(ctx context.Context, r *Resource) ([]byte, error) {
 }
 
 type volume struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Attached *int   `json:"attachedInstancesCount"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Attached *int    `json:"attachedInstancesCount"`
+	Size     float64 `json:"size"`
+	// Mounts has one entry for each container with the volume.
+	Mounts []struct {
+		Container string `json:"containerName"`
+		Folder    string `json:"mountPath"`
+	} `json:"mounts"`
 }
 
 func (d *Driver) volumes(ctx context.Context, r *Resource) (list []volume, text []byte, err error) {
@@ -507,8 +521,11 @@ func (d *Driver) volumes(ctx context.Context, r *Resource) (list []volume, text 
 	if json.Unmarshal(reply.Out, &list) != nil || list == nil {
 		return nil, nil, platform.Plain("the list of the volumes does not have the known form")
 	}
+	planned := d.book.volumes(r)
 	for _, v := range list {
-		if r == d.book.Hook || r == d.book.Bare || !identity.MatchString(v.ID) || v.Name != volumeName || len(list) > 1 || r.Volume != "" && v.ID != r.Volume {
+		id, ok := planned[v.Name]
+		delete(planned, v.Name) // A second volume with this name is not planned.
+		if !ok || !identity.MatchString(v.ID) || id != "" && v.ID != id {
 			return nil, nil, stop(r.Name + ": the app has a volume that is not planned, so nothing is changed")
 		}
 	}

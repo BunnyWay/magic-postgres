@@ -17,12 +17,28 @@ const (
 	volumeUnclear = "MP223"
 )
 
-// bareSettings returns bunny.jsonc of the app without a volume. All other settings are the
-// ones of the app with a volume.
+// bareSettings returns bunny.jsonc of the app without a volume for the database. All other
+// settings are the ones of the app with it.
 func (l *Ledger) bareSettings() ([]byte, []string, error) {
-	text, err := File(l.Bare.Name, object{database: object{"image": l.Config.Image, "registry": l.Config.Registry, "endpoints": []string{},
-		"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}}})
+	db := object{"image": l.Config.Image, "registry": l.Config.Registry, "endpoints": []string{},
+		"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}}
+	if l.Config.Track == WrongFolder {
+		db["volumes"] = []object{otherVolume}
+	}
+	text, err := File(l.Bare.Name, object{database: db})
 	return text, []string{"SECRET_POSTGRES_PASSWORD"}, err
+}
+
+func (d *Driver) deployBare(ctx context.Context) error {
+	settings, names, err := d.book.bareSettings()
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(filepath.Join(d.dir, bareDir))
+	if err := d.private(bareDir, settings, names, nil); err != nil {
+		return err
+	}
+	return d.create(ctx, d.book.Bare, bareDir, d.deployArgs(database))
 }
 
 // noVolume compares the logs of two apps. Only the volume is different.
@@ -45,15 +61,7 @@ func (d *Driver) noVolume(ctx context.Context) error {
 			return map[string]string{"app": d.book.App.ID, "volume": d.book.App.Volume}, err
 		}},
 		part{"Deploy one private app without a volume", func() (map[string]string, error) {
-			settings, names, err := d.book.bareSettings()
-			if err != nil {
-				return nil, err
-			}
-			defer os.RemoveAll(filepath.Join(d.dir, bareDir))
-			if err := d.private(bareDir, settings, names, nil); err != nil {
-				return nil, err
-			}
-			if err := d.create(ctx, d.book.Bare, bareDir, d.deployArgs(database)); err != nil {
+			if err := d.deployBare(ctx); err != nil {
 				return nil, err
 			}
 			return map[string]string{"app": d.book.Bare.ID, "volumes": "0"},
@@ -71,30 +79,46 @@ func (d *Driver) noVolume(ctx context.Context) error {
 	)
 }
 
-// warnings needs several good looks one after the other, because a line can be late.
+// message is a code that the log of an app must have, or must not have.
+type message struct {
+	r         *Resource
+	fact, app string // The app in the name of a fact, and in an error.
+	code      string
+	want      bool
+}
+
 func (d *Driver) warnings(ctx context.Context) (map[string]string, error) {
+	with, without := message{d.book.App, "with_volume", "with a volume", "", false}, message{d.book.Bare, "without_volume", "without a volume", "", false}
+	return d.messages(ctx, "start of both apps with the correct warnings", nil,
+		with.no(volumeMissing), with.no(volumeUnclear), with.has(starts), without.has(volumeMissing), without.has(starts))
+}
+
+func (m message) has(code string) message { m.code, m.want = code, true; return m }
+func (m message) no(code string) message  { m.code, m.want = code, false; return m }
+
+// messages needs several good looks one after the other, because a line can be late. more is
+// a part of each look.
+func (d *Driver) messages(ctx context.Context, what string, more func(facts map[string]string) error, list ...message) (map[string]string, error) {
 	facts, looks := map[string]string{}, 0
-	return facts, d.until(ctx, d.Time.Ready, "start of both apps with the correct warnings", func() (bool, error) {
+	return facts, d.until(ctx, d.Time.Ready, what, func() (bool, error) {
 		last := looks
 		looks = 0 // A failed look proves nothing.
-		for _, x := range []struct {
-			r          *Resource
-			name, code string
-			want       bool
-		}{
-			{d.book.App, "with", volumeMissing, false}, {d.book.App, "with", volumeUnclear, false}, {d.book.App, "with", starts, true},
-			{d.book.Bare, "without", volumeMissing, true}, {d.book.Bare, "without", starts, true},
-		} {
+		for _, x := range list {
 			n, err := d.says(ctx, x.r, x.code)
 			if err != nil {
 				return false, err
 			}
-			facts[x.name+"_volume_"+x.code] = strconv.Itoa(n)
+			facts[x.fact+"_"+x.code] = strconv.Itoa(n)
 			if n > 0 && !x.want {
-				return false, stop("the app " + x.name + " a volume shows " + x.code)
+				return false, stop("the app " + x.app + " shows " + x.code)
 			}
 			if n == 0 && x.want {
-				return false, platform.Plain("the app " + x.name + " a volume does not show " + x.code)
+				return false, platform.Plain("the app " + x.app + " does not show " + x.code)
+			}
+		}
+		if more != nil {
+			if err := more(facts); err != nil {
+				return false, err
 			}
 		}
 		looks = last + 1
@@ -104,16 +128,22 @@ func (d *Driver) warnings(ctx context.Context) (map[string]string, error) {
 
 // says counts the messages with this code in the log of one app, since the start of the run.
 func (d *Driver) says(ctx context.Context, r *Resource, code string) (int, error) {
+	list, err := d.search(ctx, r, code)
+	return len(list), err
+}
+
+// search returns the lines with this word in the log of one app, since the start of the run.
+func (d *Driver) search(ctx context.Context, r *Resource, word string) ([]Line, error) {
 	from, until := d.book.Began.UTC().Truncate(time.Millisecond), time.Now().UTC().Truncate(time.Millisecond)
-	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", r.ID, code, logLimit, from.Format(logTime), until.Format(logTime)),
+	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", r.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
 		"--profile", d.book.Config.Profile, "--output", "json"}
 	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	list, _, err := findLines(reply.Out, code, from, until)
+	list, _, err := findLines(reply.Out, word, from, until)
 	if err != nil || reply.Code != 0 {
-		return 0, platform.Plain("log " + code + ": the answer does not have the known form")
+		return nil, platform.Plain("log " + word + ": the answer does not have the known form")
 	}
-	return len(list), nil
+	return list, nil
 }

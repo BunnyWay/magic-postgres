@@ -140,6 +140,14 @@ func TestFaults(t *testing.T) {
 		{NoVolume, "no start", "does not show MP201"},
 		{NoVolume, "warning with a volume", "the app with a volume shows MP206"},
 		{NoVolume, "volume not clear", "the app with a volume shows MP223"},
+		{WrongFolder, "start in spite of the folder", "only at /data shows MP201"},
+		{WrongFolder, "database before the refusal", "only at /data shows MP202"},
+		{WrongFolder, "different folder", "names a different folder than /data"},
+		{WrongFolder, "no folder", "does not name the folder /data"},
+		{WrongFolder, "ready after the refusal", "only at /data is ready"},
+		{WrongFolder, "two volumes refused", "the app is not active"},
+		{WrongFolder, "warning with a volume", "with two volumes shows MP206"},
+		{WrongFolder, "no second volume", "other-data is not there as planned"},
 		{Events, "slow interval", "BACKUP_INTERVAL"},
 		{Events, "open order", "different sort order"},
 		{Events, "wrong answer", "the extension vector"},
@@ -156,13 +164,32 @@ func TestFaults(t *testing.T) {
 			f.fault = x.fault
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
-			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed":
+			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed",
+				"no folder", "two volumes refused", "no second volume":
 				d.Time.Ready = short
 			case "no arrival":
 				d.pace.event = 5 * time.Second
 			}
 			s, err := d.Run(t.Context(), root(t), config(x.track))
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || strings.Contains(err.Error(), hunter) {
+				t.Fatalf("%s %v", s.Result, err)
+			}
+			clean(t, f, d)
+		})
+	}
+}
+
+// TestRefusedApp has correct refusals in the forms that the test of the recovery guard also has.
+func TestRefusedApp(t *testing.T) {
+	for _, form := range []string{"no instance", "deploy error"} {
+		t.Run(form, func(t *testing.T) {
+			f := newFake()
+			f.fault = form
+			if form == "deploy error" {
+				f.lose = "apps deploy" // The first app exists, but the CLI has no good answer.
+			}
+			d := driver(f)
+			if s, err := d.Run(t.Context(), root(t), config(WrongFolder)); err != nil || s.Result != "pass" {
 				t.Fatalf("%s %v", s.Result, err)
 			}
 			clean(t, f, d)
@@ -253,6 +280,8 @@ func TestKilled(t *testing.T) {
 	for at, track := range map[string]Track{"apps deploy": S3Outage, "apps undeploy": Persistence, "apps console": Sidecar,
 		// Both apps exist.
 		"api GET /mc/apps/SIM2/logs": NoVolume,
+		// One app refuses, and the other one has two volumes.
+		"apps console --id SIM2": WrongFolder,
 		// The database of the soak, in the first sample.
 		"api GET /mc/apps/SIM3/logs": Soak} {
 		t.Run(at, func(t *testing.T) {

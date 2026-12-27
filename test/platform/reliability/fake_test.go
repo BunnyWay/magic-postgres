@@ -37,6 +37,7 @@ type fakeApp struct {
 	secrets          map[string]string
 	stopped          bool
 	starts           int
+	refuses          bool // It has no volume for the database, but a different one.
 
 	rows, late, looks int
 	run               string
@@ -87,10 +88,12 @@ type fakeContainer struct {
 	Env             map[string]string
 	Command         []string
 	Endpoints       []object
-	Volumes         []struct {
-		Name string
-		Size int
-	}
+	Volumes         []fakeVolume
+}
+
+type fakeVolume struct {
+	Name, Mount string
+	Size        int
 }
 
 // fake is bunny.net in memory. The recorded forms are the ones of the package host.
@@ -225,14 +228,25 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		out, _ := text(object{"error": object{"title": title, "status": 404, "detail": "Application not found", "instance": "/v3/apps/" + id}, "status": 404})
 		return out, 1
 	case is("apps volumes list"):
-		if a == nil || a.volume == "" {
+		if a == nil {
 			return "[]", 0
 		}
 		attached, instances := 1, []object{{"region": region, "status": "attached"}}
-		if a.stopped && f.fault != "attached" {
+		if a.stopped && f.fault != "attached" || a.refuses && f.fault == "no instance" {
 			attached, instances = 0, []object{}
 		}
-		return text([]object{{"id": a.volume, "name": volumeName, "size": a.containers[database].Volumes[0].Size, "attachedInstancesCount": attached, "volumeInstances": instances}})
+		list := []object{}
+		for _, v := range a.containers[database].Volumes {
+			id := a.volume
+			if v.Name != volumeName {
+				id = v.Name + "-" + a.id
+			}
+			if a.volume == "" || v.Name == volumeName || f.fault != "no second volume" {
+				list = append(list, object{"id": id, "name": v.Name, "size": v.Size, "attachedInstancesCount": attached, "volumeInstances": instances,
+					"mounts": []object{{"containerName": database, "mountPath": v.Mount}}})
+			}
+		}
+		return text(list)
 	case a == nil || a.name == "production-app":
 		return hunter, 1
 	case is("apps endpoints list"):
@@ -248,7 +262,13 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		if a.stopped {
 			status = "inactive"
 		} else {
+			if a.refuses && f.fault != "ready after the refusal" {
+				status = "progressing"
+			}
 			for range a.containers {
+				if a.refuses && f.fault == "no instance" {
+					break
+				}
 				instances = append(instances, object{"podId": a.pod()})
 			}
 		}
@@ -340,17 +360,32 @@ func (f *fake) deploy(dir string) (string, int) {
 	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
 	f.number++
 	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, containers: file.App.Containers, secrets: map[string]string{}, starts: 1}
-	if db, ok := a.containers[database]; ok && len(db.Volumes) > 0 {
+	db, ok := a.containers[database]
+	if slices.ContainsFunc(db.Volumes, func(v fakeVolume) bool { return v.Name == volumeName }) {
 		a.volume = "volume-" + a.id
 		if f.fault == "warning with a volume" {
 			a.say("WARNING MP206")
 		} else if f.fault == "volume not clear" {
 			a.say("WARNING MP223")
 		}
+	} else if len(db.Volumes) > 0 && f.fault != "start in spite of the folder" {
+		a.refuses = true
 	} else if ok && f.fault != "no warning" {
 		a.say("WARNING MP206")
 	}
-	if a.volume != "" || f.fault != "no start" {
+	if len(db.Volumes) > 1 && f.fault == "two volumes refused" {
+		a.refuses = true
+	}
+	if a.refuses {
+		if f.fault == "database before the refusal" {
+			a.say("INFO MP202")
+		}
+		a.say("REFUSED MP207")
+		a.write("[magic] Next: Move the volume to /var/lib/postgresql.")
+		if f.fault != "no folder" {
+			a.write("[magic] - The volume is at " + cmp.Or(map[string]string{"different folder": "/other"}[f.fault], otherFolder) + ".")
+		}
+	} else if a.volume != "" || f.fault != "no start" {
 		a.say("INFO MP201")
 	}
 	for line := range strings.Lines(string(env)) {

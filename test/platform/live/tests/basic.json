@@ -1,4 +1,4 @@
-{"name": "basic", "gate": 3, "about": "Sidecar, outage of S3, guard of an empty volume, warning about a missing volume", "runs": [
+{"name": "basic", "gate": 3, "about": "Sidecar, outage of S3, guard of an empty volume, warning about a missing volume, volume in a wrong folder", "runs": [
   {"name": "sidecar", "cases": ["MC-SIDECAR"], "minutes": 2, "usd": 2,
    "command": "{bin}/reliability run -track sidecar {common} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
@@ -23,5 +23,10 @@
    "command": "{bin}/reliability run -track no-volume {common} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",
-   "expect": {"result": "pass", "class": "platform", "track": "no-volume", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"}
+   "expect": {"result": "pass", "class": "platform", "track": "no-volume", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "wrong-folder", "cases": ["MC-VOLUME-WRONG-FOLDER"], "minutes": 5, "usd": 1,
+   "command": "{bin}/reliability run -track wrong-folder {common} -minutes 45 -root {runs} {program}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "*/evidence/summary.json",
+   "expect": {"result": "pass", "class": "platform", "track": "wrong-folder", "product_refusal": "MP207: a new volume outside the database folder", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"}
 ]}
