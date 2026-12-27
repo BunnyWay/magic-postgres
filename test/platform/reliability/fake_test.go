@@ -370,7 +370,8 @@ func (f *fake) deploy(dir string) (string, int) {
 		}
 	} else if len(db.Volumes) > 0 && f.fault != "start in spite of the folder" {
 		a.refuses = true
-	} else if ok && f.fault != "no warning" {
+	} else if ok && f.fault != "no warning" && f.fault != "start in spite of the folder" {
+		// A look can begin before a line is visible. So a fault writes only one forbidden code.
 		a.say("WARNING MP206")
 	}
 	if len(db.Volumes) > 1 && f.fault == "two volumes refused" {
@@ -379,6 +380,8 @@ func (f *fake) deploy(dir string) (string, int) {
 	if a.refuses {
 		if f.fault == "database before the refusal" {
 			a.say("INFO MP202")
+		} else if f.fault == "warning before the refusal" {
+			a.say("WARNING MP206")
 		}
 		a.say("REFUSED MP207")
 		a.write("[magic] Next: Move the volume to /var/lib/postgresql.")
