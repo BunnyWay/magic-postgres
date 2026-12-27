@@ -51,7 +51,7 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 
 **To add, remove, or replace a region,** change only this list. The region must have the runtime and an Anycast address. The region of its zone must have the SSD tier with S3.
 
-**The command gives the regions of the setting to the runs in turn.** `plan` shows the region of each run, and the region of its zone. `-regions PL,ES` selects a part of the setting, and cannot add a region. **Only stand-ins tested this selection.**
+**The command gives the regions of the setting to the runs in turn.** `plan` shows the region of each run, and the region of its zone. `-regions PL,ES` selects a part of the setting, and cannot add a region.
 
 - **One run has one region,** from its first deploy to its cleanup. A run that uses the evidence of a different run has its region.
 - **All regions have the same steps and the same pass criteria.** The evidence must name the region of the run.
@@ -62,7 +62,7 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 - **The root folder keeps the regions.** A later start needs no option. It refuses a different list: use a new root folder.
 - **An older run keeps its recorded region,** also if the setting does not have it. So it can continue, and its checks and its cleanup work. A record without a region is in `DE`. A new attempt uses the setting.
 
-**Not tested on the platform:** a volume of 100 GB outside of `DE`, the quick start outside of `DE`, all runs in `IT`, and the second computer in a region of the setting.
+**Tried on the platform,** with an earlier image: short runs in each region of the setting, a second computer in the next region, and an attached volume of 100 GB in each region. **Not tried in these regions:** the restores of 10 GB and 80 GB, the soak of 24 hours, and the quick start after its login from the own computer.
 
 **If the platform refuses a deploy,** no tool waits or changes the region. Start a new attempt of this run in a different region:
 
