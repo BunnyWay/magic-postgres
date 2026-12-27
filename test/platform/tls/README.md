@@ -5,7 +5,7 @@ One disposable app gets a public Anycast address for a short time. The run prove
 The package has two commands:
 
 - `tls run` proves `ALLOWED_IPS` with an own certificate and a second computer, and then the [change of this certificate](#change-of-the-own-certificate). **It passed on Magic Containers with earlier images.** A new digest needs its own run.
-- `tls acme` proves the [automatic certificate](#automatic-certificate) in five cases. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
+- `tls acme` proves the [automatic certificate](#automatic-certificate) in six cases. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
 
 ## What it proves
 
@@ -103,7 +103,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 
 ## Automatic certificate
 
-`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. No second computer is necessary. Only `renewal` has a second app. Each case is one run of the list, with its own evidence:
+`tls acme -case NAME` deploys one disposable app with its Anycast endpoint, and removes both. No second computer is necessary. Only `renewal` has a second app. Each case is one run of the list, with its own evidence. Only `production-renewal` is not in the list.
 
 | Case | Settings for TLS | Proof |
 |---|---|---|
@@ -112,6 +112,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 | `production` | None | The app of a customer gets a certificate from the production directory. The client uses the root certificates of its system. |
 | `no-port-80` | None, and only port 5432 | Postgres uses the self-signed certificate. The log says how to add port 80. The volume shows no request to an authority. |
 | `renewal` | `ACME_DIRECTORY` of a test authority, and `WEBHOOK_URL` | See [Renewal](#renewal) |
+| `production-renewal` | None | See [Renewal with Let's Encrypt](#renewal-with-lets-encrypt) |
 
 The first three cases also prove:
 
@@ -155,6 +156,47 @@ With Let's Encrypt, a renewal comes after about 80 hours, and no setting makes t
 
 **Not proven:** the real time of a renewal with Let's Encrypt.
 
+### Renewal with Let's Encrypt
+
+`production-renewal` starts as `production`, and keeps the app until the image renews the certificate by itself. This takes about 4 days.
+
+**It is not in the list of the live tests,** because the list repeats for each release. This run is necessary only for a release that changes the code for the certificate.
+
+| Step | Proof |
+|---|---|
+| Before the wait | The same as `production` |
+| Wait | One look each 10 minutes, only with commands that read |
+| New certificate | A client with `verify-full` and the root certificates of its system gets it. It has a different fingerprint and a later start. |
+| Postgres | The same start time as before the wait. Port 80 is closed, inside and outside. |
+| Login | `verify-full` and the password, with the same start time of Postgres |
+
+Make the folder one time. Then use the same command for each start:
+
+```sh
+mkdir -p -m 700 FOLDER/runs
+go build -o FOLDER/tls ./test/platform/tls/cmd/tls
+test/platform/live/start.sh acme case=production-renewal folder=FOLDER bin=FOLDER \
+  image=IMAGE registry=NUMBER public_registry=NUMBER profile=PROFILE usd=5 \
+  canary=SUMMARY_OF_PERSISTENCE staging=RESULT_OF_STAGING cli="$(command -v bunny)" home="$HOME"
+```
+
+All paths are absolute. `FOLDER` is outside of each repository. `SUMMARY_OF_PERSISTENCE` is the file from [Inputs](#inputs), number 3. `RESULT_OF_STAGING` is `evidence/acme.json` of a passed case `staging` with the same image.
+
+- **The normal time** is 80 to 88 hours: half of the life of the certificate, and a random part.
+- **The limit** is about 148 hours after the first certificate. After a failed request, Let's Encrypt can ask for a pause, and the image accepts up to 60 hours with its random part. The certificate ends after 160 hours. A renewal after the limit is a failure. Give the command 152 hours.
+- **A failed look is no failure.** The run logs it, and looks again after 10 minutes. This is also so after the renewal, where one try has about a minute. Only the limit or a wrong fact ends the run: a new start of Postgres, a different database, or no app in three looks.
+- **If the tool stops,** also after Ctrl-C or SIGTERM, **the app stays, and its ports stay open.** The same command continues with the same app. A second process with the same folder refuses to start.
+- **To end the run early,** stop the tool. Then remove the app, the volume, and the endpoint:
+
+  ```sh
+  FOLDER/tls cleanup -dir FOLDER/runs/RUN -cli "$(command -v bunny)" -home "$HOME"
+  ```
+
+- **The address of this computer must stay the same.** The list of the app has only this one, and a change of the list starts Postgres again. If the address changes, the log and `address_of_client_changed_at` show it. The looks continue, but the last login needs the old address.
+- **The result** has `renewal`: the times of the first certificate and of the renewal, each failed request with its reason, and the number of failed looks. The certificates are in `evidence/chain-first.pem` and `evidence/chain.pem`.
+- **After a failure,** the tool saves `evidence/plans.txt` and `evidence/image-log.json` before the cleanup. They have no public address except the one of the app.
+- **If the tool stops during the first deploy,** there can be no app. The next start then fails, and cleans up.
+
 ## Rules
 
 - The app of `tls run` starts private. The only command that opens its port has a fixed form, and starts one time. The app of `tls acme` has its endpoint from the start, because one command cannot add both ports.
@@ -164,7 +206,7 @@ With Let's Encrypt, a renewal comes after about 80 hours, and no setting makes t
 - `permitted` in `driver.go` has every command. All others stop the run.
 - The endpoint goes first, then the app and the volume. If the first part fails, the deletion of the app follows anyway.
 - An app is gone only after the 404 of the API for its exact ID. A failed list proves nothing.
-- Secrets are only in `private`, with mode 600, until the deployment ends.
+- Secrets are only in `private`, with mode 600, until the deployment ends. `production-renewal` keeps the password and the address of this computer there until its cleanup.
 - `log_counts` has only numbers from the log, and they never decide. They mean something only if `state` is `counted`. Only `MP607` and `MP608` decide.
 
 ## Facts of the platform
@@ -186,19 +228,20 @@ Three different apps got the same address, one after the other. So an address do
 
 ## What a pass does not prove
 
-A renewal with Let's Encrypt, a domain of a customer, CDN endpoints, other regions, load, and attacks.
+A renewal with Let's Encrypt, except for `production-renewal`, a domain of a customer, CDN endpoints, other regions, load, and attacks.
 
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/tls/...    # less than a minute, no Docker, no network
+go test -race -short ./test/platform/tls/...    # about 2 minutes, no Docker, no network
 ```
 
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
 The stand-in for the list has the recorded form.
 `TestOwnFaults` breaks the change of the certificate, one fact at a time. The scripts for the files really run, with `bash` and `openssl` of this computer.
-`TestACME` does each case, and breaks one fact at a time. `TestACMEStop` interrupts each case.
-In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production`.
+`TestACME` does each case, and breaks one fact at a time. `TestACMEStop` interrupts each case except `production-renewal`.
+`TestLong…` interrupts that one at each step, continues it, and ends it early. `TestLatestRenewal` compares its limit with the code of the image.
+In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production` and `production-renewal`.
 
 `TestRealRenewal` does the case `renewal` with real containers of one computer: complete, with a failed first request, and without a renewal. Only the CLI is a stand-in. It takes about 45 minutes, so it runs only with this variable:
 

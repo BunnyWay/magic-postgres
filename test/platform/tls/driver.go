@@ -56,6 +56,13 @@ type Driver struct {
 	unlock    func()
 	// oneMinute is shorter in a test.
 	oneMinute time.Duration
+	// kept, away, pause and latest are for the case production-renewal. away tells that this
+	// computer has a new address. Only a test sets the other two: the time between two looks,
+	// and the end of the wait.
+	kept   kept
+	away   bool
+	pause  time.Duration
+	latest func(lifetime) time.Time
 }
 
 // Results of a run. Partial means that all steps passed, but that no second computer
@@ -78,7 +85,9 @@ type Summary struct {
 	Denial   string `json:"denial_from_second_computer"`
 	SourceIP string `json:"source_ip_preserved"`
 	// Change is the change of an own certificate in files, without a stop of Postgres.
-	Change    string              `json:"certificate_change,omitzero"`
+	Change string `json:"certificate_change,omitzero"`
+	// Renewal is only for the case production-renewal.
+	Renewal   *waited             `json:"renewal,omitzero"`
 	Missing   []string            `json:"missing_inputs"`
 	Logs      LogCounts           `json:"log_counts"`
 	NotProven []string            `json:"not_proven"`
@@ -119,9 +128,9 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		return s, err
 	}
 	if d.Case != "" && notProvenACME[d.Case] == nil {
-		return s, platform.Plain("the case must be staging, domain, production, no-port-80, or renewal")
+		return s, platform.Plain("the case must be staging, domain, production, no-port-80, renewal, or production-renewal")
 	}
-	if d.Case == Production {
+	if d.Case == Production || d.Case == Long {
 		if err := spec.staged(d.Class); err != nil {
 			return s, err
 		}
@@ -131,19 +140,41 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			return s, err
 		}
 	}
-	if d.dir, d.book, d.state, err = reserve(root, spec, d.Class); err != nil {
-		return s, err
+	var unlock func()
+	found := false
+	if d.Case == Long {
+		if err := safeRoot(root, d.Class); err != nil {
+			return s, err
+		}
+		// Two starts at the same moment would both find no run, and make two.
+		only, err := lock(filepath.Join(root, "renewal.lock"))
+		if err != nil {
+			return s, err
+		}
+		defer only()
+		if unlock, found, err = d.resume(root, &spec); err != nil {
+			return s, err
+		}
 	}
-	d.Log("# Folder of the run: " + d.dir)
-	unlock, err := lock(filepath.Join(d.dir, "lock"))
-	if err != nil {
-		return s, err
+	if found {
+		d.Log("# Continue the run in the folder " + d.dir)
+	} else {
+		if d.dir, d.book, d.state, err = reserve(root, spec, d.Class); err != nil {
+			return s, err
+		}
+		d.Log("# Folder of the run: " + d.dir)
+		if unlock, err = lock(filepath.Join(d.dir, "lock")); err != nil {
+			return s, err
+		}
 	}
 	d.spec, d.result = spec, &s
 	file, test := ResultFile, d.test
 	if d.Case != "" {
 		file, test = ACMEResultFile, d.testACME
 		d.state.ACME = true
+		if d.Case == Long && !found {
+			d.state.Long = &long{Renewal: waited{Requests: []FailedRequest{}}}
+		}
 		if err := d.saveState(); err != nil {
 			return s, err
 		}
@@ -154,7 +185,16 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	} else {
 		s.Change = "not-proven"
 	}
+	l := d.state.Long
+	if l != nil {
+		s.Passed, s.Renewal = l.Passed, &l.Renewal
+	}
 	defer func() {
+		if l != nil && l.Over == "" { // An interruption, or a panic. The app has no end yet.
+			unlock()
+			s.Result, err = Fail, errors.Join(err, d.stays())
+			return
+		}
 		// Also after a panic.
 		left := errors.Join(d.endAuthority(ctx), d.cleanup(ctx, unlock))
 		s.Cleanup, s.Endpoint, s.Ledger, s.Ended = "complete", d.state.Endpoint.End, d.book, time.Now().UTC()
@@ -179,6 +219,11 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			s.Result = Fail
 		}
 	}()
+	if l != nil {
+		// Each step has its own limit.
+		err = d.runLong(ctx, test)
+		return s, err
+	}
 	work, cancel := context.WithTimeout(ctx, time.Duration(spec.Minutes)*time.Minute)
 	defer cancel()
 	err = errors.New("the test did not end") // For a panic.
@@ -298,6 +343,10 @@ type task struct {
 
 func (d *Driver) follow(tasks []task) error {
 	for _, step := range tasks {
+		if d.state.Long != nil && slices.ContainsFunc(d.result.Passed, func(s reliability.Step) bool { return s.Name == step.name }) {
+			d.Log("# Done before: " + step.name)
+			continue
+		}
 		d.Log("# " + step.name)
 		at := time.Now()
 		facts, err := step.do()
@@ -309,6 +358,12 @@ func (d *Driver) follow(tasks []task) error {
 			return fmt.Errorf("%s: %w", step.name, err)
 		}
 		d.result.Passed = append(d.result.Passed, reliability.Step{Name: step.name, Ended: time.Now().UTC(), Seconds: time.Since(at).Seconds(), Facts: facts})
+		if d.state.Long != nil {
+			d.state.Long.Passed = d.result.Passed
+			if err := d.saveState(); err != nil {
+				d.Log("# The state is not on the disk: " + err.Error())
+			}
+		}
 	}
 	return nil
 }
@@ -603,6 +658,11 @@ func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 			return "", err
 		}
 		d.secrets = append(d.secrets, password)
+		if d.Case == Long {
+			if err := save(filepath.Join(d.dir, keptFile), kept{password, d.spec.Allow}); err != nil {
+				return "", err
+			}
+		}
 		d.state.Endpoint.State, d.state.Endpoint.Began = reliability.Creating, time.Now().UTC()
 		return password, d.start(ctx, settings, "SECRET_POSTGRES_PASSWORD="+password+"\n")
 	}

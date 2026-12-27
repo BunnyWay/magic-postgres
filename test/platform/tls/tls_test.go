@@ -139,7 +139,7 @@ func safe(t *testing.T, f *fake, d *Driver) {
 		}
 		return nil
 	})
-	for _, s := range append([]string{hunter, first, second, "PRIVATE KEY"}, d.secrets...) {
+	for _, s := range append([]string{hunter, first, second, moved, "PRIVATE KEY"}, d.secrets...) {
 		if strings.Contains(all, s) {
 			t.Error("a secret or an address of a client is in a command or in the folder")
 		}

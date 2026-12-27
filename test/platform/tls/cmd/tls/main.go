@@ -22,16 +22,19 @@ const usage = `tls plan    -spec FILE
       Checks all inputs, and shows the plan. Starts nothing.
 tls run     -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one app, OPENS ITS PORT 5432 TO THE INTERNET, and removes both.
-tls acme    -case staging|domain|production|no-port-80|renewal -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
+tls acme    -case staging|domain|production|no-port-80|renewal|production-renewal -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one app, OPENS ITS PORTS 80 AND 5432 TO THE INTERNET, and removes all. The
       image orders one certificate, and ACCEPTS THE TERMS OF LET'S ENCRYPT. Only the case
       production uses the production directory, and its specification needs the result of
       a passed case staging. no-port-80 opens only 5432, and orders nothing. renewal has a
       test authority in a second app, and OPENS ITS PORTS 14000 AND 14001.
+      production-renewal is production, and then waits about 4 days for the renewal. After
+      an interruption its APP STAYS, and the same command continues it.
 tls witness -request FILE -out FILE
       For the second computer: tries the public address without a password.
 tls cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
-      Removes what a dead run left. It creates nothing.
+      Removes what a dead run left. It creates nothing. It also ends production-renewal
+      early: stop the tool first.
 The code is 0 for a pass, 3 for a partial result, and 1 for a failure.
 `
 
@@ -80,7 +83,7 @@ func run(args []string, out, problems io.Writer) int {
 			flags.StringVar(&root, "root", "", "folder for all runs, with an absolute path and the mode 700")
 		}
 		if args[0] == "acme" {
-			flags.StringVar(&flow, "case", "", "staging, domain, production, no-port-80, or renewal")
+			flags.StringVar(&flow, "case", "", "staging, domain, production, no-port-80, renewal, or production-renewal")
 		}
 		if !parsed() {
 			return 2
