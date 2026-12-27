@@ -594,6 +594,7 @@ func TestSpace(t *testing.T) {
 
 // TestRoomScript proves that the looks continue without the driver, and only in one program.
 func TestRoomScript(t *testing.T) {
+	SkipSlow(t)
 	t.Parallel()
 	dir := t.TempDir()
 	script := strings.NewReplacer(Inside, dir, "/var/lib/postgresql", dir).Replace(RoomScript)

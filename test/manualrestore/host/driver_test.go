@@ -123,6 +123,7 @@ var number = regexp.MustCompile(`mpg-drill-[0-9a-f]{8}`)
 
 // TestOrder compares all changes with the guide, and the proofs between them.
 func TestOrder(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := start(t)
 	var ledgers []string
@@ -208,6 +209,7 @@ func TestOrder(t *testing.T) {
 
 // TestFailures breaks one thing in each run. The cleanup must still be complete.
 func TestFailures(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	second := func(f fake.Faults) func(*fake.Platform) {
 		return func(p *fake.Platform) {
@@ -272,6 +274,7 @@ func TestFailures(t *testing.T) {
 // TestRestoreFailure reads the record of a failure at the first change of the
 // cleanup. The record must have the reason, but no raw line and no secret.
 func TestRestoreFailure(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	const raw = "2026-12-24 10:00:00.000 UTC [7] FATAL:  raw-text "
 	const id = "run=00000000-0000-0000-0000-000000000001\n"
@@ -360,6 +363,7 @@ func count(p *fake.Platform, text string) (n int) {
 
 // TestJobAnswers breaks the connection to a job. No job may start two times.
 func TestJobAnswers(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	n := func(call string, n int) map[string]int { return map[string]int{call: n} }
 	for name, c := range map[string]struct {
@@ -406,6 +410,7 @@ func TestJobAnswers(t *testing.T) {
 // TestJobInterrupted ends the driver's work during a restore that hangs. The restore
 // must end before the app does.
 func TestJobInterrupted(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := start(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -438,6 +443,7 @@ func TestJobInterrupted(t *testing.T) {
 // TestProofOfDeletion has the list of the volumes that is late, and a 404 that is not
 // for the exact app.
 func TestProofOfDeletion(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := start(t)
 	p.Set(at("apps delete", fake.Faults{Linger: 4}))
@@ -474,6 +480,7 @@ func TestProofOfDeletion(t *testing.T) {
 
 // TestDeletionWithProblems loses and drops answers of the cleanup.
 func TestDeletionWithProblems(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	for _, call := range []string{"apps undeploy", "apps delete", "storage zones delete"} {
 		for _, lose := range []bool{false, true} {
@@ -527,6 +534,7 @@ func TestOtherIdentity(t *testing.T) {
 
 // TestInterrupted stops the run at each different command.
 func TestInterrupted(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := start(t)
 	if _, err := d.Run(t.Context()); err != nil {
@@ -584,6 +592,7 @@ func TestInterrupted(t *testing.T) {
 // TestKilled ends the process of the driver at the worst moments. After SIGTERM it
 // cleans up itself. After SIGKILL, a new process does it with the ledger.
 func TestKilled(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {

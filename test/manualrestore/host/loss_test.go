@@ -42,6 +42,7 @@ func quick(d *host.Driver) *host.Driver {
 const short = "without a pause of 5s. More than 1m0s is necessary"
 
 func TestLoss(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := startLoss(t)
 	s, err := d.Run(t.Context())
@@ -71,6 +72,7 @@ func TestLoss(t *testing.T) {
 }
 
 func TestLossFailures(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	for fault, c := range map[string]struct{ reason, never string }{
 		"writer ends": {"the writer", "kill -STOP"},
@@ -102,6 +104,7 @@ func TestLossFailures(t *testing.T) {
 // TestLossUnknownCrash loses the answer of the crash. It never starts again, and the
 // look shows what happened.
 func TestLossUnknownCrash(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	p, d := startLoss(t)
 	p.Set(func(p *fake.Platform) { p.Faults.Lose = map[string]int{"kill -STOP": 1} })
@@ -114,6 +117,7 @@ func TestLossUnknownCrash(t *testing.T) {
 
 // TestLossInterrupted ends the run in each step. A new process then finds nothing.
 func TestLossInterrupted(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	for _, at := range []string{"status load", "stream.sql)", "kill -STOP", "s3_last=", "apps delete --id SIM2", "status latest"} {
 		t.Run(at, func(t *testing.T) {
@@ -141,6 +145,7 @@ func TestLossInterrupted(t *testing.T) {
 
 // TestLossKilled kills the driver. Then a new process cleans up with the ledger.
 func TestLossKilled(t *testing.T) {
+	host.SkipSlow(t)
 	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
