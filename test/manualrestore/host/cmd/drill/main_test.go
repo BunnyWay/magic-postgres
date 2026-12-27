@@ -29,10 +29,10 @@ func TestCommands(t *testing.T) {
 		args, want string
 		code       int
 	}{
-		{"plan -profile default -registry 1249 -image " + image, "Dry run. Nothing starts", 0},
-		{"plan -registry 1249 -image " + image, "a value is missing", 1},
-		{"plan -profile default -registry 1249 -image postgres:19", "with a tag and a digest", 1},
-		{"plan -profile default -registry 1249 -gb 50 -image " + image, "at most", 1},
+		{"plan -profile default -registry 42 -image " + image, "Dry run. Nothing starts", 0},
+		{"plan -registry 42 -image " + image, "a value is missing", 1},
+		{"plan -profile default -registry 42 -image postgres:19", "with a tag and a digest", 1},
+		{"plan -profile default -registry 42 -gb 50 -image " + image, "at most", 1},
 		{"run", "a tag and a digest", 1},
 		{"rehearse -repo ../../../../.. -dir relative", "absolute path", 1},
 		{"cleanup -dir /nowhere", "not usable", 1},

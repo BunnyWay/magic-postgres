@@ -298,7 +298,7 @@ func TestFindLines(t *testing.T) {
 	}
 }
 
-// TestReceiverSettings has what the platform and the guard of the project factory need.
+// TestReceiverSettings checks the program and the settings of the receiver.
 func TestReceiverSettings(t *testing.T) {
 	if strings.Contains(listen, "$"+"(") {
 		t.Error("the platform can replace a part of the program")

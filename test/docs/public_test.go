@@ -200,11 +200,11 @@ func TestForbiddenTexts(t *testing.T) {
 	for _, c := range []struct{ file, kind, text string }{
 		{"README.md", "commit", "From commit `1a2b3c4`."},
 		{"docs/a.md", "commit", "The image 0123456789ab can do less."},
-		{"docs/a.md", "commit", "Tested on commit 0920654."},
+		{"docs/a.md", "commit", "Tested on commit 0765432."},
 		{"docs/a.md", "commit", "Tested on commit `1234567`."},
 		{"docs/a.md", "commit", "See https://example.com/commit/1234567."},
 		{"docs/a.md", "commit", "The revision is abcdefa."},
-		{"docs/a.md", "commit", "It passed with 0920654."},
+		{"docs/a.md", "commit", "It passed with 0765432."},
 		{"docs/a.md", "digest", "Use `name:tag@sha256:12345678…`."},
 		{"docs/a.md", "date of a run", "Measured on 5 March 2031."},
 		{"docs/a.md", "date of a run", "Measured on March 5, 2031."},

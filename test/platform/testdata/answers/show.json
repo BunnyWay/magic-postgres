@@ -9,7 +9,7 @@
       "name": "db",
       "image": "bunnyway/magic-postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "imageDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      "imageRegistryId": "1249",
+      "imageRegistryId": "42",
       "environmentVariables": [{"name": "POSTGRES_PASSWORD", "value": "hunter2"}],
       "endpoints": []
     }

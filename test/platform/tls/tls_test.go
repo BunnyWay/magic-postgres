@@ -57,7 +57,7 @@ func canary(s Spec, class string) reliability.Summary {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Profile: "SIMULATED", Registry: "1249", Minutes: 30, Allowance: 2,
+	s := Spec{Profile: "SIMULATED", Registry: "42", Minutes: 30, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32),
 		Allow: first, Publish: anycast, Witness: 10, Help: Help{write(t, addHelp), write(t, removeHelp)}}
 	return staged(t, proven(t, s, canary(s, simulated)), func(*Summary) {})

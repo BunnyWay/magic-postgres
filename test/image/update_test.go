@@ -23,8 +23,8 @@ const patience = 3 * time.Minute
 //	UPDATE_FIRST_IMAGE=REPOSITORY@sha256:OLD UPDATE_SECOND_IMAGE=REPOSITORY@sha256:NEW \
 //		go test -count=1 -v -run '^TestUpdate' ./test/image
 //
-// e8159a0 passes each change of the image, but not the last step: after a restore
-// with an approval, it refuses the newer magic-restore.json with MP409.
+// An image that knows only an older form of magic-restore.json passes each change of the
+// image, but not the last step: after a restore with an approval, it refuses with MP409.
 func updateImages(t *testing.T) (first, second string) {
 	t.Helper()
 	image, _ := build(t)

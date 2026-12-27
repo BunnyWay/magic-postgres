@@ -32,8 +32,7 @@ var onlyPorts = fmt.Sprintf("%d\u2192%d", port, port)
 
 // listed is one entry of "apps endpoints list" with --output json. A preflight on the
 // platform with the CLI 0.22.0 confirmed the fields and their kinds. The form of Ports
-// is from the source of the CLI, commit a3eca21b8e5a64266f5808d468c8d7f74a6fba27,
-// packages/cli/src/commands/apps/endpoints/list.ts.
+// is from the source of the CLI, packages/cli/src/commands/apps/endpoints/list.ts.
 //
 // A later live run recorded Type as "anycast", and Host as an IPv4 address with the public
 // port. The run accepts only this form.

@@ -9,7 +9,7 @@ import (
 const image = "bunnyway/magic-postgres:19.0-v2.rc1@sha256:abababababababababababababababababababababababababababababababab"
 
 func TestCommand(t *testing.T) {
-	good := []string{"-track", "s3-outage", "-profile", "p", "-registry", "1249", "-image", image, "-allowance-usd", "2"}
+	good := []string{"-track", "s3-outage", "-profile", "p", "-registry", "42", "-image", image, "-allowance-usd", "2"}
 	for _, x := range []struct {
 		args []string
 		code int

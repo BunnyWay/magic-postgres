@@ -194,7 +194,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		_, digest, _ := strings.Cut(a.image, "@")
 		templates := []object{{"name": database, "image": platform.Shown(a.image), "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}
 		if _, digest, _ := strings.Cut(a.app, "@"); a.app != "" {
-			templates = append(templates, object{"name": client, "image": platform.Shown(a.app), "imageDigest": digest, "imageRegistryId": "1249", "env": hunter})
+			templates = append(templates, object{"name": client, "image": platform.Shown(a.app), "imageDigest": digest, "imageRegistryId": "42", "env": hunter})
 		}
 		return text(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.pod()}},
 			"containerTemplates": templates})

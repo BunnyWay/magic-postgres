@@ -21,7 +21,7 @@ import (
 var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
-	c := Config{Track: t, Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
+	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 	switch t {
 	case Soak:

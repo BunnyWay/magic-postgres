@@ -19,7 +19,7 @@ import (
 )
 
 func config() Config {
-	return Config{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
+	return Config{Profile: "SIMULATED", Registry: "42", Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 }
 

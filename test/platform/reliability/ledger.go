@@ -389,8 +389,8 @@ func randomHex(n int) string {
 
 type object = map[string]any
 
-// File returns bunny.jsonc. The name comes first, because the guard of the project
-// factory reads it there.
+// File returns bunny.jsonc. The name comes first, so that a check of the file can read
+// it there.
 func File(name string, containers object) ([]byte, error) {
 	type app struct {
 		Name       string   `json:"name"`
