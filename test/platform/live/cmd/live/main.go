@@ -3,14 +3,12 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -93,10 +91,6 @@ func run(args []string, out, problems io.Writer) int {
 	if err := c.Check(); err != nil {
 		return fail(err)
 	}
-	// The signals stay caught during the cleanup of the tools.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
-
 	var report live.Report
 	switch args[0] {
 	case "plan":
@@ -123,7 +117,7 @@ func run(args []string, out, problems io.Writer) int {
 		if err != nil || !filepath.IsAbs(c.CLI) || !filepath.IsAbs(c.Home) {
 			return fail(errors.New("-cli and -home need absolute paths"))
 		}
-		report, err = c.Start(ctx, runs)
+		report, err = c.Run(runs)
 	}
 	if err != nil {
 		return fail(err)

@@ -64,10 +64,11 @@ func (r Report) Verdict() string {
 	return verdict
 }
 
-// open is the cost of the selected runs without a pass.
+// open is the cost of the selected runs without a pass. The cost of an attempt that continues
+// is already in USD.
 func (r Report) open(chosen []*Run) (sum float64) {
 	for _, row := range r.Rows {
-		if row.result() != passed && slices.Contains(chosen, row.Run) && r.Config.selects(row.Run) {
+		if row.result() != passed && slices.Contains(chosen, row.Run) && r.Config.selects(row.Run) && !(row.Last != nil && r.Config.continues(row.Run, row.Last)) {
 			sum += row.Run.USD
 		}
 	}
@@ -101,6 +102,8 @@ func (c Config) Table(runs []*Run) (Report, error) {
 		}
 		_, unreadable := c.text(r)
 		switch {
+		case row.Last != nil && c.continues(r, row.Last):
+			row.Note = "if no command works on it now, its resources stay, and cost money. The same command continues it"
 		case row.Last != nil && row.Last.Result != passed:
 			row.Note = strings.Join(row.Last.Problems, "; ")
 		case row.Last == nil && r.previous() && c.Previous == "":
@@ -155,9 +158,15 @@ func (r Report) Text() string {
 				values = append(values, v.Name+" "+short(v.Value))
 			}
 		}
-		result := row.result()
+		result, more := row.result(), []string{}
 		if row.Tries > 1 {
-			result += fmt.Sprintf(" (attempt %d)", row.Tries)
+			more = append(more, fmt.Sprintf("attempt %d", row.Tries))
+		}
+		if row.Last != nil && row.Last.Continued > 0 {
+			more = append(more, fmt.Sprintf("continued: %d", row.Last.Continued))
+		}
+		if len(more) > 0 {
+			result += " (" + strings.Join(more, ", ") + ")"
 		}
 		if rel, err := filepath.Rel(r.Config.Root, evidence); err == nil && !strings.HasPrefix(rel, "..") {
 			evidence = rel

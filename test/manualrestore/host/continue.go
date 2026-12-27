@@ -258,6 +258,9 @@ func (d *Driver) Continue(ctx context.Context) (s Summary, err error) {
 	if !time.Now().Before(l.report.Expires) {
 		return s, over
 	}
+	if d.suspended(ctx) {
+		return s, Suspended // Not a refusal: nobody finished the proofs.
+	}
 	if err != nil {
 		return s, fmt.Errorf("the run does not continue, and nothing is changed: %w", err)
 	}

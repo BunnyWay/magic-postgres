@@ -87,11 +87,31 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 
 ### Continue
 
-- **After an interruption,** use the same command. It first cleans up. A test that passed for this digest does not run again.
+- **After an interruption,** use the same command. A test that passed for this digest does not run again. A run of `restore-size` [continues](#after-a-restart-of-the-computer). For each other run, the command first cleans up, and then starts it again.
 - **After a change of the README, its guide, the page with the settings, or the templates,** `quick-start/readme` and `retention/default-days` run again, also with the same digest. Their old results do not count.
 - **After a failure,** read the log first. Then start this run alone: `-only basic/guard`. The table shows the number of attempts.
 - **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
-- **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works.
+- **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works. A run of `restore-size` that can continue does so instead.
+
+#### After a restart of the computer
+
+A restore needs hours, and most of its work runs in the cloud. So a run of `restore-size` keeps its resources and its progress. **They cost money until you start the command again.** Nothing starts by itself.
+
+1. Use the same repository, at the same commit. The program that continues needs the same scripts as the one of the start.
+2. Start the same `run` command, with the same options.
+3. Look at the table. `pass (continued: 1)` shows how many times the attempt continued. In its evidence, `scale.continued` and `scale.continued_in` have the count and the steps of the drill. An interruption before the first step counts only in the table.
+
+The run keeps its folder, its number, and its cost. The load does not start again.
+
+| End of the command | A run of `restore-size` | All other runs |
+|---|---|---|
+| SIGTERM or SIGHUP, for example at the end of the computer | Keeps its resources | Stops, and cleans up |
+| SIGKILL, or no power | Keeps its resources | The next start cleans up |
+| Ctrl-C | Stops, and cleans up | Stops, and cleans up |
+
+**Before it continues,** the command proves that the image, the commit, the registry, and the profile are the ones of the attempt. For 80 GB, the answer must still be `yes`. If one is different, it only cleans up the old attempt. Then the drill proves [the run, the image, and each resource](../manualrestore/host/README.md#continue-a-run).
+
+**If the drill refuses,** the command cleans up, and the attempt gets the result `interrupted`. The reason is in the log of the attempt. Read it first: only the next start makes a new attempt, with a new cost.
 
 ### Certificates
 

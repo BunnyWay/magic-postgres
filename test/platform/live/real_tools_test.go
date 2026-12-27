@@ -47,4 +47,18 @@ exec '`+r.home+`/path/bunny' "$@"
 			t.Errorf("%s:\n%s", row.Run.Key, log)
 		}
 	}
+
+	// The drill accepts the command that continues, and reads its folder.
+	list := must(r.attempts("restore-size/10gb"))
+	a := list[len(list)-1]
+	a.Result = running
+	must(0, a.save())
+	before := len(must(os.ReadFile(a.log())))
+	r.Only = []string{"restore-size/10gb"}
+	r.start(t.Context())
+	log := string(must(os.ReadFile(a.log())))[before:]
+	// The CLI killed the drill. After a refusal, the result is interrupted.
+	if a = must(r.attempts(a.Key))[len(list)-1]; a.Result != failed || a.Continued != 1 || !strings.Contains(log, "drill continue") {
+		t.Errorf("continue:\n%s", log)
+	}
 }
