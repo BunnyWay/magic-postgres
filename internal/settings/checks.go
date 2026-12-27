@@ -184,9 +184,11 @@ func webhook(v string) string {
 	return ""
 }
 
+// sortOrder lets the code of a language pass. The start refuses it with MP209,
+// but only before it creates a database.
 func sortOrder(v string) string {
 	if v != "builtin" && !languagePattern.MatchString(v) {
-		return "must be `builtin`, or a language such as `sv` or `de-AT`"
+		return "must be `builtin`. Only this value works in this version. The image refuses a language"
 	}
 	return ""
 }

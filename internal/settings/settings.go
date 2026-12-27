@@ -60,7 +60,7 @@ const (
 // All lists every setting, in the order of the tables and of ENV.
 var All = []Setting{
 	{Name: User, First: true, Default: "postgres", check: userName,
-		Help: "The user that your app connects with."},
+		Help: "The administrator of the database. Create a different user for your app."},
 	{Name: Password, First: true, DefaultText: "Generated", Secret: true, check: password,
 		Help: "The password of the user. A generated password appears in the logs one time."},
 	{Name: Database, First: true, DefaultText: "Same as the user", check: identifier,
@@ -107,7 +107,7 @@ var All = []Setting{
 	{Name: WebhookURL, First: true, Secret: true, check: webhook,
 		Help: "Receives the alerts. It must be a public address with `https://`."},
 	{Name: SortOrder, Default: "builtin", check: sortOrder,
-		Help: "The default order of text in a new database. Only `builtin` works now. The image refuses a language."},
+		Help: "The default order of text in a new database. Only `builtin` works in this version. The image refuses a language."},
 	{Name: PostgresConfig,
 		Help: "Extra lines for `postgresql.conf`."},
 }

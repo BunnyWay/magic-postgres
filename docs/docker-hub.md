@@ -30,7 +30,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 
 | Setting | Default | Description |
 |---|---|---|
-| `POSTGRES_USER` | `postgres` | The user that your app connects with. |
+| `POSTGRES_USER` | `postgres` | The administrator of the database. Create a different user for your app. |
 | `POSTGRES_PASSWORD` | Generated | The password of the user. A generated password appears in the logs one time. |
 | `POSTGRES_DB` | Same as the user | The name of the database. |
 | `S3_ENDPOINT` | None | The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`. |
@@ -55,7 +55,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `SORT_ORDER` | `builtin` | The default order of text in a new database. Only `builtin` works now. The image refuses a language. |
+| `SORT_ORDER` | `builtin` | The default order of text in a new database. Only `builtin` works in this version. The image refuses a language. |
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
 
 <!-- settings: end -->
