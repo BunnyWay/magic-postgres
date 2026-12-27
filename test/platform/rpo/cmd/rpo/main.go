@@ -16,7 +16,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
-const usage = `rpo plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-minutes 60] [-cleanup-minutes 60] [-pause-ms 200] [-hold-seconds 0]
+const usage = `rpo plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N [-region DE] [-minutes 60] [-cleanup-minutes 60] [-pause-ms 200] [-hold-seconds 0]
       Dry run: shows the names and the settings. Starts nothing.
 rpo run  (the same options) -dir NEW_FOLDER -cli /PATH/bunny -home /HOME [-repo .]
       Creates one zone and two private apps, measures the loss of a crash, removes
@@ -55,6 +55,7 @@ func run(args []string, out, problems io.Writer) int {
 			flags.StringVar(&s.Profile, "profile", "", "")
 			flags.StringVar(&s.Registry, "registry", "", "")
 			flags.StringVar(&s.Image, "image", "", "")
+			flags.StringVar((*string)(&s.Region), "region", "", "")
 			flags.IntVar(&s.Minutes, "minutes", 60, "")
 			flags.IntVar(&s.Cleanup, "cleanup-minutes", 60, "")
 			flags.IntVar(&s.PauseMS, "pause-ms", 200, "")

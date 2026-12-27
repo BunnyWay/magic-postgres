@@ -33,6 +33,7 @@ const (
 
 type fakeApp struct {
 	id, name, volume string
+	region           string
 	containers       map[string]fakeContainer
 	secrets          map[string]string
 	stopped          bool
@@ -99,11 +100,13 @@ type fakeVolume struct {
 // fake is bunny.net in memory. The recorded forms are the ones of the package host.
 // It proves nothing about the platform.
 type fake struct {
-	mu       sync.Mutex
-	apps     []*fakeApp
-	zones    map[string]string
-	number   int
-	calls    []string
+	mu     sync.Mutex
+	apps   []*fakeApp
+	zones  map[string]string
+	number int
+	calls  []string
+	// regions has the region of each deployment.
+	regions  []string
 	endpoint string
 	// fault breaks one thing. lose is a part of a command that works, but has no
 	// answer, one time. hook gets each command before it has an effect.
@@ -197,6 +200,9 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		return text(list)
 	case is("storage zones create"):
+		if !strings.Contains(call, " --region DE --tier ssd ") { // Also for apps in a different region.
+			return hunter, 1
+		}
 		f.number++
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
@@ -231,7 +237,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		if a == nil {
 			return "[]", 0
 		}
-		attached, instances := 1, []object{{"region": region, "status": "attached"}}
+		attached, instances := 1, []object{{"region": a.region, "status": "attached"}}
 		if a.stopped && f.fault != "attached" || a.refuses && f.fault == "no instance" {
 			attached, instances = 0, []object{}
 		}
@@ -240,6 +246,10 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			id := a.volume
 			if v.Name != volumeName {
 				id = v.Name + "-" + a.id
+			}
+			instances := instances
+			if v.Name != volumeName && (f.fault == "volume elsewhere" && a.refuses || f.fault == "second volume elsewhere" && !a.refuses) {
+				instances = []object{{"region": "DE", "status": "attached"}}
 			}
 			if a.volume == "" || v.Name == volumeName || f.fault != "no second volume" {
 				list = append(list, object{"id": id, "name": v.Name, "size": v.Size, "attachedInstancesCount": attached, "volumeInstances": instances,
@@ -276,7 +286,20 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 			_, digest, _ := strings.Cut(c.Image, "@")
 			containers = append(containers, object{"name": name, "image": platform.Shown(c.Image), "imageDigest": digest, "imageRegistryId": c.Registry, "env": hunter})
 		}
-		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances, "containerTemplates": containers})
+		pods := []object{}
+		if len(instances) > 0 {
+			pods = append(pods, object{"name": a.pod()})
+		}
+		allowed, runs := []string{a.region}, a.region
+		switch {
+		case f.fault == "allowed elsewhere" && a.volume == "":
+			allowed = append(allowed, "DE")
+		case f.fault == "runs elsewhere" && a.volume == "":
+			runs = "DE"
+		}
+		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances, "containerTemplates": containers,
+			"regionSettings": object{"allowedRegionIds": allowed, "requiredRegionIds": []string{a.region}},
+			"overview":       object{"regions": []object{{"region": runs, "pods": pods}}}})
 	case is("apps undeploy"):
 		if !a.stopped {
 			a.say("INFO MP215")
@@ -320,6 +343,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	var file struct {
 		App struct {
 			Name       string
+			Regions    []string
 			Containers map[string]fakeContainer
 		}
 	}
@@ -327,6 +351,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
 		return hunter, 1
 	}
+	f.regions = append(f.regions, file.App.Regions...)
 	if id, err := os.ReadFile(link); err == nil && f.fault != "second app" {
 		var saved struct{ Containers map[string]fakeContainer }
 		json.Unmarshal(id, &saved, json.MatchCaseInsensitiveNames(true))
@@ -359,7 +384,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
 	f.number++
-	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, containers: file.App.Containers, secrets: map[string]string{}, starts: 1}
+	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, region: file.App.Regions[0], containers: file.App.Containers, secrets: map[string]string{}, starts: 1}
 	db, ok := a.containers[database]
 	if slices.ContainsFunc(db.Volumes, func(v fakeVolume) bool { return v.Name == volumeName }) {
 		a.volume = "volume-" + a.id

@@ -65,7 +65,7 @@ func proof(t *testing.T, s reliability.Summary) string {
 
 func spec(t *testing.T) Spec {
 	t.Helper()
-	s := Spec{Case: Plain, Profile: "SIMULATED", Registry: "7", Minutes: 5, Allowance: 2,
+	s := Spec{Case: Plain, Profile: "SIMULATED", Registry: "7", Region: "PL", Minutes: 5, Allowance: 2,
 		Initial: image(t, "one", manifestOf("one"), "00000001"), Target: image(t, "two", manifestOf("two"), "00000002")}
 	s.Rollback = s.Initial.Name
 	return s
@@ -128,6 +128,9 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	}
 	if l, err := loadLedger(d.dir); err != nil || !l.Closed || l.App.State != reliability.Gone && l.App.State != reliability.Planned {
 		t.Errorf("the ledger is open: %v", err)
+	}
+	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
 	safe(t, f, d.dir, d.secrets)
 }

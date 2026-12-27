@@ -29,6 +29,7 @@ type object = map[string]any
 
 type fakeApp struct {
 	id, name, volume, image, registry string
+	region                            string
 	starts, rows                      int
 	run                               string
 	stopped                           bool
@@ -50,6 +51,8 @@ type fake struct {
 	zones  map[string]string
 	number int
 	calls  []string
+	// regions has the region of each deployment.
+	regions []string
 	// fault breaks one thing from the deployment number `at` on. lose is a part of a
 	// command that works, but has no answer, one time.
 	fault, lose string
@@ -148,10 +151,13 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		list := []object{}
 		for id, name := range f.zones {
 			n, _ := strconv.Atoi(id)
-			list = append(list, object{"Id": n, "Name": name, "Region": region, "PullZones": []object{}, "Password": hunter})
+			list = append(list, object{"Id": n, "Name": name, "Region": "DE", "PullZones": []object{}, "Password": hunter})
 		}
 		return text(list)
 	case is("storage zones create"):
+		if !strings.Contains(call, " --region DE --tier ssd ") { // Also for apps in a different region.
+			return hunter, 1
+		}
 		f.number++
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
@@ -180,7 +186,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		return text(object{"id": a.id, "name": a.name, "env": hunter})
 	case is("apps volumes list"):
 		list := []object{{"id": a.volume, "name": volumeName, "size": volumeGB, "attachedInstancesCount": 1,
-			"volumeInstances": []object{{"region": region, "status": "attached"}}}}
+			"volumeInstances": []object{{"region": a.region, "status": "attached"}}}}
 		if f.broken("second volume") {
 			list = append(list, object{"id": "other", "name": volumeName, "size": volumeGB})
 		}
@@ -223,6 +229,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	var file struct {
 		App struct {
 			Name       string
+			Regions    []string
 			Containers map[string]struct{ Image, Registry string }
 		}
 	}
@@ -233,6 +240,7 @@ func (f *fake) deploy(dir string) (string, int) {
 	if json.Unmarshal(settings, &file, json.MatchCaseInsensitiveNames(true)) != nil {
 		return hunter, 1
 	}
+	f.regions = append(f.regions, file.App.Regions...)
 	f.deploys++
 	db := file.App.Containers[database]
 	link := filepath.Join(dir, ".bunny", "app.json")
@@ -276,7 +284,7 @@ func (f *fake) deploy(dir string) (string, int) {
 		return hunter, 0
 	}
 	f.number++
-	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, image: db.Image, registry: db.Registry, pods: 1, app: file.App.Containers[client].Image}
+	a := &fakeApp{id: fmt.Sprintf("SIM%d", f.number), name: file.App.Name, region: file.App.Regions[0], image: db.Image, registry: db.Registry, pods: 1, app: file.App.Containers[client].Image}
 	a.volume = "volume-" + a.id
 	f.start(a)
 	f.apps = append(f.apps, a)

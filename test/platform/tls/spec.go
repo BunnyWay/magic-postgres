@@ -17,12 +17,12 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 const (
-	region     = "DE"
 	database   = "db"
 	volumeName = "postgres-data"
 	volumeGB   = 1
@@ -45,11 +45,13 @@ var NotProven = []string{
 
 // Spec is what the operator selects. It has no field for a secret.
 type Spec struct {
-	Profile   string  `json:"profile"`
-	Registry  string  `json:"registry"`
-	Image     string  `json:"image"`
-	Minutes   int     `json:"minutes"`
-	Allowance float64 `json:"allowance_usd"`
+	Profile  string `json:"profile"`
+	Registry string `json:"registry"`
+	// Region has all apps of the run.
+	Region    base.Place `json:"region,omitzero"`
+	Image     string     `json:"image"`
+	Minutes   int        `json:"minutes"`
+	Allowance float64    `json:"allowance_usd"`
 	// Canary is evidence/summary.json of a passed persistence run with this image.
 	Canary string `json:"canary"`
 	// Staging is evidence/acme.json of a passed case staging with this image. Only the case
@@ -110,7 +112,7 @@ func readFile(path string) ([]byte, error) {
 // config is the part that the package reliability knows. Its track gives the name of
 // the app, so its cleanup accepts the ledger.
 func (s Spec) config() reliability.Config {
-	return reliability.Config{Track: reliability.Persistence, Profile: s.Profile, Image: s.Image, Registry: s.Registry,
+	return reliability.Config{Track: reliability.Persistence, Profile: s.Profile, Image: s.Image, Registry: s.Registry, Region: s.Region,
 		Minutes: s.Minutes, Allowance: s.Allowance}
 }
 
@@ -222,7 +224,7 @@ func (s Spec) file(app string, endpoints any, env map[string]any) ([]byte, error
 		Scaling    object   `json:"scaling"`
 		Containers object   `json:"containers"`
 	}
-	return json.Marshal(object{"version": "2026-05-11", "app": first{app, []string{region},
+	return json.Marshal(object{"version": "2026-05-11", "app": first{app, []string{s.Region.Code()},
 		object{"min": 1, "max": 1}, object{database: object{
 			"image": s.Image, "registry": s.Registry, "endpoints": endpoints,
 			"env":     env,

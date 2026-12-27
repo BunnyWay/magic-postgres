@@ -656,7 +656,7 @@ func (d *Driver) exact(ctx context.Context) error {
 		}
 		*x.into = out
 	}
-	found, err := platform.Target{Profile: d.spec.Profile, App: a.ID, Name: a.Name, Region: region,
+	found, err := platform.Target{Profile: d.spec.Profile, App: a.ID, Name: a.Name, Region: d.spec.Region.Code(),
 		Containers: []platform.TargetContainer{{Name: database, Image: d.spec.Image, Registry: d.spec.Registry}},
 		Volume:     platform.TargetVolume{ID: a.Volume, Name: volumeName, GB: volumeGB}}.Compare(got)
 	if err != nil {

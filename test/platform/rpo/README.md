@@ -124,6 +124,8 @@ All commands go through the gate of the drill. It permits only exact commands an
 
 The limits are 60 minutes for the test, and 60 for the cleanup. `-allowance-usd` is 5 at most.
 
+`-region` has the apps: `DE` (the default), `PL`, or `ES`. The zone is always in `DE`.
+
 ## Files of a run
 
 They are in the folder `evidence` of the run. No file has a secret: the driver compares each one with all passwords of the run.

@@ -1,5 +1,6 @@
 {"name": "soak", "gate": 6, "about": "24 hours of load with webhooks", "runs": [
   {"name": "24h", "cases": ["MC-SOAK", "MC-SOAK/samples"], "minutes": 1470, "usd": 5,
+   "regions": ["DE", "PL", "ES"], "region_in": ["ledger.config.region"],
    "command": "{bin}/reliability run -track soak {common} -load-minutes 1440 -minutes 1620 -root {runs} {program} -cleanup-minutes 120",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",

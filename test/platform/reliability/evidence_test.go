@@ -143,8 +143,9 @@ func TestEvidence(t *testing.T) {
 	for track := range tracks {
 		t.Run(track, func(t *testing.T) {
 			t.Parallel()
-			d := driver(newFake())
-			if _, err := d.Run(t.Context(), root(t), config(Track(track))); err != nil {
+			d, c := driver(newFake()), config(Track(track))
+			c.Region = "" // The recorded runs did not select a region.
+			if _, err := d.Run(t.Context(), root(t), c); err != nil {
 				t.Fatal(err)
 			}
 			got := evidence(t, filepath.Join(d.dir, evidenceDir))

@@ -107,10 +107,10 @@ public() { # The specification has the address of this computer, so it does not 
   "${bunny[@]}" apps endpoints remove --help >"$folder/remove.txt"
   jq -n --arg image "$image" --arg canary "$canary" --arg allow "$(curl -4 -q -sS https://api.ipify.org)" --arg folder "$folder" \
     --arg staging "${staging:-}" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --argjson minutes "$1" --argjson limit "$limit" --argjson authority "$authority" \
-    --arg key "$(cat "$witness/public-key" 2>/dev/null)" '
+    --arg key "$(cat "$witness/public-key" 2>/dev/null)" --arg region "${region:-}" '
     {profile: $profile, registry: $registry, minutes: $limit, allowance_usd: $usd, image: $image, canary: $canary, staging: $staging,
      allow: $allow, publish: "anycast", witness_minutes: $minutes, help: {add: ($folder + "/add.txt"), remove: ($folder + "/remove.txt")}} +
-    if $authority then {authority: $authority} else {} end + if $key != "" then {witness_key: $key} else {} end' >"$spec"
+    if $authority then {authority: $authority} else {} end + if $region != "" then {region: $region} else {} end + if $key != "" then {witness_key: $key} else {} end' >"$spec"
 }
 
 # image_of NAME IMAGE CANARY makes the part of the specification for one image, with the answer of
@@ -165,15 +165,16 @@ access) access ;;
 update)
   initial=$(image_of initial "$previous" "$previous_canary")
   target=$(image_of target "$image" "$canary")
-  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" \
-    '{profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target}' >"$spec"
+  jq -n --argjson initial "$initial" --argjson target "$target" --arg profile "$profile" --arg registry "$registry" --argjson usd "$usd" --arg region "${region:-}" \
+    '{profile: $profile, registry: $registry, minutes: 60, allowance_usd: $usd, rollback: $initial.image, initial: $initial, target: $target} +
+    if $region != "" then {region: $region} else {} end' >"$spec"
   exec "$bin/update" run -case "$case" -spec "$spec" -root "$runs" -cli "$cli" -home "$home"
   ;;
 drill)
-  jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" '
+  jq --arg image "$image" --arg size "$size" --arg volume "$volume" --argjson hours "$hours" --argjson usd "$usd" --arg region "${region:-}" '
     .image = $image | .size = $size | .source_volume = $volume | .restore_volume = $volume | .max_hours = $hours |
     .budget.limit = $usd | .budget.allowance = {usd: $usd, source: "The list of the live tests"} |
-    if $size == "80GB" then .full_volume = true else . end' \
+    if $size == "80GB" then .full_volume = true else . end | if $region != "" then .region = $region else . end' \
     "$repo/test/manualrestore/host/scale.example.json" >"$spec"
   exec "$bin/drill" run -dir "$runs/run" -spec "$spec" -cli "$cli" -home "$home" -repo "$repo" -profile "$profile" -registry "$registry"
   ;;

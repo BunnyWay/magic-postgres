@@ -64,7 +64,7 @@ func liveOptions(d *host.Driver) {
 		s.AllowLarge = true
 	}
 	if s := d.Config.Loss; s != nil {
-		s.PauseMS = 200
+		s.PauseMS, s.Region = 200, "" // The live run did not select a region.
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // Row is one run in the table.
@@ -22,6 +23,8 @@ type Row struct {
 	Tries int
 	// Skipped is a run that the operator did not select, and that has no attempt with this digest.
 	Skipped bool
+	// Regions has the region of each attempt with these images.
+	Regions []base.Place
 	// Note tells why there is no pass.
 	Note string
 }
@@ -42,12 +45,15 @@ type Report struct {
 	Rows   []Row
 	// USD is the allowance of all attempts with this image. Together they are one round.
 	USD float64
+	// Waiting has the runs that the person moved to a different region, and that did not start there.
+	Waiting []string
 	// Left has attempts without the proof that their resources are gone.
 	Left []string
 }
 
 // Verdict is pass only if each selected run passed with exactly this digest, and if
-// nothing is left. A missing result is never a pass.
+// nothing is left. A missing result is never a pass, and also not a pass in the region from
+// before a move.
 func (r Report) Verdict() string {
 	verdict := passed
 	for _, row := range r.Rows {
@@ -58,7 +64,7 @@ func (r Report) Verdict() string {
 			verdict = "open"
 		}
 	}
-	if len(r.Left) > 0 && verdict == passed || len(r.Rows) == 0 {
+	if (len(r.Left) > 0 || len(r.Waiting) > 0) && verdict == passed || len(r.Rows) == 0 {
 		return "open"
 	}
 	return verdict
@@ -96,6 +102,7 @@ func (c Config) Table(runs []*Run) (Report, error) {
 			}
 			if c.latest(r, []*Attempt{a}) != nil {
 				row.Tries++
+				row.Regions = append(row.Regions, a.Region)
 			} else {
 				other = true
 			}
@@ -119,7 +126,9 @@ func (c Config) Table(runs []*Run) (Report, error) {
 		}
 		report.Rows = append(report.Rows, row)
 	}
-	return report, nil
+	var err error
+	report.Waiting, err = c.waiting(runs)
+	return report, err
 }
 
 // answer is the line with the reason for the sizes of the restore.
@@ -136,7 +145,7 @@ func (r Report) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Live tests of %s\n\nCommit `%s`. Verdict: **%s**. Allowance of this round: %s USD.\n\n", digest(r.Config.Image), r.Config.Commit, r.Verdict(), short(r.USD))
 	b.WriteString(r.Config.answer())
-	b.WriteString("| Test | Gate | Result | Measured | Digest | Ended (UTC) | Minutes | Resources gone | Evidence |\n|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Test | Gate | Result | Measured | Digest | Region | Ended (UTC) | Minutes | Resources gone | Evidence |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, row := range r.Rows {
 		sum, ended, minutes, gone, evidence, values := "", "", "", "", "", []string{}
 		if a := row.Last; a != nil {
@@ -171,10 +180,13 @@ func (r Report) Text() string {
 		if rel, err := filepath.Rel(r.Config.Root, evidence); err == nil && !strings.HasPrefix(rel, "..") {
 			evidence = rel
 		}
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %s | %s |\n", row.Run.Key, row.Run.Gate, result, strings.Join(values, ", "), sum, ended, minutes, gone, evidence)
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |\n", row.Run.Key, row.Run.Gate, result, strings.Join(values, ", "), sum, names(row.Regions), ended, minutes, gone, evidence)
 	}
 	for _, left := range r.Left {
 		fmt.Fprintf(&b, "\n**Resources can be left:** %s\n", left)
+	}
+	for _, key := range r.Waiting {
+		fmt.Fprintf(&b, "\n**Not started in %s:** %s\n", names(r.Config.Regions), key)
 	}
 	b.WriteString("\n")
 	for _, row := range r.Rows {
@@ -202,8 +214,15 @@ func (c Config) Plan(runs []*Run) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	regions, err := c.choose(runs)
+	if err != nil {
+		return "", err
+	}
+	if err := report.possible(chosen, regions); err != nil {
+		return "", err
+	}
 	var b strings.Builder
-	b.WriteString("Starts nothing. The time is the usual one, and the cost is an allowance.\n\n" + c.answer() + "| Test | State | Minutes | USD | After | How |\n|---|---|---|---|---|---|\n")
+	b.WriteString("Starts nothing. The time is the usual one, and the cost is an allowance.\n\n" + c.answer() + "| Test | State | Minutes | USD | After | How | Region |\n|---|---|---|---|---|---|---|\n")
 	end, longest := map[string]int{}, 0
 	for _, row := range report.Rows {
 		r := row.Run
@@ -214,6 +233,9 @@ func (c Config) Plan(runs []*Run) (string, error) {
 		if len(r.ByHand) > 0 {
 			how = "by hand"
 		}
+		if state == passed && regions[r].again {
+			state += ", starts again"
+		}
 		begin := 0
 		for _, key := range r.Needs {
 			begin = max(begin, end[key])
@@ -221,10 +243,10 @@ func (c Config) Plan(runs []*Run) (string, error) {
 		if end[r.Key] = begin + r.Minutes; len(r.ByHand) == 0 {
 			longest = max(longest, end[r.Key])
 		}
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s |\n", r.Key, state, r.Minutes, short(r.USD), strings.Join(r.Needs, ", "), how)
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s | %s |\n", r.Key, state, r.Minutes, short(r.USD), strings.Join(r.Needs, ", "), how, regions[r].region.Code())
 	}
 	fmt.Fprintf(&b, "\nOpen: %s USD. This round has %s USD already, and its limit is %d USD. The commands need %d minutes at least.\n",
-		short(report.open(chosen)), short(report.USD), platform.RoundLimit, longest)
+		short(report.open(chosen)+report.repeated(chosen, regions)), short(report.USD), platform.RoundLimit, longest)
 	return b.String(), nil
 }
 
@@ -255,8 +277,12 @@ func (c Config) Record(runs []*Run, key, result string, values []Measured, evide
 			return fmt.Errorf("the value %s is missing", v.Name)
 		}
 	}
+	regions, err := c.choose(runs)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC()
-	a := &Attempt{Key: key, Image: c.Image, Commit: c.Commit, Profile: c.Profile, Registry: c.Registry, Began: now, Ended: now, USD: r.USD, Result: result, Gone: gone, Evidence: evidence, Values: values, Problems: r.over(values)}
+	a := &Attempt{Key: key, Region: regions[r].region, Image: c.Image, Commit: c.Commit, Profile: c.Profile, Registry: c.Registry, Began: now, Ended: now, USD: r.USD, Result: result, Gone: gone, Evidence: evidence, Values: values, Problems: r.over(values)}
 	if len(a.Problems) > 0 {
 		a.Result = failed
 	}

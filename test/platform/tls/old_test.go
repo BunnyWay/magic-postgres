@@ -32,6 +32,7 @@ func TestOldRuns(t *testing.T) {
 				}
 			}
 			s := spec(t)
+			s.Region = "" // That form had no region.
 			f := newFake()
 			d := driver(f)
 			d.Case = Long

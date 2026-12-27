@@ -64,11 +64,14 @@ func (c Config) Check() error {
 	return c.target(Resource{ID: "check", Name: "check"}).Check()
 }
 
-// appRegion is the region of both apps. Only the run with up to 10 GB can use a
-// different one, so that it does not disturb a run in DE. The zone stays in DE.
+// appRegion is the region of both apps. Only the crash test and the run with up to 10 GB can
+// use a different one than the zone, which stays in DE.
 func (c Config) appRegion() string {
 	if c.Scale != nil {
 		return c.Scale.Region
+	}
+	if c.Loss != nil {
+		return c.Loss.Region.Code()
 	}
 	return region
 }

@@ -536,7 +536,7 @@ func (d *Driver) live(ctx context.Context) error {
 			return stop("the app has a second or a different volume")
 		}
 	}
-	found, err := platform.Target{Profile: d.spec.Profile, App: a.ID, Name: a.Name, Region: region,
+	found, err := platform.Target{Profile: d.spec.Profile, App: a.ID, Name: a.Name, Region: d.spec.Region.Code(),
 		Containers: d.spec.containers(d.image),
 		Volume:     platform.TargetVolume{ID: a.Volume, Name: volumeName, GB: volumeGB}}.Compare(got)
 	if err != nil {

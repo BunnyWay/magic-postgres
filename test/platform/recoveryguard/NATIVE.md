@@ -46,6 +46,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 "$up/nativestart" cleanup -root "$up/runs" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
+- `-region` has the apps: `DE` (the default), `PL`, or `ES`. The zone is always in `DE`.
 - The run needs two of the three places for open runs. One run of [tls](../tls/README.md) fits beside it.
 - Exit code 0 is a pass, 1 a failure, and 2 a wrong option.
 - The result is `evidence/nativestart.json` in the folder of the source.
@@ -103,6 +104,7 @@ options=(-profile default -registry REGISTRY_ID -image "$image" -allowance-usd 2
 
 - Use a separate root folder: the program `reliability` cannot read a folder with groups.
 - `-allowance-usd` is for each group.
+- `-region` has the apps: `DE` (the default), `PL`, or `ES`. The zone is always in `DE`.
 - `-group lost` runs only one group. Two commands with different groups can run at the same time.
 - `-files 900` is the number of change files for the interrupted restore. It must be long enough for the stop, which comes up to 23 seconds after the command. If the restore ends before the stop, the run fails, and asks for more.
 - Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`. Both also remove the local containers and volumes of the group `deletion`.

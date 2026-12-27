@@ -19,7 +19,7 @@ import (
 )
 
 func config() Config {
-	return Config{Profile: "SIMULATED", Registry: "42", Minutes: 5, Allowance: 2,
+	return Config{Profile: "SIMULATED", Registry: "42", Region: "ES", Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 }
 
@@ -73,6 +73,9 @@ func clean(t *testing.T, f *fake, d *Driver) {
 		if l, err := loadLedger(u.dir); err != nil || !l.Closed {
 			t.Errorf("a ledger is open: %v", err)
 		}
+	}
+	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.config.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.regions[i])
 	}
 	safe(t, f, d)
 }

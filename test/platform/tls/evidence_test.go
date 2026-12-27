@@ -115,7 +115,9 @@ func TestEvidence(t *testing.T) {
 				f, d = newACME(t, is, "")
 				sameLooks(f, d)
 			}
-			if _, err := d.Run(t.Context(), root(t), spec(t)); err != nil {
+			s := spec(t)
+			s.Region = "" // The recorded runs did not select a region.
+			if _, err := d.Run(t.Context(), root(t), s); err != nil {
 				t.Fatal(err)
 			}
 			got, want := fieldsOf(t, filepath.Join(d.dir, file)), map[string][]string{}

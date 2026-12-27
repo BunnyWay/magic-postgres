@@ -17,6 +17,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
@@ -666,6 +667,8 @@ type volume struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Attached *int   `json:"attachedInstancesCount"`
+	// Instances have the region. A free volume can have none.
+	Instances []base.Instance `json:"volumeInstances"`
 }
 
 func volumes(r *reliability.Resource, out []byte) (list []volume, err error) {

@@ -61,6 +61,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 
 | Offers | What it does |
 |---|---|
+| `Place` | The region of all apps of a run. It is in the `Setup`, so it stays the same until the cleanup. Without it, the apps are in `Region`. All zones are in `Region`. `Proves` compares it with the answer of the platform for an app, also without a volume. `Holds` compares it with a volume. |
 | `Find` | Looks for one resource in the complete account, and learns its ID |
 | `Create` | Proves that the name is free, saves the ledger, and creates. Then it waits for the ID. It never creates two times. |
 | `Begin` | Only the first part of `Create`: proves that the name is free, and saves the ledger. It is for a tool that creates with a different command. |

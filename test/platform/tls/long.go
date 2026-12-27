@@ -136,8 +136,11 @@ func (d *Driver) load(dir string, s *Spec) (open bool, err error) {
 	if book.Closed && (st.Long.Over == "" || none == nil) {
 		return false, nil
 	}
-	if want := s.config(); book.Class != d.Class || book.Config.Image != want.Image || book.Config.Registry != want.Registry || book.Config.Profile != want.Profile {
-		return false, platform.Plain("the open run has a different class, image, registry, or profile. End it first: tls cleanup -dir " + dir)
+	if s.Region == "" {
+		s.Region = book.Config.Region
+	}
+	if want := s.config(); book.Class != d.Class || book.Config.Image != want.Image || book.Config.Registry != want.Registry || book.Config.Profile != want.Profile || book.Config.Region.Code() != want.Region.Code() {
+		return false, platform.Plain("the open run has a different class, image, registry, profile, or region. End it first: tls cleanup -dir " + dir)
 	}
 	d.dir, d.book, d.state = dir, book, st
 	if st.Long.Over != "" || book.App.State == reliability.Planned {

@@ -136,6 +136,12 @@ func tool(name string, args []string) int {
 		must(0, json.Unmarshal(must(os.ReadFile(path)), &spec))
 		image, _ = spec["image"].(string)
 	}
+	region, _ := spec["region"].(string)
+	if region = cmp.Or(option("-region"), region); region != "" && mode(key) == "ignores the region" {
+		region = "DE"
+	}
+	put(filepath.Join(os.Getenv("STANDIN"), "deployed", key), region)
+	put(filepath.Join(os.Getenv("STANDIN"), "command", key), all+"\n"+string(must(json.Marshal(spec))))
 	registry, _ := spec["registry"].(string)
 	registry = cmp.Or(option("-registry"), registry)
 	previous, _ := spec["rollback"].(string)
@@ -163,7 +169,7 @@ func tool(name string, args []string) int {
 	if dir == "" {
 		dir = filepath.Join(option("-root"), option("-group"), "0123abcd")
 	}
-	put(filepath.Join(dir, "ledger.json"), string(must(json.Marshal(map[string]string{"image": image, "size": size, "registry": registry}))))
+	put(filepath.Join(dir, "ledger.json"), string(must(json.Marshal(map[string]string{"image": image, "size": size, "registry": registry, "region": region}))))
 	time.Sleep(50 * time.Millisecond)
 	switch mode(key) {
 	case "load", "long load": // Like the drill, it ends with the code 3 after SIGTERM. The long one needs SIGKILL.
@@ -209,8 +215,39 @@ func tool(name string, args []string) int {
 	}
 	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous, "REGISTRY", registry, "README_SUM", sum, "SIZE", strings.Replace(size, "GB", "000000000B", 1)).Replace(string(must(os.ReadFile(source))))
 	text = regexp.MustCompile(`\{(-[a-z-]+)\}`).ReplaceAllStringFunc(text, func(s string) string { return option(strings.Trim(s, "{}")) })
+	if region != "" {
+		text = named(key, text, region)
+	}
 	put(filepath.Join(dir, "evidence", filepath.Base(source)), text)
 	return 0
+}
+
+// named adds the region to the evidence, as a tool does if it gets one. The recorded runs did not
+// select a region.
+func named(key, text, region string) string {
+	var doc any
+	must(0, json.Unmarshal([]byte(text), &doc))
+	runs := must(List())
+	run := runs[slices.IndexFunc(runs, func(r *Run) bool { return strings.ReplaceAll(r.Key, "/", "-") == key })]
+	var set func(doc any, path []string) any
+	set = func(doc any, path []string) any {
+		if len(path) == 0 {
+			return region
+		}
+		if path[0] == "*" {
+			return []any{set(nil, path[1:]), set(nil, path[1:])}
+		}
+		fields, _ := doc.(map[string]any)
+		if fields == nil {
+			fields = map[string]any{}
+		}
+		fields[path[0]] = set(fields[path[0]], path[1:])
+		return fields
+	}
+	for _, path := range run.RegionIn {
+		doc = set(doc, strings.Split(path, "."))
+	}
+	return string(must(json.Marshal(doc)))
 }
 
 // recorded returns the file in testdata/TOOL-WORD, or in testdata/TOOL. WORD is an option or
@@ -363,6 +400,7 @@ exec "$STANDIN/bin/bunny" "$@"
 	must(0, os.CopyFS(filepath.Join(home, "testdata"), os.DirFS("testdata")))
 	t.Setenv("STANDIN", home)
 	t.Setenv("LIVE_PAUSE", "0.05")
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // With -race, each stand-in waits a second at its end.
 	t.Setenv("PATH", filepath.Join(home, "path")+":"+os.Getenv("PATH"))
 	return r
 }
