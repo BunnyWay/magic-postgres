@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -494,26 +496,205 @@ func TestInterruption(t *testing.T) {
 	}
 }
 
-// TestKill kills the command. Its tool continues, and the next start waits for it.
-func TestKill(t *testing.T) {
-	r := newRig(t)
-	r.Only = []string{"basic/sidecar"}
-	r.mode("basic-sidecar", "slow")
-	process := filepath.Join(r.home, "path", "live-process")
-	must(0, os.Symlink(must(os.Executable()), process))
-	cmd := exec.Command(process, string(must(json.Marshal(r.Config))))
+// process starts the command in its own process group, and waits for a line of its tool.
+func (r *rig) process(line string) (cmd *exec.Cmd, rest string) {
+	r.Helper()
+	path := filepath.Join(r.home, "path", "live-process")
+	must(0, os.Symlink(must(os.Executable()), path))
+	cmd = exec.Command(path, string(must(json.Marshal(r.Config))))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(0, cmd.Start())
+	r.Cleanup(func() { cmd.Process.Kill() })
+	return cmd, r.wait(line)
+}
+
+// wait returns the rest of the first call that begins with this text.
+func (r *rig) wait(line string) string {
+	r.Helper()
 	for range 3000 { // A slow host needs many seconds before the first tool starts.
-		if text, _ := os.ReadFile(filepath.Join(r.home, "calls")); len(text) > 0 {
-			break
+		text, _ := os.ReadFile(filepath.Join(r.home, "calls"))
+		for call := range strings.Lines(string(text)) {
+			if rest, ok := strings.CutPrefix(call, line); ok && strings.HasSuffix(rest, "\n") {
+				return strings.TrimSpace(rest)
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	must(0, cmd.Process.Kill())
+	r.Fatalf("no call %q", line)
+	return ""
+}
+
+// TestKill kills the command. Its tool goes on, and the next start waits for it. This is also so
+// for a run that could continue.
+func TestKill(t *testing.T) {
+	for key, name := range map[string]string{"basic/sidecar": "basic-sidecar", "restore-size/2gb": "restore-size-2gb"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.Only = []string{key}
+			r.mode(name, "slow")
+			cmd, _ := r.process("start ")
+			must(0, cmd.Process.Kill())
+			cmd.Wait()
+			r.want(r.start(t.Context()), "open", map[string]string{key: passed})
+			if got := strings.Join(r.calls(), ", "); got != "start "+name+", end "+name+", cleanup "+name {
+				t.Errorf("got %s", got)
+			}
+		})
+	}
+}
+
+const (
+	small     = sizes + "2gb"
+	smallName = "restore-size-2gb"
+)
+
+// TestContinue stops the command during the load of a restore, and starts it again. The load
+// starts one time, and the attempt and its cost count one time.
+func TestContinue(t *testing.T) {
+	const term, kill = syscall.SIGTERM, syscall.SIGKILL
+	for name, x := range map[string]struct {
+		mode       string
+		list, tool []syscall.Signal
+		stopped    []string
+	}{
+		"killed":                   {"load", []syscall.Signal{kill}, []syscall.Signal{kill}, nil},
+		"shutdown":                 {"long load", []syscall.Signal{term, kill}, []syscall.Signal{term, kill}, []string{"stopped " + smallName}},
+		"SIGTERM to the command":   {"load", []syscall.Signal{term}, nil, []string{"stopped " + smallName, "end " + smallName}},
+		"hangup":                   {"load", []syscall.Signal{syscall.SIGHUP}, nil, []string{"stopped " + smallName, "end " + smallName}},
+		"SIGTERM only to the tool": {"load", nil, []syscall.Signal{term}, []string{"stopped " + smallName, "end " + smallName}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.Only = []string{small}
+			r.mode(smallName, x.mode)
+			cmd, text := r.process("load ")
+			tool := must(strconv.Atoi(text))
+			handle := must(os.FindProcess(tool)) // Unlike the number, it never means a different process.
+			t.Cleanup(func() { handle.Kill() })
+			for i := range max(len(x.list), len(x.tool)) {
+				if i > 0 {
+					r.wait("stopped ")
+				}
+				if i < len(x.list) { // First the command: it must not see the end of the tool.
+					must(0, syscall.Kill(-cmd.Process.Pid, x.list[i]))
+				}
+				if i < len(x.tool) {
+					must(0, syscall.Kill(-tool, x.tool[i]))
+				}
+			}
+			cmd.Wait()
+			if killed := cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() == kill; killed != slices.Contains(x.list, kill) {
+				t.Fatalf("the command ended with %s", cmd.ProcessState)
+			}
+			report := must(r.Table(must(List())))
+			r.want(report, "open", map[string]string{small: running})
+			if text := report.Text(); len(report.Left) != 1 || !strings.Contains(text, "The same command continues it") {
+				t.Errorf("the table does not show the resources:\n%s", text)
+			}
+
+			r.mode(smallName, "")
+			runs := must(List())
+			run := runs[slices.IndexFunc(runs, func(o *Run) bool { return o.Key == small })]
+			usd := run.USD
+			run.USD = platform.RoundLimit // Its cost is already in the round, so a second one does not fit.
+			report = must(r.Start(t.Context(), runs))
+			r.want(report, "open", map[string]string{small: passed})
+			want := append([]string{"start " + smallName, "load " + text}, x.stopped...)
+			if got := r.calls(); !slices.Equal(got, append(want, "continue "+smallName, "end "+smallName)) {
+				t.Errorf("got %q", got)
+			}
+			if list := must(r.attempts(small)); len(list) != 1 || list[0].Gone != "evidence" || report.USD != usd || len(report.Left) > 0 {
+				t.Errorf("%d attempts, %.2f USD, left %q", len(list), report.USD, report.Left)
+			}
+			if text := report.Text(); !strings.Contains(text, "| restore-size/2gb | 4 | pass (continued: 1) |") {
+				t.Errorf("the table does not show the continue:\n%s", text)
+			}
+		})
+	}
+}
+
+// TestContinueCtrlC stops the command by hand. Then the resources do not stay.
+func TestContinueCtrlC(t *testing.T) {
+	r := newRig(t)
+	r.Only = []string{small}
+	r.mode(smallName, "load")
+	cmd, text := r.process("load ")
+	must(0, cmd.Process.Signal(os.Interrupt))
 	cmd.Wait()
-	r.want(r.start(t.Context()), "open", map[string]string{"basic/sidecar": passed})
-	if got := strings.Join(r.calls(), ", "); got != "start basic-sidecar, end basic-sidecar, cleanup basic-sidecar" {
-		t.Errorf("got %s", got)
+	report := must(r.Table(must(List())))
+	r.want(report, "open", map[string]string{small: interrupted})
+	want := []string{"start " + smallName, "load " + text, "stopped " + smallName, "end " + smallName, "cleanup " + smallName}
+	if got := r.calls(); !slices.Equal(got, want) || len(report.Left) > 0 {
+		t.Errorf("got %q, left %q", got, report.Left)
+	}
+}
+
+// dead adds an attempt whose command and tool died.
+func (r *rig) dead(key string) {
+	a := &Attempt{Key: key, Image: r.Image, Commit: r.Commit, Profile: r.Profile, Registry: r.Registry, Began: time.Now(), USD: 5, Result: running}
+	must(0, os.MkdirAll(r.Root, 0o700))
+	must(0, r.add(must(List()), a))
+	put(filepath.Join(a.dir, "runs", "run", "ledger.json"), `{"image": "`+r.Image+`", "size": "2GB", "registry": "7"}`)
+}
+
+func TestContinueRefused(t *testing.T) {
+	r := newRig(t)
+	r.Only = []string{small}
+	r.dead(small)
+	r.mode(smallName, "refuse")
+	report := r.start(t.Context())
+	r.want(report, "open", map[string]string{small: interrupted})
+	if got := r.calls(); !slices.Equal(got, []string{"continue " + smallName, "end " + smallName, "cleanup " + smallName}) || len(report.Left) > 0 {
+		t.Errorf("got %q, left %q", got, report.Left)
+	}
+	first := must(r.attempts(small))[0]
+	if log := string(must(os.ReadFile(first.log()))); !strings.Contains(log, "a different digest") || first.Continued != 0 ||
+		!strings.Contains(r.out.String(), first.log()) || !strings.Contains(report.Text(), "did not continue the run") {
+		t.Errorf("%+v\n%s\n%s\n%s", first, log, r.out, report.Text())
+	}
+	r.mode(smallName, "")
+	report = r.start(t.Context())
+	r.want(report, "open", map[string]string{small: passed})
+	if got := r.calls(); !slices.Equal(got, []string{"start " + smallName, "end " + smallName}) || !strings.Contains(report.Text(), "| pass (attempt 2) |") {
+		t.Errorf("got %q\n%s", got, report.Text())
+	}
+}
+
+// TestNoContinue changes one thing after the interruption. Then only the cleanup works on the old attempt.
+func TestNoContinue(t *testing.T) {
+	for name, x := range map[string]struct {
+		key    string
+		change func(*rig)
+	}{
+		"nothing":            {small, func(r *rig) {}},
+		"image":              {small, func(r *rig) { r.Image = hub("19.0-v2.rc2") }},
+		"commit":             {small, func(r *rig) { r.Commit = strings.Repeat("2", 40) }},
+		"registry":           {small, func(r *rig) { r.Registry, r.PublicRegistry = "8", "8" }},
+		"profile":            {small, func(r *rig) { r.Profile = "other" }},
+		"no longer selected": {large, func(r *rig) { r.Restore80GB = &Answer{Reason: "The product did not change."} }},
+		"a different test":   {"basic/sidecar", func(r *rig) {}},
+		"no ledger":          {small, func(r *rig) { must(0, os.Remove(filepath.Join(r.Root, smallName, "1", "runs", "run", "ledger.json"))) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.dead(x.key)
+			file := strings.ReplaceAll(x.key, "/", "-")
+			if r.Only = []string{x.key}; x.key == large { // -only does not permit its name with a "no".
+				r.Only = []string{"restore-size"}
+			}
+			x.change(r)
+			r.start(t.Context())
+			calls, first := r.calls(), must(r.attempts(x.key))[0]
+			if name == "nothing" {
+				if first.Result != passed || first.Continued != 1 {
+					t.Errorf("%+v %q", first, calls)
+				}
+				return
+			}
+			if slices.Contains(calls, "continue "+file) || slices.Contains(calls, "cleanup "+file) == (name == "no ledger") || first.Result != interrupted || first.Continued != 0 || first.Gone != "cleanup" {
+				t.Errorf("%+v %q", first, calls)
+			}
+		})
 	}
 }
 

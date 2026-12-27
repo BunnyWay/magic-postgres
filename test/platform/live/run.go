@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -51,6 +52,16 @@ const (
 	sizes = "restore-size/"
 	large = sizes + "80gb"
 )
+
+// Only the runs of restore-size can continue after an interruption. All others are short, and
+// start again. The drill ends with the code stays if it stopped and kept its resources.
+const (
+	continuing = "{bin}/drill continue -dir {dir} {program} -repo {repo}"
+	stays      = 3
+)
+
+// suspended is the cause of an end without a decision of a person, like in the drill.
+var suspended = errors.New("the command stops, perhaps with the computer")
 
 // Answer tells if this round has the run with 80 GB, and why. The reason is a public text.
 type Answer struct {
@@ -95,6 +106,8 @@ type Attempt struct {
 	Ended            time.Time `json:"ended,omitzero"`
 	USD              float64   `json:"allowance_usd"`
 	Result           string    `json:"result"`
+	// Continued counts the starts of the command that continues, without the refused ones.
+	Continued int `json:"continued,omitzero"`
 	// Gone tells what proved that no resource is left. Empty is no proof.
 	Gone     string     `json:"gone,omitzero"`
 	Evidence string     `json:"evidence,omitzero"`
@@ -232,6 +245,14 @@ func (c Config) account(a *Attempt) bool {
 	return a.Profile == c.Profile && a.Registry == c.Registry
 }
 
+// continues tells if the next start goes on with this attempt. Its tool must have begun, and
+// must not have its evidence yet. The tool itself then proves the run and its resources.
+func (c Config) continues(r *Run, a *Attempt) bool {
+	files, err := a.find(r.File)
+	return strings.HasPrefix(r.Key, sizes) && c.selects(r) && a.Result == running && err == nil && len(files) == 0 && len(a.ledgers()) == 1 &&
+		same(a.Image, c.Image) && a.Commit == c.Commit && c.account(a)
+}
+
 // latest returns the newest attempt with exactly these images and this registry, and with the text of today.
 func (c Config) latest(r *Run, list []*Attempt) *Attempt {
 	text, err := c.text(r)
@@ -323,6 +344,24 @@ func (s *session) log(key, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fmt.Fprintf(s.Out, "%s %s: %s\n", time.Now().UTC().Format(time.TimeOnly), key, text)
+}
+
+// Run is Start for a command. A signal stops the tools. After SIGTERM or SIGHUP, which can be
+// the end of the computer, the runs that can continue keep their resources.
+func (c Config) Run(runs []*Run) (Report, error) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) // Also during the cleanup of the tools.
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case s := <-signals:
+			cancel(map[bool]error{false: suspended}[s == os.Interrupt])
+		case <-ctx.Done():
+		}
+	}()
+	return c.Start(ctx, runs)
 }
 
 // Start starts all selected runs that did not pass yet, and writes the table. The end
@@ -492,6 +531,9 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 		return false, err
 	}
 	for _, a := range list {
+		if s.continues(r, a) {
+			return s.resume(ctx, r, a, held)
+		}
 		if a.Result == running { // Its process died, and nobody knows how its tool ended.
 			s.log(r.Key, "clean up after a dead start")
 			a.Result, a.Ended = interrupted, time.Now().UTC()
@@ -543,9 +585,52 @@ func (s *session) one(ctx context.Context, r *Run) (bool, error) {
 		s.log(r.Key, fmt.Sprintf("starts, about %d minutes. Log: %s", r.Minutes, a.log()))
 		end = s.program(ctx, args, a, held)
 	}
+	return s.finish(ctx, r, a, held, end)
+}
+
+// resume continues an attempt in its folder. The tool refuses if it ends by itself, without
+// evidence, and nobody stopped it. Then the attempt ends too.
+func (s *session) resume(ctx context.Context, r *Run, a *Attempt, held *os.File) (bool, error) {
+	args, err := s.expand(continuing, a, a.ledgers()[0])
+	a.Continued++ // On the disk before the start.
+	if err := errors.Join(err, a.save()); err != nil {
+		return false, err
+	}
+	s.log(r.Key, fmt.Sprintf("continues after an interruption. Log: %s", a.log()))
+	end := s.program(ctx, args, a, held)
+	files, _ := a.find(r.File)
+	if refused := ctx.Err() == nil && len(files) == 0 && code(end) > 0 && code(end) != stays; !refused {
+		return s.finish(ctx, r, a, held, end)
+	}
+	a.Continued--
+	a.Result, a.Ended = interrupted, time.Now().UTC()
+	a.Problems = []string{"the tool did not continue the run. The reason is in " + a.log()}
+	s.log(r.Key, a.Problems[0]+". Clean up")
+	if err := s.clean(r, a, held); err != nil {
+		return false, err
+	}
+	return false, errors.New("interrupted. The next start makes a new attempt")
+}
+
+// code is the exit code of a tool, or -1 after a signal or without a start.
+func code(end error) int {
+	if e, ok := errors.AsType[*exec.ExitError](end); ok {
+		return e.ExitCode()
+	}
+	return -1
+}
+
+// finish judges an attempt after the end of its tool, and tells if it passed.
+func (s *session) finish(ctx context.Context, r *Run, a *Attempt, held *os.File, end error) (bool, error) {
+	wrong := errors.Join(end, s.judge(r, a))
+	// The attempt stays running on the disk. Ctrl-C comes from a person, so it does not keep the resources.
+	if wrong != nil && strings.HasPrefix(r.Key, sizes) && len(a.ledgers()) > 0 &&
+		(errors.Is(context.Cause(ctx), suspended) || ctx.Err() == nil && code(end) == stays) {
+		return false, errors.New("stopped. Its resources stay, and cost money. To continue, start the same command again")
+	}
 	a.Ended, a.Result = time.Now().UTC(), passed
-	if err := errors.Join(end, s.judge(r, a)); err != nil {
-		if a.Result, a.Problems = failed, strings.Split(err.Error(), "\n"); ctx.Err() != nil {
+	if wrong != nil {
+		if a.Result, a.Problems = failed, strings.Split(wrong.Error(), "\n"); ctx.Err() != nil {
 			a.Result = interrupted
 		}
 		a.Gone = "" // The tool did not end well, so its own word is not enough.
@@ -568,6 +653,17 @@ func (a *Attempt) find(pattern string) ([]string, error) {
 		files[i] = filepath.Join(runs, f)
 	}
 	return files, err
+}
+
+// ledgers returns the folders of the tool with a ledger. Each tool writes it before it creates something.
+func (a *Attempt) ledgers() (dirs []string) {
+	for _, name := range []string{"ledger.json", "zone.json"} {
+		found, _ := a.find("*/" + name)
+		for _, f := range found {
+			dirs = append(dirs, filepath.Dir(f))
+		}
+	}
+	return dirs
 }
 
 // judge reads the evidence. Without an error, the attempt has all proofs of a pass.
@@ -597,14 +693,7 @@ func (s *session) judge(r *Run, a *Attempt) error {
 func (s *session) clean(r *Run, a *Attempt, held *os.File) error {
 	dirs := []string{""}
 	if strings.Contains(r.Cleanup, "{dir}") {
-		// Each tool writes this file before it creates something.
-		dirs = nil
-		for _, name := range []string{"ledger.json", "zone.json"} {
-			found, _ := a.find("*/" + name)
-			for _, f := range found {
-				dirs = append(dirs, filepath.Dir(f))
-			}
-		}
+		dirs = a.ledgers()
 	}
 	for _, dir := range dirs {
 		args, err := s.expand(r.Cleanup, a, dir)

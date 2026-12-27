@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		if err := json.Unmarshal([]byte(args[0]), &c); err != nil {
 			panic(err)
 		}
-		if _, err := c.Start(context.Background(), must(List())); err != nil {
+		if _, err := c.Run(must(List())); err != nil {
 			panic(err)
 		}
 		os.Exit(0)
@@ -120,11 +120,19 @@ func tool(name string, args []string) int {
 		}
 		return 0
 	}
-	note("start " + key)
+	begin := map[bool]string{true: "continue", false: "start"}[args[0] == "continue"]
+	note(begin + " " + key)
 	defer note("end " + key)
+	if mode(key) == "refuse" {
+		fmt.Fprintln(os.Stderr, "drill: the run does not continue: a different digest")
+		return 1
+	}
 
-	image, spec := option("-image"), map[string]any{}
-	if path := option("-spec"); path != "" {
+	image, spec, path := option("-image"), map[string]any{}, option("-spec")
+	if begin == "continue" {
+		path = filepath.Join(option("-dir"), "ledger.json")
+	}
+	if path != "" {
 		must(0, json.Unmarshal(must(os.ReadFile(path)), &spec))
 		image, _ = spec["image"].(string)
 	}
@@ -155,9 +163,17 @@ func tool(name string, args []string) int {
 	if dir == "" {
 		dir = filepath.Join(option("-root"), option("-group"), "0123abcd")
 	}
-	put(filepath.Join(dir, "ledger.json"), "{}")
+	put(filepath.Join(dir, "ledger.json"), string(must(json.Marshal(map[string]string{"image": image, "size": size, "registry": registry}))))
 	time.Sleep(50 * time.Millisecond)
 	switch mode(key) {
+	case "load", "long load": // Like the drill, it ends with the code 3 after SIGTERM. The long one needs SIGKILL.
+		note(fmt.Sprintf("load %d", os.Getpid()))
+		<-stop.Done()
+		note("stopped " + key)
+		if mode(key) == "long load" {
+			time.Sleep(time.Minute)
+		}
+		return stays
 	case "fail", "left":
 		return 1
 	case "wait":

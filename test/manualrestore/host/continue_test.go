@@ -234,6 +234,13 @@ func TestContinueStart(t *testing.T) {
 	if !errors.Is(err, host.Suspended) || s.Cleanup != "not started" || count(p, "job.sh start load-parts") != 1 {
 		t.Errorf("%+v %v", s, err)
 	}
+	// The end of the computer during the proofs is no refusal.
+	ctx, cancel = context.WithCancelCause(t.Context())
+	p.Set(func(p *fake.Platform) { p.Hook = func(string) { cancel(host.Suspended) } })
+	if _, err := d.Continue(ctx); !errors.Is(err, host.Suspended) {
+		t.Errorf("stopped during the proofs: %v", err)
+	}
+	p.Set(func(p *fake.Platform) { p.Hook = nil })
 	if err := d.Cleanup(t.Context()); err != nil {
 		t.Error(err)
 	}
