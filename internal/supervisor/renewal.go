@@ -28,7 +28,7 @@ var checked = netip.AddrPortFrom(netip.IPv4Unspecified(), 80)
 // decides when to ask and which certificate is good. This part tells the
 // customer.
 //
-// It has no part in the access from outside. ALLOWED_IPS opens it at the start,
+// It has no part in the access from outside. The settings open it at the start,
 // and a failure of the authority, or a problem here, never closes it.
 type renewal struct {
 	manager *tlsconfig.Manager
@@ -37,8 +37,6 @@ type renewal struct {
 	// plan is nil if a problem with the volume or the account stops each request.
 	// Then the last certificate stays in use, or the self-signed one.
 	plan *acmecert.Plan
-	// open tells that ALLOWED_IPS permits connections from outside.
-	open bool
 	say  func(message.Message, ...string)
 }
 
@@ -51,11 +49,11 @@ func (nobody) Issue(context.Context, tlsconfig.Request) ([]byte, error) {
 
 // automatic plans the certificate of an authority for the public address, or for
 // the domain. It asks nobody. Until the first certificate, Postgres uses the
-// self-signed one. The answer is false without a public address.
+// self-signed one. It does nothing without a public address.
 //
 // Without port 80, or with a domain that no authority accepts, there is no renewal, so the certificate is self-signed. One of
 // the authority on the volume would stay after its end, and nobody could renew it.
-func (s *supervisor) automatic(environ []string) bool {
+func (s *supervisor) automatic(environ []string) {
 	public, ok := s.values.Public(environ)
 	if !ok {
 		var unused []string
@@ -67,7 +65,7 @@ func (s *supervisor) automatic(environ []string) bool {
 		if len(unused) > 0 {
 			s.say(message.SettingsUnused, unused...)
 		}
-		return false
+		return
 	}
 	var wrong []string
 	if public.Wrong != nil {
@@ -79,14 +77,13 @@ func (s *supervisor) automatic(environ []string) bool {
 	}
 	if len(wrong) > 0 {
 		s.say(message.CertificateImpossible, append(wrong, "Until then, Postgres uses the self-signed certificate.")...)
-		return true
+		return
 	}
-	w := &renewal{names: public.Names, issuer: nobody{}, open: s.values.IsSet(settings.AllowedIPs), say: s.say}
+	w := &renewal{names: public.Names, issuer: nobody{}, say: s.say}
 	s.outside.renewal = w
 	if err := s.authority(w); err != nil {
 		s.say(message.CertificateImpossible, reason(err))
 	}
-	return true
 }
 
 // authority connects the renewal with the authority.
@@ -159,13 +156,7 @@ func (w *renewal) run(d database) (stop func()) {
 func (w *renewal) report(e acmecert.Event) {
 	switch e.Kind {
 	case acmecert.Renewed:
-		facts := []string{shownAs(e.State)}
-		if w.open {
-			facts = append(facts, e.State.Instructions()...)
-		} else {
-			facts = append(facts, "ALLOWED_IPS is not set, so only containers in the same app can connect.")
-		}
-		w.say(message.CertificateNew, facts...)
+		w.say(message.CertificateNew, append([]string{shownAs(e.State)}, e.State.Instructions()...)...)
 	case acmecert.Failed:
 		facts := []string{reason(e.Err), "The next request to the authority is at " + e.Next.UTC().Format(time.RFC3339) + "."}
 		w.say(message.CertificateFailed, append(facts, w.unverified(e.State)...)...)
@@ -188,9 +179,6 @@ func (w *renewal) unverified(s tlsconfig.State) []string {
 		why = "The certificate of the authority ended at " + s.Ends.UTC().Format(time.RFC3339) + ". Postgres continues to use it."
 	default:
 		return nil
-	}
-	if !w.open {
-		return []string{why}
 	}
 	until := "until a new certificate arrives."
 	if w.plan == nil {

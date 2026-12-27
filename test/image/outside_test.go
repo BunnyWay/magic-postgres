@@ -229,7 +229,7 @@ func TestOutsideNeedsTLSAndPassword(t *testing.T) {
 	})
 	n.Join(d.Container, serverHost)
 	log := waitForLog(t, d, "INFO MP605")
-	contains(t, log, "INFO MP201", "- TLS: self-signed", "?sslmode=require", "BEGIN CERTIFICATE")
+	contains(t, log, "INFO MP201", "- TLS: self-signed", "?sslmode=require", "BEGIN CERTIFICATE", "- Only computers in ALLOWED_IPS can connect")
 	if strings.Contains(log, n.Four(allowedHost)) || strings.Contains(log, "MP103") {
 		t.Error("the log has the list, or says that it has no effect")
 	}
@@ -306,23 +306,141 @@ func loggedCertificate(log string) string {
 	return strings.Join(pem, "\n") + "\n"
 }
 
-// TestOutsideNeedsTheList shows that a certificate alone opens nothing.
-func TestOutsideNeedsTheList(t *testing.T) {
+// public has the variables of the platform for an app with public ports, for
+// example ":5432". Without port 80, nobody asks an authority.
+func public(env map[string]string, ports ...string) map[string]string {
+	var all []string
+	for _, p := range ports {
+		all = append(all, firstAddress+p)
+	}
+	return with(env, "BUNNYNET_MC_HOSTIP", "5.5.5.5", "BUNNYNET_MC_PUBLIC_ENDPOINTS", strings.Join(all, ","))
+}
+
+// everybody shows that each computer connects with TLS and the password, and only so.
+func (n *internet) everybody(d *Database) {
+	n.t.Helper()
+	for name, client := range map[string]*docker.Container{"first": n.allowed, "second": n.other} {
+		out, err := from(client, d, n.host(), d.Password, "sslmode=require")
+		works(n.t, name+" computer with TLS", out, err)
+		out, err = from(client, d, n.host(), d.Password, "sslmode=disable")
+		fails(n.t, name+" computer without TLS", noTLS, out, err)
+		out, err = from(client, d, n.host(), "wrong", "sslmode=require")
+		fails(n.t, name+" computer with a wrong password", badPassword, out, err)
+	}
+	if err := inPod(d, d.Password, "sslmode=require"); err != nil {
+		n.t.Errorf("in the pod with TLS: %v", err)
+	}
+	if err := inPod(d, d.Password, "sslmode=disable"); err == nil || !strings.Contains(err.Error(), noTLS) {
+		n.t.Errorf("in the pod without TLS: %v", err)
+	}
+}
+
+const openToAll = "- ALLOWED_IPS is 0.0.0.0/0, so everybody with the password can connect from outside."
+
+// TestPublicPortOpens has no setting at all, only a public port for Postgres.
+func TestPublicPortOpens(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	n := newInternet(t)
+	d := Start(t, Options{Volume: docker.Volume(t), Env: public(map[string]string{}, ":5432")})
+	n.Join(d.Container, serverHost)
+	contains(t, waitForLog(t, d, "INFO MP605"), "- TLS: self-signed", openToAll, "- To restrict it, set ALLOWED_IPS",
+		":"+d.Password+"@localhost:5432/postgres?sslmode=require")
+	n.everybody(d)
+	StandardCheck(t, d, nil)
+}
+
+// TestPublicPortWithAList reads the list from a file. ENV of the image has the
+// default at the same time.
+func TestPublicPortWithAList(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	n := newInternet(t)
+	d := Start(t, Options{Volume: docker.Volume(t), Env: public(with(normal, "ALLOWED_IPS_FILE", "/list"), ":5432"),
+		Files: map[string][]byte{"/list": []byte(n.list() + "\n")}})
+	n.Join(d.Container, serverHost)
+	log := waitForLog(t, d, "INFO MP605")
+	contains(t, log, "- Only computers in ALLOWED_IPS can connect")
+	if strings.Contains(log, openToAll) {
+		t.Error("the log says that everybody can connect")
+	}
+	out, err := from(n.allowed, d, n.host(), Password, "sslmode=require")
+	works(t, "on the list", out, err)
+	out, err = from(n.other, d, n.host(), Password, "sslmode=require")
+	fails(t, "not on the list", noRule, out, err)
+}
+
+// TestOutsideNeedsAPublicPort shows that the default opens nothing without public
+// port 5432, also with a certificate, or if the customer writes the same value.
+func TestOutsideNeedsAPublicPort(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
 	n := newInternet(t)
 	pair := newAuthority(t).valid(n)
-	d := Start(t, Options{Volume: docker.Volume(t), Env: with(normal, "TLS_CERTIFICATE", pair.pem, "TLS_KEY", pair.key)})
-	n.Join(d.Container, serverHost)
-	log := waitForLog(t, d, "INFO MP201")
-	contains(t, log, "WARNING MP609", "- TLS: none")
-	if strings.Contains(log, "MP605") || strings.Contains(log, body(pair.key)) {
-		t.Errorf("the database is open, or the key is in the log:\n%s", log)
+	for i, c := range []struct {
+		name string
+		env  map[string]string
+		says string
+	}{
+		{"own certificate", with(normal, "TLS_CERTIFICATE", pair.pem, "TLS_KEY", pair.key), "WARNING MP609"},
+		{"other public port", public(with(normal, "ALLOWED_IPS", "0.0.0.0/0"), ":6432"), "- TLS: none"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := Start(t, Options{Volume: docker.Volume(t), Env: c.env})
+			n := &internet{Network: n.Network, t: t, allowed: n.allowed, other: n.other, server: 20 + i}
+			n.Join(d.Container, n.server)
+			log := waitForLog(t, d, "INFO MP201")
+			contains(t, log, c.says, "- TLS: none", "The app has no public port 5432, and ALLOWED_IPS has its default.")
+			if strings.Contains(log, "MP605") || strings.Contains(log, body(pair.key)) {
+				t.Errorf("the database is open, or the key is in the log:\n%s", log)
+			}
+			n.closed(d)
+			if err := inPod(d, Password, "sslmode=disable"); err != nil {
+				t.Errorf("in the pod: %v", err)
+			}
+		})
 	}
+}
+
+// firstVersion is the first public version of the image. Its ALLOWED_IPS was empty.
+const firstVersion = "bunnyway/magic-postgres:19.0-v1.rc1"
+
+// TestAccessAfterAnUpdate has a volume of the first version, without settings. The
+// app works as before, until it has a public port.
+func TestAccessAfterAnUpdate(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	n := newInternet(t)
+	volume := docker.Volume(t)
+	old := Start(t, Options{Image: firstVersion, Volume: volume, Env: public(map[string]string{}, ":5432")})
+	n.Join(old.Container, serverHost)
+	old.Query("create table kept as select 7 as n")
+	n.closed(old)
+	old.Stop()
+
+	start := func(server int, env map[string]string) *Database {
+		t.Helper()
+		d := Run(t, Options{Volume: volume, Env: env})
+		d.Password = old.Password
+		d.Wait()
+		n.server = server
+		n.Join(d.Container, server)
+		if got := d.Query("select n from kept"); got != "7" {
+			t.Errorf("the table has %q", got)
+		}
+		return d
+	}
+	d := start(serverHost+1, map[string]string{})
 	n.closed(d)
-	if err := inPod(d, Password, "sslmode=disable"); err != nil {
+	if err := inPod(d, d.Password, "sslmode=disable"); err != nil {
 		t.Errorf("in the pod: %v", err)
 	}
+	d.Stop()
+
+	d = start(serverHost+2, public(map[string]string{}, ":5432"))
+	contains(t, waitForLog(t, d, "INFO MP605"), openToAll)
+	n.everybody(d)
 }
 
 // TestSelfSignedCertificateStays shows that a client can keep its copy of the
@@ -331,9 +449,17 @@ func TestSelfSignedCertificateStays(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
 	volume := docker.Volume(t)
-	open := with(normal, "ALLOWED_IPS", "0.0.0.0/0")
+	// Without a public port of the platform, 0.0.0.0/0 opens nothing. This list
+	// permits the same addresses.
+	open := with(normal, "ALLOWED_IPS", "0.0.0.0/1, 128.0.0.0/1")
 	first := Start(t, Options{Volume: volume, Env: open})
 	print := loggedFingerprint(t, waitForLog(t, first, "INFO MP605"))
+	if err := try(first.Outside() + "?sslmode=require"); err != nil {
+		t.Errorf("the published port of Docker: %v", err)
+	}
+	if err := try(first.Outside() + "?sslmode=disable"); err == nil || !strings.Contains(err.Error(), noTLS) {
+		t.Errorf("the published port of Docker without TLS: %v", err)
+	}
 	first.Kill()
 	first.Restart()
 	waitFor(t, first, "INFO MP605", 2, time.Minute)

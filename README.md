@@ -269,7 +269,7 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `S3_SECRET_KEY` | None | The password of the storage zone. |
 | `BACKUP_DAYS` | `14` | How many days back you can restore. |
 | `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
-| `ALLOWED_IPS` | Nobody | IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody. |
+| `ALLOWED_IPS` | `0.0.0.0/0` | Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432. |
 | `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
 
 ### All other settings

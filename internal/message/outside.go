@@ -28,9 +28,9 @@ var (
 	})
 	CertificateUnused = add(Message{
 		Code: "MP609", Level: Warning,
-		What: "The certificate has no effect, because ALLOWED_IPS is not set.",
+		What: "The certificate has no effect. The app has no public port 5432, and ALLOWED_IPS has its default.",
 		Data: "Only containers in the same app can connect.",
-		Next: "To connect from outside, set ALLOWED_IPS. If not, remove the certificate.",
+		Next: "To connect from outside, add public port 5432, or set ALLOWED_IPS to a list. If not, remove the certificate.",
 	})
 	CertificateNotStored = add(Message{
 		Code: "MP610", Level: Warning,

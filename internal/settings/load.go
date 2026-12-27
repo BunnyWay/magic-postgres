@@ -10,6 +10,8 @@ import (
 type Values struct {
 	values map[string]string
 	set    map[string]bool
+	// outside is the answer of Outside.
+	outside bool
 }
 
 // Get returns the value of a setting, or its default.
@@ -18,6 +20,11 @@ func (v Values) Get(name string) string { return v.values[name] }
 // IsSet tells if the customer gave a value that is not the default. ENV of the
 // image has each default, so nobody can tell who set this value.
 func (v Values) IsSet(name string) bool { return v.set[name] }
+
+// Outside tells if AllowedIPs applies, so that Postgres accepts connections from
+// outside. The default applies only to an app with a public port for Postgres.
+// Without one, only a different list shows that the customer wants them.
+func (v Values) Outside() bool { return v.outside }
 
 // BackupsOn tells if this database makes backups.
 func (v Values) BackupsOn() bool {
@@ -78,6 +85,9 @@ func Load(environ []string) (v Values, problems, warnings []string) {
 	if v.values[Database] == "" {
 		v.values[Database] = v.values[User]
 	}
+
+	_, public := v.Public(environ)
+	v.outside = public || v.IsSet(AllowedIPs)
 
 	problems = append(problems, v.combinations()...)
 	return v, problems, unknown(environ)

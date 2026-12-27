@@ -201,7 +201,7 @@ func (p *place) start() {
 	s.operations.hook = p.hook
 	p.database = &running{t: p.t, file: state.File, done: make(chan struct{})}
 	fatal(p.database.Reload())
-	p.renewal = &renewal{manager: manager, say: s.say, plan: acmecert.NewPlan(account, "https://authority.example.com/", endpoint), open: true}
+	p.renewal = &renewal{manager: manager, say: s.say, plan: acmecert.NewPlan(account, "https://authority.example.com/", endpoint)}
 	if p.blocked {
 		p.renewal.plan = nil
 	}
@@ -393,7 +393,7 @@ func TestAutomatic(t *testing.T) {
 		"private domain":              {environ: []string{node, anycast, allowed, "TLS_DOMAIN=db.local"}, says: "Set TLS_DOMAIN to a domain name"},
 		"private domain, no variable": {environ: []string{"TLS_DOMAIN=db.local", allowed}, says: "MP103"},
 		"domain, no variable":         {environ: []string{"TLS_DOMAIN=db.example.com"}, says: "MP103"},
-		"own certificate, no list":    {environ: []string{node, anycast, "TLS_CERTIFICATE" + pair, "TLS_KEY" + pair}, says: "MP609"},
+		"own certificate, no port":    {environ: []string{"TLS_CERTIFICATE" + pair, "TLS_KEY" + pair}, says: "MP609"},
 		"no volume":                   {environ: []string{node, anycast, allowed}, change: func(s *supervisor) { s.volume = "" }, says: "MP614"},
 		"volume at PGDATA":            {environ: []string{node, anycast, allowed}, change: func(s *supervisor) { s.volume = s.data }, says: "MP614"},
 		"unsafe folder": {environ: []string{node, anycast, allowed}, says: "MP614", change: func(s *supervisor) {

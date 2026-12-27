@@ -26,7 +26,7 @@ The image shows warning `MP104` for these, and starts without them:
 |---|---|
 | No password | Generates one. The official image refuses to start. |
 | `POSTGRES_PASSWORD` on an existing database | Changes the password at each start. |
-| Access from outside | Only with `ALLOWED_IPS`, TLS, and the password. See [Connect from outside](outside.md). |
+| Access from outside | Only with the public port 5432 on Magic Containers, or with your list in `ALLOWED_IPS`. Always with TLS and the password. A published port of Docker needs a list. See [Who can connect](outside.md#who-can-connect). |
 | `listen_addresses`, `hba_file`, `ident_file`, `unix_socket_directories` | Fixed. Your values have no effect. |
 | `pg_hba.conf` on the volume | Not used. |
 | `PGDATA` | Must be a folder inside `/var/lib/postgresql`. |

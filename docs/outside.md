@@ -1,26 +1,63 @@
 # Connect from outside
 
-By default, only containers in the same app can connect.
+**An app with the public port 5432 is open to everybody who has the password.** Without this port and without your own list, only containers in the same app can connect.
 
-## Open the database
+## Who can connect
 
-Set `ALLOWED_IPS` to the IPv4 addresses or ranges of your clients, for example `203.0.113.7, 198.51.100.0/24`. `0.0.0.0/0` is everybody.
+`ALLOWED_IPS` has the default `0.0.0.0/0`. An empty value is the default too, also from `ALLOWED_IPS_FILE`.
 
-Each connection then needs three things:
+| Your app | `ALLOWED_IPS` | Clients outside | Containers of the app |
+|---|---|---|---|
+| Anycast endpoint with public port 5432 | Default | Everybody, with TLS and the password | With TLS and the password |
+| Anycast endpoint with public port 5432 | Your list | Only addresses on the list, with TLS and the password | With TLS and the password |
+| No public port 5432, or a different public port | Default, also if you write `0.0.0.0/0` | Nobody | With the password. TLS is not necessary. |
+| No public port 5432, or a different public port | Your list | Only addresses on the list, with TLS and the password | With TLS and the password |
 
-- an address on the list;
-- TLS;
-- the password.
+`MP605` in the log says if everybody can connect, or only your list.
 
-**Tested from the internet:** one run on Magic Containers with an Anycast address and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list.
+**An open database changes your app too.** Its containers also need TLS: add `sslmode=require` to the connection text. The list does not apply to them.
+
+**With the default, the password is the only protection of an open app.** Everybody on the internet can try to guess it. The generated password is strong. For your own one, use `openssl rand -hex 24`. This is also true for the password of each other user in the database.
+
+With the password of the administrator, a person controls the container and can read the S3 key. So restrict the access if you know the addresses of your clients.
+
+### Restrict the access
+
+1. Find the public IPv4 address of your client.
+2. Set `ALLOWED_IPS`, for example with the [CLI](magic-containers.md#a-setting-that-is-not-a-secret):
+
+   | You permit | Value |
+   |---|---|
+   | One address | `203.0.113.7` |
+   | One range | `198.51.100.0/24` |
+   | More than one | `203.0.113.7, 198.51.100.0/24` |
+
+   ```sh
+   bunny apps env set ALLOWED_IPS 203.0.113.7 --container db
+   ```
+
+   The app starts again. Write the value into `bunny.jsonc` too.
+
+   **Do you use `ALLOWED_IPS_FILE`?** Change the file, and start the container again. Do not set `ALLOWED_IPS` too: with both, the image refuses to start.
+3. Look for `MP605` in the log: `Only computers in ALLOWED_IPS can connect from outside.`
+4. Connect from an address that is not on the list. Postgres must refuse it.
+
+**To close the app,** remove its public port 5432. Without a list, the containers of the app can then connect without TLS after the next new container.
+
+### Limits
+
+- **An update can open an app.** In `19.0-v1`, an app with the public port 5432 and without `ALLOWED_IPS` was closed. After the update, everybody with the password can connect. Its own containers then need TLS. Before the update, set a list or remove the port.
+- **Without the public port 5432, `0.0.0.0/0` opens nothing.** The image cannot tell your value from the default. This is so for a published port of Docker, and for a different public port. To permit everybody there, set `0.0.0.0/1, 128.0.0.0/1`.
+
+### What the tests showed
+
+**The default has only local tests.** Nobody tested it on Magic Containers yet.
+
+**A list, tested from the internet:** one run on Magic Containers with an Anycast address and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list.
 
 The certificate was in files, with a chain of 2 certificates. A client that had only the root certificate logged in. New files replaced the certificate without a stop of Postgres, and an open connection continued. A wrong pair changed nothing. **Not tested:** a chain directly in `TLS_CERTIFICATE`.
 
 The run had one region (DE), no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
-
-**This changes your app too.** Its containers now also need TLS: add `sslmode=require` to the connection text. The list does not apply to them.
-
-With the password of the administrator, a person controls the container and can read the S3 key. Keep the list short.
 
 ## Certificate
 
@@ -33,7 +70,7 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
 | Anycast endpoint with the public ports 5432 and 80 | From Let's Encrypt, for the address |
 | Also `TLS_DOMAIN` | From Let's Encrypt, for the domain. Its A record must have the address. |
 | `TLS_CERTIFICATE` and `TLS_KEY` | Yours. The image asks no authority. Put the certificates of the authority after your own. The key must not have a passphrase. |
-| None of these, but `ALLOWED_IPS` or public port 5432 | Self-signed. The image creates it one time, and keeps it on the volume next to the database folder. |
+| None of these, but public port 5432 or your list in `ALLOWED_IPS` | Self-signed. The image creates it one time, and keeps it on the volume next to the database folder. |
 | Nothing of all this | None. Only the containers of the app can connect, without TLS. |
 
 `MP605` in the log shows how your client checks the server. `sslmode=require` encrypts, but does not check it.
@@ -61,7 +98,7 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
 
 - **A volume at `/var/lib/postgresql`.** It keeps the certificate, the account key, and the time of the next request.
 - **Port 80 of the app.** All containers of the app share it. The image opens it only during a request, and no other container can use it. Public port 80 must lead to it, and not to a different port, for example 8080.
-- **Public port 5432.** The platform does not tell the image where a port leads. So only an Anycast address with this port is for Postgres. With a different public port, the image asks nobody and never opens port 80, as without an Anycast endpoint. Then set your own certificate.
+- **Public port 5432.** The platform does not tell the image where a port leads. So only an Anycast address with this port is for Postgres. With a different public port, the image asks nobody and never opens port 80, as without an Anycast endpoint. Then set your list in `ALLOWED_IPS`, and your own certificate.
 
 **Limit: a web app on the same Anycast endpoint.** If the endpoint has the ports 5432 and 80, and your web app uses port 80, the image cannot see this. During a request, it takes port 80 of the app, and the web app can fail to start. If the web app has the port first, the request fails with `MP612`. The data and the access to Postgres are safe. There are two solutions:
 
@@ -74,8 +111,6 @@ If something is missing, the log shows `MP614` with the reason. The image then a
 - **After a problem with the volume or the account folder,** Postgres keeps its last certificate, or uses the self-signed one.
 
 With the self-signed certificate, `MP605` has a copy of it, and the steps to check the server with `sslmode=verify-ca`.
-
-The image gets the certificate also without `ALLOWED_IPS`. But without the list, nobody outside can connect to Postgres.
 
 The platform tells the address only when it creates the container. After a new address, the next start gets a new certificate.
 
@@ -132,11 +167,11 @@ New files open the access again without a restart, but only if it was open at th
 
 | Code | Level | Meaning | What to do |
 |---|---|---|---|
-| `MP605` | INFO | Computers on the list can connect. | Follow the steps in the log. |
+| `MP605` | INFO | Computers outside the app can connect. The log says if this is everybody, or only your list. | Follow the steps in the log. |
 | `MP606` | WARNING | No usable certificate. New connections from outside are not possible. | Correct the problem in the log. Start the container again. |
 | `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one ends. |
 | `MP608` | INFO | Postgres uses a new certificate. | Replace copies of the old one. |
-| `MP609` | WARNING | Your own certificate has no effect without `ALLOWED_IPS`. | Set `ALLOWED_IPS`, or remove the certificate. |
+| `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
 | `MP610` | WARNING | The self-signed certificate on the volume has a problem. | Correct it. Compare the fingerprint after the next start. |
 | `MP611` | INFO | The image gets a certificate from the authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
 | `MP612` | WARNING | The authority gave no new certificate that works. Postgres keeps its certificate, also after its end. | Correct the problem in the log. The image tries again. |

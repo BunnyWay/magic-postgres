@@ -136,6 +136,8 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP603` | WARNING | The user in the settings cannot log in. The others can. | Set `POSTGRES_USER` to a user that exists. |
 | `MP604` | WARNING | The configured database does not exist or does not accept connections. | Set `POSTGRES_DB` to an existing database that accepts connections, or create it, then restart. |
 
+The messages from `MP605` to `MP614` are in [Connect from outside](outside.md#messages). `MP605` says who can connect: everybody with the password, or only your list in `ALLOWED_IPS`.
+
 ## Console and webhook
 
 The first three are in the log. The others are answers of a command in the console. `MP712` is also in the log if the container starts with a wrong command.
@@ -159,5 +161,7 @@ The first three are in the log. The others are answers of a command in the conso
 ## The password
 
 **The log contains the generated password.** Remove the `MP601` lines before you share a log.
+
+**With the public port 5432, everybody who has the password can connect,** if you set no list. See [Who can connect](outside.md#who-can-connect).
 
 **You lost the password:** set `POSTGRES_PASSWORD`, and start the container again.

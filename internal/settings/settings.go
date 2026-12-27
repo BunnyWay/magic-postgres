@@ -93,8 +93,8 @@ var All = []Setting{
 	{Name: RestoreApproval, check: approved,
 		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
-	{Name: AllowedIPs, First: true, DefaultText: "Nobody", check: addresses,
-		Help: "IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody."},
+	{Name: AllowedIPs, First: true, Default: "0.0.0.0/0", check: addresses,
+		Help: "Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432."},
 	{Name: TLSDomain, check: domain,
 		Help: "A domain name for the automatic certificate, instead of the public address. Its A record must have this address."},
 	{Name: TLSCertificate, check: pemBlock,

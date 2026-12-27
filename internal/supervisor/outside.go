@@ -24,8 +24,7 @@ const (
 // outside decides if other computers can connect, and looks after the
 // certificate while the database runs.
 //
-// Only the setting for the allowed addresses opens the database. The public
-// address from the platform is only for the certificate.
+// settings.Values.Outside has the rule that opens the database.
 type outside struct {
 	// rules are for the first connection.
 	rules string
@@ -53,24 +52,21 @@ func reason(err error) string { return "The reason: " + err.Error() + "." }
 // pod can connect.
 func (s *supervisor) secure(environ []string) {
 	s.outside = outside{rules: access.Pod}
-	supplied, allowed := s.values.IsSet(settings.TLSCertificate), s.values.IsSet(settings.AllowedIPs)
-	switch {
-	case supplied && !allowed:
-		s.say(message.CertificateUnused)
-		return
-	case !supplied && !s.automatic(environ) && !allowed:
+	supplied, allowed := s.values.IsSet(settings.TLSCertificate), s.values.Outside()
+	if !supplied {
+		s.automatic(environ)
+	}
+	if !allowed {
+		if supplied {
+			s.say(message.CertificateUnused)
+		}
 		return
 	}
-	err := s.public(environ, supplied, allowed)
-	switch {
-	case err == nil:
+	err := s.public(environ, supplied)
+	if err == nil {
 		return
-	case !allowed:
-		// The database works as without an endpoint.
-		s.outside.renewal = nil
-		s.say(message.CertificateImpossible, reason(err))
-		return
-	case supplied:
+	}
+	if supplied {
 		// The app must continue, also if it uses TLS. Postgres listens only on
 		// localhost now, so nobody outside gets this certificate.
 		if state, err := s.certificate(tlsconfig.Config{}); err == nil {
@@ -81,9 +77,8 @@ func (s *supervisor) secure(environ []string) {
 	s.say(message.OutsideClosed, reason(err))
 }
 
-// public prepares the certificate, and connections from outside if the customer
-// allowed some.
-func (s *supervisor) public(environ []string, supplied, allowed bool) error {
+// public prepares the certificate, and the connections from outside.
+func (s *supervisor) public(environ []string, supplied bool) error {
 	o := &s.outside
 	var c tlsconfig.Config
 	if supplied {
@@ -105,20 +100,18 @@ func (s *supervisor) public(environ []string, supplied, allowed bool) error {
 	if o.renewal != nil {
 		o.renewal.manager = o.manager
 	}
-	if allowed {
-		if o.networks, err = tlsconfig.ParseNetworks(s.values.Get(settings.AllowedIPs)); err != nil {
-			return err
-		}
-		who, err := state.Open(o.networks)
-		if err != nil {
-			return err
-		}
-		o.rules, o.open = access.Outside(who), true
+	if o.networks, err = tlsconfig.ParseNetworks(s.values.Get(settings.AllowedIPs)); err != nil {
+		return err
 	}
+	who, err := state.Open(o.networks)
+	if err != nil {
+		return err
+	}
+	o.rules, o.open = access.Outside(who), true
 	if state.Warning != nil {
 		s.say(unkept, reason(state.Warning))
 	}
-	s.server.TLS = server.TLS{File: state.File, Public: allowed}
+	s.server.TLS = server.TLS{File: state.File, Public: true}
 	return nil
 }
 
@@ -149,6 +142,8 @@ func (s *supervisor) certificate(c tlsconfig.Config) (tlsconfig.State, error) {
 func (s *supervisor) tls() string {
 	const closed = "Connections from outside are not possible."
 	switch {
+	case !s.values.Outside():
+		return "TLS: none. " + closed + " The app has no public port 5432, and ALLOWED_IPS has its default."
 	case s.server.TLS.File == "":
 		return "TLS: none. " + closed
 	case !s.outside.open:
@@ -156,6 +151,17 @@ func (s *supervisor) tls() string {
 	}
 	state := s.outside.manager.State()
 	return "TLS: " + string(state.Trust) + ", until " + state.Ends.UTC().Format(time.RFC3339) + ". " + shownAs(state)
+}
+
+// permitted tells who can connect from outside. It never shows a list.
+func (s *supervisor) permitted() []string {
+	if s.values.IsSet(settings.AllowedIPs) {
+		return []string{"Only computers in ALLOWED_IPS can connect from outside."}
+	}
+	return []string{
+		"ALLOWED_IPS is 0.0.0.0/0, so everybody with the password can connect from outside.",
+		"To restrict it, set ALLOWED_IPS to the IPv4 addresses or ranges of your clients.",
+	}
 }
 
 func shownAs(state tlsconfig.State) string {

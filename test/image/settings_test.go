@@ -37,6 +37,9 @@ func TestImageSettings(t *testing.T) {
 	if want := settings.Env(); !slices.Equal(got, want) {
 		t.Errorf("ENV is\n%q, want\n%q", got, want)
 	}
+	if !slices.Contains(got, "ALLOWED_IPS=0.0.0.0/0") {
+		t.Error("ENV does not permit everybody")
+	}
 	if slices.ContainsFunc(got, func(line string) bool { return strings.HasPrefix(line, settings.ACMEDirectory) }) {
 		t.Error("ENV has a setting that is only for tests")
 	}

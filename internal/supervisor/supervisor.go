@@ -326,7 +326,7 @@ func (s *supervisor) create(ctx context.Context) error {
 	}
 	return start.CreateDatabase(ctx, s.server, s.data, n, func() {
 		if generated {
-			s.say(message.PasswordGenerated, access.ConnectionText(n.User, n.Password, s.server.Port, n.Database, s.values.IsSet(settings.AllowedIPs)))
+			s.say(message.PasswordGenerated, access.ConnectionText(n.User, n.Password, s.server.Port, n.Database, s.values.Outside()))
 		}
 	})
 }
@@ -482,7 +482,7 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	connection := s.connection(c != nil, found)
 	s.say(message.Ready, append(summary, connection)...)
 	if s.outside.open {
-		s.say(message.OutsideOpen, s.outside.instructions()...)
+		s.say(message.OutsideOpen, append(s.permitted(), s.outside.instructions()...)...)
 	}
 	return nil
 }

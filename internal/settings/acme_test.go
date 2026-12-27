@@ -58,6 +58,15 @@ func TestPublic(t *testing.T) {
 		if ok != (c.names != "") || p.Wrong != nil || got != c.names || p.Port80 != c.port80 {
 			t.Errorf("%s: %q, port 80 %v, %v", name, got, p.Port80, ok)
 		}
+		// The default list opens exactly these apps. A different list opens each one.
+		if v.Outside() != ok {
+			t.Errorf("%s: with the default, the access from outside is %v", name, v.Outside())
+		}
+		for list, open := range map[string]bool{"": ok, "0.0.0.0/0": ok, "203.0.113.7": true, "0.0.0.0/1, 128.0.0.0/1": true} {
+			if v, _, _ := Load(append(Env(), append(c.env, AllowedIPs+"="+list)...)); v.Outside() != open {
+				t.Errorf("%s: with the list %q, the access from outside is %v", name, list, v.Outside())
+			}
+		}
 	}
 }
 

@@ -6,7 +6,7 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 2. If the address has port 80, the image orders a certificate with the profile `shortlived` from Let's Encrypt. It accepts the terms for the customer. `TLS_DOMAIN` replaces the address, and `ACME_DIRECTORY` the authority.
 3. Port 80 of the container is open only during an order.
 
-With `TLS_CERTIFICATE`, without the variable, without public port 5432, without port 80, with a private domain, or without a volume, nobody asks an authority. Without port 80 or with a private domain, Postgres uses the self-signed certificate, also if the volume has one of the authority. Without public port 5432, the start is the same as without the variable: the self-signed certificate with `ALLOWED_IPS`, and no TLS without it.
+With `TLS_CERTIFICATE`, without the variable, without public port 5432, without port 80, with a private domain, or without a volume, nobody asks an authority. Without port 80 or with a private domain, Postgres uses the self-signed certificate, also if the volume has one of the authority. Without public port 5432, the start is the same as without the variable: the self-signed certificate with a list in `ALLOWED_IPS`, and no TLS with its default.
 
 **Tested on Magic Containers:** the first certificate for the address, from the production and the staging directory, and for a domain, only from staging. A renewal, and a failed one, passed only with a test authority. A renewal with Let's Encrypt has no proof. See [the results](../../docs/outside.md#certificate).
 
@@ -24,7 +24,7 @@ With `TLS_CERTIFICATE`, without the variable, without public port 5432, without 
 ## Rules
 
 - Only the controller can cause a request. A different caller of `Refresh` gets `ReasonPace`.
-- A failure of the authority never closes the access from outside. This package has no part in the access: `ALLOWED_IPS` opens it at the start.
+- A failure of the authority never closes the access from outside. This package has no part in the access: `Outside` in `internal/settings` decides at the start if it is open.
 - Before the first certificate, Postgres uses the self-signed one.
 - After a failed renewal, Postgres keeps the old certificate, also after its end and after a restart. It does not go back to the self-signed one.
 - A certificate for other names, or from an unknown authority, does not stay. After a start with such a file, the self-signed one is in use until the next certificate.
