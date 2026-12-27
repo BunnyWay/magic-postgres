@@ -78,8 +78,7 @@ const (
 	newOne     = "New database"
 	sizedOne   = "New database, volume of 4 to 100 GB"
 	otherOne   = "New database, other volume"
-	withAccess = "With `ALLOWED_IPS`"
-	withTLS    = "With TLS"
+	withAccess = "With access from outside"
 	withBackup = "With backups"
 	inCopy     = "In a copy"
 	sameLine   = "After a restore on the timeline of the backup"
@@ -131,10 +130,11 @@ func TestPostgresSettingsGuide(t *testing.T) {
 			o    Options
 		}{
 			"official volume": {[]string{always}, Options{Volume: old, Env: env}},
-			"other volume":    {[]string{always, newOne, otherOne}, Options{Env: env}},
-			"sized volume":    {[]string{always, newOne, sizedOne}, Options{Env: env, Volume: docker.SmallVolume(t, image, largeVolume)}},
-			"access":          {[]string{always, newOne, otherOne, withAccess, withTLS}, Options{Env: with(env, "ALLOWED_IPS", "203.0.113.7")}},
-			"endpoint": {[]string{always, newOne, otherOne, withTLS}, Options{Env: with(env, "BUNNYNET_MC_HOSTIP", "5.5.5.5",
+			// This one also has no list and no public port, so it is closed.
+			"other volume":         {[]string{always, newOne, otherOne}, Options{Env: env}},
+			"sized volume":         {[]string{always, newOne, sizedOne}, Options{Env: env, Volume: docker.SmallVolume(t, image, largeVolume)}},
+			"list, no public port": {[]string{always, newOne, otherOne, withAccess}, Options{Env: with(env, "ALLOWED_IPS", "203.0.113.7")}},
+			"public port, no list": {[]string{always, newOne, otherOne, withAccess}, Options{Env: with(env, "BUNNYNET_MC_HOSTIP", "5.5.5.5",
 				"BUNNYNET_MC_PUBLIC_ENDPOINTS", firstAddress+":5432")}},
 			"backups and copy": {[]string{always, newOne, otherOne, withBackup}, Options{Env: env, S3: s}},
 		} {
@@ -227,7 +227,7 @@ func TestPostgresSettingsGuide(t *testing.T) {
 	}
 	// These have the upstream value, and the page says that they are fixed.
 	fixed := map[string]string{"data_directory": Root + "/19/docker", "archive_library": "", "ssl_sni": "off"}
-	page := applies(t, env, []string{always, newOne, otherOne, withAccess, withTLS, withBackup})
+	page := applies(t, env, []string{always, newOne, otherOne, withAccess, withBackup})
 	for name := range page {
 		if _, ok := theirs[name]; !ok && name != "wal_segment_size" {
 			t.Errorf("no value of the customer for %s", name)
