@@ -14,6 +14,8 @@ Each connection then needs three things:
 
 **Tested from the internet:** one run on Magic Containers with an Anycast address and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list.
 
+The certificate was in files, with a chain of 2 certificates. A client that had only the root certificate logged in. New files replaced the certificate without a stop of Postgres, and an open connection continued. A wrong pair changed nothing. **Not tested:** a chain directly in `TLS_CERTIFICATE`.
+
 The run had one region (DE), no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
 
 **This changes your app too.** Its containers now also need TLS: add `sslmode=require` to the connection text. The list does not apply to them.
@@ -36,7 +38,17 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
 
 `MP605` in the log shows how your client checks the server. `sslmode=require` encrypts, but does not check it.
 
-**The automatic flow has no live proof.** The flow without settings, and a domain name, passed only local tests with a test authority. **No test got a certificate from the production directory of Let's Encrypt,** which the image uses. On Magic Containers, an earlier version of the image, with other settings, got a certificate for the public address from the test directory ("staging") of Let's Encrypt. It also renewed certificates of a test authority there.
+**Tested on Magic Containers,** with one run for each row:
+
+| Case | Authority | Result |
+|---|---|---|
+| The address, without a setting | Let's Encrypt, production | Certificate 144 seconds after the deploy, with the second request |
+| The address | Let's Encrypt, test directory ("staging") | Certificate after 55 seconds |
+| A domain | Let's Encrypt, test directory | Certificate after 166 seconds, with the second request |
+| Renewal, and a failed renewal | **Only a test authority**, with certificates for 5 minutes | See [Without a valid certificate](#without-a-valid-certificate) |
+| No port 80 | None | `MP614`, and no request |
+
+**Not tested:** a renewal with Let's Encrypt, and a domain with its production directory.
 
 ### What the certificate needs
 
@@ -81,8 +93,10 @@ The platform tells the address only when it creates the container. After a new a
 
 Each failed request gives `MP612`, also to the [webhook](webhook.md).
 
+A run with the test authority showed the last two rows, also after a restart. The new certificate came 13 minutes after the authority was back, and Postgres did not stop.
+
 - **The certificate is valid for about 6 days.** The image renews it after about half of this time.
-- **The first certificate can be late.** On Magic Containers, an earlier version of the image got one from staging after 53 seconds. But the address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after about 2 minutes. Only local tests have this short pause. After a second failure, the image waits 30 minutes or more.
+- **The first certificate can be late.** The address can lead to the new container too late. Then the log shows `it cannot connect to port 80 of the app`, and the image tries again after about 2 minutes. This occurred in two of three runs with Let's Encrypt, and the second request got the certificate. After a second failure, the image waits 30 minutes or more.
 - After any other failure, the image waits 15 minutes, then longer, up to 6 hours. It waits up to 60 hours if the authority asks for it, or if nobody can use the certificate.
 - **Do not restart the container to get a certificate sooner.** The pause stays. Only a different address, domain, or authority has its own pause.
 

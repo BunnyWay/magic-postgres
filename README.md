@@ -12,26 +12,27 @@ You run it yourself. It is not a managed service and not a cluster, and it has n
 
 ## What works
 
-Tested on Magic Containers with test data, and with builds from before `19.0-v1`:
+Tested on Magic Containers with test data:
 
 - **Restart.** Data stays after a restart, or a stop and start, on the same volume.
 - **Sidecar.** A second container in the same app connects with a password.
 - **Backups** go to Bunny Storage, encrypted with your passphrase. Writes continue while the container cannot reach the storage.
-- **Restore** of a lost volume, a moment, or a copy. The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval). Restores with up to 490 MB of data passed.
-- **Update** to a newer build and back, without load. With backups, the database was away for 34 to 36 seconds.
-- **Access from outside over IPv4,** with TLS, your own certificate, a password, and a [list of addresses](docs/outside.md).
+- **Restore** of a lost volume, a moment, or a copy. The image refuses an empty volume if a backup exists. It restores only after a [one-time approval](docs/restore.md#a-lost-volume-restore_approval). The largest one had 2 GB of data.
+- **Update** from an earlier build and back, without load. With backups, the database was away for 34 seconds.
+- **Access from outside over IPv4,** with TLS, your own certificate, a password, and a [list of addresses](docs/outside.md). A chain of certificates passed only from files, and not in `TLS_CERTIFICATE`.
+- **Alerts.** 21 of the 23 events arrived at a [webhook](docs/webhook.md). `backups_kept` and `deletion_wrong` passed only local tests.
 
 Tested only in part:
 
-- **Automatic certificate.** The image gets and renews a certificate from [Let's Encrypt](docs/outside.md#certificate), and accepts its terms for you. This needs one Anycast endpoint with the public ports 5432 and 80. It passed only local tests with a test authority.
+- **Automatic certificate.** The image gets and renews a certificate from [Let's Encrypt](docs/outside.md#certificate), and accepts its terms for you. This needs one Anycast endpoint with the public ports 5432 and 80. The first certificate for the public address passed. A domain passed only with the test directory of Let's Encrypt, and a renewal only with a test authority.
 - **Restore of 80 GB.** A test script did it, and not the image.
-- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, an earlier build stopped after the first old full backup. The correction passed only local tests. Above 100 GB of backups, the deletion never starts. If it stops or does not start, the storage and its cost grow.
+- **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the image deleted all old backups of a test. Their age was invented, and no test ran for 14 days. The deletion after a restore passed only local tests. Above 100 GB of backups, the deletion never starts. If it stops or does not start, the storage and its cost grow.
 
 **How it is tested:** automated tests of the code and of the real image, crash and restore tests, and runs on Magic Containers with Bunny Storage. These tests do not make it ready for production. [What works](docs/what-works.md) has the proof and the limits of each part.
 
 ## Limits
 
-- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Three crash tests lost up to [25 seconds of writes](docs/restore.md#what-you-can-lose). This is no upper limit. During a storage outage, the changes wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
+- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Six crash tests lost up to [28 seconds of writes](docs/restore.md#what-you-can-lose). This is no upper limit. During a storage outage, the changes wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
 - **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
 - **Without a volume at `/var/lib/postgresql`, a new container loses all data.** The image starts, and only warns with `MP206`.
 - **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups.
@@ -44,7 +45,7 @@ This is the sidecar: your app and Postgres run in one pod, and your app connects
 
 For a database without an app, use the [standalone templates](docs/magic-containers.md#deploy). Clients then need [access from outside](docs/outside.md).
 
-The target is five minutes, after you have the items below. In seven tests in Frankfurt, the first query worked 19 to 36 seconds after step 1. The first backup was visible after 26 to 41 seconds. A script filled in the values, so add your own time for step 2.
+The target is five minutes, after you have the items below. In three tests in Frankfurt, the first query worked 19 to 25 seconds after step 1. The first backup was visible after 23 to 32 seconds. A script filled in the values, so add your own time for step 2.
 
 You need:
 
