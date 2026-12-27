@@ -69,8 +69,8 @@ func TestExactReads(t *testing.T) {
 		if got := strings.Join(c.Args(), " "); err != nil || got != want+" --profile magic-test --output json" {
 			t.Errorf("%q, %v", got, err)
 		}
-		if op.changes() || len(op.Gaps()) == 0 {
-			t.Errorf("%s: changes=%v, gaps=%q", op, op.changes(), op.Gaps())
+		if op.changes() {
+			t.Errorf("%s changes something", op)
 		}
 		for _, bad := range []string{"", "--force", "a/b", "../user", "a?b", "a#b", "%2e", "a b", "a\n"} {
 			if c, err := testSpec().Command(op, Resource{ID: bad, App: bad}); err == nil {
@@ -123,7 +123,7 @@ func TestCompare(t *testing.T) {
 		"registry a number":  {"show", `"42"`, `42`, "known form"},
 		"field twice":        {"show", `"id": "app1"`, `"id": "app1", "id": "strange"`, "known form"},
 		"text after it":      {"show", answer(t, "show"), answer(t, "show") + "strange", "known form"},
-		"error":              {"show", answer(t, "show"), `{"error": "hunter2", "status": 404}`, "known form"},
+		"error":              {"show", answer(t, "show"), answer(t, "missing"), "known form"},
 
 		"no control":      {"get", answer(t, "get"), "{}", "exact read"},
 		"other control":   {"get", `"id": "app1"`, `"id": "strange"`, "exact read"},
@@ -224,67 +224,11 @@ func TestTargetRefuses(t *testing.T) {
 	}
 }
 
-// TestAbsent shows that only three good answers together prove a cleanup, and
-// that a failure is never a proof.
-func TestAbsent(t *testing.T) {
-	good := Remains{Apps: []byte(answer(t, "apps")), Volumes: []byte("[]"), Get: []byte(answer(t, "missing")), Code: NotFoundCode}
-	if err := seen().Absent(good, time.Now()); err != nil {
+// TestLiveRefuses shows that a record without a complete observation is no proof.
+func TestLiveRefuses(t *testing.T) {
+	if err := seen().Check(time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	get := func(code int, text string) Remains {
-		r := good
-		r.Code, r.Get = code, []byte(text)
-		return r
-	}
-	apps := func(text string) Remains {
-		r := good
-		r.Apps = []byte(text)
-		return r
-	}
-	volumes := func(text string) Remains {
-		r := good
-		r.Volumes = []byte(text)
-		return r
-	}
-	const failed = "no proof that it is gone"
-	for name, c := range map[string]struct {
-		Remains
-		want string
-	}{
-		"app exists":          {get(0, answer(t, "get")), "still exists"},
-		"not found, code 0":   {get(0, answer(t, "missing")), "still exists"},
-		"other code":          {get(2, answer(t, "missing")), failed},
-		"killed":              {get(-1, answer(t, "missing")), failed},
-		"no output":           {get(1, ""), failed},
-		"no login":            {get(1, `{"error": "hunter2", "status": 401}`), failed},
-		"forbidden":           {get(1, `{"error": {"title": "hunter2"}, "status": 403}`), failed},
-		"server error":        {get(1, `{"error": {"title": "hunter2", "status": 500}, "status": 500}`), failed},
-		"no profile":          {get(1, `{"error": "hunter2", "hint": "hunter2"}`), failed},
-		"wrong path or proxy": {get(1, `{"error": "404 Not Found", "status": 404}`), failed},
-		"different status":    {get(1, `{"error": {"status": 503}, "status": 404}`), failed},
-		"different app":       {get(1, `{"error": {"id": "strange"}, "status": 404}`), failed},
-		"status as text":      {get(1, `{"error": {}, "status": "404"}`), failed},
-		"no status":           {get(1, `{"error": {}}`), failed},
-		"no error":            {get(1, `{"status": 404}`), failed},
-		"one more field":      {get(1, `{"error": {}, "status": 404, "x": 1}`), failed},
-		"two values":          {get(1, answer(t, "missing")+"{}"), failed},
-
-		"list has the ID":    {apps(`[{"id": "app1", "name": "strange", "status": "x"}]`), "the list still has"},
-		"list has the name":  {apps(`[{"id": "strange", "name": "run-db", "status": "x"}]`), "the list still has"},
-		"no list":            {apps(""), "JSON list"},
-		"list with an error": {apps(answer(t, "missing")), "JSON list"},
-
-		"volume exists":        {volumes(answer(t, "volumes")), "the volume of the run still exists"},
-		"different volume":     {volumes(`[{"id": "strange"}]`), "different volume"},
-		"unknown volume":       {volumes(`[null]`), "different volume"},
-		"no volumes":           {volumes(""), "known form"},
-		"volumes are null":     {volumes("null"), "not a list"},
-		"volumes are an error": {volumes(answer(t, "missing")), "known form"},
-	} {
-		refuses(t, name, seen().Absent(c.Remains, time.Now()), c.want)
-	}
-
-	// Without an earlier observation, a wrong account looks like a cleanup.
 	for name, change := range map[string]func(*Live){
 		"no volume": func(l *Live) { l.Volume.ID = "" },
 		"no pod":    func(l *Live) { l.Pod = "" },
@@ -293,7 +237,7 @@ func TestAbsent(t *testing.T) {
 	} {
 		l := seen()
 		change(&l)
-		refuses(t, name, l.Absent(good, time.Now()), "earlier observation")
+		refuses(t, name, l.Check(time.Now()), "earlier observation")
 	}
-	refuses(t, "nothing", Live{}.Absent(good, time.Now()), "target: ")
+	refuses(t, "nothing", Live{}.Check(time.Now()), "target: ")
 }

@@ -49,13 +49,6 @@ type Live struct {
 	At time.Time `json:"at"`
 }
 
-// Absence is the proof that the target of a Live does not exist. It is one look: a
-// resource can still appear late.
-type Absence struct {
-	Live Live      `json:"live"`
-	At   time.Time `json:"at"`
-}
-
 // NotFoundCode is the exit code of GetApp for an app that does not exist.
 const NotFoundCode = 1
 
@@ -230,71 +223,6 @@ func (t Target) compare(a Answers, runs bool) (Target, error) {
 		return Target{}, differs("this is not the wanted live app", problems)
 	}
 	return t, nil
-}
-
-// Remains are the outputs after a cleanup.
-type Remains struct {
-	Apps, Volumes []byte
-	// Get is the output of GetApp, and Code is its exit code.
-	Get  []byte
-	Code int
-}
-
-// Absent proves that the target does not exist. Three answers are necessary: the
-// exact app is not found, no app in the list has its ID or its name, and the list
-// of its volumes is empty. The last list alone proves nothing, because the CLI
-// also shows an empty list for an answer without volumes.
-func (l Live) Absent(r Remains, now time.Time) error {
-	if err := l.Check(now); err != nil {
-		return err
-	}
-	apps, err := ParseList(ListApps, r.Apps)
-	if err != nil {
-		return err
-	}
-	volumes, err := parseList[volumeForm](ListVolumes, r.Volumes)
-	if err != nil {
-		return err
-	}
-	var problems []string
-	if err := l.notFound(r.Get, r.Code); err != nil {
-		problems = append(problems, err.Error())
-	}
-	if slices.ContainsFunc(apps, func(a Resource) bool { return a.ID == l.App || a.Name == l.Name }) {
-		problems = append(problems, "the list still has an app with this ID or this name")
-	}
-	switch {
-	case slices.ContainsFunc(volumes, func(v volumeForm) bool { return v.ID == l.Volume.ID }):
-		problems = append(problems, "the volume of the run still exists")
-	case len(volumes) > 0:
-		problems = append(problems, "the app still has a different volume")
-	}
-	if len(problems) > 0 {
-		return differs("the cleanup is not proven", problems)
-	}
-	return nil
-}
-
-// notFound accepts only the 404 of the API for this app. A proxy, a wrong path,
-// a missing login, and each other failure have a different form.
-func (l Live) notFound(stdout []byte, code int) error {
-	if code == 0 {
-		return Plain("the exact app still exists")
-	}
-	var reply struct {
-		Error  jsontext.Value `json:"error"`
-		Status int            `json:"status"`
-	}
-	var detail struct {
-		Status *int    `json:"status"`
-		ID     *string `json:"id"`
-	}
-	if code != NotFoundCode || json.Unmarshal(stdout, &reply, json.RejectUnknownMembers(true)) != nil ||
-		reply.Status != 404 || reply.Error.Kind() != '{' || json.Unmarshal(reply.Error, &detail) != nil ||
-		detail.Status != nil && *detail.Status != 404 || detail.ID != nil && *detail.ID != l.App {
-		return Plain("the exact read of the app failed, and this is no proof that it is gone")
-	}
-	return nil
 }
 
 func differs(what string, problems []string) error {

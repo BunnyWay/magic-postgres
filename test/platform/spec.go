@@ -1,7 +1,7 @@
 // Package platform is the form of the Bunny CLI for the live tests: its commands, its
 // answers, the exact comparison of an app, and the rule for the image. It starts no
 // program, and it does not need the package scale. README.md has the facts about the
-// CLI. The package plan has the older tool that plans a run.
+// CLI.
 package platform
 
 import (
@@ -12,7 +12,7 @@ import (
 const (
 	// RoundLimit is the most that one complete round of live tests can cost, in USD.
 	// The command live compares the sum of a round with it, and each run its own cost.
-	// The package scale has the same limit, and a test of the package plan compares them.
+	// The package scale has the same limit. A test in each package fixes it.
 	RoundLimit = 1000
 
 	// PublicRepository is on Docker Hub. A run accepts an image from this place only, and a reader
@@ -54,9 +54,6 @@ var (
 
 // IsWord tells if a value can be an argument of the CLI: a name or an ID, and never an option.
 func IsWord(s string) bool { return word.MatchString(s) }
-
-// Pinned tells if the name of an image of any project has a tag and a digest.
-func Pinned(image string) bool { return pinned.MatchString(image) }
 
 // NameFirst tells if the guard of the test host accepts a bunny.jsonc. It ends
 // `apps deploy` with GuardCode if the name is not the first field of the app.

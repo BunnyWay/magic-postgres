@@ -1,4 +1,4 @@
-// Package imports checks which parts of the product can use each other.
+// Package imports checks which parts of the product, and which live test tools, can use each other.
 package imports
 
 import (

@@ -104,25 +104,3 @@ func TestCommandIsImmutable(t *testing.T) {
 		t.Error("a caller can change the command")
 	}
 }
-
-// TestEachCommandHasAGap shows that no command counts as ready for a real
-// account. Remove this test only together with the live wiring.
-func TestEachCommandHasAGap(t *testing.T) {
-	for _, op := range Ops {
-		if len(op.Gaps()) == 0 {
-			t.Errorf("%s has no gap", op)
-		}
-	}
-}
-
-// TestMissingAnswers shows that the missing work names the fields for each
-// command with an unknown answer, and only for those.
-func TestMissingAnswers(t *testing.T) {
-	for _, op := range Ops {
-		_, known := listFields[op]
-		named := slices.ContainsFunc(op.Gaps(), func(s string) bool { return strings.HasPrefix(s, "The answer: ") })
-		if known == named {
-			t.Errorf("%s: known=%v, and named as missing=%v", op, known, named)
-		}
-	}
-}

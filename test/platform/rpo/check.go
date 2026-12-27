@@ -55,7 +55,7 @@ type Evidence struct {
 type App struct {
 	Created time.Time     `json:"created_at"`
 	Live    platform.Live `json:"live"`
-	// Absent has the time of each successful platform.Live.Absent.
+	// Absent has the time of each look that proved the removal.
 	Absent []time.Time `json:"absent_at"`
 }
 
