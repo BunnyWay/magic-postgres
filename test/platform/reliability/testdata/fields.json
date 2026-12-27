@@ -98,5 +98,13 @@
   "passed_steps.The receiver gets the test of the webhook": "ended_at facts.event name seconds",
   "passed_steps.Write orders, and take samples": "ended_at facts.batches facts.batches_not_complete facts.events facts.first_container_started facts.first_database_bytes facts.first_memory_bytes facts.first_memory_programs_bytes facts.first_postgres_started facts.first_s3_bytes facts.first_volume_used_bytes facts.last_container_started facts.last_database_bytes facts.last_memory_bytes facts.last_memory_programs_bytes facts.last_postgres_started facts.last_s3_bytes facts.last_volume_used_bytes facts.log_ERROR facts.log_FATAL facts.log_HINT facts.log_MP201 facts.log_MP215 facts.log_PANIC facts.log_REFUSED facts.log_WARNING facts.longest_oldest_waiting_seconds facts.orders_confirmed facts.samples facts.samples_not_complete name seconds",
   "samples.jsonl": "at facts.container_started facts.database_bytes facts.memory_bytes facts.memory_programs_bytes facts.oldest_waiting_seconds facts.postgres_started facts.s3_bytes facts.s3_files facts.volume_files facts.volume_size_bytes facts.volume_used_bytes facts.waiting log_lines.ERROR log_lines.FATAL log_lines.HINT log_lines.MP201 log_lines.MP215 log_lines.PANIC log_lines.REFUSED log_lines.WARNING status"
+ },
+ "wrong-folder": {
+  "": "automatic_takeover class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.other_volume ledger.app.pod ledger.app.state ledger.app.volume ledger.bare.began ledger.bare.id ledger.bare.kind ledger.bare.name ledger.bare.other_volume ledger.bare.state ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal result track",
+  "passed_steps.Both apps are still the planned ones": "ended_at name seconds",
+  "passed_steps.Deploy one private app with a volume for the database, and a second one at /data": "ended_at facts.app facts.other_volume facts.volume name seconds",
+  "passed_steps.Deploy one private app with a volume only at /data": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.The app with two volumes starts without a message about a volume": "ended_at facts.two_volumes_MP201 facts.two_volumes_MP206 facts.two_volumes_MP207 facts.two_volumes_MP223 name seconds",
+  "passed_steps.The image refuses this volume, and names its folder": "ended_at facts.folder facts.only_other_MP201 facts.only_other_MP202 facts.only_other_MP206 facts.only_other_MP207 facts.only_other_MP223 facts.refused name seconds"
  }
 }

@@ -72,6 +72,9 @@ func TestRealImage(t *testing.T) {
 		t.Run(string(track), func(t *testing.T) {
 			t.Parallel()
 			const ca = "/etc/s3-ca.pem"
+			// Docker never refuses a volume at otherFolder. This folder gives the same refusal, so
+			// the text of the message is real, and only the folder is not.
+			const refusedFolder = volumeRoot + "/data"
 			f := newFake()
 			d := driver(f)
 			d.Class, d.Log = "local-image", func(s string) { t.Log(s) }
@@ -85,7 +88,7 @@ func TestRealImage(t *testing.T) {
 			var store *s3.Server
 			var public *docker.Network
 			var trust []byte
-			var bare *docker.Container // the app without a volume
+			var bare *docker.Container // the app without a volume for the database
 			containers := map[string]*docker.Container{}
 			volume := docker.Volume(t)
 			if track == Events || track == Moves { // The volume of the platform has 1 GB.
@@ -120,8 +123,12 @@ func TestRealImage(t *testing.T) {
 				containers[name] = &docker.Container{ID: id}
 			}
 			f.started = func(a *fakeApp) {
-				if len(a.containers[database].Volumes) == 0 && track == NoVolume {
-					bare = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env})
+				if a.volume == "" && (track == NoVolume || track == WrongFolder) {
+					o := docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env}
+					if track == WrongFolder {
+						o.Volumes = map[string]string{docker.Volume(t): refusedFolder}
+					}
+					bare = docker.Start(t, o)
 					return
 				}
 				if hook, ok := a.containers[receiver]; ok {
@@ -140,7 +147,10 @@ func TestRealImage(t *testing.T) {
 					}
 				}
 				o := docker.Options{Image: cmp.Or(official(a, database), image), Ports: []string{}, Env: a.containers[database].Env,
-					Volumes: map[string]string{volume: "/var/lib/postgresql"}}
+					Volumes: map[string]string{volume: volumeRoot}}
+				if track == WrongFolder {
+					o.Volumes[docker.Volume(t)] = otherFolder
+				}
 				if command := a.containers[database].Command; len(command) > 0 {
 					o.Entrypoint, o.Args = command[0], command[1:]
 				}
@@ -178,6 +188,7 @@ func TestRealImage(t *testing.T) {
 				}
 				for line := range strings.Lines(docker1("logs", "--timestamps", c.ID)) {
 					at, text, _ := strings.Cut(line, " ")
+					text = strings.Replace(text, "is at "+refusedFolder+".", "is at "+otherFolder+".", 1)
 					if moment, err := time.Parse(time.RFC3339, at); err == nil {
 						list = append(list, object{"time": moment, "stream": "stdout", "log": text})
 					}

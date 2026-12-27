@@ -529,7 +529,7 @@ func (s *soaking) sample(ctx context.Context) error {
 	return s.append(samplesFile, x)
 }
 
-var logPath = regexp.MustCompile(`^/mc/apps/[A-Za-z0-9_-]+/logs\?search=[A-Z0-9]+&limit=1000&from=[0-9TZ:.-]+&to=[0-9TZ:.-]+\z`)
+var logPath = regexp.MustCompile(`^/mc/apps/[A-Za-z0-9_-]+/logs\?search=[A-Za-z0-9]+&limit=1000&from=[0-9TZ:.-]+&to=[0-9TZ:.-]+\z`)
 
 const logTime = "2006-01-02T15:04:05.000Z"
 

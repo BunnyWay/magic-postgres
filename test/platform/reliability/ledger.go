@@ -1,6 +1,7 @@
 // Package reliability runs small, isolated reliability tests on Magic Containers.
 // Each run creates one private app of its own, for S3 one zone, for the soak one receiver
-// of the webhook, and for no-volume one app without a volume, and removes them again.
+// of the webhook, and for no-volume and wrong-folder one app without a volume for the
+// database, and removes them again.
 // README.md has the commands, and what a result does not prove.
 package reliability
 
@@ -31,6 +32,8 @@ const (
 	Sidecar     Track = "sidecar"
 	Soak        Track = "soak"
 	NoVolume    Track = "no-volume"
+	// WrongFolder has a volume outside the database folder.
+	WrongFolder Track = "wrong-folder"
 	// Events causes the events of the webhook, and uses all extensions.
 	Events Track = "events"
 	// Moves brings data into the image, and out of it.
@@ -38,7 +41,7 @@ const (
 )
 
 // Tracks has all tests.
-var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak, NoVolume, Events, Moves}
+var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak, NoVolume, WrongFolder, Events, Moves}
 
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
@@ -68,6 +71,8 @@ const (
 	client       = "app"
 	receiver     = "hook"
 	volumeName   = "postgres-data"
+	otherName    = "other-data" // The volume of the track wrong-folder, at otherFolder.
+	otherFolder  = "/data"
 	volumeGB     = 1
 	soakGB       = 10
 	maxMinutes   = 60
@@ -152,8 +157,10 @@ type Resource struct {
 	State  State         `json:"state"`
 	ID     string        `json:"id,omitempty"`
 	Volume string        `json:"volume,omitempty"`
-	Pod    string        `json:"pod,omitempty"`
-	Began  time.Time     `json:"began,omitzero"`
+	// Other is the ID of the volume with the name otherName.
+	Other string    `json:"other_volume,omitempty"`
+	Pod   string    `json:"pod,omitempty"`
+	Began time.Time `json:"began,omitzero"`
 }
 
 // Ledger is on the disk before each creation, so a new process can clean up.
@@ -166,7 +173,7 @@ type Ledger struct {
 	Zone   *Resource `json:"zone,omitempty"`
 	// Hook is the app that receives the webhook. Only it has a public address.
 	Hook *Resource `json:"hook,omitempty"`
-	// Bare is the app without a volume.
+	// Bare is the app without a volume for the database.
 	Bare *Resource `json:"bare,omitempty"`
 	// StartAsked is the time of the second deployment. It must start the same app.
 	// If it creates a different one, that app has the same name, and goes to Extra.
@@ -199,7 +206,7 @@ func newLedger(c Config, run, class string) *Ledger {
 	if c.hook() {
 		l.Hook = &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-hook", State: Planned}
 	}
-	if c.Track == NoVolume {
+	if c.Track == NoVolume || c.Track == WrongFolder {
 		l.Bare = &Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-bare", State: Planned}
 	}
 	return l
@@ -209,6 +216,18 @@ func newLedger(c Config, run, class string) *Ledger {
 func (l *Ledger) ours() bool { return l.Config.Track != Moves || !l.StartAsked.IsZero() }
 
 func (l *Ledger) target(r Resource) platform.Target { return l.Config.target(r, l.ours()) }
+
+// volumes has the planned volumes of an app, with their IDs. An ID is empty before the first look.
+func (l *Ledger) volumes(r *Resource) map[string]string {
+	planned := map[string]string{}
+	if r != l.Hook && r != l.Bare {
+		planned[volumeName] = r.Volume
+	}
+	if l.Config.Track == WrongFolder {
+		planned[otherName] = r.Other
+	}
+	return planned
+}
 
 // all returns the resources in the order of the cleanup.
 func (l *Ledger) all() []*Resource {
@@ -297,7 +316,7 @@ func loadLedger(dir string) (*Ledger, error) {
 		known := slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State)
 		if !known || r.Name != name || (r.Kind == platform.Zone) != (r == l.Zone) || r.ID != "" && !r.usableID(r.ID) ||
 			r.State == Owned && r.ID == "" || (r.State == Planned || r.State == Creating) && r.ID != "" ||
-			r.Volume != "" && !identity.MatchString(r.Volume) || r.Pod != "" && !identity.MatchString(r.Pod) {
+			r.Volume != "" && !identity.MatchString(r.Volume) || r.Other != "" && !identity.MatchString(r.Other) || r.Pod != "" && !identity.MatchString(r.Pod) {
 			return nil, damaged
 		}
 	}
@@ -435,6 +454,10 @@ func (l *Ledger) settings(endpoint string) ([]byte, []string, error) {
 		}
 		secrets = append(secrets, "SECRET_OWN_PASSWORD")
 	}
+	if c.Track == WrongFolder {
+		db := containers[database].(object)
+		db["volumes"] = append(db["volumes"].([]object), otherVolume)
+	}
 	if c.Track == Sidecar {
 		// The same image stands in for the app of a customer, because its digest is
 		// proven. Its own database has a different port, and no volume.
@@ -469,7 +492,7 @@ func Plan(c Config) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		text = append(append(text, "\n\nbunny.jsonc of the app without a volume:\n"...), bare...)
+		text = append(append(text, "\n\nbunny.jsonc of the app without a volume for the database:\n"...), bare...)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN is a random text.\n\nOwned by the run:\n")

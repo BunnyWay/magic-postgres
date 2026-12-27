@@ -39,6 +39,9 @@ func notProven(t Track) []string {
 			"An event that the receiver got directly before its own restart: its list is in its memory.")
 	case NoVolume:
 		return append(list[:3:3], "The loss of the data without a volume. The test only looks for the warning.")
+	case WrongFolder:
+		return append(list[:3:3], "A volume in a wrong folder that has files or a database. The volume of the test is new.",
+			"The correction of the folder in the dashboard.")
 	case Events:
 		return []string{
 			"The event backups_kept: it needs an old backup that the image does not delete, or a failure of S3 in the short moment between a backup and the look at the old ones.",

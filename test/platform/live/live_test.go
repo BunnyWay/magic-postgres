@@ -26,7 +26,7 @@ func TestList(t *testing.T) {
 		known[r.Key] = true
 	}
 	// Without one of these, a release passes without its proof.
-	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
+	for _, key := range []string{"basic/sidecar", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume", "basic/wrong-folder",
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/image", "retention/default-days", "soak/24h",

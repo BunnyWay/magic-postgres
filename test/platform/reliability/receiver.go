@@ -111,15 +111,25 @@ func (d *Driver) receive(ctx context.Context) (url string, err error) {
 	return "https://" + host + "/" + path, nil
 }
 
-// bare proves an exact app with one container and without a volume: ID, name, digest,
+// bare proves an exact app with one container and only its planned volumes: ID, name, digest,
 // registry, and one pod. It returns the pod.
 func (d *Driver) bare(ctx context.Context, r *Resource, container string) (pod string, err error) {
+	status, pod, err := d.shown(ctx, r, container)
+	if err == nil && (status != "active" || pod == "") {
+		err = platform.Plain(r.Name + " does not run as planned")
+	}
+	return pod, err
+}
+
+// shown is bare for an app with any status and any number of instances. Without exactly one
+// pod, the pod is empty.
+func (d *Driver) shown(ctx context.Context, r *Resource, container string) (status, pod string, err error) {
 	if there, err := d.find(ctx, r); err != nil || !there {
-		return "", errors.Join(err, platform.Plain(r.Name+" is not in the list"))
+		return "", "", errors.Join(err, platform.Plain(r.Name+" is not in the list"))
 	}
 	reply, err := d.read(ctx, platform.ShowApp, r)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var app struct {
 		ID         string `json:"id"`
@@ -135,18 +145,20 @@ func (d *Driver) bare(ctx context.Context, r *Resource, container string) (pod s
 		} `json:"containerInstances"`
 	}
 	if json.Unmarshal(reply.Out, &app) != nil {
-		return "", platform.Plain("apps show does not have the known form")
+		return "", "", platform.Plain("apps show does not have the known form")
 	}
 	if app.ID != r.ID || app.Name != r.Name {
-		return "", stop("the platform shows a different app")
+		return "", "", stop("the platform shows a different app")
 	}
 	_, digest, _ := strings.Cut(d.book.Config.Image, "@")
-	if app.Status != "active" || len(app.Instances) != 1 || !identity.MatchString(app.Instances[0].Pod) ||
-		len(app.Containers) != 1 || app.Containers[0].Name != container || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.book.Config.Registry {
-		return "", platform.Plain(r.Name + " does not run as planned")
+	if len(app.Containers) != 1 || app.Containers[0].Name != container || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.book.Config.Registry {
+		return "", "", platform.Plain(r.Name + " does not run as planned")
+	}
+	if len(app.Instances) == 1 && identity.MatchString(app.Instances[0].Pod) {
+		pod = app.Instances[0].Pod
 	}
 	_, _, err = d.volumes(ctx, r)
-	return app.Instances[0].Pod, err
+	return app.Status, pod, err
 }
 
 // hooked proves the exact receiver, with one endpoint of the CDN. It returns the public
