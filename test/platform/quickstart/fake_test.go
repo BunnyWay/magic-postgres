@@ -158,7 +158,9 @@ func bunny(home string, args []string) (code int) {
 				delete(a.Apps, id)
 			}
 		case is("apps deploy"):
-			code = deploy(a, slices.Contains(args, "--dry-run"))
+			if mode != "no-dry-run" {
+				code = deploy(a, slices.Contains(args, "--dry-run"))
+			}
 		case app == nil:
 			code = fail("no app")
 		case is("apps env set"):

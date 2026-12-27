@@ -1,10 +1,10 @@
 # Magic Postgres
 
-> **Alpha. This is an experiment, and not for production.** Do not use it for data that you cannot lose. Everything can change, without a migration path.
->
-> bunny.net does not support or maintain this project. [Issues](https://github.com/BunnyWay/magic-postgres/issues) are welcome, but nobody promises an answer.
+> Magic Postgres is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time. It is [tested](docs/what-works.md), and you can use it. If you have a problem or a question, open an [issue](https://github.com/BunnyWay/magic-postgres/issues): both are welcome.
 
 One PostgreSQL 19 database for bunny.net Magic Containers, beside your app or alone. It works without settings, and then makes its own password. With your storage key, it makes backups to Bunny Storage.
+
+On Magic Containers, you deploy an app (a pod): one or more containers that run together. An app can run as many instances. With this image, it must be one instance.
 
 You run it yourself. It is not a managed service and not a cluster, and it has no failover.
 
@@ -28,66 +28,131 @@ Tested only in part:
 - **Restore of 80 GB.** A test script did it, and not the image.
 - **Deletion of old backups** after `BACKUP_DAYS`, 14 by default. On Bunny Storage, the image deleted all old backups of a test. Their age was invented, and no test ran for 14 days. The deletion after a restore passed only local tests. Above 100 GB of backups, the deletion never starts. If it stops or does not start, the storage and its cost grow.
 
-**How it is tested:** automated tests of the code and of the real image, crash and restore tests, and runs on Magic Containers with Bunny Storage. These tests do not make it ready for production. [What works](docs/what-works.md) has the proof and the limits of each part.
+**How it is tested:** automated tests of the code and of the real image, crash and restore tests, and runs on Magic Containers with Bunny Storage. [What works](docs/what-works.md) has the proof and the limits of each part.
 
 ## Limits
 
-- **A lost volume can lose data.** Changes go to storage every 30 seconds, or sooner on a busy database. Six crash tests lost up to [28 seconds of writes](docs/restore.md#what-you-can-lose). This is no upper limit. During a storage outage, the changes wait on the volume. See [Backups](docs/backups.md#s3-does-not-answer).
-- **Without the S3 settings, there are no backups.** Make copies with `pg_dump`.
-- **Without a volume at `/var/lib/postgresql`, a new container loses all data.** The image starts, and only warns with `MP206`. On Magic Containers, a volume in a different folder can also stop a new database with `MP207`.
-- **One instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups.
-- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version.
-- **The container must start as root.** Postgres itself does not run as root.
+- **With backups, you can restore a lost volume, and you lose about the last 30 seconds of writes.** Six crash tests lost 0.1 to 27.9 seconds. The target is 1 minute at most while the storage works. If the storage does not answer, the changes wait on the volume, and the loss can be larger. See [What you can lose](docs/restore.md#what-you-can-lose).
+- **Backups need the three S3 settings.** Without them, you lose the database with its volume. Then make copies with `pg_dump`.
+- **The data needs a volume at `/var/lib/postgresql`.** Without it, the image starts and warns with `MP206`, and a new container loses all data. On Magic Containers, a volume in a different folder can also stop a new database with `MP207`. The quick start below adds the correct volume.
+- **Run one instance for each volume and each backup ID.** The image finds a second one only on the same volume. Nothing stops a different one that writes to the same backups.
+- **One base OS, and only the last stable major version of PostgreSQL.** The image refuses a volume from a different major version. Move the data with `pg_dump`.
 
 ## Quick start
 
-This is the sidecar: your app and Postgres run in one pod, and your app connects to `localhost`. Postgres has no public endpoint. Your app also has only one instance.
+You get one app with two containers: your app and Postgres. Your app connects to `localhost`, and Postgres has no public endpoint. You need no copy of this repository.
 
-For a database without an app, use the [standalone templates](docs/magic-containers.md#deploy). Clients then need [access from outside](docs/outside.md).
-
-The target is five minutes, after you have the items below. In three tests in Frankfurt, the first query worked 19 to 25 seconds after step 1. The first backup was visible after 23 to 32 seconds. A script filled in the values, so add your own time for step 2.
+The target is five minutes, after you have the items below. Three tests in Frankfurt used the same configuration, from the [templates](docs/magic-containers.md#deploy). The first query worked after 19 to 25 seconds, and the first backup was visible after 23 to 32 seconds. A script filled in the values, so add your own time for step 2.
 
 You need:
 
 - a bunny.net account with Magic Containers. The app, the volume, and the storage cost money;
-- Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`, and then `bunny login`. The steps of the quick start passed on Magic Containers with this version;
-- a copy of this repository: `git clone https://github.com/BunnyWay/magic-postgres`;
-- the image of your app, with its digest: `docker buildx imagetools inspect IMAGE:TAG` shows it;
-- an [empty storage zone with S3](docs/magic-containers.md#storage-zone), only for this database.
+- Bunny CLI 0.25.1, with a login: `npm install -g @bunny.net/cli@0.25.1`, and then `bunny login`. The tests used this version;
+- a terminal with `openssl`. Use the same one for all steps;
+- the image of your app, with its digest: `docker buildx imagetools inspect IMAGE:TAG` shows it.
 
-1. In this repository, copy the template to a folder outside Git:
+**You want only the database?** Leave out the container `app` in step 2, and the line `SECRET_DATABASE_URL`. Clients then need [access from outside](docs/outside.md).
 
-   ```sh
-   mkdir -m 700 ~/my-db
-   cp templates/sidecar/app.template.jsonc ~/my-db/bunny.jsonc
-   install -m 600 templates/sidecar/env.template ~/my-db/.env
-   ```
+### 1. Create a storage zone for the backups
 
-2. Replace each `REPLACE_…` in both files. [This table](docs/magic-containers.md#the-values) shows where you find each value. For the size, also remove the quotes.
+Choose your own name, and use it in both commands. Use the zone only for this database. **It costs money:**
 
-   Make the password of the administrator, the password of the user `app`, and the passphrase in your password manager. Use only letters and numbers, 32 or more. **Without the passphrase, nobody can read the backups.**
+```sh
+bunny storage zones create my-db-backups --region DE --tier hdd --s3 --force
+bunny storage zones credentials my-db-backups --connection s3 --show-secret
+```
 
-3. Check the files. These commands create nothing:
+The second command shows the key on your screen. You need its output in step 2.
 
-   ```sh
-   sh templates/check.sh ~/my-db
-   cd ~/my-db
-   bunny apps deploy --dry-run
-   ```
+### 2. Write two files
 
-   Correct each `WRONG` line before you continue. If a secret is missing, the CLI sends its name as the password.
+This makes a folder outside Git, and writes the file `.env` with new passwords. If the folder exists already, it changes nothing. Then use a different name:
 
-4. Deploy. **This step costs money:**
+```sh
+mkdir -m 700 ~/my-db && cd ~/my-db && install -m 600 /dev/null .env && cat > .env <<END
+SECRET_POSTGRES_PASSWORD=$(openssl rand -hex 24)
+SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)
+SECRET_S3_SECRET_KEY=REPLACE_S3_SECRET_KEY
+SECRET_DATABASE_URL=postgres://app:$(openssl rand -hex 24)@localhost:5432/app
+END
+```
 
-   ```sh
-   bunny apps deploy --container db
-   ```
+Save this as `bunny.jsonc` in the same folder:
 
-   The first deploy creates both containers. The CLI warns that `registry` is deprecated. This is normal.
+```jsonc
+{
+  "version": "2026-05-11",
+  "app": {
+    "name": "REPLACE_APP_NAME",
+    "regions": ["REPLACE_REGION"],
+    "scaling": { "min": 1, "max": 1 },
+    "containers": {
+      "db": {
+        "image": "bunnyway/magic-postgres:19.0-v1",
+        "registry": "REPLACE_DOCKERHUB_REGISTRY_ID",
+        "env": {
+          "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
+          "BACKUPS": "on",
+          "BACKUP_PASSPHRASE": "SECRET_BACKUP_PASSPHRASE",
+          "S3_ENDPOINT": "REPLACE_S3_ENDPOINT",
+          "S3_BUCKET": "REPLACE_STORAGE_ZONE",
+          "S3_SECRET_KEY": "SECRET_S3_SECRET_KEY"
+        },
+        "volumes": [
+          { "name": "postgres-data", "mount": "/var/lib/postgresql", "size": "REPLACE_SIZE_GB" }
+        ]
+      },
+      "app": {
+        "image": "REPLACE_APP_IMAGE:REPLACE_APP_TAG@sha256:REPLACE_APP_DIGEST",
+        "registry": "REPLACE_APP_REGISTRY_ID",
+        "env": { "DATABASE_URL": "SECRET_DATABASE_URL" }
+      }
+    }
+  }
+}
+```
+
+Then replace each `REPLACE_…` in both files:
+
+| Value | Where you find it |
+|---|---|
+| `REPLACE_S3_SECRET_KEY`, in `.env` | `Secret Access Key` from step 1 |
+| `REPLACE_S3_ENDPOINT` | `Endpoint` from step 1 |
+| `REPLACE_STORAGE_ZONE` | `Access Key ID` from step 1. This is the name of the zone. |
+| `REPLACE_APP_NAME` | Your choice |
+| `REPLACE_REGION` | The region of the zone, for example `DE`. `bunny apps regions list` shows all. |
+| `REPLACE_DOCKERHUB_REGISTRY_ID` | The ID of `DockerHub Public` in `bunny apps registries list` |
+| `REPLACE_SIZE_GB` | The size of the volume: a number from 1 to 100. Also remove the quotes. You can make it larger later, but not smaller. |
+| `REPLACE_APP_IMAGE`, `REPLACE_APP_TAG`, `REPLACE_APP_DIGEST` | The image of your app. Write the name with its owner, for example `OWNER/NAME`. For the digest, write only the part after `sha256:`. |
+| `REPLACE_APP_REGISTRY_ID` | The registry of your app in `bunny apps registries list`. For a public image, use the ID of `DockerHub Public` or `GitHub Public`. For a private image, [add the registry](https://bunny.net/docs/magic-containers/image-registries#private-registries) first. |
+
+Copy the content of `.env` into your password manager. **Without `SECRET_BACKUP_PASSPHRASE`, nobody can read the backups.**
+
+### 3. Check the files, and deploy
+
+These commands create nothing:
+
+```sh
+grep REPLACE_ bunny.jsonc .env
+for n in $(grep -oE '"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -d '"'); do grep -qE "^$n=[A-Za-z0-9:/@._+=-]+$" .env || echo "WRONG: $n"; done
+bunny apps deploy --dry-run
+```
+
+- The first command must show nothing. Each line is a value that you must still replace.
+- The second command must also show nothing. It looks in `.env` for each secret of `bunny.jsonc`. **After a `WRONG` line, do not deploy:** the CLI then sends the name of the secret as its value. Correct the name, and write the value without spaces and quotes.
+- The third command must end with `Dry run complete`.
+
+Then deploy. **This step costs money:**
+
+```sh
+bunny apps deploy --container db
+```
+
+The first deploy creates both containers. The CLI warns that `registry` is deprecated. This is normal.
 
 You do not choose a name for the backups: the image uses the ID of the app. Only a new app for an old database, or a second database in one app, needs [`BACKUP_NAME`](docs/backup-identity.md#when-you-need-backup_name).
 
-The [deployment guide](docs/magic-containers.md#deploy) explains each step, and the standalone templates.
+The [deployment guide](docs/magic-containers.md) has more: templates, a public endpoint, and later changes.
 
 ## Check that it works
 
@@ -127,7 +192,7 @@ create role app login;
 create database app owner app;
 ```
 
-Enter the password of `app` from your password manager. Do not give your app the user `postgres`: it controls the container, and can read the storage key.
+Enter the password of `app`. It is in your password manager, in `SECRET_DATABASE_URL` between `app:` and `@`. Do not give your app the user `postgres`: it controls the container, and can read the storage key.
 
 ## When something fails
 
@@ -136,7 +201,7 @@ Enter the password of `app` from your password manager. Do not give your app the
 | Problem | First action |
 |---|---|
 | The database does not start | Find the `MP` code in the log, and look it up in [Messages](docs/messages.md). |
-| The log has no `[magic]` line | Look at the **System** tab. If the pull failed, check `image` and `registry` in `bunny.jsonc`. See [The values](docs/magic-containers.md#the-values). |
+| The log has no `[magic]` line | Look at the **System** tab. If the pull failed, check `image` and `registry` in `bunny.jsonc`. See [the values](#2-write-two-files). |
 | The volume is empty or lost | Look for the old volume, and attach it. If it is lost, approve a restore. See [A lost volume](docs/restore.md#a-lost-volume-restore_approval). |
 | The status shows `AT RISK` | Keep the container running. See [Is my data safe now?](docs/backups.md#is-my-data-safe-now) |
 | Your app cannot connect | Make sure that the user `app` exists. See [Connect your app](docs/magic-containers.md#connect-your-app-sidecar). |
@@ -190,10 +255,9 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 - **Only for a restore to an empty volume:** `RESTORE_FROM`, `RESTORE_TO`, and `AUTO_RESTORE`. Each restore needs `RESTORE_APPROVAL`. Without backups, `RESTORE_FROM` and `RESTORE_TO` stop the start.
 - **Only with an Anycast endpoint:** `TLS_DOMAIN`. The [automatic certificate](docs/outside.md#certificate) does not need it, but it needs the public ports 5432 and 80 on this endpoint.
 
-<details>
-<summary>All settings</summary>
-
 <!-- settings: generated by `make generate` -->
+
+### Settings that you probably change
 
 | Setting | Default | Description |
 |---|---|---|
@@ -203,23 +267,26 @@ All settings are optional. Add `_FILE` to a name to read the value from a file.
 | `S3_ENDPOINT` | None | The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`. |
 | `S3_BUCKET` | None | The name of the storage zone. This is also the access key. |
 | `S3_SECRET_KEY` | None | The password of the storage zone. |
-| `BACKUPS` | `auto` | `auto` turns backups on when the three S3 settings exist. `on` and `off` force it. |
 | `BACKUP_DAYS` | `14` | How many days back you can restore. |
-| `BACKUP_INTERVAL` | `30s` | The longest time before a change goes to S3, from `5s` to `1h`. |
-| `BACKUP_NAME` | From the app | The backup ID: the place of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app. |
 | `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
+| `ALLOWED_IPS` | Nobody | IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody. |
+| `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
+
+### All other settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `BACKUPS` | `auto` | `auto` turns backups on when the three S3 settings exist. `on` and `off` force it. |
+| `BACKUP_INTERVAL` | `30s` | How often an idle or slow database sends its changes to S3, from `5s` to `1h`. A busy one sends them sooner. |
+| `BACKUP_NAME` | From the app | The backup ID: the place of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app. |
 | `AUTO_RESTORE` | `on` | Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`. |
 | `RESTORE_FROM` | Own backup | The backup ID of the database to copy. |
 | `RESTORE_TO` | Newest data | The moment to restore, for example `2025-01-31T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
-| `ALLOWED_IPS` | Nobody | IPv4 addresses or ranges that can connect from outside, separated by commas. `0.0.0.0/0` is everybody. |
 | `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
 | `SORT_ORDER` | `builtin` | The default order of text: `builtin`, or a language such as `sv` or `de-AT`. Applies only to a new database. |
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
 
 <!-- settings: end -->
-
-</details>

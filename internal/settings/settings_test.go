@@ -209,16 +209,34 @@ func TestNamesAreUnique(t *testing.T) {
 	}
 }
 
+// TestTables finds each setting of the customer one time, in the table of its group.
+func TestTables(t *testing.T) {
+	first, others, _ := strings.Cut(Tables(), "### All other settings")
+	for _, s := range All {
+		row, in, out := "| `"+s.Name+"` |", first, others
+		if !s.First {
+			in, out = others, first
+		}
+		want := 1
+		if s.Test {
+			want = 0
+		}
+		if strings.Count(in, row) != want || strings.Contains(out, row) {
+			t.Errorf("%s is not %d times in its table, or is in the other one", s.Name, want)
+		}
+	}
+}
+
 func TestReadmeIsCurrent(t *testing.T) {
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := UpdateTable(string(readme))
+	updated, err := UpdateTables(string(readme))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if updated != string(readme) {
-		t.Fatal("the settings table in the README is old: run `make generate`")
+		t.Fatal("the tables in the README are old: run `make generate`")
 	}
 }

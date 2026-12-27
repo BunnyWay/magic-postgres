@@ -60,10 +60,10 @@ You set nothing for the certificate. The image gets one from Let's Encrypt for t
   ```
 
 - **A volume at `/var/lib/postgresql`.** It keeps the certificate, the account key, and the time of the next request.
-- **Port 80 of the pod.** The image opens it only during a request. No other container of the app can use it. Public port 80 must lead to it, and not to a different port, for example 8080.
+- **Port 80 of the app.** All containers of the app share it. The image opens it only during a request, and no other container can use it. Public port 80 must lead to it, and not to a different port, for example 8080.
 - **Public port 5432.** The platform does not tell the image where a port leads. So only an Anycast address with this port is for Postgres. With a different public port, the image asks nobody and never opens port 80, as without an Anycast endpoint. Then set your own certificate.
 
-**Limit: a web app on the same Anycast endpoint.** If the endpoint has the ports 5432 and 80, and your web app uses port 80, the image cannot see this. During a request, it takes port 80 of the pod, and the web app can fail to start. If the web app has the port first, the request fails with `MP612`. The data and the access to Postgres are safe. There are two solutions:
+**Limit: a web app on the same Anycast endpoint.** If the endpoint has the ports 5432 and 80, and your web app uses port 80, the image cannot see this. During a request, it takes port 80 of the app, and the web app can fail to start. If the web app has the port first, the request fails with `MP612`. The data and the access to Postgres are safe. There are two solutions:
 
 - a CDN endpoint for the web app, as in the [guide](magic-containers.md#connect-your-app-sidecar);
 - your own certificate.

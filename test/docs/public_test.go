@@ -81,6 +81,10 @@ var rules = []rule{
 			`|\bsupport\s+(?:is|will\s+be)\s+(?:[a-z]+ly\s+)?(?:available|included|provided|offered|free)\b` +
 			`|\b(?:with|includes?|get|contact|free|full|commercial|paid|24/7)\s+(?:our\s+|free\s+|full\s+|bunny\.net\s+)*support\b` +
 			`|\bsupport\s+for\s+(?:this|the|our)\s+(?:template|image|project|repository|database)\b`)},
+	{name: "old status", found: regexp.MustCompile(`(?i)\balpha\b|\bexperiment(?:s|al)?\b|\bnot\s+(?:use\s+it\s+)?for\s+production\b|\bcannot\s+lose\b|\bwithout\s+a\s+migration\s+path\b|\bnobody\s+promises\s+an\s+answer\b`)},
+	// People deploy an app. The README explains the word one time. The others are from the
+	// CLI and the log of the platform.
+	{name: "pod", found: regexp.MustCompile(`(?i)(?:\(a |--|")?\bpods?\b[")]?`), allowed: regexp.MustCompile(`^(?:\(a pod\)|--pod|"pod"|POD)$`)},
 	// "Official Postgres image" is the name of a different image.
 	{name: "promise of support", negated: true, found: regexp.MustCompile(`(?i)\bofficial(?:ly)?\b(?:[\s-]+(?:(?:docker|postgres|postgresql)\s+)*images?\b)?`),
 		allowed: regexp.MustCompile(`(?i)image`)},
@@ -259,6 +263,14 @@ func TestForbiddenTexts(t *testing.T) {
 		{"README.md", "promise of support", "It comes with support."},
 		{"README.md", "promise of support", "We promise quick answers."},
 		{"CONTRIBUTING.md", "promise of support", "The response time is one day."},
+		{"README.md", "old status", "This is an alpha."},
+		{"README.md", "old status", "It is experimental."},
+		{"docs/docker-hub.md", "old status", "Do not use it for production."},
+		{"docs/a.md", "old status", "Use no data that you cannot lose."},
+		{"CONTRIBUTING.md", "old status", "Nobody promises an answer."},
+		{"docs/a.md", "old status", "Everything can change, without a migration path."},
+		{"docs/a.md", "pod", "The new pod starts."},
+		{"templates/a/env.template", "pod", "# One of two Pods"},
 		{"internal/message/a.go", "commit", "package message\n\nvar a = `See 1a2b3c4.`"},
 		{"cmd/a/main.go", "private image", "package main\n\nvar a = \"This is a private test.\""},
 	} {
@@ -299,6 +311,9 @@ func TestForbiddenTexts(t *testing.T) {
 		"bunny apps env set RESTORE_APPROVAL APP/NAME/ID --id ID --container db",
 		"bunny api GET \"/mc/apps/ID/logs\", or /mc/apps/$APP",
 		"The field app_id has the ID.",
+		"You deploy an app (a pod).",
+		"The CLI says `Pass --pod: there's more than one`. Use `--pod POD`, from the label {\"pod\"}.",
+		"The certificate is from the production directory.",
 	} {
 		if found := forbidden(text); found != nil {
 			t.Errorf("%q is correct, got %q", text, found)

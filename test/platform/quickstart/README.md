@@ -2,7 +2,7 @@
 
 This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
 
-**State: all commands of both templates passed on Magic Containers with the CLI 0.25.1, with an older image.** The first good query came after 19 to 36 seconds, and the first backup was visible after 26 to 41 seconds.
+**State: an earlier text passed on Magic Containers with the CLI 0.25.1, with an older image. The steps 2 and 3 of the README are new, and passed only with a stand-in.** The first good query came after 19 to 36 seconds, and the first backup was visible after 26 to 41 seconds.
 
 **Open: the check of the days.** The status of that image has no number of days, so the complete script failed at this check. A temporary build without this check did the steps after it. It read `BACKUP_DAYS` in the container and not in the status. The next run needs a newer image.
 
@@ -28,21 +28,23 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 
 | Section | Sidecar | Standalone |
 |---|---|---|
-| Guide: "Storage zone" | Yes | Yes |
-| README: "Quick start" | Yes | No. The commands for this template are in "Deploy" of the guide. |
+| README: "1. Create a storage zone for the backups" | Yes | Yes |
+| README: "2. Write two files", and "3. Check the files, and deploy" | Yes | No. The commands for this template are in "Deploy" of the guide. |
 | README: "Check that it works" | Yes | Yes |
 | README: "Connect your app" | Yes | No, there is no app |
 | Guide: "A setting that is not a secret", without the approval of a restore | No | Yes |
 | Guide: "A secret" | For `DATABASE_URL` | For `POSTGRES_PASSWORD` |
 | Guide: "The password of the user `app`" | Yes | No |
 
-- **It changes only these parts:** the image, the `REPLACE_` values, the secrets, and the example name of the zone.
+- **It changes only these parts:** the image, the `REPLACE_` values, and the example name of the zone. The README makes the passwords of the sidecar itself, and the tool makes the ones of the standalone template.
+- **Files:** the tool saves the `bunny.jsonc` from the README. Both files must be equal to the template of the sidecar, without its comments. If not, nothing starts, and `TestText` fails.
+- **Missing secret:** the two checks of the files must show nothing, and the dry run must say `Dry run complete`. If not, the tool does not deploy.
 - **First query:** `first_query_s` is the time from the first command to the first good query. The zone exists before. A slow query is no failure. The tool stops after 15 minutes without a good query, because the run then hangs.
 - **First backup:** `first_backup_s` is the time when the tool saw the backup. It looks only after the first good query, so the backup can be earlier. This time has no limit.
 - **Folder:** the deploy starts only in the folder of the new template, and only if this folder has no `.bunny`. So it changes no foreign app.
 - **Days:** the line `Deletion` must show the default number of `BACKUP_DAYS` from the README.
 - **Passwords:** after a change, only the new one works.
-- **Two pods:** after a change of a setting, the old and the new pod exist for about 25 seconds. `apps console` then ends with `Pass --pod`, or asks for a pod. The tool tries again.
+- **Two instances:** after a change of a setting, the old and the new instance exist for about 25 seconds. `apps console` then ends with `Pass --pod`, or asks which one. The tool tries again.
 - **Restarts of the app:** the test app stops if it cannot connect. In the live runs, it connected 45 seconds to 2 minutes after the creation of the user or the change of the password.
 - **Secrets** are only in `private` in the folder of the run, with the mode 600. The cleanup deletes it first. The log does not show them.
 - **Names:** each name has the random ID of the run. The tool proves that a name is free before it creates something. The cleanup refuses a ledger with a different name.
@@ -57,7 +59,7 @@ The evidence is `evidence/summary.json`, with the digest, the version of the CLI
 - Each command in a section needs one shape, in the same order. So a new command is an error too.
 - A `*` in a shape is one plain value. All else must be equal. So an added `echo` or `--dry-run` is an error.
 - `~/NAME` in a shape is one folder in the home folder. It must be the same in all commands of the section.
-- A command must be on one line. A backslash at the end is an error.
+- A command must be on one line. A backslash at the end is an error. Only the lines from `<<END` to `END` belong to the command before them.
 - The README must name the version of the CLI in its install command, and the good values of the status.
 
 The console needs a terminal, so the tool works only on Linux.

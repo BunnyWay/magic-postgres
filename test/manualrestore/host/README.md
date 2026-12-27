@@ -59,7 +59,7 @@ If a restore fails, `evidence/MODE-failure.json` has the reason before step 8 st
 | Folder | A real run refuses a folder below a `.env`, `.bunny`, or `bunny.jsonc`. The CLI looks there: it can change a foreign app, or write a password into that `.env`. |
 | Ownership | The random names are in `ledger.json` before each creation. |
 | Readback | The answer of a change proves nothing. The driver reads the exact ID and name again. |
-| App | Exact digest and registry ID, one pod, one attached volume, no endpoint |
+| App | Exact digest and registry ID, one instance, one attached volume, no endpoint |
 | Creation without an answer | It can still have an effect. The cleanup looks for the name for 15 minutes. |
 | Deletion | Needs the same ID **and** name directly before. For an app, also only the planned volume. |
 | Proof of a deletion | 3 looks. For an app: not in the list, the recorded 404 for the exact ID, and no volume. For a zone: only the list. |

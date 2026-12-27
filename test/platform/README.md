@@ -234,7 +234,7 @@ The package `bunny` can read one exact app from the real CLI. **No command uses 
 
 | Function | Proves |
 |---|---|
-| `Live` | Exactly this app is active: ID, name, containers with digest and registry, one pod, one attached volume, and no public endpoint. The result has the IDs of the volume and the pod. |
+| `Live` | Exactly this app is active: ID, name, containers with digest and registry, one instance, one attached volume, and no public endpoint. The result has the IDs of the volume and the instance. |
 | `Absent` | The app of a `Live` is gone. It needs three answers: the exact app is not found, no app in the list has its ID or name, and the list of its volumes is empty. |
 
 - A failed command is never a proof. The only exception is the exact read, with the code 1 and the 404 of the API as JSON.

@@ -31,7 +31,7 @@ The image shows warning `MP104` for these, and starts without them:
 | `pg_hba.conf` on the volume | Not used. |
 | `PGDATA` | Must be a folder inside `/var/lib/postgresql`. |
 | Other commands, for example `bash` | Refused with `MP712`. Use `docker exec`. |
-| The `--user` option | Refused with `MP210`. |
+| The `--user` option of Docker, or `USER` in an image that builds on this one | Refused with `MP210`. The container starts as root, and Postgres itself does not run as root. |
 | Sort order of a new database | Built into Postgres, by character code. |
 | Change files (WAL) of a new database | 1 MB, not 16 MB. |
 | `max_wal_size` and `min_wal_size` of a new database | From the size of the volume, up to 100 GB. Your values win. |

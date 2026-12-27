@@ -125,9 +125,9 @@ Measured in region DE, with an earlier version of the image and `bunny apps exec
 | Question | Command | Result |
 |---|---|---|
 | What are the limits? | `cat /sys/fs/cgroup/cpu/cpu.cfs_{quota,period}_us /sys/fs/cgroup/memory/memory.limit_in_bytes` | cgroup v1. `800000` / `100000` = 8 CPUs, and `34359738368` = 32 GiB. `nproc` is 8, `MemTotal` is 32 GiB. `Detect` reads a copy of these files correctly. |
-| For the container or the pod? | A loop on 8 threads for 8 s, in one container and then in both | **For the pod.** Each container shows the complete limit, but both share it: 4.49 million loops/s alone, and 2.50 + 2.12 million together. `MemTotal` and `MemFree` are the same in both, and 1 GiB in one container lowers `MemFree` of both. So half of the quota is correct for an app in the same pod. Nobody tested the kill at the memory limit. |
-| How large is `/dev/shm`? | `df -B1 /dev/shm` | `67108864` = 64 MB. **All containers of the pod share it.** So the parallel workers need a test before a profile uses them. |
-| Where is `/tmp`? | `df -B1 /tmp`, `cat …/memory.usage_in_bytes` | In memory (`tmpfs`), separate for each container. 1 GiB there raises the memory of the container by 1 GiB. `df` shows 67 or 101 GB, above the limit of the pod. |
+| For the container or the instance? | A loop on 8 threads for 8 s, in one container and then in both | **For the instance.** Each container shows the complete limit, but both share it: 4.49 million loops/s alone, and 2.50 + 2.12 million together. `MemTotal` and `MemFree` are the same in both, and 1 GiB in one container lowers `MemFree` of both. So half of the quota is correct for a second container in the app. Nobody tested the kill at the memory limit. |
+| How large is `/dev/shm`? | `df -B1 /dev/shm` | `67108864` = 64 MB. **All containers of the instance share it.** So the parallel workers need a test before a profile uses them. |
+| Where is `/tmp`? | `df -B1 /tmp`, `cat …/memory.usage_in_bytes` | In memory (`tmpfs`), separate for each container. 1 GiB there raises the memory of the container by 1 GiB. `df` shows 67 or 101 GB, above the limit of the instance. |
 | How large is the volume? | `stat -f /var/lib/postgresql` | A volume of 1 GB has 235,607 blocks of 4,096 bytes = `965046272` bytes. So `statfs` gives the size of the volume, and `Fresh` can use it. |
 | And without a volume? | The same, and `/proc/self/mountinfo` | **Only the size shows that the volume is missing.** `VOLUME` of the base image makes a temporary volume, and gVisor hides its name: the line is the same as for a real volume. `statfs` shows the disk of the host, 3.9 TB. So a gVisor mount above 1,000 GB counts as no volume. The supervisor gives `Fresh` no size above 100 GB, the largest volume. |
 | How long is a clean stop? | See [test/platform/rpo](../../test/platform/rpo/README.md#facts-of-the-platform) | 30.0 s from SIGTERM to SIGKILL |
@@ -138,7 +138,7 @@ Then compare each profile with the present defaults. Use the same image digest, 
 |---|---|---|
 | Writes at a fixed rate, with backups | p95 and p99, archive delay | Not worse than the defaults. The archive queue does not grow. |
 | Reads, warm and cold | p95 and p99, throughput | Not worse than the defaults |
-| Queries that sort and spill, with all connections | Most memory of the pod | Below 75% of the memory for the profile, and no kill |
+| Queries that sort and spill, with all connections | Most memory of the instance | Below 75% of the memory for the profile, and no kill |
 | Clean stop under full load | Time until the end | Below 30 seconds in each run |
 | Kill with the most change files | Time until the first query | Recorded, and accepted by a person |
 | S3 away, then back | Free space, queue | The writes continue, and the queue becomes empty |

@@ -52,21 +52,29 @@ func edit(path, old, text string) {
 func TestChangedText(t *testing.T) {
 	for _, c := range []struct{ name, file, old, text, problem string }{
 		{"no section", readme, "## Check that it works", "## Look at it", `"Check that it works" is there 0 times`},
-		{"no command", readme, "   sh templates/check.sh ~/my-db\n", "", `expects the command "sh templates/check.sh ~/NAME"`},
+		{"no command", readme, "grep REPLACE_ bunny.jsonc .env\n", "", `expects the command "grep REPLACE_ bunny.jsonc .env"`},
+		{"no command in the guide", guide, "   sh templates/check.sh ~/my-db\n", "", `expects the command "sh templates/check.sh ~/NAME"`},
 		{"the last command is gone", readme, "create database app owner app;\n", "", `the command "create database app owner app;" is missing`},
 		{"a different command", readme, "bunny apps deploy --container db", "bunny apps up", `does not understand "bunny apps up"`},
 		{"a new command", readme, "psql -U postgres\n```\n\n```sql", "psql -U postgres\nbunny apps restart\n```\n\n```sql", `does not understand "bunny apps restart"`},
 		{"no version", readme, "`npm install -g @bunny.net/cli@", "`npm install -g @bunny.net/cli-", "version of the CLI is missing"},
 		{"no good value", readme, "| `Protection` | `Protected` |", "", `the line "Protection" is missing`},
 		{"the guide", guide, "env push changed.env --container app\n", "env push changed.env\n", "The password of the user `app`"},
-		{"an absolute path", readme, "   cd ~/my-db\n", "   cd /srv/app\n", `does not understand "cd /srv/app"`},
-		{"a path with ..", readme, "   cd ~/my-db\n", "   cd ~/../app\n", `does not understand "cd ~/../app"`},
-		{"a different folder", readme, "   cd ~/my-db\n", "   cd ~/other\n", `"cd ~/other" needs the folder ~/my-db`},
+		{"an absolute path", readme, "&& cd ~/my-db &&", "&& cd /srv/app &&", `does not understand "mkdir -m 700 ~/my-db && cd /srv/app &&`},
+		{"a path with ..", readme, "&& cd ~/my-db &&", "&& cd ~/../app &&", `does not understand "mkdir -m 700 ~/my-db && cd ~/../app &&`},
+		{"a different folder", readme, "&& cd ~/my-db &&", "&& cd ~/other &&", `does not understand "mkdir -m 700 ~/my-db && cd ~/other &&`},
 		{"a different folder in the guide", guide, "check.sh ~/my-db", "check.sh ~/other", `"sh templates/check.sh ~/other" needs the folder ~/my-db`},
 		{"a backslash", readme, "bunny apps deploy --container db", "bunny apps deploy \\\n   --container db", "must be on one line"},
 		{"a backslash and a space", readme, "bunny apps deploy --container db", "bunny apps deploy \\ \n   --container db", "must be on one line"},
 		{"a split option", readme, "bunny apps deploy --dry-run", "bunny apps deploy --dry\\\n   -run", "must be on one line"},
-		{"a new value", "templates/sidecar/env.template", "REPLACE_APP_PASSWORD", "REPLACE_NEW", "REPLACE_NEW of the template sidecar is missing"},
+		{"a new value", "templates/standalone/env.template", "REPLACE_BACKUP_PASSPHRASE", "REPLACE_NEW", "REPLACE_NEW of the template standalone is missing"},
+		{"a different bunny.jsonc", readme, `"max": 1`, `"max": 2`, "bunny.jsonc is not equal to the template sidecar"},
+		{"a different template", "templates/sidecar/app.template.jsonc", `"BACKUPS": "on"`, `"BACKUPS": "auto"`, "bunny.jsonc is not equal to the template sidecar"},
+		{"a damaged bunny.jsonc", readme, `"max": 1 }`, `"max": 1`, "bunny.jsonc is not equal to the template sidecar"},
+		{"no bunny.jsonc", readme, "```jsonc", "```", "code block of the type"},
+		{"a different .env", readme, "SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)", "SECRET_BACKUP_PASSPHRASE=secret", ".env is not equal to the template sidecar"},
+		{"a different template of .env", "templates/sidecar/env.template", "@localhost:5432", "@localhost:6432", ".env is not equal to the template sidecar"},
+		{"no end of .env", readme, "\nEND\n", "\n", "the line END is missing"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo := texts(t)
@@ -100,7 +108,7 @@ func TestChangedCommand(t *testing.T) {
 		inside("--dry-run"), inside("--help"), inside("-o json"),
 		func(s string) string { first, rest, _ := strings.Cut(s, " "); return first + " --help " + rest },
 		func(s string) string { return strings.Replace(s, "&& ", "&& echo ", 1) }}
-	for _, p := range []part{zonePart, startParts[Sidecar], startParts[Standalone], checkPart, connectPart, settingPart, secretPart, passwordPart} {
+	for _, p := range slices.Concat([]part{zonePart, checkPart, connectPart, settingPart, secretPart, passwordPart}, startParts[Sidecar], startParts[Standalone]) {
 		body := must(find(files[p.file], p.file, p.section))
 		for i, command := range must(p.commands(files[p.file])) {
 			all := changes
@@ -210,7 +218,7 @@ func TestPass(t *testing.T) {
 		app  *App
 		want []string
 	}{
-		{side, []string{"cp templates/sidecar/app.template.jsonc ~/my-db/bunny.jsonc", "bunny apps deploy --container db", `\password app`, "bunny apps env push changed.env --container app"}},
+		{side, []string{secretCheck, "grep REPLACE_ bunny.jsonc .env", "bunny apps deploy --container db", `\password app`, "bunny apps env push changed.env --container app"}},
 		{alone, []string{"cp templates/standalone/app.template.jsonc ~/my-db/bunny.jsonc", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
 	} {
 		for _, line := range c.want {
@@ -389,9 +397,68 @@ func TestDeployFolder(t *testing.T) {
 	}
 }
 
+// TestWrongSecret damages one line of .env. The CLI would send the name of the secret, so the
+// check of the README must name it before the deploy.
+func TestWrongSecret(t *testing.T) {
+	for _, c := range []struct{ name, old, text, wrong string }{
+		{"no line", "SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)\n", "", "SECRET_BACKUP_PASSPHRASE"},
+		{"a wrong name", "SECRET_S3_SECRET_KEY=", "SECRET_S3_SECRT_KEY=", "SECRET_S3_SECRET_KEY"},
+		{"no value", "=REPLACE_S3_SECRET_KEY", "=", "SECRET_S3_SECRET_KEY"},
+		{"an open quote", "=REPLACE_S3_SECRET_KEY", `="REPLACE_S3_SECRET_KEY`, "SECRET_S3_SECRET_KEY"},
+		{"a space", "=REPLACE_S3_SECRET_KEY", "= REPLACE_S3_SECRET_KEY", "SECRET_S3_SECRET_KEY"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "")
+			must(0, os.MkdirAll(r.Dir, 0o700))
+			text := must(Read(r.Repo))
+			write := &text.start[Sidecar][0]
+			if !strings.Contains(*write, c.old) {
+				t.Fatalf("%q is not in %q", c.old, *write)
+			}
+			*write = strings.Replace(*write, c.old, c.text, 1)
+			x := &run{Config: r.Config, text: text, book: Ledger{Run: "0123abcd", Profile: "test"}}
+			must(0, x.command())
+			if err := x.template(t.Context(), Sidecar, &App{}); err == nil || !strings.Contains(err.Error(), `shows "WRONG: `+c.wrong+`\n"`) {
+				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if slices.Contains(r.account().Calls, "apps deploy --container db") {
+				t.Error("the deploy started")
+			}
+			must(0, x.cleanup(t.Context()))
+			r.clean()
+		})
+	}
+}
+
+// TestPaste pastes the commands for .env into a shell, which continues after an error. They must
+// not change a file that already exists.
+func TestPaste(t *testing.T) {
+	block := must(Read("../../..")).start[Sidecar][0] + "\n"
+	for name, before := range map[string]string{
+		"the folder exists": "mkdir ~/my-db; echo mine >~/my-db/.env\n",
+		"cd fails":          "cd() { return 1; }\n",
+		"no home folder":    "HOME=/dev/null\n",
+	} {
+		home := t.TempDir()
+		here := filepath.Join(home, "here")
+		must(0, os.Mkdir(here, 0o700))
+		must(0, os.WriteFile(filepath.Join(here, ".env"), []byte("mine\n"), 0o600))
+		cmd := exec.Command("bash")
+		cmd.Dir, cmd.Env = here, []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		cmd.Stdin = strings.NewReader(before + block)
+		out, _ := cmd.CombinedOutput()
+		for _, path := range []string{filepath.Join(here, ".env"), filepath.Join(home, "my-db", ".env")} {
+			if got, err := os.ReadFile(path); err == nil && string(got) != "mine\n" {
+				t.Errorf("%s: %s changed\n%s", name, path, out)
+			}
+		}
+	}
+}
+
 func TestFailure(t *testing.T) {
 	for _, c := range []struct{ name, mode, template, problem string }{
 		{"dry run", "fail:apps deploy --dry-run", Sidecar, `"bunny apps deploy --dry-run" ended with the code 1`},
+		{"no end of the dry run", "no-dry-run", Standalone, `does not show "Dry run complete"`},
 		{"deploy", "fail:apps deploy --container", Standalone, `"bunny apps deploy --container db" ended with the code 1`},
 		{"zone", "fail:storage zones create", Standalone, "ended with the code 1"},
 		{"push", "fail:apps env push", Sidecar, "--dry-run\" ended with the code 1"},

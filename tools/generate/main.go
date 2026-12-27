@@ -11,8 +11,8 @@ import (
 
 func main() {
 	for name, update := range map[string]func(string) (string, error){
-		"README.md":          settings.UpdateTable,
-		"docs/docker-hub.md": settings.UpdateTable,
+		"README.md":          settings.UpdateTables,
+		"docs/docker-hub.md": settings.UpdateTables,
 		"Dockerfile":         settings.UpdateDockerfile,
 	} {
 		old, err := os.ReadFile(name)
