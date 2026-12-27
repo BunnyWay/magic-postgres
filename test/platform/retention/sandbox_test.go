@@ -1,6 +1,7 @@
 package retention
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,13 +26,21 @@ type account struct {
 	// lost gives no answer to a creation that works. refuse is the number of deletions that fail.
 	lost   bool
 	refuse int
+	// silent is the number of deletions without an answer. They work, but not with idle.
+	silent int
+	idle   bool
+	// version and password change an answer of the CLI.
+	version  string
+	password func(string) string
+	calls    []string
 }
 
 func (a *account) Run(_ context.Context, dir string, args []string) (drill.Reply, error) {
 	line := strings.Join(args, " ")
+	a.calls = append(a.calls, line)
 	switch {
 	case line == "--version":
-		return drill.Reply{Out: []byte(platform.HelpVersion + " linux\n")}, nil
+		return drill.Reply{Out: []byte(cmp.Or(a.version, platform.HelpVersion) + " linux\n")}, nil
 	case strings.HasPrefix(line, "storage zones list "):
 		var items []string
 		for id, name := range a.zones {
@@ -50,18 +59,30 @@ func (a *account) Run(_ context.Context, dir string, args []string) (drill.Reply
 			a.t.Errorf("the ID is not on the disk: %s", text)
 		}
 		text := fmt.Sprintf("AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=\"key-77\"\nAWS_ENDPOINT_URL=https://%s\nAWS_REGION=de\n", a.created, Host)
+		if a.password != nil {
+			text = a.password(text)
+		}
 		return drill.Reply{}, os.WriteFile(filepath.Join(dir, ".env"), []byte(text), 0o600)
 	case strings.HasPrefix(line, "storage zones delete 77 --force "):
 		if a.refuse > 0 {
 			a.refuse--
 			return drill.Reply{Code: 1}, nil
 		}
-		delete(a.zones, "77")
+		if !a.idle {
+			delete(a.zones, "77")
+		}
+		if a.silent > 0 {
+			a.silent--
+			return drill.Reply{}, errors.New("no answer")
+		}
 	default:
 		a.t.Errorf("a command that is not planned: %s", line)
 	}
 	return drill.Reply{}, nil
 }
+
+var limits = drill.Timing{Poll: time.Millisecond, Cleanup: time.Minute, Call: time.Second, Change: time.Second,
+	Ready: 500 * time.Millisecond, Gone: 500 * time.Millisecond, Late: 20 * time.Millisecond, Looks: 3}
 
 func TestSandbox(t *testing.T) {
 	for _, x := range []struct {
@@ -74,6 +95,8 @@ func TestSandbox(t *testing.T) {
 		{"creation without an answer", func(a *account) { a.lost = true }, func(*account) {}, false, true},
 		{"two deletions fail", func(a *account) { a.refuse = 2 }, func(*account) {}, true, true},
 		{"no deletion works", func(a *account) { a.refuse = 1e9 }, func(*account) {}, true, false},
+		{"deletion without an answer", func(a *account) { a.silent = 1 }, func(*account) {}, true, true},
+		{"deletion without an answer and an effect", func(a *account) { a.silent, a.idle = 1e9, true }, func(*account) {}, true, false},
 		{"a different zone has the ID", func(*account) {}, func(a *account) { a.zones["77"] = "customer" }, true, false},
 	} {
 		t.Run(x.name, func(t *testing.T) {
@@ -84,8 +107,6 @@ func TestSandbox(t *testing.T) {
 			a := &account{t: t, dir: dir, zones: map[string]string{"5": "customer-files"}}
 			x.change(a)
 			var log strings.Builder
-			limits := drill.Timing{Poll: time.Millisecond, Cleanup: time.Minute, Call: time.Second, Change: time.Second,
-				Ready: 500 * time.Millisecond, Gone: 500 * time.Millisecond, Late: 20 * time.Millisecond, Looks: 3}
 			s := Sandbox{CLI: a, Time: limits, Shape: drill.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
 			key, err := s.Create(t.Context())
 			if (err == nil && key == "key-77") != x.created {
@@ -103,11 +124,71 @@ func TestSandbox(t *testing.T) {
 			if (err == nil) != x.remove || (len(next.Book.Absent) == 3) != x.remove || (len(a.zones) == 1) != x.remove || a.zones["5"] == "" {
 				t.Errorf("removal: %v, %+v, zones %v", err, next.Book, a.zones)
 			}
+			if !x.remove && !strings.Contains(fmt.Sprint(err), "NOT REMOVED: zone "+a.created+", ID \"77\"") {
+				t.Errorf("the error does not name the zone that stays: %v", err)
+			}
 			if strings.Contains(log.String()+fmt.Sprint(err), "key-77") || strings.Contains(log.String()+fmt.Sprint(err), "secret-of") {
 				t.Error("a password is in the log")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "private")); !os.IsNotExist(err) {
 				t.Error("the folder with the password stays")
+			}
+		})
+	}
+}
+
+// TestOtherAnswers gives answers that the tool does not know. It refuses each one.
+func TestOtherAnswers(t *testing.T) {
+	const form = "the answer about the password does not have the known form for this zone"
+	replace := func(old, new string) func(*account) {
+		return func(a *account) {
+			a.password = func(text string) string {
+				if !strings.Contains(text, old) {
+					t.Errorf("%q is not in the file of the password", old)
+				}
+				return strings.Replace(text, old, new, 1)
+			}
+		}
+	}
+	for _, x := range []struct {
+		name   string
+		change func(*account)
+		want   string
+		zone   bool // The run made the zone before the answer.
+	}{
+		{"other version", func(a *account) { a.version = platform.HelpVersion + "1" }, "the CLI does not have the version " + platform.HelpVersion, false},
+		{"password for another host", replace(Host, "s3.example.com"), form, true},
+		{"password for another zone", replace("ID=mpg-ret-", "ID=customer-"), form, true},
+		{"password for another region", replace("REGION=de", "REGION=ny"), form, true},
+		{"password with another name", replace("AWS_SECRET_ACCESS_KEY", "SECRET"), form, true},
+		{"empty password", replace("key-77", ""), form, true},
+		{"empty file", func(a *account) { a.password = func(string) string { return "" } }, form, true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "empty"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			a := &account{t: t, dir: dir, zones: map[string]string{"5": "customer-files"}}
+			x.change(a)
+			var log strings.Builder
+			s := Sandbox{CLI: a, Time: limits, Shape: drill.Recorded, Profile: "default", Dir: dir, Log: func(s string) { log.WriteString(s) }}
+			key, err := s.Create(t.Context())
+			if err == nil || err.Error() != x.want || key != "" {
+				t.Errorf("creation: %q, %v", key, err)
+			}
+			if strings.Contains(log.String()+fmt.Sprint(err), "key-77") {
+				t.Error("a password is in the log")
+			}
+			if (a.zones["77"] != "") != x.zone || !x.zone && len(a.calls) != 1 {
+				t.Errorf("zones %v after %q", a.zones, a.calls)
+			}
+			// The cleanup also removes this folder, so look before it.
+			if _, err := os.Stat(filepath.Join(dir, "private")); !os.IsNotExist(err) {
+				t.Error("the folder with the password stays")
+			}
+			if err := s.Remove(t.Context()); err != nil || len(a.zones) != 1 || a.zones["5"] == "" {
+				t.Errorf("removal: %v, zones %v", err, a.zones)
 			}
 		})
 	}

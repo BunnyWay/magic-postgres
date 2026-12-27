@@ -66,9 +66,12 @@ type live struct {
 	// encrypted gives the fixture an invented passphrase.
 	encrypted bool
 	out       io.Writer
-	r         report
-	key       string
-	zone      *retention.Zone
+	// connect opens the new zone, and pause is the time between two looks at it.
+	connect func(name, key string) (*retention.Zone, error)
+	pause   time.Duration
+	r       report
+	key     string
+	zone    *retention.Zone
 }
 
 // check refuses everything that is wrong before the first change.
@@ -136,10 +139,10 @@ func (l *live) run(ctx context.Context) (err error) {
 	if l.key, err = l.sandbox.Create(ctx); err != nil {
 		return err
 	}
-	if l.zone, err = retention.Bunny(l.sandbox.Book.Name, l.key); err != nil {
+	if l.zone, err = l.connect(l.sandbox.Book.Name, l.key); err != nil {
 		return err
 	}
-	ready, err := l.zone.Ready(ctx, l.sandbox.Time.Ready, 2*time.Second)
+	ready, err := l.zone.Ready(ctx, l.sandbox.Time.Ready, l.pause)
 	if err != nil {
 		return err
 	}
@@ -226,6 +229,9 @@ func (l *live) fixture(ctx context.Context) error {
 	text, readErr := os.ReadFile(file)
 	if readErr == nil {
 		readErr = json.Unmarshal(text, &l.r.Live)
+	}
+	if bytes.Contains(text, []byte(l.key)) {
+		readErr = errors.Join(readErr, errors.New("the password is in live.json, so the file goes"), os.Remove(file))
 	}
 	requests, passed := 0, 0
 	for _, p := range l.r.Live.Points {
