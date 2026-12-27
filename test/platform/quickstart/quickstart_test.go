@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 const digest = "@sha256:a123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -250,7 +252,7 @@ func (w watch) Write(p []byte) (int, error) { w.look(); return w.Buffer.Write(p)
 
 func TestPublicImage(t *testing.T) {
 	r := newRig(t, "")
-	r.Image, r.Registry, r.Templates = PublicImage+":19.0-v1"+digest, "", []string{Standalone}
+	r.Image, r.Registry, r.Templates = platform.PublicRepository+":19.0-v1"+digest, "", []string{Standalone}
 	image, registry := "", ""
 	r.Log = watch{r.out, func() {
 		for _, x := range r.account().Apps {

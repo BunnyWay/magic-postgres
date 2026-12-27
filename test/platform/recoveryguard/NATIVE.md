@@ -34,7 +34,7 @@ Start it in the root of the repository:
 ```sh
 up=$HOME/.local/state/magic-postgres-reliability
 go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 
 "$up/nativestart" plan -profile default -registry REGISTRY_ID -image $image -allowance-usd 2    # starts nothing
 
@@ -89,7 +89,7 @@ Use an image that can restore. Start this in the root of the repository:
 up=$HOME/.local/state/magic-postgres-reliability
 go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
 mkdir -m 700 "$up/restore"    # only one time. For the group deletion, it must be outside of a repository.
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 options=(-profile default -registry REGISTRY_ID -image "$image" -allowance-usd 2)
 
 "$up/nativestart" restore-plan "${options[@]}"    # starts nothing

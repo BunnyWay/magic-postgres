@@ -96,7 +96,7 @@ func (r *Run) factProblems(app string) (problems []string) {
 			f = x
 		}
 	}
-	if m := reported.FindStringSubmatch(f.Image); r.Image == nil || m == nil || m[1] != r.Image.Digest {
+	if m := reported.FindStringSubmatch(f.Image); r.Image == nil || m == nil || m[1] != r.Image.Digest || Shown(f.Image) != Shown(r.Spec.Image) {
 		add("the platform does not confirm the digest of the image")
 	}
 	for _, v := range []struct{ name, value string }{

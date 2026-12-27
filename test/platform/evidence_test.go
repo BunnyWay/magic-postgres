@@ -63,6 +63,11 @@ func TestEvidence(t *testing.T) {
 			f.Image = Repository + ":v1@sha256:" + strings.Repeat("ab", 32)
 			r.ok(r.RecordFacts(f))
 		}, "digest"},
+		"other place": {func(r *rig) {
+			f := facts("a1", r.clock.Now())
+			f.Image = strings.Replace(f.Image, Repository, PublicRepository, 1)
+			r.ok(r.RecordFacts(f))
+		}, "digest"},
 		"only a tag": {func(r *rig) {
 			f := facts("a1", r.clock.Now())
 			f.Image = Repository + ":latest"

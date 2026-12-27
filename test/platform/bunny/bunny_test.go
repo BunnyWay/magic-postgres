@@ -168,7 +168,7 @@ func command(t *testing.T, op platform.Op, profile string) platform.Command {
 	t.Helper()
 	c, err := platform.Spec{
 		Profile: profile, Region: "DE", StorageRegion: "DE", StorageTier: "ssd",
-		Image: platform.Repository + ":v1@sha256:" + strings.Repeat("0123456789abcdef", 4),
+		Image: platform.PublicRepository + ":v1@sha256:" + strings.Repeat("0123456789abcdef", 4),
 	}.Command(op, platform.Resource{ID: "id1", Name: "name1", App: "app1"})
 	if err != nil {
 		t.Fatal(err)

@@ -222,7 +222,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 	case is("apps show"):
 		_, digest, _ := strings.Cut(a.image, "@")
 		return text(object{"id": a.id, "name": a.name, "status": "active", "containerInstances": []object{{"podId": a.podName()}},
-			"containerTemplates": []object{{"name": database, "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}})
+			"containerTemplates": []object{{"name": database, "image": platform.Shown(a.image), "imageDigest": digest, "imageRegistryId": a.registry, "env": hunter}}})
 	case is("apps undeploy"):
 		return hunter, 0
 	case is("apps delete"):

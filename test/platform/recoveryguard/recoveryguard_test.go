@@ -20,7 +20,7 @@ import (
 
 func config() Config {
 	return Config{Profile: "SIMULATED", Registry: "1249", Minutes: 5, Allowance: 2,
-		Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
+		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 }
 
 func root(t *testing.T) string {
@@ -252,7 +252,7 @@ func TestReserve(t *testing.T) {
 		"minutes":   func(c *Config) { c.Minutes = 46 },
 		"allowance": func(c *Config) { c.Allowance = 0 },
 		"image":     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
-		"tag only":  func(c *Config) { c.Image = platform.Repository + ":latest" },
+		"tag only":  func(c *Config) { c.Image = platform.PublicRepository + ":latest" },
 	} {
 		c := config()
 		if change(&c); c.Check() == nil {

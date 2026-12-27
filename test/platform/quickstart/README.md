@@ -9,7 +9,7 @@ This tool does the quick start on Magic Containers with the commands from the te
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 /tmp/quickstart run -dir "$HOME/.local/state/magic-postgres-quickstart/NAME" -cli /PATH/bunny -home "$HOME" -profile PROFILE \
-  -image NAME:TAG@sha256:DIGEST -registry ID -public-registry ID
+  -image NAME:TAG@sha256:DIGEST -registry REGISTRY_ID -public-registry REGISTRY_ID
 /tmp/quickstart cleanup -dir FOLDER -cli /PATH/bunny -home "$HOME" -profile PROFILE    # after a kill
 ```
 
@@ -19,9 +19,9 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 |---|---|
 | `-dir` | A new folder outside of a repository, also behind a link. No folder above it can have `.env`, `.bunny`, or `bunny.jsonc`, because the CLI looks there too. |
 | `-cli` | The CLI with the version that the README names. With a different version, nothing starts. |
-| `-image` | The image under test: from GHCR, or `bunnyway/magic-postgres` on Docker Hub |
-| `-registry` | Can read the image from GHCR. The public image does not use it. |
-| `-public-registry` | The registry of Docker Hub without a login, for the public image and for the test app |
+| `-image` | The image under test: `bunnyway/magic-postgres:TAG@sha256:DIGEST`, or an older image from a private registry |
+| `-registry` | Can read the image from the private registry. The image from Docker Hub does not use it. |
+| `-public-registry` | The registry of Docker Hub without a login, for the image from Docker Hub and for the test app |
 | `-template` | `sidecar` or `standalone`. The default is both, one after the other. |
 
 ## What it does

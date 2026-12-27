@@ -30,9 +30,9 @@ type Config struct {
 	Dir, Repo string
 	// CLI must have the version that the README names.
 	CLI, Home, Profile string
-	// Image is the private candidate, or the public image on Docker Hub.
+	// Image is the image on Docker Hub, or an older private one.
 	Image string
-	// Registry can read the private candidate. PublicRegistry is the one for Docker Hub.
+	// Registry can read the private image. PublicRegistry is the one for Docker Hub.
 	Registry, PublicRegistry string
 	Region                   string
 	Templates                []string
@@ -122,10 +122,10 @@ type run struct {
 // ctx stops the test, but not the cleanup.
 func Run(ctx context.Context, c Config) (s Summary, err error) {
 	r := &run{Config: c, book: Ledger{Run: random(4), Profile: c.Profile}}
-	isPublic, err := Public(c.Image)
-	if err != nil {
-		return s, err
+	if (platform.Spec{Image: c.Image}).Digest() == "" {
+		return s, errors.New("the image needs the form " + platform.ImageForm)
 	}
+	isPublic := platform.Public(c.Image)
 	if isPublic {
 		r.Registry = c.PublicRegistry
 	}

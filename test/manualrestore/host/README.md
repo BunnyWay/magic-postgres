@@ -7,7 +7,7 @@ It does the steps of [the drill](../README.md) from the computer of the operator
 ```sh
 go run ./test/manualrestore/host/cmd/drill rehearse -dir /tmp/drill-rehearsal
 go run ./test/manualrestore/host/cmd/drill plan -profile default -registry REGISTRY_ID \
-  -image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+  -image bunnyway/magic-postgres:TAG@sha256:DIGEST
 ```
 
 **A real run** creates resources that cost money. Start it in the root of the repository:
@@ -190,7 +190,7 @@ All of them passed with the CLI 0.22.0, with small apps without storage, and one
 
 | Subject | Result |
 |---|---|
-| Image | The CLI can deploy an image from a private package. |
+| Image | The CLI can deploy an image from a private registry. |
 | Length | A command with 2400 bytes arrives complete. The CLI 0.25.1 permits [only 1024](../../platform/README.md#bunny-cli). |
 | Job | `silent` ran 330 seconds without a connection. New commands saw its end, and read `silent=done`. |
 | Second start | The container refused it. |

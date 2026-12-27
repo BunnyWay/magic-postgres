@@ -5,7 +5,7 @@
   "disposable": true,
   "region": "DE",
   "runtime": "magic-containers",
-  "image": "ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST",
+  "image": "bunnyway/magic-postgres:TAG@sha256:DIGEST",
   "source_volume": "30GB",
   "restore_volume": "30GB",
   "volume_speed": "10MB",

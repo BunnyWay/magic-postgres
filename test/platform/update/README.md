@@ -62,21 +62,18 @@ mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 
-initial=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-target=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
-
-# The answer to a reader without a login. It must be 401 or 403.
-code=$(curl -q -sS -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:bunnyway/magic-postgres-candidate:pull")
+initial=PREVIOUS_IMAGE
+target=bunnyway/magic-postgres:TAG@sha256:DIGEST
 ```
 
-Write the specification `$up/spec.json`. The part `update` of [`start.sh`](../live/start.sh) has the `jq` command with all fields. Use these values:
+Write the specification `$up/spec.json`. The function `image_of` and the part `update` of [`start.sh`](../live/start.sh) have the commands for all fields. Use these values:
 
 | Field | Value |
 |---|---|
-| `profile`, `registry` | The profile of the CLI, and `REGISTRY_ID`. The `persistence` runs must have the same ones. |
+| `profile` | The profile of the CLI. The `persistence` runs must have the same one. |
 | `minutes`, `allowance_usd` | 60 and 2 |
 | `rollback` | `$initial` again |
-| `initial`, `target` | For each image: its name, `$code`, the present time, and the path of `evidence/summary.json` from its `persistence` run |
+| `initial`, `target` | For each image: its name, its `REGISTRY_ID`, the answer to a reader without a login, the present time, and the path of `evidence/summary.json` from its `persistence` run with the same registry |
 
 ```sh
 "$up/update" plan -spec "$up/spec.json"             # starts nothing
@@ -93,8 +90,9 @@ done
 ```
 
 - `minutes` is the limit of the test. The cleanup can need 60 more.
+- `anonymous_status` is the HTTP status for a reader without a login. It must be 200 for an image from Docker Hub, and 401 or 403 for an image from the private registry.
 - `checked_at` is the time of `anonymous_status`, 24 hours ago at most.
-- `manifest` can be a file with the exact bytes from the registry. The run then finds a wrong digest before the start. It needs a login with `read:packages`.
+- `manifest` is a file with the exact bytes from the registry. The run compares them with the digest before the start. For Docker Hub, it is necessary, and is the answer to the same reader. For the private registry, it can be empty.
 - Ctrl-C starts the cleanup. After SIGKILL, use the command `cleanup`.
 - The result is `evidence/update.json` in the folder of the run.
 - The app has the name `mpg-rel-RUN-persistence` or `mpg-rel-RUN-s3-outage`, because the cleanup accepts only these forms.

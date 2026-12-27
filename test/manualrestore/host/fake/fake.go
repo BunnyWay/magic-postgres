@@ -74,7 +74,7 @@ var Shape = host.Shape{Endpoint: "FAKE_ENDPOINT", Bucket: "FAKE_BUCKET", Secret:
 
 // Config is a complete configuration with invented values.
 var Config = host.Config{Profile: "SIMULATED", Registry: "1249", GB: 2,
-	Image: platform.Repository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
+	Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 
 // Large returns the smallest specification of a large run: two chunks, so 75 MB. Its
 // amounts are invented.
@@ -582,7 +582,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 			instances = append(instances, object{"podId": a.pod()})
 		}
 		return answer(object{"id": a.ID, "name": a.Name, "status": status(a), "containerInstances": instances,
-			"containerTemplates": []object{{"name": "db", "imageDigest": digest, "imageRegistryId": c.Registry, "environmentVariables": a.Env}}})
+			"containerTemplates": []object{{"name": "db", "image": platform.Shown(c.Image), "imageDigest": digest, "imageRegistryId": c.Registry, "environmentVariables": a.Env}}})
 	case has("apps", "undeploy"):
 		a.Stopped = true
 		a.end()

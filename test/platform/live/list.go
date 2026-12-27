@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/quickstart"
 )
 
 //go:embed tests/*.json
@@ -78,7 +77,7 @@ type Value struct {
 func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme"}
+	places = []string{"image", "previous", "profile", "registry", "previous_registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme"}
 	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 
@@ -283,27 +282,18 @@ func largest(found []any) (value float64, ok bool) {
 
 // digest returns sha256:..., or nothing. The retention tool leaves out the tag.
 func digest(image string) string {
-	name, sum, _ := strings.Cut(image, "@")
 	if d := (platform.Spec{Image: image}).Digest(); d != "" {
 		return d
 	}
-	if public(image) {
-		return sum
-	}
+	name, sum, _ := strings.Cut(image, "@")
 	return platform.Spec{Image: name + ":none@" + sum}.Digest()
-}
-
-// public tells if the image is the one on Docker Hub.
-func public(image string) bool {
-	yes, err := quickstart.Public(image)
-	return yes && err == nil
 }
 
 // same compares the digests. A result for the private package is no result for the public one,
 // because its pull is different.
 func same(a, b string) bool {
-	return digest(a) != "" && digest(a) == digest(b) && public(a) == public(b)
+	return digest(a) != "" && digest(a) == digest(b) && platform.Public(a) == platform.Public(b)
 }
 
-// public tells if the run uses the text of the README. Only these runs work with the image on Docker Hub.
+// public tells if the run uses the text of the README.
 func (r *Run) public() bool { return strings.Contains(r.Command, "{readme}") }

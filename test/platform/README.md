@@ -10,13 +10,14 @@ One command does all live tests of a release on one image. It starts the tools o
 
 ```sh
 go build -o /tmp/live ./test/platform/live/cmd/live
-options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    # the image of the release
-  -previous ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST        # the last good image, for the update
+options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # the image of the release
+  -previous PREVIOUS_IMAGE                                                     # the last good image, for the update
   -commit COMMIT                                                               # 40 characters, from the summary of "Verify"
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
   -profile PROFILE                                                             # of the CLI
-  -registry ID                                                                 # from "bunny apps registries list": it can read the image
-  -public-registry ID)                                                         # from the same list: DockerHub Public
+  -registry REGISTRY_ID                                                        # of the image, from "bunny apps registries list"
+  -previous-registry REGISTRY_ID                                               # of the previous image, from the same list
+  -public-registry REGISTRY_ID)                                                # Docker Hub without a login, from the same list
 
 /tmp/live plan "${options[@]}"     # shows order, time, and cost. Starts nothing.
 /tmp/live run "${options[@]}"
@@ -34,7 +35,7 @@ options=(-image ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST    #
 | Cost | `plan` shows it. It is a careful guess, and never a measured cost. |
 | Limit | One round has a fixed cost limit. `plan` shows it. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
-**The public image** `bunnyway/magic-postgres:TAG@sha256:DIGEST` works only for the runs with the commands of the README. Use it with `-only quick-start,retention/default-days`. Its results are apart from those of the candidate, also with the same digest. The verdict stays `open`, because all other tests need the candidate.
+**Each image has its own registry.** An image from Docker Hub needs no login: give the same ID as for `-public-registry`. The previous image can come from a private registry. Then `-previous-registry` is the ID of a registry with a login for it. Before the first new run, `run` asks both registries without a login, and proves that the public registry of the account has no login. A result counts only for the place of its image and for the same registries, also with the same digest.
 
 ### Verdict
 
@@ -74,7 +75,7 @@ The table also shows what a command for the run still needs.
 ### Add a test
 
 1. Write `live/tests/NAME.json`. `name` in the file must be `NAME`. Take a different file as the example, and read the fields in [`live/list.go`](live/list.go).
-2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the size of `drill` with `SIZE`, the previous one with `PREVIOUS`, the sum of the README with `README_SUM`, and the value of an option with `{-option}`. Remove IDs and secrets.
+2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, its registry with `REGISTRY`, the size of `drill` with `SIZE`, the previous one with `PREVIOUS`, the sum of the README with `README_SUM`, and the value of an option with `{-option}`. Remove IDs and secrets.
 3. Run `go test ./test/platform/live/...`. It does the complete list with stand-ins. It needs no network and no Docker.
 
 No other file needs a change. To remove or rename a run, change `TestList` too. These rules apply:
@@ -137,7 +138,7 @@ go run ./test/platform/cmd/platform simulate -dir /tmp/simulation
 | Subject | Rule |
 |---|---|
 | Profile | Explicit in the specification. Each command contains it. |
-| Image | Only `ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:...`. The tool calculates the digest from the manifest. A public package stops the run. |
+| Image | Only `bunnyway/magic-postgres:TAG@sha256:DIGEST` from Docker Hub, or an older image from the private registry. The tool calculates the digest from the manifest. A reader without a login must get the image from Docker Hub, and must not get the older one. An unclear answer stops the run. |
 | Cost | The estimate of a run must fit into `limit_usd`. `dry-run` refuses a limit that is too high, and shows the highest one. An unknown cost refuses. Other runs do not count. |
 | Size | One volume for each app, with 1 to 100 whole GB, like in the folder `templates` |
 | Time | No creation after `work_hours`. `cleanup_hours` is reserved, and is part of the cost. The cleanup also works later. |

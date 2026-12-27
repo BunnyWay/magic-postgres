@@ -45,7 +45,7 @@ type Faults struct {
 	PartialLists bool
 	OtherImage   bool
 
-	Public        bool
+	WrongAccess   bool
 	OtherManifest bool
 	NoCost        bool
 	Cost          float64
@@ -108,7 +108,7 @@ func (p *Platform) Spec(t platform.Template) (platform.Spec, error) {
 	}
 	price := func(v float64) *float64 { return &v }
 	s.Profile, s.Disposable = "SIMULATED", true
-	s.Image = fmt.Sprintf("%s:simulated@sha256:%x", platform.Repository, sha256.Sum256([]byte(manifest)))
+	s.Image = fmt.Sprintf("%s:simulated@sha256:%x", platform.PublicRepository, sha256.Sum256([]byte(manifest)))
 	s.Allowance = nil
 	s.Prices = platform.Prices{
 		Read: p.Now(), Source: Source,
@@ -193,7 +193,7 @@ func (p *Platform) run(c platform.Command) (a platform.Answer, _ error) {
 		}
 		a.Facts = platform.Facts{Image: p.image, Region: "DE", Runtime: "SIMULATED", CPU: "SIMULATED", Memory: "SIMULATED", Volume: "SIMULATED"}
 		if p.Faults.OtherImage {
-			a.Facts.Image = platform.Repository + "@sha256:" + strings.Repeat("ab", 32)
+			a.Facts.Image = platform.PublicRepository + "@sha256:" + strings.Repeat("ab", 32)
 		}
 		return a, nil
 
@@ -271,7 +271,9 @@ func (p *Platform) Manifest(context.Context, string) ([]byte, error) {
 }
 
 // Anonymous implements platform.Registry.
-func (p *Platform) Anonymous(context.Context, string) (bool, error) { return p.Faults.Public, nil }
+func (p *Platform) Anonymous(_ context.Context, image string) (bool, error) {
+	return platform.Public(image) != p.Faults.WrongAccess, nil
+}
 
 // Spent implements platform.Meter.
 func (p *Platform) Spent(context.Context) (platform.Spend, error) {

@@ -192,7 +192,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		}
 		_, digest, _ := strings.Cut(a.db.Image, "@")
 		return text(object{"id": a.id, "name": a.name, "status": status, "containerInstances": instances,
-			"containerTemplates": []object{{"name": database, "imageDigest": digest, "imageRegistryId": a.db.Registry, "env": hunter}}})
+			"containerTemplates": []object{{"name": database, "image": platform.Shown(a.db.Image), "imageDigest": digest, "imageRegistryId": a.db.Registry, "env": hunter}}})
 	case is("apps undeploy"):
 		a.stopped = true
 		if f.stopped != nil {

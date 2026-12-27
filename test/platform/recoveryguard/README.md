@@ -31,7 +31,7 @@ Start it in the root of the repository:
 ```sh
 up=$HOME/.local/state/magic-postgres-reliability    # the folder of the package reliability
 go build -o "$up/recoveryguard" ./test/platform/recoveryguard/cmd/recoveryguard
-image=ghcr.io/bunnyway/magic-postgres-candidate:TAG@sha256:DIGEST
+image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 
 "$up/recoveryguard" help
 "$up/recoveryguard" plan -profile default -registry REGISTRY_ID -image $image -allowance-usd 2    # starts nothing

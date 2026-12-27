@@ -26,7 +26,7 @@
    "track": "persistence",
    "profile": "test",
    "image": "IMAGE",
-   "registry": "42",
+   "registry": "REGISTRY",
    "minutes": 45,
    "allowance_usd": 1
   }

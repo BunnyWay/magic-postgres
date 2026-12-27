@@ -25,7 +25,7 @@ func TestRealTools(t *testing.T) {
 	r.CLI = filepath.Join(r.home, "stop-cli")
 	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/sh
 [ "$*" != --version ] || [ "$(cat /proc/$PPID/comm)" = timeout ] || kill -KILL $PPID
-exec "$STANDIN/path/bunny" "$@"
+exec '`+r.home+`/path/bunny' "$@"
 `), 0o700))
 	r.Only = nil
 	for _, run := range runs {

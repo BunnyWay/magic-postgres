@@ -202,7 +202,7 @@ func TestFaults(t *testing.T) {
 		"deletion needs three times":   {fake.Faults{KeepDeleted: 3}, true},
 		"undeploy fails":               {fake.Faults{FailStop: true}, true},
 		"case fails":                   {fake.Faults{FailCase: "restart-keeps-data"}, false},
-		"image is public":              {fake.Faults{Public: true}, false},
+		"image has the wrong access":   {fake.Faults{WrongAccess: true}, false},
 		"registry has other content":   {fake.Faults{OtherManifest: true}, false},
 		"cost is unknown":              {fake.Faults{NoCost: true}, false},
 		"cost is above the limit":      {fake.Faults{Cost: 60}, false},

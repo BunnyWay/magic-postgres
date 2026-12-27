@@ -16,7 +16,7 @@ var Guarded = []string{
 	"Stop: the small drill does not read the log, so MP215 is not checked. The unchanged list of the backups in recover.sh is the second proof.",
 	"Jobs: if a restart of the container keeps the pod. The driver then finds no job.sh, and stops the run. It never starts the job again.",
 	"Cleanup: if the 404 for a deleted app always has the recorded text. With a different one, the cleanup ends as incomplete.",
-	"Privacy: the driver compares the digest and the registry ID, but does not ask GHCR if the package is private.",
+	"Image: the driver compares the name, the digest and the registry ID, but does not ask the registry who can read the image.",
 	"Times: all limits are assumptions.",
 }
 

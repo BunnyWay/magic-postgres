@@ -28,9 +28,9 @@ import (
 type Config struct {
 	// Profile is the profile of the CLI. It has no default.
 	Profile string `json:"profile"`
-	// Image is the private candidate, NAME:TAG@sha256:DIGEST.
+	// Image is NAME:TAG@sha256:DIGEST, from one of the two places of the package platform.
 	Image string `json:"image"`
-	// Registry is the ID of the private registry in the account.
+	// Registry is the ID of the registry of the image in the account.
 	Registry string `json:"registry"`
 	// GB is the size of each of the two volumes.
 	GB int `json:"gb"`
