@@ -74,7 +74,7 @@ The last three steps use the same app. `certificate_change` in the result is `pr
 2. **Public IPv4 address of the first computer.** It must stay the same during the run, and no other person should share it.
 3. **Result of a passed `persistence` run** with the same image, registry, and profile. See [reliability](../reliability/README.md).
 4. **Your decision to open the port:** `"publish": "anycast"`.
-5. **A second computer** with a different public IPv4 address, and a clock with an error below 5 minutes. Without it, set `witness_minutes` to 0. The result is then `partial`.
+5. **A second computer** with the program `witness` (`go build ./test/platform/tls/cmd/witness`), a different public IPv4 address, and a clock with an error below 5 minutes. Without it, set `witness_minutes` to 0. The result is then `partial`.
 
 Both computers need a direct way out to TCP port 5432, without a proxy. A blocked port gives `unreachable`, and that is no proof.
 
@@ -88,7 +88,7 @@ The [command for all live tests](../README.md#live-tests-of-a-release) also does
 
 [`start.sh`](../live/start.sh) does these steps:
 
-1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds `tls` from the source, in more than 300 parts, because a command of `apps console` has 1024 bytes at most. This takes 3 to 10 minutes, before the port opens.
+1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds the small program `witness` from the source. The source goes there in about 30 parts, because a command of `apps console` has 1024 bytes at most. The upload and the build take about a minute, before the port opens.
 2. It writes the specification, and starts `tls run`. The port is open for about 2 minutes.
 3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a password, a key, or the address of a client.
 4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.

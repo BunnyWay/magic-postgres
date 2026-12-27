@@ -52,14 +52,15 @@ var liveFiles = map[string][]string{
 	tree + "/retention/inside/main.go": {"os/exec"},
 	tree + "/retention/zone.go":        {"net", "net/http", "net/url"},
 	tree + "/tls/acme.go":              {pgx + "/pgproto3", "net"},
-	tree + "/tls/client.go":            {pgx, pgx + "/pgconn", pgx + "/pgproto3", "net", "net/netip"},
+	tree + "/tls/client.go":            {pgx, pgx + "/pgconn", "net", "net/netip"},
 	tree + "/tls/driver.go":            {"net/netip"},
 	tree + "/tls/endpoint.go":          {"net/netip"},
 	tree + "/tls/long.go":              {"net/netip"},
 	tree + "/tls/renewal.go":           {"net"},
 	tree + "/tls/spec.go":              {"net/netip"},
 	tree + "/tls/store.go":             {"net/netip"},
-	tree + "/tls/witness.go":           {"net/netip"},
+	tree + "/tls/witness/client.go":    {pgx + "/pgproto3", "net", "net/netip"},
+	tree + "/tls/witness/witness.go":   {"net/netip"},
 
 	tree + "/retention/cmd/retention/run.go": {"os/exec"},
 	// A test authority, which runs in its own app.
@@ -159,7 +160,9 @@ func treeProblems(files map[string][]string) (problems []string) {
 				found[file] = append(found[file], name)
 			}
 			to := strings.TrimPrefix(name, project)
-			if (to == tree+"/tls" || strings.HasPrefix(to, tree+"/tls/")) && file != tree+"/tls/cmd/tls/main.go" {
+			// The package witness is only for the tool tls and its second computer.
+			own := file == tree+"/tls/cmd/tls/main.go" || to == tree+"/tls/witness" && strings.HasPrefix(file, tree+"/tls/")
+			if (to == tree+"/tls" || strings.HasPrefix(to, tree+"/tls/")) && !own {
 				problems = append(problems, file+" imports the live TLS canary")
 			}
 			if to == tree+"/bunny" {
@@ -218,6 +221,8 @@ func TestNoWayOutRefuses(t *testing.T) {
 		{treeProblems, tree + "/retention/new.go", "net/http", tree + "/retention/new.go has the live imports net/http"},
 		{treeProblems, tree + "/rpo/check.go", project + tree + "/bunny", "uses the real CLI"},
 		{treeProblems, tree + "/rpo/check.go", project + tree + "/tls", "imports the live TLS canary"},
+		{treeProblems, tree + "/rpo/check.go", project + tree + "/tls/witness", "imports the live TLS canary"},
+		{treeProblems, tree + "/tls/cmd/witness/main.go", project + tree + "/tls", "imports the live TLS canary"},
 		{treeProblems, bunny, project + tree + "/fake", "uses the stand-in"},
 	} {
 		files := maps.Clone(real)

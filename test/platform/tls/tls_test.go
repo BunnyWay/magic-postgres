@@ -21,6 +21,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 const simulated = "simulated"
@@ -104,17 +105,17 @@ func driver(f *fake) *Driver {
 
 // helper is the second computer. It reads the request of the run, like a person does.
 // change can make its answer wrong.
-func helper(t *testing.T, f *fake, d *Driver, source string, change func(*Answer)) {
+func helper(t *testing.T, f *fake, d *Driver, source string, change func(*witness.Answer)) {
 	d.oneMinute = time.Second
 	d.Log = func(s string) {
 		if !strings.Contains(s, "WAITING") {
 			return
 		}
-		r, err := LoadRequest(filepath.Join(d.dir, witnessDir, "request.json"))
+		r, err := witness.Load(filepath.Join(d.dir, witnessDir, "request.json"))
 		if err != nil {
 			t.Error(err)
 		}
-		a, err := Witness(context.Background(), f.dial(source), r)
+		a, err := witness.Try(context.Background(), f.dial(source), r)
 		if err != nil {
 			t.Error(err)
 		}
@@ -215,17 +216,17 @@ func TestTemporaryHost(t *testing.T) {
 // TestPartial shows that nothing except a real refusal is a proof.
 func TestPartial(t *testing.T) {
 	for name, x := range map[string]struct {
-		change  func(*Answer)
+		change  func(*witness.Answer)
 		minutes int
 		missing string
 	}{
 		"no second computer": {nil, 0, "a second computer"},
 		"no answer":          {nil, -1, "before the end of the wait"},
-		"not reachable":      {func(a *Answer) { a.Encrypted, a.Plain = Unreachable, Unreachable }, 10, "no proof"},
-		"different server":   {func(a *Answer) { a.Encrypted = WrongPeer }, 10, "no proof"},
-		"private address":    {func(a *Answer) { a.Seen = seenOther }, 10, "no proof"},
-		"other request":      {func(a *Answer) { a.Nonce = "x" }, 10, "not for this request"},
-		"old answer":         {func(a *Answer) { a.At = a.At.Add(-time.Hour) }, 10, "not for this request"},
+		"not reachable":      {func(a *witness.Answer) { a.Encrypted, a.Plain = Unreachable, Unreachable }, 10, "no proof"},
+		"different server":   {func(a *witness.Answer) { a.Encrypted = WrongPeer }, 10, "no proof"},
+		"private address":    {func(a *witness.Answer) { a.Seen = witness.SeenOther }, 10, "no proof"},
+		"other request":      {func(a *witness.Answer) { a.Nonce = "x" }, 10, "not for this request"},
+		"old answer":         {func(a *witness.Answer) { a.At = a.At.Add(-time.Hour) }, 10, "not for this request"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake()
@@ -571,31 +572,31 @@ func TestPermitted(t *testing.T) {
 // TestWitnessRefuses shows that the second computer connects only to a complete and
 // fresh request.
 func TestWitnessRefuses(t *testing.T) {
-	p, err := newPair(serverName("00000001"), time.Now())
+	p, err := newPair(witness.ServerName("00000001"), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	good := Request{Run: "00000001", Address: public + ":5432", Name: serverName("00000001"), CA: p.ca, Print: p.print, Ends: time.Now().Add(time.Minute)}
+	good := witness.Request{Run: "00000001", Address: public + ":5432", Name: witness.ServerName("00000001"), CA: p.ca, Print: p.print, Ends: time.Now().Add(time.Minute)}
 	dials := 0
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		dials++
 		return newFake().dial(second)(ctx, network, address)
 	}
-	if a, err := Witness(t.Context(), dial, good); err != nil || a.Encrypted != Unreachable || dials != 2 {
+	if a, err := witness.Try(t.Context(), dial, good); err != nil || a.Encrypted != Unreachable || dials != 2 {
 		t.Fatalf("%+v %v", a, err)
 	}
 	dials = 0
-	for name, change := range map[string]func(*Request){
-		"old":             func(r *Request) { r.Ends = time.Now().Add(-time.Second) },
-		"private address": func(r *Request) { r.Address = "10.0.0.1:5432" },
-		"other port":      func(r *Request) { r.Address = public + ":22" },
-		"other name":      func(r *Request) { r.Name = "example.com" },
-		"no authority":    func(r *Request) { r.CA = "" },
-		"no fingerprint":  func(r *Request) { r.Print = "" },
+	for name, change := range map[string]func(*witness.Request){
+		"old":             func(r *witness.Request) { r.Ends = time.Now().Add(-time.Second) },
+		"private address": func(r *witness.Request) { r.Address = "10.0.0.1:5432" },
+		"other port":      func(r *witness.Request) { r.Address = public + ":22" },
+		"other name":      func(r *witness.Request) { r.Name = "example.com" },
+		"no authority":    func(r *witness.Request) { r.CA = "" },
+		"no fingerprint":  func(r *witness.Request) { r.Print = "" },
 	} {
 		r := good
 		change(&r)
-		if _, err := Witness(t.Context(), dial, r); err == nil || dials > 0 {
+		if _, err := witness.Try(t.Context(), dial, r); err == nil || dials > 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -604,7 +605,7 @@ func TestWitnessRefuses(t *testing.T) {
 // TestCertificate shows that the image accepts the pair and the chain, and that its authority can
 // sign nothing else.
 func TestCertificate(t *testing.T) {
-	name := serverName("00000001")
+	name := witness.ServerName("00000001")
 	p, err := newPair(name, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -639,7 +640,11 @@ func TestNoWeakClient(t *testing.T) {
 	if err != nil || len(files) < 8 {
 		t.Fatal(files, err)
 	}
-	for _, name := range append(files, "cmd/tls/main.go") {
+	second, err := filepath.Glob("witness/*.go")
+	if err != nil || len(second) < 2 {
+		t.Fatal(second, err)
+	}
+	for _, name := range append(append(files, second...), "cmd/tls/main.go", "cmd/witness/main.go") {
 		text, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

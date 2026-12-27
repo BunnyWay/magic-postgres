@@ -16,6 +16,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 const usage = `tls plan    -spec FILE
@@ -30,8 +31,6 @@ tls acme    -case staging|domain|production|no-port-80|renewal|production-renewa
       test authority in a second app, and OPENS ITS PORTS 14000 AND 14001.
       production-renewal is production, and then waits about 4 days for the renewal. After
       an interruption its APP STAYS, and the same command continues it.
-tls witness -request FILE -out FILE
-      For the second computer: tries the public address without a password.
 tls cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
       Removes what a dead run left. It creates nothing. It also ends production-renewal
       early: stop the tool first.
@@ -67,7 +66,7 @@ func run(args []string, out, problems io.Writer) int {
 		return nil
 	}
 	driver := func() *tls.Driver {
-		return &tls.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Dial: tls.Direct,
+		return &tls.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Dial: witness.Direct,
 			Log: func(s string) { fmt.Fprintln(out, time.Now().UTC().Format(time.TimeOnly), s) }}
 	}
 	// The signals stay caught during the cleanup.
@@ -118,24 +117,6 @@ func run(args []string, out, problems io.Writer) int {
 		if s.Result != tls.Pass {
 			return 3
 		}
-		return 0
-	case "witness":
-		request, answer := flags.String("request", "", "file from the first computer"), flags.String("out", "", "new file for the answer")
-		if !parsed() {
-			return 2
-		}
-		r, err := tls.LoadRequest(*request)
-		if err != nil {
-			return fail(err)
-		}
-		a, err := tls.Witness(ctx, tls.Direct, r)
-		if err == nil {
-			err = a.Save(*answer)
-		}
-		if err != nil {
-			return fail(err)
-		}
-		fmt.Fprintf(out, "with_tls=%s without_tls=%s address_seen_by_server=%s\n", a.Encrypted, a.Plain, a.Seen)
 		return 0
 	case "cleanup":
 		program()

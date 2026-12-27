@@ -20,6 +20,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 // The case renewal has a second app: a test authority with certificates that live some
@@ -360,10 +361,10 @@ func (d *Driver) alerted(ctx context.Context, before int) error {
 // renewed waits until a client gets a different certificate of the authority. Then this one
 // is the only one that a client accepts.
 func (d *Driver) renewed(ctx context.Context, limit time.Duration) (facts map[string]string, err error) {
-	began, old := time.Now(), d.peer.print
+	began, old := time.Now(), d.peer.Print
 	err = d.until(ctx, limit, "new certificate of the authority", func() error {
 		o, trusted, shown, _ := d.sight(ctx)
-		if o != AsksPassword || !trusted || fingerprint(shown[0].Raw) == old {
+		if o != AsksPassword || !trusted || witness.Fingerprint(shown[0].Raw) == old {
 			return platform.Plain("the last answer of the address: " + string(o) + ", without a new certificate")
 		}
 		facts, err = d.accept(shown)
@@ -380,11 +381,11 @@ func (d *Driver) renewed(ctx context.Context, limit time.Duration) (facts map[st
 // server must still show exactly this one. Later clients accept it, but no other one.
 func (d *Driver) ended(ctx context.Context) error {
 	full := d.peer
-	full.clock = time.Time{}
+	full.Clock = time.Time{}
 	return d.until(ctx, lifeMinutes*d.minute()+d.Time.Ready, "end of the certificate", func() error {
-		o, _, err := full.knock(ctx, d.Dial, true)
-		if bad, ok := errors.AsType[x509.CertificateInvalidError](err); o == WrongPeer && ok && bad.Reason == x509.Expired && fingerprint(bad.Cert.Raw) == full.print {
-			d.peer.clock = bad.Cert.NotAfter
+		o, _, err := full.Knock(ctx, d.Dial, true)
+		if bad, ok := errors.AsType[x509.CertificateInvalidError](err); o == WrongPeer && ok && bad.Reason == x509.Expired && witness.Fingerprint(bad.Cert.Raw) == full.Print {
+			d.peer.Clock = bad.Cert.NotAfter
 			return nil
 		}
 		return platform.Plain("the last answer with verify-full: " + string(o))
@@ -431,7 +432,7 @@ func (d *Driver) renewal(ctx context.Context, held *own, password, system *strin
 			if err := d.ended(ctx); err != nil {
 				return nil, err
 			}
-			return enter(held.before.started, map[string]string{"fingerprint": d.peer.print})
+			return enter(held.before.started, map[string]string{"fingerprint": d.peer.Print})
 		}},
 		{"The same after a restart", func() (map[string]string, error) {
 			if err := restart(); err != nil {
@@ -440,7 +441,7 @@ func (d *Driver) renewal(ctx context.Context, held *own, password, system *strin
 			if err := d.ended(ctx); err != nil {
 				return nil, err
 			}
-			return enter("", map[string]string{"fingerprint": d.peer.print})
+			return enter("", map[string]string{"fingerprint": d.peer.Print})
 		}},
 		{"The authority comes back. The next request of the image gets a new certificate", func() (map[string]string, error) {
 			if _, err := d.turn(ctx, true); err != nil {

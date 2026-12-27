@@ -32,11 +32,9 @@ make_witness() {
     json apps show --id "$(witness_id)" | jq -er '.containerInstances[0].podId' >"$pod" 2>/dev/null && break
     sleep "$pause"
   done
-  tar -C "$repo" -czf "$witness/src.tar.gz" --exclude='*_test.go' --exclude='*.md' --exclude=testdata \
-    --exclude=test/manualrestore/host/{cmd,fake} --exclude=test/platform/{bunny,cmd,fake,live,quickstart,recoveryguard,retention,update} \
-    go.mod go.sum internal/tlsconfig test/manualrestore/host test/platform test/scale test/writer test/check
+  tar -C "$repo" -czf "$witness/src.tar.gz" --exclude='*_test.go' go.mod go.sum internal/tlsconfig test/platform/tls/witness test/platform/tls/cmd/witness
   send "$witness/src.tar.gz" /root/src.tar.gz &&
-    limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/tls ./test/platform/tls/cmd/tls' >/dev/null &&
+    limit=600 inside 'mkdir -p /root/src && cd /root/src && tar -xzf ../src.tar.gz && go build -o /root/witness ./test/platform/tls/cmd/witness' >/dev/null &&
     echo "the second computer is ready"
 }
 inside() { # A session can close too early, so it tries three times.
@@ -65,7 +63,7 @@ answer() { # The port is open only for a short time.
     sleep 1
   done
   send "$dir/request.json" /root/request.json
-  inside 'rm -f /root/answer.json; /root/tls witness -request /root/request.json -out /root/answer.json' >/dev/null
+  inside 'rm -f /root/answer.json; /root/witness -request /root/request.json -out /root/answer.json' >/dev/null
   inside 'base64 -w 0 /root/answer.json' | base64 -d >"$dir/.answer" && mv "$dir/.answer" "$dir/answer.json"
 }
 # Ends well only with a proof: no app has the name or the ID. After a deploy without an answer, the

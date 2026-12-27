@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
 const (
@@ -26,7 +26,6 @@ const (
 	database   = "db"
 	volumeName = "postgres-data"
 	volumeGB   = 1
-	port       = 5432
 	anycast    = "anycast"
 	maxFile    = 4 << 20
 	// maxWitness is the longest wait for the second computer, in minutes, and spare
@@ -120,7 +119,7 @@ func (s Spec) Check(class string) error {
 	if !numberText.MatchString(s.Registry) {
 		add("the registry needs its number from the account")
 	}
-	if a, err := netip.ParseAddr(s.Allow); err != nil || !publicIPv4(a) || a.String() != s.Allow {
+	if a, err := netip.ParseAddr(s.Allow); err != nil || !witness.PublicIPv4(a) || a.String() != s.Allow {
 		add("allow: give exactly one public IPv4 address, the one of this computer. A range is not permitted")
 	}
 	if s.Publish != anycast {
@@ -130,12 +129,6 @@ func (s Spec) Check(class string) error {
 		add(fmt.Sprintf("witness_minutes: use 0 to %d, and %d less than minutes", maxWitness, spare))
 	}
 	return errors.Join(problems...)
-}
-
-// publicIPv4 uses the rules of the product for an address on the internet.
-func publicIPv4(a netip.Addr) bool {
-	names, err := tlsconfig.NewNames("", []netip.Addr{a})
-	return err == nil && a.Is4() && names.Provable(true) == nil
 }
 
 var numberText = regexp.MustCompile(`^[0-9]{1,18}\z`)

@@ -255,7 +255,7 @@ func bunny(args []string) int {
 		}
 		must(0, os.MkdirAll(inside, 0o700))
 		command := args[len(args)-1]
-		if strings.Contains(command, "tls witness") {
+		if strings.Contains(command, "/root/witness -request") {
 			put(filepath.Join(inside, "answer.json"), "answer")
 			return 0
 		}
@@ -316,7 +316,7 @@ func newRig(t *testing.T) *rig {
 	}
 	put(filepath.Join(home, "path", "x"), "")
 	must(0, os.Symlink(self, filepath.Join(home, "path", "curl")))
-	// Only the folder of -home has the login. The upload has more than 200 parts. This test program starts slowly with -race.
+	// Only the folder of -home has the login. Each part of the upload is one call. This test program starts slowly with -race.
 	must(0, os.WriteFile(r.CLI, []byte(`#!/bin/bash
 export STANDIN='`+home+`'
 [ "$HOME" = "$STANDIN/login" ] || { echo "no login in $HOME" >>"$STANDIN/calls"; exit 1; }
