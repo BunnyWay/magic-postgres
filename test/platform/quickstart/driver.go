@@ -248,7 +248,11 @@ func outside(dir string) (string, error) {
 			}
 		}
 		if up == filepath.Dir(up) {
-			return filepath.Join(there, rest), nil
+			dir = filepath.Join(there, rest)
+			if strings.Contains(dir, ":") {
+				return "", fmt.Errorf("the folder of the run must not have a colon, because it is in PATH: %s", dir)
+			}
+			return dir, nil
 		}
 	}
 }
@@ -649,11 +653,12 @@ func (p *person) quickStart(ctx context.Context, name, resource string, values m
 	if err := p.all(ctx, lines[3:deploy]...); err != nil {
 		return "", err
 	}
-	x, err := p.begin(ctx, platform.App, resource)
-	if err != nil {
+	// Before begin: the cleanup waits a long time for an app in the ledger that nobody sees.
+	if err := fresh(p.dir, folder); err != nil {
 		return "", err
 	}
-	if err := fresh(p.dir, folder); err != nil {
+	x, err := p.begin(ctx, platform.App, resource)
+	if err != nil {
 		return "", err
 	}
 	if err := p.all(ctx, lines[deploy]); err != nil {

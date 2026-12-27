@@ -298,6 +298,11 @@ func TestRefused(t *testing.T) {
 	refused("a link to nothing", "leads to nothing", func(c *Config) { c.Dir = filepath.Join(r.home, "dead", "run") })
 	must(0, os.MkdirAll(filepath.Join(r.home, "linked", ".bunny"), 0o700))
 	refused("a linked app above", "has .bunny", func(c *Config) { c.Dir = filepath.Join(r.home, "linked", "run") })
+	// A colon splits PATH, also if only the target of a link has it.
+	must(0, os.Mkdir(filepath.Join(r.home, "a:b"), 0o700))
+	must(0, os.Symlink(filepath.Join(r.home, "a:b"), filepath.Join(r.home, "plain")))
+	refused("a colon", "must not have a colon", func(c *Config) { c.Dir = filepath.Join(r.home, "new:1", "run") })
+	refused("a link to a colon", "must not have a colon", func(c *Config) { c.Dir = filepath.Join(r.home, "plain", "run") })
 	if left := must(os.ReadDir(filepath.Join(repo, "sub"))); len(left) > 0 {
 		t.Error("a refused run wrote into the repository")
 	}
@@ -373,6 +378,10 @@ func TestDeployFolder(t *testing.T) {
 			}
 			if started := slices.Contains(r.account().Calls, "apps deploy --container db"); started != (c.problem == "") {
 				t.Errorf("deploy started: %v", started)
+			}
+			// The cleanup waits for each app in the ledger, also for one that was never created.
+			if known := slices.ContainsFunc(x.book.Resources, func(x *Resource) bool { return x.Kind == platform.App }); known != (c.problem == "") {
+				t.Errorf("the ledger has an app: %v", known)
 			}
 			must(0, x.cleanup(t.Context()))
 			r.clean()

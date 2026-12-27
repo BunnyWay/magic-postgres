@@ -17,7 +17,7 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 
 | Option | Meaning |
 |---|---|
-| `-dir` | A new folder outside of a repository, also behind a link. No folder above it can have `.env`, `.bunny`, or `bunny.jsonc`, because the CLI looks there too. |
+| `-dir` | A new folder outside of a repository, also behind a link. Its path has no colon. No folder above it can have `.env`, `.bunny`, or `bunny.jsonc`, because the CLI looks there too. |
 | `-cli` | The CLI with the version that the README names. With a different version, nothing starts. |
 | `-image` | The image under test: `bunnyway/magic-postgres:TAG@sha256:DIGEST`, or an older image from a private registry |
 | `-registry` | Can read the image from the private registry. The image from Docker Hub does not use it. |
