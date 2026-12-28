@@ -4,7 +4,9 @@ The image makes the backups with pgBackRest. It restores them only [with your ap
 
 [What works](what-works.md) shows what is tested.
 
-**Changes reach S3 in some seconds.** With the image `19.0-v1` in DE, the longest measured delay was 12.2 seconds during a load of about 150 MB. In 24 hours of small writes, it was 19 seconds while S3 was open, with a look each 2 minutes. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
+**Give `BACKUP_PASSPHRASE` its real value:** with the name of a secret, for example `SECRET_BACKUP_PASSPHRASE`, the image encrypts the backups with this name.
+
+**Changes reach S3 in some seconds.** With the test image `19.0-v2.rc1` in IT and the storage zone in DE, the longest measured delay was 12.1 seconds during a load of about 150 MB. With `19.0-v1` and its storage zone in DE, it was 19 seconds in 24 hours of small writes, while S3 was open, with a look each 2 minutes. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
 
 ## Is my data safe now?
 

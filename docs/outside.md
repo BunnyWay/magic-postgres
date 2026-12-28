@@ -52,7 +52,7 @@ If the database has no TLS, each client in the app that requires it fails. This 
 
 **Without the public port 5432, `0.0.0.0/0` opens nothing.** The image cannot tell your value from the default. This is so for a published port of Docker, and for a different public port. To permit everybody there, set `0.0.0.0/1, 128.0.0.0/1`.
 
-**The default has only local tests.** Nobody tested it on Magic Containers yet. A list passed there: see [the results](what-works.md#access-from-outside).
+With the public port 5432, the default and a list passed on Magic Containers: see [the results](what-works.md#access-from-outside). **A different public port has only local tests.**
 
 ## Certificate
 

@@ -25,7 +25,7 @@ import (
 
 // The stand-ins are this test program with a different name. A tool gives the evidence in
 // testdata, with the image that it got. It is from the last live run of this tool.
-// Only the evidence of the tracks no-volume and wrong-folder is simulated, until their first live run.
+// Only the evidence of the track no-volume is simulated.
 
 func TestMain(m *testing.M) {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
@@ -221,7 +221,7 @@ func tool(name string, args []string) int {
 	return 0
 }
 
-// named adds the region to the evidence, as a tool does if it gets one. The recorded runs did not
+// named sets the region in the evidence, as a tool does if it gets one. Most recorded runs did not
 // select a region.
 func named(key, text, region string) string {
 	var doc any

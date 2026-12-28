@@ -2,7 +2,7 @@
 
 This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
 
-**State: the steps of today passed only with a stand-in.** Runs with an earlier text passed on Magic Containers with the CLI 0.25.1.
+**State: the steps of today passed on Magic Containers in PL,** with the storage zone in DE, the image `19.0-v2.rc1`, and the CLI 0.25.1. The standalone app had two runs, and the sidecar one. A change of a command needs new runs.
 
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart

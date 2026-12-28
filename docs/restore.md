@@ -89,7 +89,7 @@ A stop or a crash before the last step leaves no database. The next start begins
 **No message proves that you lost nothing.** The image sees only what is in S3.
 
 - Changes that waited on the lost volume are gone. The image cannot count them.
-- **Measured loss:** 6.5, 24.0, and 27.9 seconds of confirmed writes, in three tests on Magic Containers in DE. Three tests of an earlier build lost 0.1, 4.9, and 25.2 seconds. A test ended Postgres suddenly, and a test script restored the backups into a new volume. S3 worked, the database had about 40 MB, and one order came each 0.2 or 3 seconds.
+- **Measured loss:** 1.2, 7.4, and 27.7 seconds of confirmed writes, in three tests on Magic Containers in ES, IT, and PL, with the storage zone in DE. The image was `19.0-v2.rc1`. With the app and the zone in DE, three tests of `19.0-v1` lost 6.5, 24.0, and 27.9 seconds, and three of an earlier build 0.1, 4.9, and 25.2 seconds. A test ended Postgres suddenly, and a test script restored the backups into a new volume. S3 worked, the database had about 40 MB, and one order came each 0.2 or 3 seconds.
 - **This is no upper limit.** The loss depends on the moment between two uploads. No test had an idle database, a large write load, or the loss of a computer. The target is 1 minute at most while S3 works.
 - `MP407` tells you that Postgres repeated all changes up to the file in the log. It does not tell you that your last commit is in this file.
 - `BACKUP_INTERVAL` is how often an idle or slow database sends its changes. It is not a guarantee for the loss.
@@ -169,11 +169,12 @@ The copy has the scheduled jobs of the original, for example "send invoices". So
 
 ## How long it takes
 
-Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The first three rows are from `19.0-v1`, and all others from an earlier build. The zone was in the region of the app, except for 10 GB.
+Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The first two rows are from the test image `19.0-v2.rc1`, the next two from `19.0-v1`, and all others from an earlier build. The zone was in the region of the app, if the row names no other one.
 
 | Restore | Region | Change files after the backup | Time |
 |---|---|---|---|
-| Some MB: newest data, a copy, and a moment | DE | Not counted | 75, 45, and 100 seconds from the approval to the first query |
+| Some MB: newest data | App in ES, zone in DE | Not counted | 47 seconds from the approval to the first query |
+| Some MB: a copy, and a moment | App in PL, zone in DE | Not counted | 67 and 101 seconds from the approval to the first query |
 | 2 GB | DE | Not counted | 309 seconds from the approval to the first query, and 414 seconds from the deletion of the old app |
 | 81 GB | DE | Not counted | 2 hours and 30 minutes from the approval to the first query, and 2 hours and 32 minutes from the deletion of the old app |
 | 490 MB | SE | 348 | 168 seconds from the approval. The download needed 55 seconds of them. |

@@ -2,7 +2,7 @@
 
 Seven small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
 
-**State: all tracks except `no-volume` and `wrong-folder` passed on Magic Containers in DE, with an earlier build of the image.** The track `soak` had 24 hours of load. The tracks `no-volume` and `wrong-folder` passed only with local containers. A new digest needs its own runs.
+**State: all tracks passed on Magic Containers.** With the image `19.0-v2.rc1`, `persistence` and `wrong-folder` passed in ES, `s3-outage` and `sidecar` in PL, and `no-volume`, `events`, and `moves` in IT. The storage zones of `s3-outage` and `events` were in DE, and the other five tracks had none. The track `soak` has its 24 hours of load only with `19.0-v1` and an earlier build, in DE. A new digest needs its own runs.
 
 | Track | What it does | Own resources |
 |---|---|---|

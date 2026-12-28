@@ -183,7 +183,7 @@ func TestEvidence(t *testing.T) {
 					}
 				}
 			}
-			want.add("", "ledger.config.region") // The recorded runs did not select a region.
+			want.add("", "ledger.config.region") // Most recorded runs did not select a region.
 			if slices.Contains(want[""], "ledger.zone.id") {
 				want.add("", "ledger.zone.region")
 			}
