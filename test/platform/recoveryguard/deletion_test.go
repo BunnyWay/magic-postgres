@@ -31,7 +31,7 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 		made  history.Fixture
 		log   string
 	)
-	f.hook = func(call string) {
+	f.Hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 			var err error
 			if store, err = s3.Start(words[3], fakeKey, ""); err != nil {
@@ -43,7 +43,7 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 	}
 	f.logs = func(*fakeApp) string { return log }
 	f.exec = func(a *fakeApp, script string) (string, int) {
-		if script != framed(fillScript()) || a.db.Env["BACKUP_NAME"] != made.Name || a.db.Env["BACKUP_PASSPHRASE"] != "" {
+		if script != framed(fillScript()) || a.db().Env["BACKUP_NAME"] != made.Name || a.db().Env["BACKUP_PASSPHRASE"] != "" {
 			return hunter, 1
 		}
 		got, _ := store.Read(history.VolumeKey)
@@ -91,8 +91,8 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 	}
 	r := &Restore{Driver: d, Group: groupDeletion, Files: 1}
 	r.Connect = func(region base.Place, zone, key string) (*files.Zone, error) {
-		if region != f.place {
-			t.Errorf("the tool looks for the zone in %s, and it is in %s", region, f.place)
+		if region != f.Place {
+			t.Errorf("the tool looks for the zone in %s, and it is in %s", region, f.Place)
 		}
 		return files.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
 	}
@@ -193,8 +193,8 @@ func TestDeletionInterrupted(t *testing.T) {
 				f, r := deletionRun(t, "")
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				n, start := 0, f.hook
-				f.hook = func(call string) {
+				n, start := 0, f.Hook
+				f.Hook = func(call string) {
 					start(call)
 					if n++; n == at {
 						cancel()

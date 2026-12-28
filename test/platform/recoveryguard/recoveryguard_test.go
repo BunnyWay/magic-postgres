@@ -45,7 +45,7 @@ func driver(f *fake) *Driver {
 // foreign resource.
 func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	all := strings.Join(f.calls, "\n")
+	all := strings.Join(f.Calls, "\n")
 	filepath.WalkDir(filepath.Dir(d.source.dir), func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
 			text, _ := os.ReadFile(path)
@@ -56,26 +56,26 @@ func safe(t *testing.T, f *fake, d *Driver) {
 	if strings.Contains(all, fakeKey) || strings.Contains(all, hunter) || d.leaks(all) {
 		t.Error("a secret is in a command or in the folder")
 	}
-	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign[12]| 11 | 9012 |production).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign resource is in %q", m)
 	}
 }
 
 func clean(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	if left := f.left(); !slices.Equal(left, []string{"production-app", "production-zone"}) {
-		t.Errorf("left: %q", left)
+	if own, gone := f.Left(); len(own)+len(gone) > 0 {
+		t.Errorf("left: %q, foreign and gone: %q", own, gone)
 	}
 	for _, u := range d.units {
 		if l, err := base.Load[Record](u.dir); err != nil || !l.Closed {
 			t.Errorf("a ledger is open: %v", err)
 		}
 	}
-	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.config.Region.Code() }); i >= 0 {
-		t.Errorf("an app was deployed in %s", f.regions[i])
+	if i := slices.IndexFunc(f.Regions, func(r string) bool { return r != d.config.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.Regions[i])
 	}
-	if zone, _ := d.config.Region.New(); f.place != "" && f.place != zone {
-		t.Errorf("the zone is in %s, and not in %s", f.place, zone)
+	if zone, _ := d.config.Region.New(); f.Place != "" && f.Place != zone {
+		t.Errorf("the zone is in %s, and not in %s", f.Place, zone)
 	}
 	safe(t, f, d)
 }
@@ -91,14 +91,14 @@ func TestSetting(t *testing.T) {
 	c.Region = "XA"
 	f := newFake()
 	d := driver(f)
-	if _, err := d.Run(t.Context(), root(t), c); err != nil || f.place != "XB" {
-		t.Fatalf("the zone is in %q: %v", f.place, err)
+	if _, err := d.Run(t.Context(), root(t), c); err != nil || f.Place != "XB" {
+		t.Fatalf("the zone is in %q: %v", f.Place, err)
 	}
 	clean(t, f, d)
 
 	of, r := deletionRun(t, "")
-	if _, err := r.Run(t.Context(), root(t), c); err != nil || of.place != "XB" {
-		t.Fatalf("the zone is in %q: %v", of.place, err)
+	if _, err := r.Run(t.Context(), root(t), c); err != nil || of.Place != "XB" {
+		t.Fatalf("the zone is in %q: %v", of.Place, err)
 	}
 	clean(t, of, r.Driver)
 }
@@ -118,7 +118,7 @@ func TestRun(t *testing.T) {
 		t.Errorf("%s", saved)
 	}
 	// The source stops before the guard app exists, and nobody deploys twice.
-	all := strings.Join(f.calls, "\n")
+	all := strings.Join(f.Calls, "\n")
 	if strings.Count(all, "apps deploy") != 2 || strings.Index(all, "apps undeploy") > strings.LastIndex(all, "apps deploy") {
 		t.Error("wrong order")
 	}
@@ -149,7 +149,7 @@ func TestFaults(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.fault = fault
+			f.plant(fault)
 			d := driver(f)
 			if slices.Contains([]string{"no backup", "attached", "noisy S3"}, fault) {
 				d.Time.Ready = short
@@ -166,7 +166,7 @@ func TestFaults(t *testing.T) {
 func TestNotProvenCleanup(t *testing.T) {
 	for _, fault := range []string{"app stays", "zone stays"} {
 		f := newFake()
-		f.fault = fault
+		f.Fault = fault
 		d := driver(f)
 		d.Time.Gone = short / 5 // It ends three times.
 		s, err := d.Run(t.Context(), root(t), config())
@@ -174,7 +174,7 @@ func TestNotProvenCleanup(t *testing.T) {
 			t.Errorf("%s: %s %v", fault, s.Cleanup, err)
 		}
 		// The same folders work again later.
-		f.fault = ""
+		f.Fault = ""
 		if err := errors.Join(d.Cleanup(t.Context(), d.guard.dir), d.Cleanup(t.Context(), d.source.dir)); err != nil {
 			t.Error(err)
 		}
@@ -187,13 +187,13 @@ func TestNotProvenCleanup(t *testing.T) {
 func TestLostAnswers(t *testing.T) {
 	for _, lose := range []string{"storage zones create", "apps deploy", "apps undeploy", "S3_SECRET_KEY=not"} {
 		f := newFake()
-		f.lose = lose
+		f.Lose = lose
 		d := driver(f)
 		if _, err := d.Run(t.Context(), root(t), config()); err == nil {
 			t.Errorf("%s: passed", lose)
 		}
 		clean(t, f, d)
-		if n := strings.Count(strings.Join(f.calls, "\n"), lose); n > 1 && lose != "apps undeploy" { // The cleanup stops it too.
+		if n := strings.Count(strings.Join(f.Calls, "\n"), lose); n > 1 && lose != "apps undeploy" { // The cleanup stops it too.
 			t.Errorf("%s: %d times", lose, n)
 		}
 	}
@@ -205,11 +205,11 @@ func TestInterrupted(t *testing.T) {
 	if _, err := driver(f).Run(t.Context(), root(t), config()); err != nil {
 		t.Fatal(err)
 	}
-	for i := range f.calls {
+	for i := range f.Calls {
 		f := newFake()
 		ctx, cancel := context.WithCancel(t.Context())
 		n := 0
-		f.hook = func(string) {
+		f.Hook = func(string) {
 			if n++; n == i+1 {
 				cancel()
 			}
@@ -223,12 +223,15 @@ func TestInterrupted(t *testing.T) {
 
 // TestKilled leaves a run at a creation, like SIGKILL, and uses only its two folders.
 func TestKilled(t *testing.T) {
-	for _, at := range []int{1, 2} {
-		f := newFake()
-		d := driver(f)
+	for i := range 4 {
+		f, d, _ := good(t, goodRuns[i/2])
+		at, test := i%2+1, d.test
+		if goodRuns[i/2] == nativeRun {
+			test = Native{d}.test
+		}
 		dir, n := root(t), 0
 		saved := filepath.Join(t.TempDir(), "saved")
-		f.hook = func(call string) {
+		f.Hook = func(call string) {
 			if strings.HasPrefix(call, "apps deploy") {
 				if n++; n == at {
 					os.CopyFS(saved, os.DirFS(dir))
@@ -241,9 +244,9 @@ func TestKilled(t *testing.T) {
 			if err := d.reserve(dir, config(), 2); err != nil {
 				t.Error(err)
 			}
-			d.test(t.Context())
+			test(t.Context())
 		}()
-		f.hook = nil
+		f.Hook = nil
 		d.source.dir, d.guard.dir = filepath.Join(saved, d.source.Book.Run), filepath.Join(saved, d.guard.Book.Run)
 		again := driver(f)
 		for _, u := range []*unit{d.guard, d.source} {

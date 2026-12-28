@@ -13,6 +13,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 )
 
@@ -31,12 +32,14 @@ type nativeFake struct {
 }
 
 func newNativeFake(broken string) *nativeFake {
-	return &nativeFake{fake: newFake(), broken: broken, code: message.ApprovalNeeded.Code, looks: map[string]int{}}
+	f := &nativeFake{fake: newFake(), broken: broken, code: message.ApprovalNeeded.Code, looks: map[string]int{}}
+	f.Logs = f.log
+	return f
 }
 
-func (f *nativeFake) second() *fakeApp {
-	for _, a := range f.apps {
-		if strings.HasSuffix(a.name, "-persistence") {
+func (f *nativeFake) second() *standin.App {
+	for _, a := range f.Apps {
+		if strings.HasSuffix(a.Name, "-persistence") {
 			return a
 		}
 	}
@@ -45,19 +48,9 @@ func (f *nativeFake) second() *fakeApp {
 
 func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
-	if strings.HasPrefix(call, "api GET") && strings.Contains(call, "/logs?") {
-		if f.hook != nil {
-			f.hook(call)
-		}
-		if ctx.Err() != nil {
-			return base.Reply{}, ctx.Err()
-		}
-		f.calls = append(f.calls, call)
-		return f.log(args[2])
-	}
-	isSecond := strings.HasPrefix(call, "apps deploy") && strings.Contains(strings.Join(f.calls, "\n"), "apps deploy")
+	isSecond := strings.HasPrefix(call, "apps deploy") && strings.Contains(strings.Join(f.Calls, "\n"), "apps deploy")
 	if isSecond && f.broken == "no app" {
-		f.calls = append(f.calls, call)
+		f.Calls = append(f.Calls, call)
 		return base.Reply{Out: []byte(hunter), Code: 1}, nil
 	}
 	reply, err := f.fake.Run(ctx, dir, args)
@@ -65,24 +58,24 @@ func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (base.R
 	if a == nil || err != nil {
 		return reply, err
 	}
-	f.command = f.command || a.db.Command != nil
+	f.command = f.command || a.Containers[database].Command != nil
 	switch {
 	case isSecond && f.broken == "deploy error":
 		reply.Code = 1
-	case !strings.Contains(call, "--id "+a.id):
+	case !strings.Contains(call, "--id "+a.ID):
 	case strings.HasPrefix(call, "apps show"):
 		var v object
 		json.Unmarshal(reply.Out, &v)
 		v["status"], v["containerInstances"] = "failing", []object{}
 		if f.broken == "runs elsewhere" {
-			v["overview"] = object{"regions": []object{{"region": "XX", "pods": []object{{"name": "pod-" + a.id}}}}}
+			v["overview"] = object{"regions": []object{{"region": "XX", "pods": []object{{"name": a.Pod()}}}}}
 		}
 		if f.broken == "other image" {
 			v["containerTemplates"].([]any)[0].(object)["imageDigest"] = "sha256:0"
 		}
 		reply.Out, _ = json.Marshal(v)
 	case strings.HasPrefix(call, "apps volumes list") && f.broken == "volume elsewhere":
-		reply.Out = []byte(strings.Replace(string(reply.Out), `"region":"`+a.region+`"`, `"region":"XX"`, 1))
+		reply.Out = []byte(strings.Replace(string(reply.Out), `"region":"`+a.Region+`"`, `"region":"XX"`, 1))
 	case strings.HasPrefix(call, "apps endpoints list") && f.broken == "public second app":
 		reply.Out = []byte(`[{"id":"e1"}]`)
 	}
@@ -90,12 +83,12 @@ func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (base.R
 }
 
 // log answers with the real texts of the image, and with a secret beside them.
-func (f *nativeFake) log(path string) (base.Reply, error) {
-	id, query, _ := strings.Cut(strings.TrimPrefix(path, "/mc/apps/"), "/logs?search=")
+func (f *nativeFake) log(app *standin.App, path string) (string, int) {
+	_, query, _ := strings.Cut(path, "/logs?search=")
 	word, _, _ := strings.Cut(query, "&")
+	id, a := app.ID, f.second()
 	f.looks[id]++
-	a := f.second()
-	native := a != nil && a.id == id
+	native := a != nil && a.ID == id
 	logs := []message.Message{message.Creating, message.Ready}
 	if native {
 		refused := message.ApprovalNeeded
@@ -144,12 +137,11 @@ func (f *nativeFake) log(path string) (base.Reply, error) {
 	if native && f.broken == "other form" {
 		answer = object{"data": items}
 	}
-	code := 0
+	out, code := standin.Text(answer)
 	if native && f.broken == "log fails" {
 		code = 1
 	}
-	out, _ := json.Marshal(answer)
-	return base.Reply{Out: out, Code: code}, nil
+	return out, code
 }
 
 func native(f *nativeFake) Native {
@@ -186,7 +178,7 @@ func TestNative(t *testing.T) {
 			t.Errorf("%v %v", start, last)
 		}
 		// The source stops before the second app exists. No command starts anything there.
-		all := strings.Join(f.calls, "\n")
+		all := strings.Join(f.Calls, "\n")
 		if strings.Count(all, "apps deploy") != 2 || strings.Index(all, "apps undeploy") > strings.LastIndex(all, "apps deploy") ||
 			f.command || strings.Contains(all, "apps console --id "+back.Second.App.ID) {
 			t.Error("wrong order, a command, or a wrong start")
@@ -222,7 +214,7 @@ func TestNativeFaults(t *testing.T) {
 		t.Run(broken, func(t *testing.T) {
 			t.Parallel()
 			f := newNativeFake(broken)
-			f.fault = broken // The other fake knows some of them.
+			f.plant(broken) // The other fake knows some of them.
 			n := native(f)
 			if slices.Contains([]string{"never", "other refusal", "both refusals", "blind control", "search without effect", "other form", "log fails",
 				"no app", "other image", "attached", "no backup", "runs elsewhere", "volume elsewhere"}, broken) {
@@ -244,14 +236,14 @@ func TestNativeInterrupted(t *testing.T) {
 	if _, err := native(f).Run(t.Context(), root(t), config()); err != nil {
 		t.Fatal(err)
 	}
-	for i := range f.calls {
+	for i := range f.Calls {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			t.Parallel()
 			f := newNativeFake("")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			count := 0
-			f.hook = func(string) {
+			f.Hook = func(string) {
 				if count++; count == i+1 {
 					cancel()
 				}
@@ -266,14 +258,14 @@ func TestNativeInterrupted(t *testing.T) {
 func TestNativeCleanup(t *testing.T) {
 	for _, fault := range []string{"app stays", "zone stays"} {
 		f := newNativeFake("")
-		f.fault = fault
+		f.Fault = fault
 		n := native(f)
 		n.Time.Gone = short / 5 // It ends three times.
 		s, err := n.Run(t.Context(), root(t), config())
 		if err == nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), "recoveryguard cleanup -dir") {
 			t.Errorf("%s: %s %v", fault, s.Cleanup, err)
 		}
-		f.fault = ""
+		f.Fault = ""
 		if err := errors.Join(n.Cleanup(t.Context(), n.guard.dir), n.Cleanup(t.Context(), n.source.dir)); err != nil {
 			t.Error(err)
 		}
