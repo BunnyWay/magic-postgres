@@ -287,6 +287,7 @@ func (d *Driver) enlarge(report *scale.Report) *large {
 		// A deletion can take longer than usual.
 		d.Time.Cleanup, d.Time.Gone = fullCleanup, 3*d.Time.Gone
 	}
+	d.shared.Time = d.Time
 	return d.large
 }
 
@@ -380,19 +381,19 @@ func (l *large) zone(ctx context.Context) error {
 	case Creating:
 		return unanswered(zone)
 	default:
-		return l.d.isolated(ctx, zone)
+		return l.d.isolated(ctx)
 	}
 }
 
 // passwords reads the one of the zone, and invents two more.
 func (l *large) passwords(ctx context.Context) error {
 	l.d.say("Save the password of the zone in a private folder")
-	key, err := l.d.credentials(ctx, l.d.book.Zone, writeDir)
+	endpoint, key, err := l.d.shared.Credentials(ctx, filepath.Join(privateDir, writeDir))
 	if err != nil {
 		return err
 	}
-	l.secrets = secrets{key.endpoint, key.secret, randomHex(24), randomHex(24)}
-	l.d.runner.Hide(l.secrets.Password, l.secrets.Passphrase)
+	l.secrets = secrets{endpoint, key, randomHex(24), randomHex(24)}
+	l.d.shared.Hide(l.secrets.Password, l.secrets.Passphrase)
 	return l.keepSecrets()
 }
 
@@ -763,12 +764,11 @@ func (d *Driver) search(ctx context.Context, r *Resource, word string) (map[stri
 }
 
 func (d *Driver) logs(ctx context.Context, r *Resource, word string) ([]byte, error) {
-	args := logArgs(d.Config.Profile, r, word)
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
-	if err == nil && reply.Code != 0 {
-		err = platform.Plain(fmt.Sprintf("log: the CLI ended with the code %d", reply.Code))
+	reply, err := d.shared.ReadLog(ctx, &r.Resource, logQuery(word))
+	if err != nil {
+		return nil, fmt.Errorf("log: %w", err)
 	}
-	return reply.Out, err
+	return reply, nil
 }
 
 // refusedBy is a final error if the image refused for a reason that is not the approval.

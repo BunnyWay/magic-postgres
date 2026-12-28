@@ -73,7 +73,7 @@ complete=yes
 )
 
 // Shape has invented names. They are not a record of the real CLI.
-var Shape = host.Shape{Endpoint: "FAKE_ENDPOINT", Bucket: "FAKE_BUCKET", Secret: "FAKE_SECRET", Region: "FAKE_REGION"}
+var Shape = base.Shape{Endpoint: "FAKE_ENDPOINT", Bucket: "FAKE_BUCKET", Secret: "FAKE_SECRET", Region: "FAKE_REGION"}
 
 // Config is a complete configuration with invented values.
 var Config = host.Config{Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, GB: 2,
@@ -201,7 +201,7 @@ type Platform struct {
 	Logs                          func(a *App) []string
 	// Port is the one of an S3 stand-in, with ":". Shape has the names in .env.
 	Port  string
-	Shape host.Shape
+	Shape base.Shape
 	// Class is what the stand-in for recover.sh reports.
 	Class string
 	// Pace is the time between two orders of the writer.

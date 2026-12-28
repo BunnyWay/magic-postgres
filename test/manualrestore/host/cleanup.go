@@ -7,15 +7,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // Cleanup continues the cleanup of a run that did not end, for example after
 // SIGKILL. It needs only the folder of the run.
 func (d *Driver) Cleanup(ctx context.Context) error {
-	unlock, err := lock(d.Dir)
+	unlock, err := base.Lock(d.Dir, "a different process uses this run")
 	if err != nil {
 		return err
 	}
@@ -31,7 +33,7 @@ func (d *Driver) Cleanup(ctx context.Context) error {
 	closed := closeProgress(d.Dir)
 	d.connect(true)
 	os.RemoveAll(filepath.Join(d.Dir, privateDir)) // Also with a wrong CLI. cleanup reports an error.
-	if err := d.version(ctx); err != nil {
+	if err := d.shared.Version(ctx); err != nil {
 		return err
 	}
 	return errors.Join(d.cleanup(ctx), closed)
@@ -93,7 +95,11 @@ func (d *Driver) remove(ctx context.Context, r *Resource) error {
 				failed = nil
 				break
 			}
-			if failed = d.change(ctx, emptyDir, d.command(op, *r)); failed == nil {
+			args, err := d.shared.Command(op, &r.Resource)
+			if err != nil {
+				return err
+			}
+			if failed = d.change(ctx, emptyDir, args); failed == nil {
 				break
 			}
 		}
@@ -122,7 +128,7 @@ func (d *Driver) mine(ctx context.Context, r *Resource) (bool, error) {
 	if missing {
 		return false, platform.Plain("the list has the app, but the exact read does not")
 	}
-	volumes, err := d.volumes(ctx, r)
+	volumes, _, err := d.shared.Volumes(ctx, &r.Resource)
 	if err == nil && len(volumes) == 1 && r.Volume == "" {
 		r.Volume = volumes[0].ID
 		err = d.book.save(d.Dir)
@@ -164,7 +170,7 @@ func (d *Driver) leftOf(ctx context.Context, r *Resource) error {
 	if err != nil {
 		return err
 	}
-	volumes, err := d.volumes(ctx, r)
+	volumes, _, err := d.shared.Volumes(ctx, &r.Resource)
 	if err != nil {
 		return err
 	}
@@ -192,24 +198,15 @@ func same(text []byte, r *Resource) error {
 // missing reads the exact app. Only the 404 of the API for this ID means that it is
 // missing. A live check with the CLI 0.22.0 recorded this form.
 func (d *Driver) missing(ctx context.Context, r *Resource) (bool, error) {
-	reply, err := d.read(ctx, platform.GetApp, *r)
+	reply, err := d.shared.Read(ctx, platform.GetApp, &r.Resource)
 	if err != nil {
 		return false, err
 	}
 	if reply.Code == 0 {
 		return false, same(reply.Out, r)
 	}
-	var no struct {
-		Status int `json:"status"`
-		Error  struct {
-			Title    string `json:"title"`
-			Status   int    `json:"status"`
-			Detail   string `json:"detail"`
-			Instance string `json:"instance"`
-		} `json:"error"`
-	}
-	if reply.Code != platform.NotFoundCode || json.Unmarshal(reply.Out, &no) != nil || no.Status != 404 || no.Error.Status != 404 ||
-		no.Error.Title != "Not Found" || (no.Error.Detail != "Application not found" && no.Error.Detail != "Application not found.") || no.Error.Instance != "/v3/apps/"+r.ID {
+	// The base does not want the detail.
+	if detail, ok := base.Missing(reply, r.ID); !ok || strings.TrimSuffix(detail, ".") != "Application not found" {
 		return false, platform.Plain("the exact read of the app failed, and this is no proof that it is gone")
 	}
 	return true, nil

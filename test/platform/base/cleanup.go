@@ -126,7 +126,7 @@ func (s *Session[C]) remove(ctx context.Context, r *Resource) error {
 			if s.Own != nil && r.Kind == platform.App {
 				s.Own.Before(ctx, r)
 			}
-			args, err := s.command(op, r)
+			args, err := s.Command(op, r)
 			if err != nil {
 				return err
 			}
@@ -164,6 +164,23 @@ func (s *Session[C]) gone(ctx context.Context, r *Resource) error {
 	return s.Save()
 }
 
+// Missing tells if the exact read of an app has the recorded 404 for this ID. detail is the text of
+// the platform.
+func Missing(reply Reply, id string) (detail string, ok bool) {
+	var no struct {
+		Status int `json:"status"`
+		Error  struct {
+			Title    string `json:"title"`
+			Status   int    `json:"status"`
+			Detail   string `json:"detail"`
+			Instance string `json:"instance"`
+		} `json:"error"`
+	}
+	ok = reply.Code == platform.NotFoundCode && json.Unmarshal(reply.Out, &no) == nil && no.Status == 404 && no.Error.Status == 404 &&
+		no.Error.Title == "Not Found" && no.Error.Instance == "/v3/apps/"+id
+	return no.Error.Detail, ok
+}
+
 // nothingLeft wants the recorded 404 for this exact app, and an empty list of its
 // volumes. The empty list alone proves nothing.
 func (s *Session[C]) nothingLeft(ctx context.Context, r *Resource) error {
@@ -171,16 +188,7 @@ func (s *Session[C]) nothingLeft(ctx context.Context, r *Resource) error {
 	if err != nil {
 		return err
 	}
-	var no struct {
-		Status int `json:"status"`
-		Error  struct {
-			Title    string `json:"title"`
-			Status   int    `json:"status"`
-			Instance string `json:"instance"`
-		} `json:"error"`
-	}
-	if reply.Code != platform.NotFoundCode || json.Unmarshal(reply.Out, &no) != nil || no.Status != 404 || no.Error.Status != 404 ||
-		no.Error.Title != "Not Found" || no.Error.Instance != "/v3/apps/"+r.ID {
+	if _, ok := Missing(reply, r.ID); !ok {
 		return platform.Plain("the platform does not say that the app is gone")
 	}
 	list, _, err := s.Volumes(ctx, r)

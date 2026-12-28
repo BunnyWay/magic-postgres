@@ -59,8 +59,38 @@ func TestTwoResources(t *testing.T) {
 	})
 	s.Book.App.State = Creating
 	_, err := s.Find(t.Context(), s.Book.App)
-	if _, final := errors.AsType[Fatal](err); !final || !strings.Contains(err.Error(), "more than one") || s.Book.App.ID != "" {
+	if _, final := errors.AsType[Fatal](err); !final || !errors.Is(err, ErrTwice) || !strings.Contains(err.Error(), "more than one") || s.Book.App.ID != "" {
 		t.Errorf("%v, ID %q", err, s.Book.App.ID)
+	}
+	s.Book.App.State, s.Book.App.ID = Owned, "one"
+	_, err = s.Find(t.Context(), s.Book.App)
+	if _, final := errors.AsType[Fatal](err); !final || !errors.Is(err, ErrOther) {
+		t.Errorf("a second app next to the known one: %v", err)
+	}
+}
+
+// TestBeginAfterEnd ends the run during the look for the name. Nothing was created, so the ledger
+// must not say that the app can exist: the cleanup would wait for it.
+func TestBeginAfterEnd(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	s := session(t, func(context.Context, string, []string) (Reply, error) {
+		cancel()
+		return Reply{Out: []byte("[]")}, nil
+	})
+	if err := s.Begin(ctx, s.Book.App); !errors.Is(err, context.Canceled) || s.Book.App.State != Planned {
+		t.Errorf("%v, state %s", err, s.Book.App.State)
+	}
+}
+
+// TestPrivate has a secret that not each reader of .env reads as the same text.
+func TestPrivate(t *testing.T) {
+	for value, ok := range map[string]bool{"": true, "SIMULATED-password": true, "https://[fd00::1]:8443/SIMULATED": true, "two\nLINES=lines": false, "with a space": false, "$(id)-password": false} {
+		s := session(t, nil)
+		err := s.Private("app", []byte("{}"), []string{"SECRET_X"}, map[string]string{"SECRET_X": value})
+		text, _ := os.ReadFile(filepath.Join(s.Dir, "app", ".env"))
+		if (err == nil) != ok || strings.HasPrefix(string(text), "SECRET_X=") != ok {
+			t.Errorf("%q: %v, %q", value, err, text)
+		}
 	}
 }
 
@@ -109,14 +139,17 @@ func TestCredentials(t *testing.T) {
 		"different host":  strings.Replace(good, platform.Regions[0].Zone.S3Host(), "s3.example", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := session(t, func(_ context.Context, dir string, _ []string) (Reply, error) {
+			s := session(t, func(_ context.Context, dir string, args []string) (Reply, error) {
+				if got := strings.Join(args, " "); got != "storage zones credentials 5001 --connection s3 --read-only --save-env --profile SIMULATED --output json" {
+					t.Errorf("the command %q", got)
+				}
 				return Reply{}, os.WriteFile(filepath.Join(dir, ".env"), []byte(text), 0o600)
 			})
 			s.Book.Zone.ID, s.Book.Zone.State = "5001", Owned
 			if err := os.MkdirAll(filepath.Join(s.Dir, PrivateDir), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			host, key, err := s.credentials(t.Context())
+			host, key, err := s.Credentials(t.Context(), KeyDir, "--read-only")
 			if ok := name == "good" || name == "quotes"; ok != (err == nil) || ok && (host != platform.Regions[0].Zone.S3Host() || key != "SIMULATED-password" || !s.Leaks(key)) {
 				t.Errorf("%q %v", host, err)
 			}

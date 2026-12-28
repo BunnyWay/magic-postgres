@@ -49,8 +49,10 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | `Frame` | Does the test with a time limit. Then it always does the cleanup, and saves the evidence of the tool. |
 | `Step`, `Until` | One part of the test with its facts, and looks that repeat until a limit |
 | `Version` | Proves the version of the CLI. Each tool calls it before its first command. |
-| `Own` | For a tool with its own form of the ledger, or with several apps and zones: it saves and lists the resources itself. The [quick start](../quickstart/README.md) and the [retention tool](../retention/README.md) use it. |
-| `Apart` | Proves that a folder is not in a repository, or below settings of the CLI |
+| `Own` | For a tool with its own form of the ledger, or with several apps and zones: it saves and lists the resources itself. The [quick start](../quickstart/README.md), the [retention tool](../retention/README.md), and the [drill](../../manualrestore/host/README.md) use it. |
+| `Valid`, `IsRun` | Two checks of `Load`, for a tool that reads its own form: the values of a resource, and the name of a run |
+| `Apart`, `Above` | `Apart` proves that a folder is not in a repository, or below settings of the CLI. `Above` looks for other names. |
+| `WriteFile`, `WriteJSON` | Replaces a file. A crash leaves the old or the new one. |
 | `Private` | Writes `bunny.jsonc` and `.env` in the private folder. A secret without a value gets a random one. |
 
 | Refuses | Result |
@@ -60,6 +62,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | A second process for the same run | Error |
 | A ledger with an unknown field, or with a name, a kind, or an ID that the run cannot have | Error. Nothing is deleted. |
 | A secret in the evidence | The run fails, and the evidence is not saved. |
+| A secret for `.env` that not each reader reads as the same text | `Fatal`. Nothing starts. |
 | A panic, or a cleanup without a proof | The run fails. |
 
 ## Resources
@@ -67,7 +70,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | Offers | What it does |
 |---|---|
 | `Place` | The region of all apps of a run. It is in the `Setup`, so it stays the same until the cleanup. A new run needs one of the [shared setting](../README.md#regions), which also has the region of the zone. Only an old record has none, and is in `DE`. `Proves` compares it with the answer of the platform for an app, also without a volume. `Holds` compares it with a volume. |
-| `Find` | Looks for one resource in the complete account, and learns its ID |
+| `Find` | Looks for one resource in the complete account, and learns its ID. `ErrTwice` and `ErrOther` are its refusals, for a tool with its own words. |
 | `Create` | Proves that the name is free, saves the ledger, and creates. Then it waits for the ID. It never creates two times. |
 | `Begin` | Only the first part of `Create`: proves that the name is free, and saves the ledger. It is for a tool that creates with a different command. |
 | `Live` | Proves the exact private app. The tool gives the plan. |
@@ -78,10 +81,13 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | `Redeploy` | Only the deployment of `StartApp`. It sends the command one time, also without an answer. |
 | `Isolated` | Proves that a zone is in the region of its record, and that it has no pull zone |
 | `NewZone` | Creates the zone, proves that it is not public, and returns its password. The file with the password goes away at once. |
+| `CreateZone`, `Credentials` | The two parts of `NewZone`, for a tool that saves its progress between them, or needs a read-only password |
+| `Command` | The arguments of a command for one resource |
 
 | Refuses | Result |
 |---|---|
 | A name that is not free | `Fatal`. Nothing is created. |
+| The end of the run directly before a creation | Error. The ledger has no intent, so the cleanup does not wait for the resource. |
 | Two resources with the name of the run, before its ID is known | `Fatal`. Nobody knows which one is from the run, so the cleanup deletes none. |
 | An ID and a name that do not belong together, for example a second app with the name of a known one | `Fatal` |
 | A volume that is not planned | `Fatal`. The app stays. |
@@ -99,6 +105,8 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 4. Several looks prove the end. For an app, the CLI must also answer 404 for this ID, and show no volume. `Absent` of the resource keeps the times of these looks.
 
 With `Own`, the tool can read an app directly before its deletion, and gives one more proof of its end. The cleanup then sends only the deletion, and no stop before it. `CleanupWith` is `Cleanup` for such a tool.
+
+The drill has its own cleanup. It stops each app before the deletion, reads the exact app before each change, and saves the time of each look. It takes the rule for the 404 from `Missing`.
 
 **A deletion without an answer is no failure** if the looks prove the end.
 
@@ -131,17 +139,19 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base | With `recoveryguard` on the base | With `reliability` on the base |
-|---|---|---|---|---|---|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 | 4,176 | 4,228 |
-| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 | 11,155 | 11,207 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 | 12,381 | 12,433 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 | 5,520 |
-| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 | 10,454 | 10,488 |
-| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 | 4,335 | 4,387 |
-| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 | 20,790 | 20,824 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 | 11,481 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base | With `recoveryguard` on the base | With `reliability` on the base | With the drill on the base |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 | 4,176 | 4,228 | 4,287 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 | 11,155 | 11,207 | 10,926 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 | 12,381 | 12,433 | 12,152 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 | 5,520 | 5,579 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 | 10,454 | 10,488 | 10,547 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 | 4,335 | 4,387 | 4,446 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 | 20,790 | 20,824 | 20,542 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 | 11,481 | 11,540 |
 
 The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill. `update` no longer loads the drill, `reliability`, and `rpo`. `recoveryguard` no longer loads the drill, `reliability`, `retention`, and `update`.
 
 `reliability` no longer needs the drill. Only its tests imported it, and this table counts no tests. So the number of the tool does not get smaller.
+
+The drill and the [crash test](../rpo/README.md) are one tool. It keeps its jobs, its gate, its form of the ledger, and its stand-in, so most of its lines stay.

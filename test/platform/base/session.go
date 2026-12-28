@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -197,7 +198,8 @@ func (s *Session[C]) in(ctx context.Context, limit time.Duration, what string, l
 	})
 }
 
-func (s *Session[C]) command(op platform.Op, r *Resource) ([]string, error) {
+// Command returns the arguments of a command for one resource.
+func (s *Session[C]) Command(op platform.Op, r *Resource) ([]string, error) {
 	c, err := platform.Spec{Profile: s.Book.Config.Account(), StorageRegion: string(r.Region), StorageTier: Tier}.
 		Command(op, platform.Resource{ID: r.ID, Name: r.Name, App: r.ID})
 	if err != nil {
@@ -208,7 +210,7 @@ func (s *Session[C]) command(op platform.Op, r *Resource) ([]string, error) {
 
 // Read returns the output of a command that changes nothing.
 func (s *Session[C]) Read(ctx context.Context, op platform.Op, r *Resource) (Reply, error) {
-	args, err := s.command(op, r)
+	args, err := s.Command(op, r)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -237,6 +239,10 @@ func (s *Session[C]) Version(ctx context.Context) error {
 	return nil
 }
 
+// plain is a value that each reader of .env reads as the same text, without quotes. It can be the
+// address of a webhook, also with IPv6. IsPassword permits no colon and no brackets.
+var plain = regexp.MustCompile(`^[][A-Za-z0-9._~+/=:-]{8,400}\z`)
+
 // Private writes bunny.jsonc and .env in a new folder. The CLI starts there, so no secret is
 // an argument. A secret that is not known gets a random value.
 func (s *Session[C]) Private(dir string, settings []byte, names []string, known map[string]string) error {
@@ -249,6 +255,8 @@ func (s *Session[C]) Private(dir string, settings []byte, names []string, known 
 		value := known[name]
 		if value == "" {
 			value = RandomHex(24)
+		} else if !plain.MatchString(value) {
+			return Stop("a secret has a character that .env cannot have")
 		}
 		s.Hide(value)
 		fmt.Fprintf(&env, "%s=%s\n", name, value)

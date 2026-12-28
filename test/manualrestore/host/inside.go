@@ -37,28 +37,17 @@ var (
 // The exit code of the CLI is only a second sign: see base.Marks. Without both signs, the
 // error is unknown: the connection can end while the script still runs.
 func (d *Driver) inside(ctx context.Context, r *Resource, limit time.Duration, label, script string) (string, error) {
-	args, shown := d.exec(r, label, script)
-	reply, err := d.call(ctx, emptyDir, limit, args, shown)
+	out, ended, err := d.shared.Inside(ctx, &r.Resource, container, marks, limit, label, script)
+	if err == nil {
+		return out, nil
+	}
+	if ended {
+		return "", platform.Plain(err.Error() + d.why(out))
+	}
 	if _, ok := errors.AsType[fatal](err); ok {
-		return "", fmt.Errorf("%s: %w", label, err)
-	} else if err != nil {
-		return "", unknown{fmt.Errorf("%s: %w", label, err)}
+		return "", err
 	}
-	text, code, ok := marks.Read(reply)
-	if !ok {
-		return "", unknown{platform.Plain(label + ": the command did not end normally")}
-	}
-	if code != "0" {
-		return "", platform.Plain(label + " failed with the code " + code + d.why(text))
-	}
-	return text, nil
-}
-
-// exec returns the command for a script, and its form for the log.
-func (d *Driver) exec(r *Resource, label, script string) (args []string, shown string) {
-	args = []string{"apps", "console", "--id", r.ID, "--pod", r.Pod, "--container", container, "--profile", d.Config.Profile, "--"}
-	shown = strings.Join(args, " ") + " bash -c <" + label + ">"
-	return append(args, "bash", "-c", framed(script)), shown
+	return "", unknown{err}
 }
 
 // unknown is an error after which the script can still run, or can have an effect.

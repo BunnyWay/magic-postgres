@@ -17,6 +17,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -39,7 +40,7 @@ drill cleanup -dir FOLDER -cli /PATH/bunny -home /HOME
 const kept = 3
 
 // limits is a variable for the tests.
-var limits = host.Normal
+var limits = base.Normal
 
 func main() {
 	if code, ok := fake.Main(); ok {
@@ -95,7 +96,7 @@ func run(args []string, out, problems io.Writer) int {
 		c = host.ScaleConfig(c.Profile, c.Registry, s)
 		return nil
 	}
-	var cli host.Process
+	var cli base.Process
 	program := func() {
 		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
 		flags.StringVar(&cli.Home, "home", "", "absolute path of the home folder with the login of the CLI")
@@ -136,7 +137,7 @@ func run(args []string, out, problems io.Writer) int {
 		// The signals stay caught during the cleanup.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
-		fast := host.Normal
+		fast := base.Normal
 		fast.Poll, fast.Late = time.Millisecond, time.Second
 		d := host.Driver{CLI: p.CLI(), Config: c, Dir: *dir, Repo: *repo, Shape: fake.Shape, Time: fast,
 			Class: fake.Class, Simulated: true, Log: log}
@@ -175,7 +176,7 @@ func run(args []string, out, problems io.Writer) int {
 			fmt.Fprintf(out, "If this process dies, its resources stay, and cost money. Continue: drill continue %s -repo %q\n", rest, *repo)
 		}
 		fmt.Fprintf(out, "If this process dies: drill cleanup %s\n", rest)
-		d := host.Driver{CLI: cli, Config: c, Dir: *dir, Repo: *repo, Shape: host.Recorded, Time: limits,
+		d := host.Driver{CLI: cli, Config: c, Dir: *dir, Repo: *repo, Shape: base.Recorded, Time: limits,
 			Class: host.RealClass, Log: log}
 		s, err := begin(&d, ctx)
 		if err != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 )
 
@@ -49,7 +50,7 @@ func run(args []string, out, problems io.Writer) int {
 	}
 	s := rpo.Spec{Class: rpo.Platform}
 	var dir string
-	var cli host.Process
+	var cli base.Process
 	repo := "."
 	options := map[string]func(){
 		"spec": func() {
@@ -83,7 +84,7 @@ func run(args []string, out, problems io.Writer) int {
 	// The signals stay caught during the cleanup.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	driver := host.Driver{CLI: cli, Dir: dir, Repo: repo, Shape: host.Recorded, Time: host.Normal, Class: host.RealClass,
+	driver := host.Driver{CLI: cli, Dir: dir, Repo: repo, Shape: base.Recorded, Time: base.Normal, Class: host.RealClass,
 		Log: func(text string) { fmt.Fprintln(out, text) }}
 
 	switch args[0] {

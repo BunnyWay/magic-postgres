@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -106,11 +106,7 @@ func loadProgress(dir string) (*progress, error) {
 }
 
 func (p *progress) save(dir string) error {
-	text, err := json.Marshal(p, jsontext.WithIndent("  "), json.Deterministic(true))
-	if err != nil {
-		return err
-	}
-	return writeSynced(filepath.Join(dir, progressFile), text)
+	return base.WriteJSON(filepath.Join(dir, progressFile), p)
 }
 
 // closeProgress is for the command cleanup. A folder without a readable progress cannot
@@ -177,21 +173,17 @@ type secrets struct {
 }
 
 func (l *large) keepSecrets() error {
-	text, err := json.Marshal(l.secrets)
-	if err != nil {
-		return err
-	}
-	return writeSynced(filepath.Join(l.d.Dir, privateDir, secretsFile), text)
+	return base.WriteJSON(filepath.Join(l.d.Dir, privateDir, secretsFile), l.secrets)
 }
 
 func (l *large) readSecrets() error {
 	text, err := os.ReadFile(filepath.Join(l.d.Dir, privateDir, secretsFile))
 	s := &l.secrets
 	if err != nil || json.Unmarshal(text, s, json.RejectUnknownMembers(true)) != nil || !l.d.book.s3(s.Endpoint) ||
-		!usable.MatchString(s.Key) || !usable.MatchString(s.Password) || !usable.MatchString(s.Passphrase) {
+		!base.IsPassword(s.Key) || !base.IsPassword(s.Password) || !base.IsPassword(s.Passphrase) {
 		return platform.Plain("the folder does not have the passwords of the run")
 	}
-	l.d.runner.Hide(s.Key, s.Password, s.Passphrase)
+	l.d.shared.Hide(s.Key, s.Password, s.Passphrase)
 	return nil
 }
 
@@ -205,7 +197,7 @@ func (d *Driver) Continue(ctx context.Context) (s Summary, err error) {
 	if _, err := d.files(); err != nil {
 		return s, err
 	}
-	unlock, err := lock(d.Dir)
+	unlock, err := base.Lock(d.Dir, "a different process uses this run")
 	if err != nil {
 		return s, err
 	}
@@ -233,7 +225,7 @@ func (d *Driver) Continue(ctx context.Context) (s Summary, err error) {
 		if why == "" && !l.complete() {
 			why = "the cleanup began before the end of the run"
 		}
-		if err := d.version(ctx); err != nil {
+		if err := d.shared.Version(ctx); err != nil {
 			return s, err
 		}
 		if err := l.again("cleanup"); err != nil {
@@ -403,7 +395,7 @@ func (l *large) follows(r *Resource, job string) bool {
 
 // same proves each resource before the first step. It changes nothing.
 func (l *large) same(ctx context.Context, next step) error {
-	if err := l.d.version(ctx); err != nil {
+	if err := l.d.shared.Version(ctx); err != nil {
 		return err
 	}
 	for _, r := range l.d.book.all() {
@@ -435,7 +427,7 @@ func (l *large) stands(ctx context.Context, r *Resource, next step) error {
 	case !there:
 		return stop("it does not exist now, and the run did not delete it")
 	case r.Kind == platform.Zone:
-		return d.isolated(ctx, r)
+		return d.isolated(ctx)
 	case !losing && !next.starts:
 		_, err := d.live(ctx, r)
 		return err
