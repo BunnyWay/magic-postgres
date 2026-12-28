@@ -4,7 +4,7 @@ The image makes the backups with pgBackRest. It restores them only [with your ap
 
 [What works](what-works.md) shows what is tested.
 
-**Changes reach S3 in some seconds.** In one run in DE, the longest delay was 12.2 seconds, during a load of about 150 MB. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
+**Changes reach S3 in some seconds.** With the image `19.0-v1` in DE, the longest measured delay was 12.2 seconds during a load of about 150 MB. In 24 hours of small writes, it was 19 seconds while S3 was open, with a look each 2 minutes. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
 
 ## Is my data safe now?
 

@@ -13,7 +13,7 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 
 ## Evidence of the candidate
 
-**State: not approved.** All short tests passed. The two rows with the result `running` are open. The owner decides after them.
+**State: accepted as the release `19.0-v1`.** Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests passed. The owner accepted this candidate as the release. The repository is public. The final tags come after the last scan and the access checks of the owner.
 
 This table is the only place that names the candidate. A new candidate changes it, and needs a new result for each row below.
 
@@ -30,7 +30,7 @@ This table is the only place that names the candidate. A new candidate changes i
 | Commit of the live test tools | `8bf825a96f0a6034a9e0f589819b7dcaae462847` |
 | Image for a rollback | The earlier private build from commit `10e3089`, `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`. No release exists before `v1`. |
 
-The live runs were on Magic Containers in DE, on 27 December 2026, between 06:11 and 08:41 UTC. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each short run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
+The live runs were on Magic Containers in DE. The short ones ran on 27 December 2026, between 06:11 and 08:41 UTC. The restore of 80 GB ended on 28 December at 01:34 UTC, and the soak at 07:06 UTC. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
 
 The live tool compares the complete text of the README and the guide for deploys. After a change of only their prose, it does not count `quick-start/readme` and `retention/default-days`. Both runs still cover the same commands. To see them, use `-repo` with a checkout of the commit of the live test tools.
 
@@ -40,6 +40,7 @@ The live tool compares the complete text of the README and the guide for deploys
 | 2 | One build and one push | GitHub run, "Authorize" and "Publish" | pass | |
 | 2 | Download without a login, commit, versions | GitHub run, "Verify", attempt 2 | pass | Attempt 1 failed before the download: Docker Hub showed the new tag, but a count of 0. Only "Verify" ran again. Nothing was built or pushed again. |
 | 2 | Pull by Magic Containers without a login | `quick-start/readme` | pass | With the tag of the candidate and its digest. The tag `19.0-v1` does not exist yet. |
+| 2 | Settings that the platform suggests for the image | Answer of the platform, `19.0-v1.rc1-config-suggestions/answer.json` | pass | All 22 settings of the image, with the same defaults, for the same digest. The descriptions are missing, because the page on Docker Hub was empty. It does not prove what the dashboard shows. |
 | 2 | No secret and no internal data in the image | Scan before and after the push | pass | Not the layers of the official base image |
 | 3 | Restart, stop, and start on the same volume | `update/persistence` | pass | `MP208` only for a second start in the same container |
 | 3 | Sidecar with a password, and no endpoint | `basic/sidecar` | pass | The same image stands in for the app |
@@ -56,7 +57,7 @@ The live tool compares the complete text of the README and the guide for deploys
 | 3 | Refusals `MP203`, `MP209`, `MP220`, `MP402`, `MP602` | `events/all` | pass | A loop in the container starts the image |
 | 4 | Load, archive delay, clean stop, and all rows later | `load/load-and-replay` | pass | 12.2 s and 2.3 s. 1,774 of 1,774 confirmed orders. About 150 MB, and no large load. |
 | 4 | Restore of 2 GB by the image itself | `restore-size/2gb` | pass | 2.01 GB: backup 91 s, restore 309 s after the approval, first query 414 s after the command to delete the source, next full backup 74 s. No order is missing. |
-| **4** | **Restore of 80 GB by the image itself** | `restore-size/80gb` | **running** | **OPEN: add the result.** The run with 80 GB in the [history](#history-of-older-images) used a test script and an older image. |
+| 4 | Restore of 80 GB by the image itself | `restore-size/80gb` | pass | 81.19 GB: backup 15,258 s with writes at the same time, restore 9,001 s after the approval, first query 9,108 s after the command to delete the source, next full backup 15,319 s. The test read all data during both backups. None of the 451 confirmed orders is missing, and all data is correct. At most 81.42 GB used on the new volume of 97.83 GB. One run, the newest data, and a clean stop of the source: the loss of writes is not measured. |
 | 5 | Restore of a lost volume, the same approval again, and refusal of a used one | `restore/lost` | pass | First query 74.8 s after the approval. Some MB. The used approval is refused in a different app, and only a local test has the same app. |
 | 5 | Copy, and a moment | `restore/copy` | pass | 45.0 s and 100.4 s after the approval. Some MB. The source was stopped. |
 | 5 | Interrupted restore, and refusal of the old volume | `restore/interrupted` | pass | 900 change files, without a passphrase. No fencing. |
@@ -71,7 +72,7 @@ The live tool compares the complete text of the README and the guide for deploys
 | 5 | Deletion of old backups by the image | `retention/image` | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
 | 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
 | 5 | Deletion after 14 days without a setting | `retention/default-days` | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** |
-| **6** | **Soak of 24 hours** | `soak/24h` | **running** | **OPEN: add the result.** The 24 hours in the [history](#history-of-older-images) used an older image. |
+| 6 | Soak of 24 hours | `soak/24h` | pass | 415,200 confirmed orders, none missing, also after a clean stop and a start. No restart before the stop. The 3 expected webhooks arrived. Oldest waiting change file 19 s, outside of the planned outage. Memory of the programs: 93 MB to 187 MB in 20 hours, then stable, with -0.08 MB in the last 2 hours. Two samples were higher, 211 MB at most. 2 console commands had no normal end, and the run does not record which ones. Small writes from one connection. No growth that needs more than a day to show. |
 
 [What works](../what-works.md) shows each gap to the customer.
 
@@ -83,7 +84,7 @@ Record each run as: case ID, source revision and digest, platform/region, time, 
 
 ### Image from commit `10e3089`
 
-Digest `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`, a private build. The guides call it an earlier build. They still use these values, because the candidate has no newer ones:
+Digest `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`, a private build. The guides call it an earlier build. They still use these values where the candidate has no newer ones:
 
 - **MC-LOAD-REPLAY — fail for two values:** SE, 900,000 rows, then 50 updates each second. The longest pause was 8.4 s, and 68 of 3,033 change files needed more than 0.5 s in the replay. Archive delay 13.4 s at most. Clean stops in 3.3 s and 5.4 s. The image restored 3,034 change files in 694 s, and 490 MB with 348 files in 168 s. No confirmed update was lost. Gate 4 now checks the logic, and not the speed. The guide shows the write times as a limit.
 - **MC-WAL-SETTINGS — pass:** SE, 12 databases. The reason for the defaults of `wal_compression` and `checkpoint_timeout`, and the source of the write times in the guide.

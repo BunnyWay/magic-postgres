@@ -27,7 +27,8 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | [Backups](backups.md) to Bunny Storage, with and without a passphrase | Both could be restored. |
 | Writes continue without S3 | The tests closed S3 only in their own container, for some minutes at most. All change files arrived later. On an almost full volume, the image gave up the changes with `MP314`, and closed the gap with `MP315`. |
 | Refusal of an empty volume if a backup exists | `MP420` |
-| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | With up to 2 GB of data: see [the times](restore.md#how-long-it-takes). The old app stopped cleanly. A restore also continued after a stop of the container, but without encrypted backups. |
+| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | With a small database. The old app stopped cleanly. A restore also continued after a stop of the container, but without encrypted backups. |
+| Restore of the newest data of a larger database | The image `19.0-v1` restored 2 GB and 81 GB, with one run each. No confirmed order was missing. The old app stopped cleanly. See [the times](restore.md#how-long-it-takes). |
 | Refusal of the old volume while a restore is open, and after it | `MP409` |
 | Update and rollback with the same major version of Postgres, without load | From an earlier build to `19.0-v1`, and back, with a small database. With backups, a second container of the app was without the database for 34 seconds. Without backups, the downtime for clients is not known: the log had 4 to 5 seconds between the clean stop and the next start. |
 | Update and rollback after a crash, and an update while S3 is closed | One run each. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
@@ -43,6 +44,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Import from Postgres 18, and export to a normal Postgres 19, with `pg_dump` | The same data, in a small database |
 | Status command | It shows the state of the database and of the backups. |
 | [Webhook](webhook.md): 21 of the 23 events | They arrived at a public address. The test did not compare the `facts` in the calls. |
+| 24 hours of operation with small writes | [One run](#24-hours-of-operation) of the image `19.0-v1` |
 
 ## Tested only locally
 
@@ -134,7 +136,7 @@ These can work. Do not depend on them before your own test.
 | Two databases in one app, or two copies with the same `BACKUP_NAME` | Use one app and one storage zone for each database. |
 | Deletion of old backups after 14 real days | Look for `MP317` and `MP318`, and at the size of the storage zone. |
 | Larger volume for an existing database | Make a backup first, and wait for `MP308`. |
-| Restore of more than 2 GB by the image itself | A test script restored 10 GB and 80 GB from the backups of earlier builds. This proves those backups, and not the restore of the image. |
+| Restore of more than 81 GB, and a moment or a copy of a large database | The tests of a moment and of a copy had some MB of data. |
 | Copy of a database that works at the same time | The test on the platform stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
@@ -153,7 +155,7 @@ These can work. Do not depend on them before your own test.
 | Restore without `POSTGRES_PASSWORD` | The restore tests always set it. Set it for a restore. |
 | Many connections, long transactions, large sorts, and cleanup of large tables | The image has no own tests for them. |
 | Other regions than DE, SE, and AMS | Use the same region for the app and its storage zone. |
-| Weeks of operation | No app runs all the time, and no weekly restore test exists. |
+| Weeks of operation | The longest test had 24 hours. No app runs all the time, and no weekly restore test exists. |
 
 ## Details of some tests
 
@@ -174,6 +176,20 @@ This is about [Connect from outside](outside.md).
 | A domain | Let's Encrypt, test directory | Certificate after 166 seconds, with the second request, as in the first row |
 | Renewal, and a failed renewal | **Only a test authority**, with certificates for 5 minutes | Postgres did not stop, and an open connection continued. Without the authority, the access stayed open with the old certificate, also after a restart, and an alert arrived. The new certificate came 13 minutes after the authority was back. |
 | No port 80 | None | `MP614`, and no request |
+
+### 24 hours of operation
+
+One run of the image `19.0-v1` on Magic Containers with Bunny Storage. One connection wrote small orders all the time. The test closed S3 one time, for about 2 minutes, only in its own container.
+
+| Subject | Result |
+|---|---|
+| Orders | 415,200 confirmed, and none missing, also after a clean stop and a new start |
+| Restarts | None before the planned stop |
+| [Webhook](webhook.md) | The 3 expected events arrived: `webhook_test`, and `changes_wait` and `changes_arrive` for the closed S3. |
+| Memory of all programs in the container | It grew from 93 MB to 187 MB in 20 hours, and then stayed there. Two of the 145 samples were higher, with 211 MB at most. The cause is not known. |
+| Console commands of the test | 2 had no normal end. The test does not record which ones, or why. |
+
+Not tested: the load of a real app, and a growth that needs more than a day to show.
 
 ### Backup ID
 
