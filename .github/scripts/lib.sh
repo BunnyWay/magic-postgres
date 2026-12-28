@@ -11,7 +11,7 @@ readonly REMOTE=docker.io/$IMAGE
 # shellcheck disable=SC2034 # The other scripts use it.
 readonly LOCAL=magic-postgres-build
 readonly HUB=https://hub.docker.com/v2
-readonly SUITE=factory/full-suite
+readonly SUITE=full-suite
 
 # The tags of docs/maintainers/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
 readonly RELEASE_TAG='[1-9][0-9]*\.[0-9]+-v[1-9][0-9]*'

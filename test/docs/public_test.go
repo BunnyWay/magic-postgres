@@ -42,6 +42,10 @@ const months = `(?:January|February|March|April|May|June|July|August|September|O
 // gap is the space between two words of a command, also on two lines.
 const gap = `(?:[ \t]|\\\n)+`
 
+// internalSystem is the name of a system that a reader does not know. The texts for
+// maintainers and the workflows can have IDs and commits, but not this name.
+var internalSystem = regexp.MustCompile(`(?i)\bfactory\b`)
+
 // rules find the common forms of a forbidden text, and not each possible sentence.
 // So a green test does not replace the review of a text. If a review finds a
 // different form, add it here and to TestForbiddenTexts.
@@ -60,7 +64,8 @@ var rules = []rule{
 	// The test tools have options and fields with the next names.
 	{name: "old test image", found: regexp.MustCompile(`(?i)\bold(?:er)?\s+test\s+image|\bcanary\b=?`), allowed: regexp.MustCompile(`^canary=$`)},
 	{name: "budget", found: regexp.MustCompile(`(?i)[-"]?\b(?:budgets?|allowances?)\b(?:-usd|")?|\b[0-9]+ USD\b`), allowed: regexp.MustCompile(`^-allowance-usd$|^"(?:budget|allowance)"$`)},
-	{name: "internal ID", found: regexp.MustCompile(`(?i)\bregistry(?:\s+ID)?["'\x60:=\s]+[0-9]+\b|\bt_[0-9a-f]{8}\b|\bfactory\b|/home/[a-z]`)},
+	{name: "internal ID", found: regexp.MustCompile(`(?i)\bregistry(?:\s+ID)?["'\x60:=\s]+[0-9]+\b|\bt_[0-9a-f]{8}\b|/home/[a-z]`)},
+	{name: "internal system", found: internalSystem},
 	// The prefix of a tool, or its invented name, is no real resource.
 	{name: "internal ID", found: regexp.MustCompile(`\b(?:mpg|magic-pg)-[a-z0-9-]*[a-z0-9]`), allowed: regexp.MustCompile(`^mpg-[a-z]{3}$|-abcdefghijkl$`)},
 	// The ID of an app, alone or in a command or an address. A placeholder is in capital letters.
@@ -213,6 +218,26 @@ func TestPublicTexts(t *testing.T) {
 	for name := range exceptions {
 		if _, ok := texts[name]; !ok {
 			t.Errorf("%s does not exist. Remove its exception.", name)
+		}
+	}
+}
+
+// TestInternalSystem reads the files that TestPublicTexts does not read.
+func TestInternalSystem(t *testing.T) {
+	root := os.DirFS("../..")
+	for _, folder := range []string{".github", maintainers} {
+		err := fs.WalkDir(root, folder, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			text, err := fs.ReadFile(root, name)
+			if found := internalSystem.Find(text); found != nil {
+				t.Errorf("%s names an internal system: %s", name, found)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }
