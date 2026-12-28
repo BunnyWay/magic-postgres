@@ -135,7 +135,7 @@ Other limits:
 
 [What works](docs/what-works.md) shows what passed on Magic Containers, and what passed only locally. It also lists what does not work, and what nobody tested.
 
-**Some parts are tested only in part, or not at all.** Examples are the open access by default, the renewal of the certificate, the deletion of old backups, and a restore of more than 2 GB by the image.
+**Some parts are tested only in part, or not at all.** Examples are the open access by default, the renewal of the certificate, and the deletion of old backups.
 
 ## When something fails
 
