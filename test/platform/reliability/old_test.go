@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
 // oldRun copies a run from testdata/old. An earlier form of the tool wrote these ledgers, and a
@@ -52,9 +53,13 @@ func TestOldRuns(t *testing.T) {
 				switch {
 				case r == nil || r.State != Owned:
 				case r.Kind == platform.Zone:
-					f.zones[r.ID] = r.Name
+					f.Zones[r.ID] = r.Name
 				default:
-					f.apps = append(f.apps, &fakeApp{id: r.ID, name: r.Name, volume: r.Volume})
+					app := &standin.App{ID: r.ID, Name: r.Name}
+					if r.Volume != "" {
+						app.Volumes = []standin.Volume{{ID: r.Volume, Name: volumeName}}
+					}
+					f.add(app)
 				}
 			}
 			d := driver(f)
@@ -68,8 +73,8 @@ func TestOldRuns(t *testing.T) {
 			if again, _ := os.ReadFile(filepath.Join(dir, ledgerFile)); !bytes.Equal(again, text) {
 				t.Errorf("the form changed: %s", again)
 			}
-			if !slices.Equal(f.calls, []string{"--version"}) {
-				t.Errorf("commands for a closed run: %q", f.calls)
+			if !slices.Equal(f.Calls, []string{"--version"}) {
+				t.Errorf("commands for a closed run: %q", f.Calls)
 			}
 		})
 	}
@@ -82,8 +87,8 @@ func refuses(t *testing.T, dir string, ledger []byte) {
 		t.Fatal(err)
 	}
 	f := newFake()
-	if err := driver(f).Cleanup(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "missing or damaged") || len(f.calls) > 0 {
-		t.Errorf("%v %q", err, f.calls)
+	if err := driver(f).Cleanup(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "missing or damaged") || len(f.Calls) > 0 {
+		t.Errorf("%v %q", err, f.Calls)
 	}
 }
 

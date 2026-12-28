@@ -54,7 +54,7 @@ func cdn(t *testing.T, n *docker.Network, c *docker.Container) (host string, ca 
 
 // official is the official image of a container, or nothing.
 func official(a *fakeApp, name string) string {
-	if image := a.containers[name].Image; image == official18 || image == official19 || image == alpine {
+	if image := a.Containers[name].Image; image == official18 || image == official19 || image == alpine {
 		return image
 	}
 	return ""
@@ -102,7 +102,7 @@ func TestRealImage(t *testing.T) {
 				}
 				return strings.TrimSpace(string(out))
 			}
-			f.hook = func(call string) {
+			f.Hook = func(call string) {
 				if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 					var err error
 					if store, err = s3.Start(words[3], fakeKey, "read-only-password"); err != nil {
@@ -110,13 +110,13 @@ func TestRealImage(t *testing.T) {
 						return
 					}
 					t.Cleanup(store.Close)
-					f.port = fmt.Sprintf(":%d", store.Port)
+					f.Port = fmt.Sprintf(":%d", store.Port)
 				}
 			}
 			// beside starts a container in the network of the database, as in a pod.
 			beside := func(a *fakeApp, name string) {
 				args := []string{"run", "-d", "--network", "container:" + containers[database].ID}
-				for k, v := range a.containers[name].Env {
+				for k, v := range a.Containers[name].Env {
 					args = append(args, "-e", k+"="+v)
 				}
 				id := docker1(append(args, cmp.Or(official(a, name), image))...)
@@ -124,15 +124,15 @@ func TestRealImage(t *testing.T) {
 				containers[name] = &docker.Container{ID: id}
 			}
 			f.started = func(a *fakeApp) {
-				if a.volume == "" && (track == NoVolume || track == WrongFolder) {
-					o := docker.Options{Image: image, Ports: []string{}, Env: a.containers[database].Env}
+				if a.bare() && (track == NoVolume || track == WrongFolder) {
+					o := docker.Options{Image: image, Ports: []string{}, Env: a.Containers[database].Env}
 					if track == WrongFolder {
 						o.Volumes = map[string]string{docker.Volume(t): refusedFolder}
 					}
 					bare = docker.Start(t, o)
 					return
 				}
-				if hook, ok := a.containers[receiver]; ok {
+				if hook, ok := a.Containers[receiver]; ok {
 					public = docker.NewPublicNetwork(t)
 					containers[receiver] = docker.Start(t, docker.Options{Image: image, Env: hook.Env, Ports: []string{fmt.Sprint(hookPort)},
 						Entrypoint: hook.Command[0], Args: hook.Command[1:]})
@@ -147,16 +147,16 @@ func TestRealImage(t *testing.T) {
 						docker1("stop", "-t", "30", c.ID)
 					}
 				}
-				o := docker.Options{Image: cmp.Or(official(a, database), image), Ports: []string{}, Env: a.containers[database].Env,
+				o := docker.Options{Image: cmp.Or(official(a, database), image), Ports: []string{}, Env: a.Containers[database].Env,
 					Volumes: map[string]string{volume: volumeRoot}}
 				if track == WrongFolder {
 					o.Volumes[docker.Volume(t)] = otherFolder
 				}
-				if command := a.containers[database].Command; len(command) > 0 {
+				if command := a.Containers[database].Command; len(command) > 0 {
 					o.Entrypoint, o.Args = command[0], command[1:]
 				}
 				if store != nil {
-					o.Env["BUNNYNET_MC_APPID"] = a.id
+					o.Env["BUNNYNET_MC_APPID"] = a.ID
 					o.Env["SSL_CERT_FILE"], o.Hosts, o.Files = ca, []string{platform.Regions[0].Zone.S3Host()}, map[string][]byte{ca: append(slices.Clone(store.CA), trust...)}
 				}
 				containers[database] = docker.Start(t, o)
@@ -166,17 +166,17 @@ func TestRealImage(t *testing.T) {
 				// The platform starts a container that ended, but not a stopped app.
 				docker1("update", "--restart", "unless-stopped", containers[database].ID)
 				for _, name := range []string{client, old18, other19, alpine19} {
-					if _, ok := a.containers[name]; ok {
+					if _, ok := a.Containers[name]; ok {
 						beside(a, name)
 					}
 				}
 			}
 			f.stopped = func(a *fakeApp) {
-				if a.volume == "" && bare != nil {
+				if a.bare() && bare != nil {
 					bare.Stop()
 					return
 				}
-				for name := range a.containers {
+				for name := range a.Containers {
 					if name == database || name == receiver { // The others are in the network of the database.
 						containers[name].Stop()
 					}
@@ -184,7 +184,7 @@ func TestRealImage(t *testing.T) {
 			}
 			f.log = func(a *fakeApp) (list []object) {
 				c := containers[database]
-				if a.volume == "" {
+				if a.bare() {
 					c = bare
 				}
 				for line := range strings.Lines(docker1("logs", "--timestamps", c.ID)) {

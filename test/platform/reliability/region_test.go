@@ -46,10 +46,10 @@ func TestSetting(t *testing.T) {
 					t.Fatalf("%s: %+v %v", e.Apps, s, err)
 				}
 				clean(t, f, d)
-				if len(f.regions) == 0 || slices.ContainsFunc(f.regions, func(r string) bool { return r != string(e.Apps) }) {
-					t.Errorf("the apps are in %q, and not in %s", f.regions, e.Apps)
+				if len(f.Regions) == 0 || slices.ContainsFunc(f.Regions, func(r string) bool { return r != string(e.Apps) }) {
+					t.Errorf("the apps are in %q, and not in %s", f.Regions, e.Apps)
 				}
-				if got := f.places[d.Book.Zone.Name]; got != string(e.Zone) {
+				if got := f.Place; got != e.Zone {
 					t.Errorf("the zone is in %q, and the entry has %s", got, e.Zone)
 				}
 				var saved Summary
@@ -65,8 +65,8 @@ func TestSetting(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "the region of a new run must be one of") {
 					t.Errorf("%q: got %v", region, err)
 				}
-				if made, _ := os.ReadDir(dir); len(made) > 0 || len(f.calls) > 0 {
-					t.Errorf("%q: it made %v and sent %q", region, made, f.calls)
+				if made, _ := os.ReadDir(dir); len(made) > 0 || len(f.Calls) > 0 {
+					t.Errorf("%q: it made %v and sent %q", region, made, f.Calls)
 				}
 				if _, err := Plan(c); err == nil {
 					t.Errorf("%q: the dry run accepts it", region)

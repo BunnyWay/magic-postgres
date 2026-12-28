@@ -180,7 +180,7 @@ From rehearsals on the platform, with an earlier build of the image:
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/reliability/...           # 60 seconds, no Docker
+go test -race -short ./test/platform/reliability/...           # 2 minutes, no Docker
 go test -run RealImage -v ./test/platform/reliability/         # 7 minutes, real image
 ```
 

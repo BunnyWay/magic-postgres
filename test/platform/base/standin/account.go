@@ -4,6 +4,7 @@
 package standin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -39,12 +40,17 @@ type Container struct {
 	Command         []string
 	// Env has the names from the file .env. In an App, it has the values.
 	Env map[string]string
+	// Endpoints are only the plan. App.Endpoints has the answer.
+	Endpoints []Object
 }
 
 // Volume has an ID only in an App.
 type Volume struct {
 	ID, Name string
 	Size     int
+	Mount    string
+	// Region is only for a volume that is not in the region of its app.
+	Region string
 }
 
 // App is one app of the account.
@@ -57,10 +63,21 @@ type App struct {
 	// Pods is the number of the present pod. Each deployment, restart, and new setting makes a new one.
 	Pods    int
 	Stopped bool
+
+	// The tool sets these for an app that is not usual. Status replaces "active". Without a pod, the
+	// volumes are free. Allowed has more regions of the settings, and Runs is the region of the pod.
+	// Endpoints is the answer for an app with a public name.
+	Status    string
+	NoPod     bool
+	Allowed   []string
+	Runs      string
+	Endpoints []Object
 }
 
 // Pod is the name of the present pod.
 func (a *App) Pod() string { return fmt.Sprintf("pod-%s-%d", a.ID, a.Pods) }
+
+func (a *App) runs() bool { return !a.Stopped && !a.NoPod }
 
 // Account is a base.CLI. A tool adds the answers of its containers, and its own faults.
 type Account struct {
@@ -69,8 +86,8 @@ type Account struct {
 	Mu sync.Mutex
 
 	number int
-	used   map[string]bool     // The IDs that were in a command.
-	left   map[string][]Volume // The volumes of deleted apps.
+	used   map[string]bool // The IDs that were in a command.
+	left   map[string]*App // The deleted apps.
 
 	Apps  []*App
 	Zones map[string]string // The names by ID.
@@ -108,7 +125,7 @@ type Account struct {
 
 // New returns an account with one foreign app and one foreign zone.
 func New() *Account {
-	return &Account{used: map[string]bool{}, left: map[string][]Volume{},
+	return &Account{used: map[string]bool{}, left: map[string]*App{},
 		Apps: []*App{{ID: "foreign1", Name: "production-app"}}, Zones: map[string]string{"11": "production-zone"},
 		Foreign: []string{"production-app", "production-zone"}}
 }
@@ -228,8 +245,8 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 	case is("apps deploy"):
 		return c.deploy(dir)
 	case is("apps volumes list") && a == nil:
-		if c.Broken("volume stays") {
-			return volumes(c.left[id], "", 0)
+		if a := c.left[id]; a != nil && c.Broken("volume stays") {
+			return volumes(a, a.Volumes, false)
 		}
 		return "[]", 0
 	case is("api GET") && a == nil:
@@ -246,32 +263,36 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 	case is("api GET"):
 		return Text(Object{"id": a.ID, "name": a.Name, "env": Hunter})
 	case is("apps volumes list"):
-		list, attached := a.Volumes, 1
-		if a.Stopped && !c.Broken("volume stays attached") {
-			attached = 0
+		list := a.Volumes
+		if c.Broken("second volume") && len(list) > 0 {
+			second := list[0]
+			second.ID = "other"
+			list = append(slices.Clone(list), second)
 		}
-		if c.Broken("second volume") {
-			list = append(slices.Clone(list), Volume{ID: "other", Name: list[0].Name, Size: list[0].Size})
-		}
-		return volumes(list, a.Region, attached)
+		return volumes(a, list, a.runs() || a.Stopped && c.Broken("volume stays attached"))
 	case is("apps endpoints list"):
 		if c.Broken("public") {
 			return `[{"id":"e1"}]`, 0
 		}
-		return "[]", 0
+		return Text(append([]Object{}, a.Endpoints...))
 	case is("apps show"):
-		status, instances, pods := "active", []Object{{"podId": a.Pod()}}, []Object{{"name": a.Pod()}}
+		status, instances, pods, containers := cmp.Or(a.Status, "active"), []Object{}, []Object{}, []Object{}
 		if a.Stopped {
-			status, instances, pods = "inactive", []Object{}, []Object{}
+			status = "inactive"
 		}
-		containers := []Object{}
+		if a.runs() {
+			pods = append(pods, Object{"name": a.Pod()})
+			for range max(len(a.Containers), 1) { // All containers of an instance have the same pod.
+				instances = append(instances, Object{"podId": a.Pod()})
+			}
+		}
 		for name, x := range a.Containers {
 			_, digest, _ := strings.Cut(x.Image, "@")
 			containers = append(containers, Object{"name": name, "image": platform.Shown(x.Image), "imageDigest": digest, "imageRegistryId": x.Registry, "env": Hunter})
 		}
 		return Text(Object{"id": a.ID, "name": a.Name, "status": status, "containerInstances": instances, "containerTemplates": containers,
-			"regionSettings": Object{"allowedRegionIds": []string{a.Region}, "requiredRegionIds": []string{a.Region}},
-			"overview":       Object{"regions": []Object{{"region": a.Region, "pods": pods}}}})
+			"regionSettings": Object{"allowedRegionIds": append([]string{a.Region}, a.Allowed...), "requiredRegionIds": []string{a.Region}},
+			"overview":       Object{"regions": []Object{{"region": cmp.Or(a.Runs, a.Region), "pods": pods}}}})
 	case is("apps undeploy"):
 		a.Stopped = true
 		c.ended(a)
@@ -296,11 +317,12 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 	case is("apps delete"):
 		if !c.Broken("app stays") {
 			c.Apps = slices.DeleteFunc(c.Apps, func(x *App) bool { return x == a })
-			c.left[id] = a.Volumes
+			c.left[id] = a
 		}
 		return Hunter, 0
 	case is("apps console"):
-		if a.Stopped || args[slices.Index(args, "--pod")+1] != a.Pod() {
+		// The script is the third word after "--".
+		if !a.runs() || args[slices.Index(args, "--pod")+1] != a.Pod() || len(args) != slices.Index(args, "--")+4 {
 			return Hunter, 1
 		}
 		out, code := c.Console(a, args[slices.Index(args, "--container")+1], args[len(args)-1])
@@ -319,13 +341,21 @@ func (c *Account) ended(a *App) {
 	}
 }
 
-func volumes(list []Volume, region string, attached int) (string, int) {
-	out, instances := []Object{}, []Object{}
-	if attached > 0 {
-		instances = append(instances, Object{"region": region, "status": "attached"})
-	}
+func volumes(a *App, list []Volume, attached bool) (string, int) {
+	out := []Object{}
 	for _, v := range list {
-		out = append(out, Object{"id": v.ID, "name": v.Name, "size": v.Size, "attachedInstancesCount": attached, "volumeInstances": instances})
+		n, instances, mounts := 0, []Object{}, []Object{}
+		if attached {
+			n, instances = 1, append(instances, Object{"region": cmp.Or(v.Region, a.Region), "status": "attached"})
+		}
+		for _, name := range slices.Sorted(maps.Keys(a.Containers)) {
+			for _, x := range a.Containers[name].Volumes {
+				if x.Name == v.Name {
+					mounts = append(mounts, Object{"containerName": name, "mountPath": x.Mount})
+				}
+			}
+		}
+		out = append(out, Object{"id": v.ID, "name": v.Name, "size": v.Size, "attachedInstancesCount": n, "volumeInstances": instances, "mounts": mounts})
 	}
 	return Text(out)
 }
@@ -396,7 +426,8 @@ func (c *Account) deploy(dir string) (string, int) {
 	for _, name := range slices.Sorted(maps.Keys(a.Containers)) {
 		saved.Containers[name] = container{a.ID + "-" + name, a.Containers[name].Registry}
 		for _, v := range a.Containers[name].Volumes {
-			if v.ID = v.Name + "-" + a.ID; !slices.Contains(a.Volumes, v) {
+			v.ID = v.Name + "-" + a.ID
+			if !slices.ContainsFunc(a.Volumes, func(x Volume) bool { return x.ID == v.ID }) { // Containers can share it.
 				a.Volumes = append(a.Volumes, v)
 			}
 		}

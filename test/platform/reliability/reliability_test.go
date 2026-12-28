@@ -17,9 +17,8 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
-
-var foreign = []string{"production-app", "production-zone"}
 
 func config(t Track) Config {
 	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, Minutes: 5, Allowance: 2,
@@ -58,7 +57,7 @@ const short = 2 * time.Second
 // foreign resource.
 func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	all := strings.Join(f.calls, "\n")
+	all := strings.Join(f.Calls, "\n")
 	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
 			text, _ := os.ReadFile(path)
@@ -74,21 +73,21 @@ func safe(t *testing.T, f *fake, d *Driver) {
 	if d.Leaks(all) {
 		t.Error("a secret of the run is in a command or in the folder")
 	}
-	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
+	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign[12]| 11 | 9012 |production).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign resource is in %q", m)
 	}
 }
 
 func clean(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	if left := f.left(); !slices.Equal(left, foreign) {
-		t.Errorf("left: %q", left)
+	if own, gone := f.Left(); len(own)+len(gone) > 0 {
+		t.Errorf("left: %q, foreign and gone: %q", own, gone)
 	}
 	if l, err := loadLedger(d.dir); err != nil || !l.Closed {
 		t.Errorf("the ledger is open: %v", err)
 	}
-	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.Book.Config.Region.Code() }); i >= 0 {
-		t.Errorf("an app was deployed in %s", f.regions[i])
+	if i := slices.IndexFunc(f.Regions, func(r string) bool { return r != d.Book.Config.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.Regions[i])
 	}
 	safe(t, f, d)
 }
@@ -176,7 +175,7 @@ func TestFaults(t *testing.T) {
 		t.Run(x.fault, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.fault = x.fault
+			f.plant(x.fault)
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
 			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed",
@@ -199,9 +198,9 @@ func TestRefusedApp(t *testing.T) {
 	for _, form := range []string{"no instance", "deploy error"} {
 		t.Run(form, func(t *testing.T) {
 			f := newFake()
-			f.fault = form
+			f.plant(form)
 			if form == "deploy error" {
-				f.lose = "apps deploy" // The first app exists, but the CLI has no good answer.
+				f.Lose = "apps deploy" // The first app exists, but the CLI has no good answer.
 			}
 			d := driver(f)
 			if s, err := d.Run(t.Context(), root(t), config(WrongFolder)); err != nil || s.Result != "pass" {
@@ -218,7 +217,7 @@ func TestNotProvenCleanup(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.fault = fault
+			f.plant(fault)
 			d := driver(f)
 			d.Time.Gone = short
 			s, err := d.Run(t.Context(), root(t), config(track))
@@ -241,7 +240,7 @@ func TestLostAnswers(t *testing.T) {
 		t.Run(lose, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
-			f.lose = lose
+			f.Lose = lose
 			d := driver(f)
 			_, err := d.Run(t.Context(), root(t), config(track))
 			if passes := lose == "generate_series(501" || lose == "apps undeploy" || strings.HasSuffix(lose, "delete"); passes != (err == nil) {
@@ -249,7 +248,7 @@ func TestLostAnswers(t *testing.T) {
 			}
 			clean(t, f, d)
 			for _, once := range []string{"storage zones create", "kill -TERM 1"} {
-				if n := strings.Count(strings.Join(f.calls, "\n"), once); n > 1 {
+				if n := strings.Count(strings.Join(f.Calls, "\n"), once); n > 1 {
 					t.Errorf("%s: %d times", once, n)
 				}
 			}
@@ -272,9 +271,9 @@ func TestFailedScript(t *testing.T) {
 		"no answer": {out: good + "@reliability exit=0\n", lose: "apps console", want: "no answer", odd: 1},
 	} {
 		f := newFake()
-		f.apps = append(f.apps, &fakeApp{id: "SIM1", starts: 1})
+		f.add(&standin.App{ID: "SIM1", Pods: 1})
 		f.exec = func(*fakeApp, string, string) (string, int) { return x.out, x.code }
-		f.lose = x.lose
+		f.Lose = x.lose
 		d := driver(f)
 		d.odd = &atomic.Int64{}
 		d.open(t.TempDir(), newLedger(config(Persistence), "0123abcd", "simulated"))
@@ -295,7 +294,7 @@ func TestInterrupted(t *testing.T) {
 			if _, err := driver(f).Run(t.Context(), root(t), config(track)); err != nil {
 				t.Fatal(err)
 			}
-			for i := range f.calls {
+			for i := range f.Calls {
 				if track == Events && i > 40 && i%10 > 0 {
 					continue // These calls own the same resources, and the cleanup is the one of the soak.
 				}
@@ -305,7 +304,7 @@ func TestInterrupted(t *testing.T) {
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
 					var n atomic.Int64
-					f.hook = func(string) {
+					f.Hook = func(string) {
 						if n.Add(1) == int64(i+1) {
 							cancel()
 						}
@@ -327,14 +326,17 @@ func TestKilled(t *testing.T) {
 		// One app refuses, and the other one has two volumes.
 		"apps console --id SIM2": WrongFolder,
 		// The database of the soak, in the first sample.
-		"api GET /mc/apps/SIM3/logs": Soak} {
+		"api GET /mc/apps/SIM3/logs": Soak,
+		// The database of the events, and the one with the new image.
+		"apps console --id SIM3": Events, "api GET /mc/apps/SIM1/logs": Moves} {
 		t.Run(at, func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
 			saved := filepath.Join(t.TempDir(), "saved")
+			var over atomic.Bool // A batch of the soak can still run after the end.
 			d := driver(f)
-			f.hook = func(call string) {
-				if strings.HasPrefix(call, at) && !strings.Contains(call, "SECOND") {
+			f.Hook = func(call string) {
+				if !over.Load() && strings.HasPrefix(call, at) && !strings.Contains(call, "SECOND") {
 					if _, err := os.Stat(saved); err != nil {
 						os.CopyFS(saved, os.DirFS(d.dir))
 					}
@@ -351,9 +353,7 @@ func TestKilled(t *testing.T) {
 				d.open(dir, book)
 				d.test(t.Context())
 			}()
-			f.mu.Lock() // A batch of the soak can still run.
-			f.hook = nil
-			f.mu.Unlock()
+			over.Store(true)
 			again := driver(f)
 			if err := again.Cleanup(t.Context(), saved); err != nil {
 				t.Fatal(err)
@@ -407,7 +407,7 @@ func TestOneProcess(t *testing.T) {
 	d := driver(f)
 	var second error
 	var began atomic.Bool // Without a lock, the cleanup sends commands too, and must not wait for itself.
-	f.hook = func(string) {
+	f.Hook = func(string) {
 		if !began.Swap(true) {
 			second = driver(f).Cleanup(t.Context(), d.dir)
 		}
