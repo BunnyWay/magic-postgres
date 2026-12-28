@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -66,7 +65,7 @@ func (c Config) Check() error {
 	} else if c.GB > maxGB {
 		return platform.Plain(fmt.Sprintf("the volume can have %d GB at most", maxGB))
 	}
-	return c.target(Resource{ID: "check", Name: "check"}).Check()
+	return c.target(Resource{Resource: base.Resource{ID: "check", Name: "check"}}).Check()
 }
 
 // place is the region of both apps and their volumes.
@@ -199,22 +198,14 @@ func Plan(c Config) (string, error) {
 	return b.String(), nil
 }
 
-// usable is a value that .env can have without quotes, for each reader.
-var usable = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
-
 // newFolder makes the folder of a run. It must be new, outside of Git, and for a
 // real run also outside of each folder with settings for the CLI.
 func newFolder(dir string, simulated bool) error {
 	if !filepath.IsAbs(dir) {
 		return platform.Plain("the folder of the run needs an absolute path")
 	}
-	for up := filepath.Dir(dir); ; up = filepath.Dir(up) {
-		if _, err := os.Lstat(filepath.Join(up, ".git")); err == nil {
-			return platform.Plain("the folder of the run must be outside of a Git repository")
-		}
-		if up == filepath.Dir(up) {
-			break
-		}
+	if base.Above(filepath.Dir(dir), ".git") != "" {
+		return platform.Plain("the folder of the run must be outside of a Git repository")
 	}
 	if err := noSettings(filepath.Dir(dir)); err != nil && !simulated {
 		return err
@@ -231,11 +222,7 @@ func newFolder(dir string, simulated bool) error {
 }
 
 const (
-	// emptyDir is where most commands run, so the CLI finds no other file.
-	emptyDir    = "empty"
-	evidenceDir = "evidence"
-	// privateDir has all files with secrets. The cleanup deletes it first.
-	privateDir = "private"
+	emptyDir, evidenceDir, privateDir = base.EmptyDir, base.EvidenceDir, base.PrivateDir
 	// writeDir and readDir are the folders in privateDir for the two passwords.
 	writeDir, readDir = "write-key", "read-key"
 	settingsFile      = "bunny.jsonc"

@@ -222,8 +222,10 @@ func (o *answers) ready(long time.Duration) (bool, error) {
 // start starts a script without a wait for its end, and closes the channel then. Its
 // output goes to out.
 func (d *Driver) start(ctx context.Context, r *Resource, label, script string, out *answers) (<-chan struct{}, error) {
-	args, shown := d.exec(r, label, script)
-	return d.runner.Start(ctx, emptyDir, args, shown, out)
+	head := d.shared.Console(&r.Resource, container)
+	direct := d.shared.Runner // The gate needs no answer, and a live output needs the program itself.
+	direct.CLI = d.CLI
+	return direct.Start(ctx, emptyDir, append(head, framed(script)), strings.Join(head, " ")+" <"+label+">", out)
 }
 
 // The crash -------------------------------------------------------------------

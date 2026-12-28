@@ -274,9 +274,9 @@ func (g *gate) push(l *Ledger) error {
 	if err != nil {
 		return stop("the file with the settings of the backups is not readable")
 	}
-	v, err := parseEnv(string(text))
-	if err != nil || len(v) != 5 || v["BACKUPS"] != "on" || v["S3_BUCKET"] != l.Zone.Name || !l.s3(v["S3_ENDPOINT"]) ||
-		!usable.MatchString(v["S3_SECRET_KEY"]) || !usable.MatchString(v["BACKUP_PASSPHRASE"]) || g.done[backupsDir] || !slices.Contains(l.Sent, backupsDir) {
+	v, once := base.ParseEnv(string(text))
+	if !once || len(v) != 5 || v["BACKUPS"] != "on" || v["S3_BUCKET"] != l.Zone.Name || !l.s3(v["S3_ENDPOINT"]) ||
+		!base.IsPassword(v["S3_SECRET_KEY"]) || !base.IsPassword(v["BACKUP_PASSPHRASE"]) || g.done[backupsDir] || !slices.Contains(l.Sent, backupsDir) {
 		return stop("these are not the settings of the backups for this run")
 	}
 	if err := g.change(l.Source, ""); err != nil {
@@ -296,8 +296,10 @@ func approveArgs(profile string, r *Resource, value string) []string {
 	return []string{"apps", "env", "set", applog.ApprovalName, value, "--id", r.ID, "--container", container, "--profile", profile, "--output", "json"}
 }
 
+func logQuery(word string) string { return fmt.Sprintf("search=%s&limit=%d", word, applog.Limit) }
+
 func logArgs(profile string, r *Resource, word string) []string {
-	return []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d", r.ID, word, applog.Limit), "--profile", profile, "--output", "json"}
+	return []string{"api", "GET", "/mc/apps/" + r.ID + "/logs?" + logQuery(word), "--profile", profile, "--output", "json"}
 }
 
 // note saves the answer of a list. Each other answer is not interesting here.
@@ -332,16 +334,10 @@ func staged(path string, names ...string) error {
 // above. The CLI looks there too: with a .bunny, a deployment changes that app, and
 // a .env with the same names gets the password.
 func noSettings(dir string) error {
-	for up := dir; ; up = filepath.Dir(up) {
-		for _, name := range []string{".env", ".bunny", settingsFile} {
-			if _, err := os.Lstat(filepath.Join(up, name)); !os.IsNotExist(err) {
-				return stop("the folder of the run, or one above it, has " + name + ". The CLI would use it")
-			}
-		}
-		if up == filepath.Dir(up) {
-			return nil
-		}
+	if name := base.Above(dir, base.SettingsFiles...); name != "" {
+		return stop("the folder of the run, or one above it, has " + name + ". The CLI would use it")
 	}
+	return nil
 }
 
 // s3 tells if this is the only permitted S3 address. The local stand-in has a port.

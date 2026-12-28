@@ -80,10 +80,21 @@ var (
 	number  = regexp.MustCompile(`^[0-9]{1,18}\z`)
 )
 
+// IsRun tells if a text has the form of the random name of a run.
+func IsRun(s string) bool { return runName.MatchString(s) }
+
 // usable tells if an ID can be in a command. With a number, the CLI reads the exact zone.
 // With each other text, it looks for a name.
 func (r *Resource) usable(id string) bool {
 	return platform.IsWord(id) && (r.Kind != platform.Zone || number.MatchString(id))
+}
+
+// Valid tells if this kind of resource can have these values. The caller compares the name.
+func (r *Resource) Valid(kind platform.Kind) bool {
+	word := func(s string) bool { return s == "" || platform.IsWord(s) }
+	return r.Kind == kind && slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State) &&
+		(r.ID == "" || r.usable(r.ID)) && (r.State != Owned || r.ID != "") && (r.State != Planned && r.State != Creating || r.ID == "") &&
+		r.Region.Check() == nil && (r.Region == "" || kind == platform.Zone) && word(r.Volume) && word(r.Other) && word(r.Pod)
 }
 
 // Setup is what the operator selected for a run. Each tool has its own form, so the base
@@ -226,7 +237,6 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || !runName.MatchString(l.Run) || l.App == nil || l.Config.Check() != nil {
 		return nil, damaged(dir)
 	}
-	word := func(s string) bool { return s == "" || platform.IsWord(s) }
 	for _, r := range l.All() {
 		if r == nil {
 			return nil, damaged(dir)
@@ -235,9 +245,7 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 		if r == l.Zone {
 			kind = platform.Zone
 		}
-		if r.Kind != kind || !slices.Contains([]State{Planned, Creating, Owned, Gone}, r.State) || !strings.HasPrefix(r.Name, prefix+l.Run+"-") ||
-			r.ID != "" && !r.usable(r.ID) || r.State == Owned && r.ID == "" || (r.State == Planned || r.State == Creating) && r.ID != "" ||
-			r.Region.Check() != nil || r.Region != "" && r != l.Zone || !word(r.Volume) || !word(r.Other) || !word(r.Pod) {
+		if !r.Valid(kind) || !strings.HasPrefix(r.Name, prefix+l.Run+"-") {
 			return nil, damaged(dir)
 		}
 	}
@@ -342,14 +350,26 @@ func SafeRoot(root, class string) error {
 
 // Apart refuses a folder in a repository, or below settings of the CLI. It follows no link.
 func Apart(folder string) error {
+	if name := Above(folder, append([]string{".git"}, SettingsFiles...)...); name != "" {
+		return platform.Plain("the root folder, or one above it, has " + name)
+	}
+	return nil
+}
+
+// SettingsFiles are what the CLI looks for in its folder, and in all folders above.
+var SettingsFiles = []string{".env", ".bunny", "bunny.jsonc"}
+
+// Above returns the first of these names that is in the folder or in one above it. A name that
+// nobody can look for counts as found. It follows no link.
+func Above(folder string, names ...string) string {
 	for up := folder; ; up = filepath.Dir(up) {
-		for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
+		for _, name := range names {
 			if _, err := os.Lstat(filepath.Join(up, name)); !errors.Is(err, os.ErrNotExist) {
-				return platform.Plain("the root folder, or one above it, has " + name)
+				return name
 			}
 		}
 		if up == filepath.Dir(up) {
-			return nil
+			return ""
 		}
 	}
 }
@@ -371,12 +391,18 @@ func Lock(dir, busy string) (unlock func(), err error) {
 	}, nil
 }
 
-// WriteJSON replaces a file, so that a crash leaves the old or the new one.
+// WriteJSON is WriteFile for a value.
 func WriteJSON(path string, v any) error {
 	text, err := json.Marshal(v, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return err
 	}
+	return WriteFile(path, text)
+}
+
+// WriteFile replaces a file, so that a crash leaves the old or the new one. It adds the end of the
+// last line.
+func WriteFile(path string, text []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".new-") // It has the mode 600.
 	if err != nil {
 		return err

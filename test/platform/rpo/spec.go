@@ -72,10 +72,7 @@ type Spec struct {
 	Outside *float64 `json:"outside_usd,omitzero"`
 }
 
-var (
-	runName = regexp.MustCompile(`^[0-9a-f]{8}\z`)
-	number  = regexp.MustCompile(`^[0-9]{1,18}\z`)
-)
+var number = regexp.MustCompile(`^[0-9]{1,18}\z`)
 
 // SourceName, CopyName, and ZoneName are the only resources of a run.
 func (s Spec) SourceName() string { return "mpg-rpo-" + s.Run + "-source" }
@@ -104,7 +101,7 @@ func (s Spec) Check() (problems []string) {
 			problems = append(problems, fmt.Sprintf(format, args...))
 		}
 	}
-	need(runName.MatchString(s.Run), "run: use 8 hexadecimal characters")
+	need(base.IsRun(s.Run), "run: use 8 hexadecimal characters")
 	need(s.Class == Simulated || s.Class == LocalImage || s.Class == Platform, "class: use %s, %s, or %s", Simulated, LocalImage, Platform)
 	need(number.MatchString(s.Registry), "registry: use its number from the account")
 	need(s.Minutes >= 1 && s.Minutes <= maxMinutes, "minutes: use 1 to %d", maxMinutes)

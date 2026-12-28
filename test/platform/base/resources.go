@@ -16,10 +16,16 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
+// ErrTwice and ErrOther are the two refusals of Find that a tool can tell in its own words.
+var (
+	ErrTwice = errors.New("more than one app or zone has this name. A person must look at them")
+	ErrOther = errors.New("the name and the ID do not belong together, so nothing is changed")
+)
+
 // Find looks in the complete account for exactly this resource, and learns its ID.
 // The name is random, and no resource had it before the run.
 func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
-	fit := Stop(r.Name + ": the name and the ID do not belong together, so nothing is changed")
+	fit := Fatal{fmt.Errorf("%s: %w", r.Name, ErrOther)}
 	op := platform.ListApps
 	if r.Kind == platform.Zone {
 		op = platform.ListZones
@@ -52,7 +58,7 @@ func (s *Session[C]) Find(ctx context.Context, r *Resource) (bool, error) {
 		}
 		if len(found) > 1 {
 			// Nobody knows which one is from this run.
-			return false, Stop(r.Name + ": more than one app or zone has this name. A person must look at them")
+			return false, Fatal{fmt.Errorf("%s: %w", r.Name, ErrTwice)}
 		}
 		r.ID, r.State = found[0], Owned
 		return true, s.Save()
@@ -84,6 +90,9 @@ func (s *Session[C]) Begin(ctx context.Context, r *Resource) error {
 		return err
 	} else if there {
 		return Stop("a resource already has the name " + r.Name)
+	}
+	if err := ctx.Err(); err != nil {
+		return err // Without an intent, the cleanup does not wait for the resource.
 	}
 	r.State, r.Began = Creating, time.Now().UTC()
 	return s.Save()
@@ -199,7 +208,7 @@ func (s *Session[C]) Volumes(ctx context.Context, r *Resource) (list []Volume, t
 // StopApp stops the app, and proves several times that no instance runs, and that
 // its volume is still there but not attached. This is no proof for a takeover.
 func (s *Session[C]) StopApp(ctx context.Context) error {
-	args, err := s.command(platform.UndeployApp, s.Book.App)
+	args, err := s.Command(platform.UndeployApp, s.Book.App)
 	if err != nil {
 		return err
 	}
@@ -314,17 +323,22 @@ func (s *Session[C]) Redeploy(ctx context.Context, args []string, change func() 
 // NewZone creates the zone of the run, proves that no public address leads to it, and returns
 // its credentials.
 func (s *Session[C]) NewZone(ctx context.Context) (endpoint, key string, err error) {
-	args, err := s.command(platform.CreateZone, s.Book.Zone)
-	if err != nil {
+	if err := s.CreateZone(ctx); err != nil {
 		return "", "", err
+	}
+	return s.Credentials(ctx, KeyDir)
+}
+
+// CreateZone is NewZone without the credentials.
+func (s *Session[C]) CreateZone(ctx context.Context) error {
+	args, err := s.Command(platform.CreateZone, s.Book.Zone)
+	if err != nil {
+		return err
 	}
 	if err := s.Create(ctx, s.Book.Zone, EmptyDir, args); err != nil {
-		return "", "", err
+		return err
 	}
-	if err := s.Isolated(ctx, s.Book.Zone); err != nil {
-		return "", "", err
-	}
-	return s.credentials(ctx)
+	return s.Isolated(ctx, s.Book.Zone)
 }
 
 // Isolated proves that the zone is in its recorded region, and that it has no pull zone.
@@ -363,10 +377,13 @@ var Recorded = Shape{Endpoint: "AWS_ENDPOINT_URL", Bucket: "AWS_ACCESS_KEY_ID", 
 
 var password = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,200}\z`)
 
-// credentials lets the CLI save the password in a private file, reads the file as
-// text, and deletes it.
-func (s *Session[C]) credentials(ctx context.Context) (endpoint, key string, err error) {
-	path := filepath.Join(s.Dir, KeyDir)
+// IsPassword tells if .env can have this value without quotes, for each reader.
+func IsPassword(s string) bool { return password.MatchString(s) }
+
+// Credentials lets the CLI save a password of the zone in the new private folder dir, reads the
+// file as text, and deletes it. more has other options of the command, as --read-only.
+func (s *Session[C]) Credentials(ctx context.Context, dir string, more ...string) (endpoint, key string, err error) {
+	path := filepath.Join(s.Dir, dir)
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return "", "", err
 	}
@@ -375,8 +392,8 @@ func (s *Session[C]) credentials(ctx context.Context) (endpoint, key string, err
 	if err := os.WriteFile(file, nil, 0o600); err != nil { // The CLI keeps the mode.
 		return "", "", err
 	}
-	if err := s.change(ctx, KeyDir, []string{"storage", "zones", "credentials", s.Book.Zone.ID, "--connection", "s3", "--save-env",
-		"--profile", s.Book.Config.Account(), "--output", "json"}); err != nil {
+	args := append([]string{"storage", "zones", "credentials", s.Book.Zone.ID, "--connection", "s3"}, more...)
+	if err := s.change(ctx, dir, append(args, "--save-env", "--profile", s.Book.Config.Account(), "--output", "json")); err != nil {
 		return "", "", err
 	}
 	unknown := platform.Plain("the answer about the password does not have the known form for this zone")
@@ -388,8 +405,8 @@ func (s *Session[C]) credentials(ctx context.Context) (endpoint, key string, err
 	if err != nil {
 		return "", "", unknown
 	}
-	values, once := lines(string(text))
-	if key = values[s.Shape.Secret]; !password.MatchString(key) {
+	values, once := ParseEnv(string(text))
+	if key = values[s.Shape.Secret]; !IsPassword(key) {
 		return "", "", unknown // A short text could also be a part of each command, so do not hide it.
 	}
 	s.Hide(key)
@@ -403,9 +420,9 @@ func (s *Session[C]) credentials(ctx context.Context) (endpoint, key string, err
 	return endpoint, key, nil
 }
 
-// lines reads NAME=VALUE, with simple quotes or without. It is false if a name is there two
+// ParseEnv reads NAME=VALUE, with simple quotes or without. It is false if a name is there two
 // times, because a different reader could take the other value.
-func lines(text string) (values map[string]string, once bool) {
+func ParseEnv(text string) (values map[string]string, once bool) {
 	values, once = map[string]string{}, true
 	for line := range strings.Lines(text) {
 		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {

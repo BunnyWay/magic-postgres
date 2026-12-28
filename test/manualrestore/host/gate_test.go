@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
@@ -307,6 +308,40 @@ func TestGateScripts(t *testing.T) {
 	run(false, "a2", queryScript)
 }
 
+// TestConnect has what the parts of the base must know about a run. The gate permits each command,
+// a local S3 address is only for a rehearsal, and a large run has its own time limits.
+func TestConnect(t *testing.T) {
+	c := Config{Scale: &scale.Spec{Full: true}}
+	d := &Driver{Config: c, Time: Normal, Simulated: true, book: newLedger(c, "0123abcd", true)}
+	if d.connect(false); d.shared.Class == base.ClassPlatform {
+		t.Error("a rehearsal is a real run for the base")
+	}
+	d.Simulated = false
+	if d.connect(false); d.shared.Class != base.ClassPlatform {
+		t.Error("a real run is a rehearsal for the base")
+	}
+	// Without a ledger in its folder, the gate permits nothing.
+	d.Dir = t.TempDir()
+	d.connect(false)
+	if _, err := d.shared.Call(t.Context(), emptyDir, time.Second, []string{"--version"}, ""); err == nil || err.Error() != "the folder has no ledger" {
+		t.Errorf("the base does not ask the gate: %v", err)
+	}
+	if d.enlarge(nil); d.shared.Time != d.Time || d.Time.Gone != 3*Normal.Gone {
+		t.Errorf("the base has the limits %+v, and not %+v", d.shared.Time, d.Time)
+	}
+}
+
+// TestLaunchSecret has a password that is lost, or is no password. The app must not start with a
+// random one.
+func TestLaunchSecret(t *testing.T) {
+	for _, value := range []string{"", "https://a.example/key"} {
+		err := new(Driver).launch(t.Context(), nil, nil, map[string]string{"SECRET_X": value})
+		if err == nil || err.Error() != "SECRET_X has no usable value" {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 // TestGateLedger shows that a damaged ledger permits nothing.
 func TestGateLedger(t *testing.T) {
 	for name, change := range map[string]func(*Ledger){
@@ -316,6 +351,7 @@ func TestGateLedger(t *testing.T) {
 		"name as ID":    func(l *Ledger) { l.Zone.State, l.Zone.ID = Owned, "production" },
 		"path as pod":   func(l *Ledger) { l.Source.State, l.Source.ID, l.Source.Pod = Owned, "a1", "../x" },
 		"no ID":         func(l *Ledger) { l.Zone.State = Owned },
+		"other volume":  func(l *Ledger) { l.Source.State, l.Source.ID, l.Source.Other = Owned, "a1", "v-2" },
 		"ID too early":  func(l *Ledger) { l.Zone.State, l.Zone.ID = Creating, "50" },
 		"unknown state": func(l *Ledger) { l.Zone.State = "ready" },
 		"foreign image": func(l *Ledger) { l.Config.Image = "docker.io/x/y:1@sha256:" + strings.Repeat("ab", 32) },
