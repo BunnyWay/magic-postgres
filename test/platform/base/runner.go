@@ -127,14 +127,20 @@ var exitCode = regexp.MustCompile(`^[0-9]{1,3}\z`)
 // Read returns the output between the marks, and the exit code of the script. It is false
 // without a proof of the end: the script can still run then.
 func (m Marks) Read(reply Reply) (out, code string, ok bool) {
-	_, out, _ = strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), m.Begin()+"\n")
-	out = strings.TrimRight(out, "\n") // Without a begin, it is empty, and so has no end.
+	out = strings.TrimRight(m.Partial(reply), "\n") // Without a begin, it is empty, and so has no end.
 	last := strings.LastIndex(out, "\n") + 1
 	code, ended := strings.CutPrefix(out[last:], "@"+string(m)+" exit=")
 	if !ended || !exitCode.MatchString(code) || code == "0" && reply.Code != 0 {
 		return "", "", false
 	}
 	return out[:last], code, true
+}
+
+// Partial returns the output after the first mark, also without a proof of the end. Only complete
+// lines that are each a proof of their own count.
+func (m Marks) Partial(reply Reply) string {
+	_, out, _ := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), m.Begin()+"\n")
+	return out
 }
 
 // RandomHex returns n random bytes as text.

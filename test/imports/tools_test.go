@@ -29,10 +29,8 @@ var liveFiles = map[string][]string{
 	tree + "/live/run.go":              {"os/exec"},
 	tree + "/quickstart/console.go":    {"os/exec", "unsafe"},
 	tree + "/quickstart/driver.go":     {"net", "os/exec"},
-	tree + "/recoveryguard/zone.go":    {"net/http", "net/url"},
 	tree + "/retention/gate.go":        {"net", "net/http"},
 	tree + "/retention/inside/main.go": {"os/exec"},
-	tree + "/retention/short.go":       {"net/http"},
 	tree + "/retention/zone.go":        {"net/http"},
 	tree + "/tls/acme.go":              {pgx + "/pgproto3", "net"},
 	tree + "/tls/client.go":            {pgx, "net", "net/netip"},
@@ -176,9 +174,8 @@ var noTools = []string{liveList, base, checks}
 // oldImports has the imports of a tool that must go away. The list only gets shorter:
 // move what two tools need to the base or to the shared checks.
 var oldImports = map[string][]string{
-	tree + "/recoveryguard": {drill, tree + "/reliability", tree + "/retention", tree + "/update"},
-	tree + "/reliability":   {drill},
-	tree + "/tls":           {drill, tree + "/reliability"},
+	tree + "/reliability": {drill},
+	tree + "/tls":         {drill, tree + "/reliability"},
 }
 
 // in returns the one of these folders that has the package or file, or an empty text.
@@ -266,7 +263,7 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 				if f := brings(files, to, notForBase...); f != "" {
 					problems = append(problems, file+" imports "+to+": the base must not need "+f)
 				}
-			case from == checks && to != base && to != tree: // Both have a stricter rule of their own.
+			case from == checks && to != base && to != tree && in(to, checks) == "": // Each has its own report.
 				if f := brings(files, to, notForChecks...); f != "" {
 					problems = append(problems, file+" imports "+to+": a shared check must not need "+f)
 				}

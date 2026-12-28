@@ -18,6 +18,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
 )
 
 const simulated = "simulated"
@@ -846,9 +847,9 @@ func TestScripts(t *testing.T) {
 	for name, x := range map[string]struct{ script, want string }{
 		"ready":      {readyScript, "select 'ready=' || 42 where current_setting('data_directory') not like '%.creating'"},
 		"alive":      {aliveScript, "select 'alive=' || (count(*) > 0) from update_beats where at > clock_timestamp() - interval '10 seconds'"},
-		"write":      {WriteScript("0123abcd", 1, 5), "insert into update_rows select n, md5('0123abcd:' || n) from generate_series(1, 5) n"},
-		"facts":      {startScript + FactsScript, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
-		"extensions": {ExtensionScript, "create index on update_trgm using gin (w gin_trgm_ops)"},
+		"write":      {facts.WriteScript("0123abcd", 1, 5), "insert into update_rows select n, md5('0123abcd:' || n) from generate_series(1, 5) n"},
+		"facts":      {startScript + facts.Script, "select 'ask_vector=' || (select n from update_vector order by v <-> '[500,500,7]' limit 1)"},
+		"extensions": {facts.InstallScript, "create index on update_trgm using gin (w gin_trgm_ops)"},
 	} {
 		cmd := exec.Command("bash", "-c", framed(x.script))
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}

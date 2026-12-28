@@ -61,6 +61,8 @@ The live tools share these parts. Use them, and do not write a copy:
 | `Fixture`: backups from past days, and the rule for the old ones | `test/platform/checks/history/history.go` |
 | `files.Zone`: reads and compares all files of a storage zone. The tool gives the right to write. | `test/platform/checks/files/files.go` |
 | The facts of a database: its rows, five extensions with known answers, and all indexes | `test/platform/checks/facts/facts.go` |
+| `load.Load`: orders and bulk rows in two sessions, and the search for each lost one | `test/platform/checks/load/load.go` |
+| The strict search in the log of an app: codes of messages, and the approval of a restore | `test/platform/checks/applog/applog.go` |
 | A crash of Postgres in a container, with its proof, and the new start | `test/platform/checks/crash/crash.go` |
 | `outage.Database`: an outage of S3 for one container, change files, a backup, and the status | `test/platform/checks/outage/outage.go` |
 | `gotest.Run`: starts Go tests for a live tool, and removes their containers | `test/platform/checks/gotest/gotest.go` |

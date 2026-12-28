@@ -26,7 +26,8 @@ import (
 // Zone is the storage zone of one run.
 type Zone struct {
 	base, name, key, region string
-	http                    *http.Client
+	// HTTP sends all requests. Only a test changes it.
+	HTTP *http.Client
 	// Write is the right to change files. Only the tool decides about it. Without it, the zone
 	// refuses each request that is not a read.
 	Write bool
@@ -64,7 +65,7 @@ func connect(address, name, key, region string, ca *x509.CertPool) *Zone {
 		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: ca}, DisableCompression: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Zone{base: address, name: name, key: key, region: region, http: client}
+	return &Zone{base: address, name: name, key: key, region: region, HTTP: client}
 }
 
 // Send signs a request for one file, or for the complete zone without a key.
@@ -78,7 +79,7 @@ func (z *Zone) Send(ctx context.Context, method, key, query string, header http.
 	}
 	r.Header = header
 	s3.Sign(r, body, z.name, z.key, z.region)
-	return z.http.Do(r)
+	return z.HTTP.Do(r)
 }
 
 // Do sends a request, and wants this status. The headers are names and values.
@@ -99,11 +100,52 @@ func (z *Zone) Do(ctx context.Context, want int, method, key string, q url.Value
 	return data, err
 }
 
+// Read returns one file.
+func (z *Zone) Read(ctx context.Context, key string) ([]byte, error) {
+	return z.Do(ctx, http.StatusOK, http.MethodGet, key, nil, nil)
+}
+
+// Put writes one file.
+func (z *Zone) Put(ctx context.Context, key string, data []byte) error {
+	_, err := z.Do(ctx, http.StatusOK, http.MethodPut, key, nil, data)
+	return err
+}
+
+// Delete removes one file.
+func (z *Zone) Delete(ctx context.Context, key string) error {
+	_, err := z.Do(ctx, http.StatusNoContent, http.MethodDelete, key, nil, nil)
+	return err
+}
+
 // List returns the sizes of all files of the complete zone, also outside of the
 // repository.
 func (z *Zone) List(ctx context.Context) (map[string]int64, error) {
-	files := map[string]int64{}
-	for q := (url.Values{"list-type": {"2"}}); ; {
+	all, err := z.Entries(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	sizes := map[string]int64{}
+	for key, e := range all {
+		sizes[key] = e.Size
+	}
+	return sizes, nil
+}
+
+// Entry is what the list says about one file. A changed file has a different entry.
+type Entry struct {
+	Size         int64
+	LastModified string
+	ETag         string
+}
+
+// Entries lists all files below the prefix.
+func (z *Zone) Entries(ctx context.Context, prefix string) (map[string]Entry, error) {
+	files := map[string]Entry{}
+	q := url.Values{"list-type": {"2"}}
+	if prefix != "" {
+		q.Set("prefix", prefix)
+	}
+	for {
 		text, err := z.Do(ctx, http.StatusOK, http.MethodGet, "", q, nil)
 		if err != nil {
 			return nil, err
@@ -114,8 +156,8 @@ func (z *Zone) List(ctx context.Context) (map[string]int64, error) {
 			IsTruncated           *bool
 			NextContinuationToken string
 			Contents              []struct {
-				Key  string
-				Size int64
+				Key string
+				Entry
 			}
 		}
 		if err := xml.Unmarshal(text, &page); err != nil || page.Name != z.name || page.IsTruncated == nil {
@@ -125,7 +167,10 @@ func (z *Zone) List(ctx context.Context) (map[string]int64, error) {
 			if _, twice := files[o.Key]; twice {
 				return nil, errors.New("the list of the zone has a file two times")
 			}
-			files[o.Key] = o.Size
+			if !strings.HasPrefix(o.Key, prefix) {
+				return nil, errors.New("the list of the zone has a file of a different place")
+			}
+			files[o.Key] = o.Entry
 		}
 		if !*page.IsTruncated {
 			return files, nil
@@ -192,7 +237,7 @@ func (z *Zone) Audit(ctx context.Context, f history.Fixture, s history.Selection
 		return 0, err
 	}
 	same := func(o history.Object) error {
-		data, err := z.Do(ctx, http.StatusOK, http.MethodGet, f.Root()+o.Key, nil, nil)
+		data, err := z.Read(ctx, f.Root()+o.Key)
 		if err == nil && history.NewObject(o.Key, data) != o {
 			err = fmt.Errorf("%s has a different content", o.Key)
 		}
@@ -265,7 +310,7 @@ func (z *Zone) Clear(ctx context.Context, made func(key string, size int64) bool
 		}
 		slices.Sort(keys)
 		for _, key := range keys {
-			if _, err := z.Do(ctx, http.StatusNoContent, http.MethodDelete, key, nil, nil); err != nil {
+			if err := z.Delete(ctx, key); err != nil {
 				return fmt.Errorf("NOT REMOVED: %w", err)
 			}
 		}

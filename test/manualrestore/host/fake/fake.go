@@ -32,6 +32,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
@@ -699,12 +700,12 @@ func (p *Platform) restart(a *App) bool {
 	a.Refuses = false
 	if from := a.Env["BACKUP_NAME"]; from != "" && from != "drill" {
 		approval := a.ID + "/" + from + "/" + strings.Repeat("A", 26)
-		switch given := a.Env[host.ApprovalName]; {
+		switch given := a.Env[applog.ApprovalName]; {
 		case p.Faults.Scale == "no refusal":
 			a.log = append(a.log, "[magic] INFO MP202: The image creates a database.")
 		case given == "":
 			a.Refuses = true
-			a.log = append(a.log, "[magic] REFUSED MP420: The volume is empty.", "[magic] - The setting is "+host.ApprovalName+"="+approval)
+			a.log = append(a.log, "[magic] REFUSED MP420: The volume is empty.", "[magic] - The setting is "+applog.ApprovalName+"="+approval)
 		case given != approval || p.Faults.Scale == "refused restore":
 			a.Refuses = true
 			a.log = append(a.log, "[magic] REFUSED MP417: The approval is not valid.")
@@ -985,7 +986,7 @@ func scheduled(zone string) int {
 }
 
 // restored tells if this is the new app of the large run.
-func restored() bool { return os.Getenv(host.ApprovalName) != "" }
+func restored() bool { return os.Getenv(applog.ApprovalName) != "" }
 
 // room shows an empty volume, with the parts that a volume with 30 GB had. The space can
 // be low on the source during the backup, and on the new app during the restore.

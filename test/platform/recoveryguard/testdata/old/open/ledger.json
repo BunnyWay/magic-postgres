@@ -1,0 +1,34 @@
+{
+  "run": "0ef6c3e4",
+  "class": "simulated",
+  "config": {
+    "track": "s3-outage",
+    "profile": "SIMULATED",
+    "image": "bunnyway/magic-postgres:simulated@sha256:abababababababababababababababababababababababababababababababab",
+    "registry": "42",
+    "region": "PL",
+    "minutes": 5,
+    "allowance_usd": 1
+  },
+  "began": "2026-12-27T23:40:07.783807879Z",
+  "app": {
+    "kind": "app",
+    "name": "mpg-rel-0ef6c3e4-s3-outage",
+    "state": "owned",
+    "id": "SIM2",
+    "volume": "volume-SIM2",
+    "pod": "pod-SIM2",
+    "began": "2026-12-27T23:40:07.784677092Z"
+  },
+  "zone": {
+    "kind": "zone",
+    "name": "mpg-rel-0ef6c3e4-s3",
+    "region": "DE",
+    "state": "owned",
+    "id": "5001",
+    "began": "2026-12-27T23:40:07.784260368Z"
+  },
+  "start_asked": "2026-12-27T23:40:07.795783605Z",
+  "started": false,
+  "closed": false
+}

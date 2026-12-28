@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const (
 	mount = "/var/lib/postgresql"
-	begin = "@guard begin"
 	// caseLimit is for one command that starts the image. Each script ends before it.
 	caseLimit = 2 * time.Minute
 
@@ -140,40 +140,47 @@ func (x test) check(got, before, after map[string]string) error {
 }
 
 var (
-	ended      = regexp.MustCompile(`^@guard exit=([0-9]{1,3})\z`)
 	field      = regexp.MustCompile(`^([a-z_0-9]+)=([0-9A-Za-z_.:-]{1,120})\z`)
 	lastBackup = regexp.MustCompile(`(?m)^Last backup +[0-9]{8}-[0-9]{6}F`)
 	calmFiles  = regexp.MustCompile(`(?m)^Changes +[0-9]+ files wait for S3$`)
 	noGaps     = regexp.MustCompile(`(?m)^Gaps +none$`)
 )
 
-func framed(script string) string {
-	return fmt.Sprintf(`echo "%s"; (set -euo pipefail; %s); echo "@guard exit=$?"`, begin, script)
-}
+// marks is the word of this tool around the output of each script.
+const marks = base.Marks("guard")
+
+var begin, framed = marks.Begin(), marks.Frame
 
 func (d *Driver) head(u *unit) []string {
-	return []string{"apps", "console", "--id", u.book.App.ID, "--pod", u.book.App.Pod, "--container", database, "--profile", d.config.Profile, "--", "bash", "-c"}
+	return []string{"apps", "console", "--id", u.Book.App.ID, "--pod", u.Book.App.Pod, "--container", database, "--profile", d.config.Profile, "--", "bash", "-c"}
 }
 
 // inside runs a fixed script, and returns its output. The marks prove that the output
 // is complete. The error never has the output.
 func (d *Driver) inside(ctx context.Context, u *unit, limit time.Duration, label, script string) (string, error) {
-	args := append(d.head(u), framed(script))
-	reply, err := d.call(ctx, u, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
+	out, err := d.long(ctx, u, limit, marks, label, script)
+	if err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// long is inside with other marks. After a command that did not end normally, it returns the output
+// until there together with the error.
+func (d *Driver) long(ctx context.Context, u *unit, limit time.Duration, marks base.Marks, label, script string) (string, error) {
+	args := append(d.head(u), marks.Frame(script))
+	reply, err := u.Call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", label, err)
 	}
-	_, text, ok := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), begin+"\n")
-	text = strings.TrimRight(text, "\n")
-	last := strings.LastIndex(text, "\n") + 1
-	code := ended.FindStringSubmatch(text[last:])
-	if !ok || code == nil || code[1] == "0" && reply.Code != 0 {
-		return "", platform.Plain(label + ": the command did not end normally")
+	out, code, ok := marks.Read(reply)
+	if !ok {
+		return marks.Partial(reply), platform.Plain(label + ": the command did not end normally")
 	}
-	if code[1] != "0" {
-		return "", platform.Plain(label + ": the command failed with the code " + code[1])
+	if code != "0" {
+		return out, platform.Plain(label + ": the command failed with the code " + code)
 	}
-	return text[:last], nil
+	return out, nil
 }
 
 // ask wants exactly these names, as NAME=VALUE lines.
@@ -182,13 +189,14 @@ func (d *Driver) ask(ctx context.Context, u *unit, limit time.Duration, label, s
 	if err != nil {
 		return nil, err
 	}
-	values := map[string]string{}
-	for line := range strings.Lines(out) {
-		m := field.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
-		if m == nil || !slices.Contains(names, m[1]) || values[m[1]] != "" || d.leaks(line) {
+	values, err := d.values(label, out)
+	if err != nil {
+		return nil, err
+	}
+	for name := range values {
+		if !slices.Contains(names, name) {
 			return nil, platform.Plain(label + ": the output has an unknown line")
 		}
-		values[m[1]] = m[2]
 	}
 	if len(values) != len(names) {
 		return nil, platform.Plain(label + ": the output is not complete")
@@ -196,7 +204,20 @@ func (d *Driver) ask(ctx context.Context, u *unit, limit time.Duration, label, s
 	return values, nil
 }
 
+// values reads NAME=VALUE lines. A name can be there only one time.
+func (d *Driver) values(label, out string) (map[string]string, error) {
+	values := map[string]string{}
+	for line := range strings.Lines(out) {
+		m := field.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+		if m == nil || values[m[1]] != "" || d.leaks(line) {
+			return nil, platform.Plain(label + ": the output has an unknown line")
+		}
+		values[m[1]] = m[2]
+	}
+	return values, nil
+}
+
 func (d *Driver) look(ctx context.Context) (map[string]string, error) {
-	return d.ask(ctx, d.guard, d.Time.Call, "look at the volume and S3", lookScript(placeName(d.source.book.Run)),
+	return d.ask(ctx, d.guard, d.Time.Call, "look at the volume and S3", lookScript(placeName(d.source.Book.Run)),
 		"volume", "entries", "database", "ticket", "files", "sum", "old_files", "old_sum", "backups")
 }

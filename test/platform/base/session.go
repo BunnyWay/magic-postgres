@@ -111,7 +111,7 @@ type End struct {
 // stops the test, but not the cleanup. Then it saves the evidence that summary returns.
 func (s *Session[C]) Frame(ctx context.Context, limit time.Duration, file string, test func(context.Context) error, summary func(End) any) (err error) {
 	s.Log("# Folder of the run: " + s.Dir)
-	unlock, err := lock(s.Dir, "a different process uses this run")
+	unlock, err := Lock(s.Dir, "a different process uses this run")
 	if err != nil {
 		return err
 	}

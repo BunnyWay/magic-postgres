@@ -12,14 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
-	"github.com/BunnyWay/magic-postgres/test/platform/retention"
-	"github.com/BunnyWay/magic-postgres/test/platform/update"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/files"
 )
 
 // Restore proves that the image itself restores a lost volume after an approval. The
@@ -33,18 +33,18 @@ type Restore struct {
 	Files int
 	// Repo is the folder of the repository, for the group "deletion".
 	Repo string
-	// Test runs one test of the package retention on this computer. Connect opens the zone.
-	// Nil is the real one.
-	Test    func(ctx context.Context, run string, env ...string) (string, error)
-	Connect func(region base.Place, zone, key string) (*retention.Zone, error)
+	// Test runs one test of the package retention on this computer. Nil is the real one.
+	Test func(ctx context.Context, run string, env ...string) (string, error)
 
 	// place is the generated name of the backups of the source, and label is its last
 	// backup. moment is between the second and the third part of the rows.
 	place, label, moment, system string
 	// zoneFiles are the files of the source after its stop.
-	zoneFiles map[string]string
+	zoneFiles map[string]files.Entry
 	times     map[string]string
 	encrypted bool
+	// app is a copy for the looks of the group "load", because a restart can change the pod during a look.
+	app atomic.Pointer[base.Resource]
 }
 
 // The groups can run at the same time, each one in its own root folder.
@@ -73,12 +73,12 @@ func groupDirs(root string) (dirs []string) {
 
 const (
 	// RestoreResultFile is the result of one group, in the folder of its source.
-	RestoreResultFile = "evidence/restore.json"
+	RestoreResultFile = base.EvidenceDir + "/restore.json"
 	// DefaultFiles is for the platform. 68 files needed 9 seconds there, and the stop
 	// signal comes up to 23 seconds after the command.
 	DefaultFiles = 900
 
-	approvalName = host.ApprovalName
+	approvalName = applog.ApprovalName
 	momentName   = "RESTORE_TO"
 
 	codeRestored = "MP407"
@@ -156,15 +156,15 @@ type RestoreSummary struct {
 	// Encrypted is what a file of the backups shows, and not the setting.
 	Encrypted bool `json:"encrypted"`
 	// Times has the seconds from the deploy, and from the approval, to the first query.
-	Times     map[string]string     `json:"times"`
-	Takeover  string                `json:"automatic_takeover"`
-	Fencing   string                `json:"fencing"`
-	Passed    []reliability.Step    `json:"passed_steps"`
-	NotProven []string              `json:"not_proven"`
-	Cleanup   string                `json:"cleanup"`
-	Problems  string                `json:"problems,omitempty"`
-	Apps      []*reliability.Ledger `json:"apps"`
-	Ended     time.Time             `json:"ended_at"`
+	Times     map[string]string      `json:"times"`
+	Takeover  string                 `json:"automatic_takeover"`
+	Fencing   string                 `json:"fencing"`
+	Passed    []base.Step            `json:"passed_steps"`
+	NotProven []string               `json:"not_proven"`
+	Cleanup   string                 `json:"cleanup"`
+	Problems  string                 `json:"problems,omitempty"`
+	Apps      []*base.Ledger[Record] `json:"apps"`
+	Ended     time.Time              `json:"ended_at"`
 }
 
 // Run does the cases of one group, and always the cleanup.
@@ -175,9 +175,9 @@ func (r *Restore) Run(ctx context.Context, root string, c Config) (s RestoreSumm
 	}
 	err = r.session(ctx, root, c, apps, RestoreResultFile, r.test, func(end outcome) any {
 		s = RestoreSummary{Result: end.result, Class: r.Class, Group: r.Group, Image: c.Image, Encrypted: r.encrypted, Times: r.times, Takeover: "not-tested",
-			Fencing: "not-claimed", Passed: r.steps, NotProven: notProven(r.Group), Cleanup: end.cleanup, Problems: end.problems, Ended: end.ended}
+			Fencing: "not-claimed", Passed: r.source.Passed, NotProven: notProven(r.Group), Cleanup: end.cleanup, Problems: end.problems, Ended: end.ended}
 		for _, u := range r.units {
-			s.Apps = append(s.Apps, u.book)
+			s.Apps = append(s.Apps, u.Book)
 		}
 		return s
 	})
@@ -222,7 +222,7 @@ func seconds(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), '
 
 func (r *Restore) test(ctx context.Context) error {
 	r.times = map[string]string{"poll_seconds": seconds(r.Time.Poll)}
-	if err := r.version(ctx, r.source); err != nil {
+	if err := r.source.Version(ctx); err != nil {
 		return err
 	}
 	if r.Group == groupDeletion {
@@ -271,7 +271,7 @@ func (r *Restore) test(ctx context.Context) error {
 	case groupCopy:
 		third := r.units[2]
 		parts = append(parts, refuse("Copy", u, func() map[string]string {
-			return map[string]string{"BACKUP_NAME": "db-" + randomHex(6), "RESTORE_FROM": r.place}
+			return map[string]string{"BACKUP_NAME": "db-" + base.RandomHex(6), "RESTORE_FROM": r.place}
 		}), approve("Copy", u, rows, "off"), again("Copy", u),
 			part{"Copy: the jobs stay off after a start without the approval", func() (map[string]string, error) {
 				return r.normalStart(ctx, u, rows, "off", r.forgetArgs(u, approvalName), "")
@@ -303,10 +303,10 @@ func (r *Restore) test(ctx context.Context) error {
 				return r.oldVolume(ctx, wordOlder, reasonOlder)
 			}})
 	case groupLoad:
-		load, orders := r.newLoad(), ""
+		work, orders := r.newLoad(), ""
 		compare := func(name string, u *unit) part {
 			return part{name, func() (map[string]string, error) {
-				facts, err := load.Compare(ctx, u.book)
+				facts, err := work.Compare(ctx, r.orders(u))
 				if err == nil && u != r.source && facts["orders_in_database"] != orders {
 					err = stop("ROWS ARE LOST: the source had " + orders + " orders, and the restored database has " + facts["orders_in_database"])
 				}
@@ -314,15 +314,15 @@ func (r *Restore) test(ctx context.Context) error {
 				return facts, err
 			}}
 		}
-		parts = append(parts[:4:4], part{"Load: write orders and bulk rows in two sessions", func() (map[string]string, error) { return load.Write(ctx) }},
-			part{"Load: restart the source during the writes", func() (map[string]string, error) { return r.restartUnderLoad(ctx, load) }},
-			part{"Load: write more orders after the restart", func() (map[string]string, error) { return load.More(ctx) }},
+		parts = append(parts[:4:4], part{"Load: write orders and bulk rows in two sessions", func() (map[string]string, error) { return work.Write(ctx) }},
+			part{"Load: restart the source during the writes", func() (map[string]string, error) { return r.restartUnderLoad(ctx, work) }},
+			part{"Load: write more orders after the restart", func() (map[string]string, error) { return work.More(ctx) }},
 			compare("Load: compare all rows after the restart", r.source), parts[4],
 			refuse("Load", u, lost), approve("Load", u, rows, "on"),
 			compare("Load: compare all rows after the restore", u), again("Load", u))
 	}
 	for _, p := range parts {
-		if err := r.step(p.name, p.do); err != nil {
+		if err := r.source.Step(p.name, p.do); err != nil {
 			return err
 		}
 	}
@@ -336,18 +336,18 @@ func (r *Restore) sql(ctx context.Context, u *unit, label, script string, names 
 }
 
 func (r *Restore) rows(ctx context.Context, from, to int) error {
-	_, err := r.sql(ctx, r.source, "write rows", update.WriteScript(r.source.book.Run, from, to), "written")
+	_, err := r.sql(ctx, r.source, "write rows", facts.WriteScript(r.source.Book.Run, from, to), "written")
 	return err
 }
 
 // facts reads the rows, the extensions, and the check of all indexes.
 func (r *Restore) facts(ctx context.Context, u *unit, rows int) (map[string]string, error) {
-	got, err := r.sql(ctx, u, "facts", update.FactsScript, update.FactNames...)
+	got, err := r.sql(ctx, u, "facts", facts.Script, facts.Names...)
 	if err != nil {
 		return nil, err
 	}
-	if err := update.CheckFacts(got, r.source.book.Run, rows); err != nil {
-		return nil, fatal{err}
+	if err := facts.Check(got, r.source.Book.Run, rows); err != nil {
+		return nil, base.Fatal{Err: err}
 	}
 	if u == r.source {
 		r.system = got["system_id"]
@@ -358,11 +358,11 @@ func (r *Restore) facts(ctx context.Context, u *unit, rows int) (map[string]stri
 }
 
 func (r *Restore) beforeBackup(ctx context.Context) (map[string]string, error) {
-	r.place = r.source.book.App.ID
+	r.place = r.source.Book.App.ID
 	if err := r.rows(ctx, 1, rowsEach); err != nil {
 		return nil, err
 	}
-	if _, err := r.sql(ctx, r.source, "extensions", update.ExtensionScript, "installed"); err != nil {
+	if _, err := r.sql(ctx, r.source, "extensions", facts.InstallScript, "installed"); err != nil {
 		return nil, err
 	}
 	if _, err := r.sql(ctx, r.source, "job", jobScript, "job"); err != nil {
@@ -372,7 +372,7 @@ func (r *Restore) beforeBackup(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	facts := map[string]string{"place": r.place}
-	return facts, r.until(ctx, r.Time.Ready, "requested backup", func() error {
+	return facts, r.source.until(ctx, r.Time.Ready, "requested backup", func() error {
 		out, err := r.inside(ctx, r.source, r.Time.Call, "status", statusScript)
 		m, full := requested.FindStringSubmatch(out), fullBackup.FindStringSubmatch(out)
 		if err == nil && (m == nil || full == nil) {
@@ -435,8 +435,16 @@ func (r *Restore) lose(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	begin := ""
-	if err := r.until(ctx, r.Time.Ready, "file of the backups", func() (err error) {
-		begin, err = r.first(ctx, objects+r.place+listFile, len(cipherMark))
+	if err := r.source.until(ctx, r.Time.Ready, "file of the backups", func() error {
+		ctx, cancel := context.WithTimeout(ctx, r.Time.Call)
+		defer cancel()
+		text, err := r.store.Read(ctx, objects+r.place+listFile)
+		if err == nil && len(text) < len(cipherMark) {
+			err = platform.Plain("S3: the file is too short")
+		}
+		if err == nil {
+			begin = string(text[:len(cipherMark)])
+		}
 		return err
 	}); err != nil {
 		return nil, err
@@ -494,14 +502,14 @@ func (r *Restore) offered(ctx context.Context, u *unit) (map[string]string, erro
 	if err != nil {
 		return nil, err
 	}
-	err = r.until(ctx, r.Time.Ready, "approval in the log", func() error {
+	err = u.until(ctx, r.Time.Ready, "approval in the log", func() error {
 		for _, word := range []string{approvalName, "setting"} {
 			answer, err := r.logs(ctx, u, word)
 			if err != nil {
 				return err
 			}
-			u.approval, err = host.LogApproval(answer, u.book.App.ID, u.env["BACKUP_NAME"])
-			if errors.Is(err, host.ErrOtherApproval) {
+			u.approval, err = applog.Approval(answer, u.Book.App.ID, u.env["BACKUP_NAME"])
+			if errors.Is(err, applog.ErrOtherApproval) {
 				return stop(err.Error())
 			}
 			if err != nil || u.approval != "" {
@@ -527,14 +535,14 @@ func (r *Restore) approve(ctx context.Context, u *unit, rows int, jobs string) (
 	if u != r.guard {
 		name = "moment"
 	}
-	facts["approval_to_first_query_seconds"], facts["deploy_to_first_query_seconds"] = seconds(first.Sub(asked)), seconds(first.Sub(u.book.App.Began))
+	facts["approval_to_first_query_seconds"], facts["deploy_to_first_query_seconds"] = seconds(first.Sub(asked)), seconds(first.Sub(u.Book.App.Began))
 	r.times[name+"_approval_to_first_query"], r.times[name+"_deploy_to_first_query"] = facts["approval_to_first_query_seconds"], facts["deploy_to_first_query_seconds"]
 	return facts, nil
 }
 
 // changed sends a change one time. After an error, only the container decides.
 func (r *Restore) changed(ctx context.Context, u *unit, args []string) error {
-	err := r.change(ctx, u, emptyDir, args)
+	err := u.send(ctx, args)
 	if err != nil {
 		r.Log("# No good answer. The container decides.")
 	}
@@ -555,7 +563,7 @@ func (r *Restore) approvalState(ctx context.Context, u *unit) (string, error) {
 // finish waits for the first query, and proves the complete database. The status proves
 // that the container has the approval. The log proves the number of the restores.
 func (r *Restore) finish(ctx context.Context, u *unit, rows int, jobs string, begins int) (map[string]string, error) {
-	if err := r.until(ctx, r.Time.Ready, "first query", func() error {
+	if err := u.until(ctx, r.Time.Ready, "first query", func() error {
 		if err := r.live(ctx, u); err != nil {
 			return err
 		}
@@ -583,7 +591,7 @@ func (r *Restore) finish(ctx context.Context, u *unit, rows int, jobs string, be
 	}
 	err = r.restores(ctx, u, begins, facts)
 	if err == nil && jobs == "off" {
-		err = r.until(ctx, r.Time.Ready, "message about the jobs of a copy", func() error {
+		err = u.until(ctx, r.Time.Ready, "message about the jobs of a copy", func() error {
 			found, err := r.search(ctx, u, codeHeld)
 			if err == nil && found[codeHeld] == 0 {
 				err = platform.Plain("the log does not show " + codeHeld + " yet")
@@ -597,7 +605,7 @@ func (r *Restore) finish(ctx context.Context, u *unit, rows int, jobs string, be
 // restores wants exactly one complete restore in the log, and at least so many begins.
 // A log can be late.
 func (r *Restore) restores(ctx context.Context, u *unit, begins int, facts map[string]string) error {
-	return r.until(ctx, r.Time.Ready, "end of one restore in the log", func() error {
+	return u.until(ctx, r.Time.Ready, "end of one restore in the log", func() error {
 		for _, code := range []string{codeRestores, codeRestored} {
 			found, err := r.search(ctx, u, code)
 			if err != nil {
@@ -618,7 +626,7 @@ func (r *Restore) restores(ctx context.Context, u *unit, begins int, facts map[s
 // newBackup waits for a full backup that the source did not make.
 func (r *Restore) newBackup(ctx context.Context, u *unit) (map[string]string, error) {
 	facts := map[string]string{}
-	return facts, r.until(ctx, r.Time.Ready, "new full backup", func() error {
+	return facts, u.until(ctx, r.Time.Ready, "new full backup", func() error {
 		out, err := r.inside(ctx, u, r.Time.Call, "status", statusScript)
 		m := fullBackup.FindStringSubmatch(out)
 		if err == nil && (m == nil || m[1] <= r.label || !calmFiles.MatchString(out) || !noGaps.MatchString(out)) {
@@ -644,7 +652,7 @@ func (r *Restore) normalStart(ctx context.Context, u *unit, rows int, jobs strin
 	}
 	sent := r.changed(ctx, u, args)
 	var facts map[string]string
-	if err := r.until(ctx, r.Time.Ready, "new start of the database", func() (err error) {
+	if err := u.until(ctx, r.Time.Ready, "new start of the database", func() (err error) {
 		if err = r.live(ctx, u); err != nil {
 			return err
 		}
@@ -695,7 +703,7 @@ func (r *Restore) untouched(ctx context.Context, prefix string) (map[string]stri
 }
 
 // different returns the names of the files that are new, gone, or changed.
-func different(before, now map[string]string) []string {
+func different(before, now map[string]files.Entry) []string {
 	names := map[string]bool{}
 	for name := range before {
 		names[name] = before[name] != now[name]
@@ -710,15 +718,15 @@ func different(before, now map[string]string) []string {
 // interrupt sets the approval, and stops the app after the begin of the restore. So the
 // restore stays open, and nothing runs. finish proves with a second begin that it did not end.
 func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, error) {
-	slow := r.Time.Poll
-	defer func() { r.Time.Poll = slow }()
-	r.Time.Poll = min(slow, time.Second) // Each second counts here.
+	slow := u.Time.Poll
+	defer func() { u.Time.Poll = slow }()
+	u.Time.Poll = min(slow, time.Second) // Each second counts here.
 	sent := r.changed(ctx, u, r.approveArgs(u))
 	count := func(code string) (int, error) {
 		found, err := r.search(ctx, u, code)
 		return found[code], err
 	}
-	if err := r.until(ctx, r.Time.Ready, "begin of the restore", func() error {
+	if err := u.until(ctx, r.Time.Ready, "begin of the restore", func() error {
 		begins, err := count(codeRestores)
 		if err == nil && begins == 0 {
 			err = platform.Plain("the log does not show " + codeRestores + " yet")
@@ -731,7 +739,7 @@ func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, er
 		return nil, err
 	}
 	facts := map[string]string{}
-	return facts, r.until(ctx, r.Time.Ready, "log after the stop", func() error {
+	return facts, u.until(ctx, r.Time.Ready, "log after the stop", func() error {
 		done, err := count(codeRestored)
 		if err != nil {
 			return err
@@ -760,13 +768,13 @@ func (r *Restore) oldVolume(ctx context.Context, word, reason string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	if err := r.until(ctx, r.Time.Ready, "reason of the refusal", func() error {
+	if err := u.until(ctx, r.Time.Ready, "reason of the refusal", func() error {
 		answer, err := r.logs(ctx, u, word)
 		if err != nil {
 			return err
 		}
 		found := false
-		err = host.LogTexts(answer, func(s string) { found = found || strings.Contains(s, reason) })
+		err = applog.Texts(answer, func(s string) { found = found || strings.Contains(s, reason) })
 		if err == nil && !found {
 			err = platform.Plain("the log does not show the correct reason")
 		}
@@ -786,19 +794,21 @@ func (r *Restore) oldVolume(ctx context.Context, word, reason string) (map[strin
 	return facts, err
 }
 
-func under(files map[string]string, prefix string) map[string]string {
-	list := maps.Clone(files)
-	maps.DeleteFunc(list, func(key, _ string) bool { return !strings.HasPrefix(key, prefix) })
+func under(all map[string]files.Entry, prefix string) map[string]files.Entry {
+	list := maps.Clone(all)
+	maps.DeleteFunc(list, func(key string, _ files.Entry) bool { return !strings.HasPrefix(key, prefix) })
 	return list
 }
 
 // stored lists the zone, and looks again after an error.
-func (r *Restore) stored(ctx context.Context, prefix string) (files map[string]string, err error) {
-	err = r.until(ctx, r.Time.Ready, "list of the zone", func() (err error) {
-		files, err = r.list(ctx, prefix)
+func (r *Restore) stored(ctx context.Context, prefix string) (found map[string]files.Entry, err error) {
+	err = r.source.until(ctx, r.Time.Ready, "list of the zone", func() (err error) {
+		ctx, cancel := context.WithTimeout(ctx, r.Time.Call)
+		defer cancel()
+		found, err = r.store.Entries(ctx, prefix)
 		return err
 	})
-	return files, err
+	return found, err
 }
 
 // RestorePlan returns the dry run as text. It starts nothing, and writes nothing.
@@ -813,15 +823,13 @@ func RestorePlan(c Config, groups []string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN1 to RUN3 are random texts, and different in each group.\n")
 	for _, group := range groups {
-		d := &Driver{config: c}
-		for i, p := range c.parts(Groups[group]) {
-			d.units = append(d.units, newUnit("", fmt.Sprintf("RUN%d", i+1), "", p))
-			d.units[i].book.App.ID = fmt.Sprintf("ID%d", i+1)
+		d := dry(c, Groups[group])
+		for i, u := range d.units {
+			u.Book.App.ID = fmt.Sprintf("ID%d", i+1)
 		}
-		d.source = d.units[0]
-		fmt.Fprintf(&b, "\nGroup %s, in the folder %[1]s of the root folder:\n- zone %s in %s\n", group, d.source.book.Zone.Name, zone)
+		fmt.Fprintf(&b, "\nGroup %s, in the folder %[1]s of the root folder:\n- zone %s in %s\n", group, d.source.Book.Zone.Name, zone)
 		if group == groupDeletion {
-			fmt.Fprintf(&b, "- app  %s: the backup name of the invented backups, no passphrase, and a program that waits for the database\n", d.source.book.App.Name)
+			fmt.Fprintf(&b, "- app  %s: the backup name of the invented backups, no passphrase, and a program that waits for the database\n", d.source.Book.App.Name)
 			continue
 		}
 		for i, u := range d.units {
@@ -829,7 +837,7 @@ func RestorePlan(c Config, groups []string) (string, error) {
 			if group == groupCopy {
 				u.env = []map[string]string{{}, {"BACKUP_NAME": "db-RANDOM", "RESTORE_FROM": "ID1"}, {"BACKUP_NAME": "ID1", momentName: "MOMENT"}}[i]
 			}
-			fmt.Fprintf(&b, "- app  %s: %v\n", u.book.App.Name, u.env)
+			fmt.Fprintf(&b, "- app  %s: %v\n", u.Book.App.Name, u.env)
 		}
 		u := d.units[1]
 		u.approval = "ID2/" + u.env["BACKUP_NAME"] + "/APPROVAL"

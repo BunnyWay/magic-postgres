@@ -15,6 +15,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
@@ -110,7 +111,7 @@ func (g *gate) permit(dir string, args []string) error {
 			return g.push(l)
 		case r == l.Destination && slices.ContainsFunc(logWords, func(word string) bool { return slices.Equal(args, logArgs(l.Config.Profile, r, word)) }):
 			return nil
-		case r == l.Destination && len(args) > 4 && !g.done[ApprovalName] && slices.Contains(l.Sent, ApprovalName) && slices.Equal(args, approveArgs(l.Config.Profile, r, args[4])):
+		case r == l.Destination && len(args) > 4 && !g.done[applog.ApprovalName] && slices.Contains(l.Sent, applog.ApprovalName) && slices.Equal(args, approveArgs(l.Config.Profile, r, args[4])):
 			code, ok := strings.CutPrefix(args[4], r.ID+"/"+l.Source.ID+"/")
 			if !ok || !approvalCode.MatchString(code) {
 				return stop("the approval is not for this app and this source")
@@ -118,7 +119,7 @@ func (g *gate) permit(dir string, args []string) error {
 			if err := g.change(r, ""); err != nil {
 				return err
 			}
-			g.done[ApprovalName] = true
+			g.done[applog.ApprovalName] = true
 			return nil
 		}
 	}
@@ -292,11 +293,11 @@ func pushArgs(dir, profile string, r *Resource) []string {
 }
 
 func approveArgs(profile string, r *Resource, value string) []string {
-	return []string{"apps", "env", "set", ApprovalName, value, "--id", r.ID, "--container", container, "--profile", profile, "--output", "json"}
+	return []string{"apps", "env", "set", applog.ApprovalName, value, "--id", r.ID, "--container", container, "--profile", profile, "--output", "json"}
 }
 
 func logArgs(profile string, r *Resource, word string) []string {
-	return []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d", r.ID, word, LogLimit), "--profile", profile, "--output", "json"}
+	return []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d", r.ID, word, applog.Limit), "--profile", profile, "--output", "json"}
 }
 
 // note saves the answer of a list. Each other answer is not interesting here.

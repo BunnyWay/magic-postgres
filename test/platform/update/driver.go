@@ -14,6 +14,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
 )
 
 // notProven is in each plan and each result.
@@ -170,7 +171,7 @@ func (d *Driver) test(ctx context.Context) error {
 		return err
 	}
 	var first, now Revision
-	var facts map[string]string
+	var values map[string]string
 	type step struct {
 		name string
 		do   func() error
@@ -192,7 +193,7 @@ func (d *Driver) test(ctx context.Context) error {
 			if err = d.alive(ctx); err != nil {
 				return err
 			}
-			if facts, err = d.protected(ctx); err != nil {
+			if values, err = d.protected(ctx); err != nil {
 				return err
 			}
 			after, err := d.lookAgain(ctx, now.Rows)
@@ -219,7 +220,7 @@ func (d *Driver) test(ctx context.Context) error {
 	deploy := step{"Deploy the initial image with an empty volume", func() error { return d.deploy(ctx) }}
 	fill := step{"Write rows, and use extensions", func() (err error) {
 		// Only the facts decide, so a lost answer does not repeat a change.
-		_, lost := d.ask(ctx, "extensions", ExtensionScript)
+		_, lost := d.ask(ctx, "extensions", facts.InstallScript)
 		if first, err = d.write(ctx, 1, rowsEach); err != nil {
 			return errors.Join(lost, err)
 		}
@@ -247,7 +248,7 @@ func (d *Driver) test(ctx context.Context) error {
 		return errors.Join(outage.closed(ctx), outage.open(ctx))
 	}
 	arrived := step{"All change files of the outage arrive", func() (err error) {
-		facts, err = outage.arrived(ctx, last)
+		values, err = outage.arrived(ctx, last)
 		return err
 	}}
 
@@ -271,7 +272,7 @@ func (d *Driver) test(ctx context.Context) error {
 			closeS3("target"), more("during the long outage"),
 			{"Wait until many change files wait for S3", func() error {
 				n, err := outage.lasts(ctx, lateFiles)
-				facts = map[string]string{"files_wait": fmt.Sprint(n)}
+				values = map[string]string{"files_wait": fmt.Sprint(n)}
 				return errors.Join(err, d.alive(ctx))
 			}},
 			more("late in the long outage"),
@@ -310,10 +311,10 @@ func (d *Driver) test(ctx context.Context) error {
 			more("after the rollback"), protected("initial image after the rollback")}
 	}
 	for _, step := range steps {
-		facts = nil
+		values = nil
 		if err := d.Step(step.name, func() (map[string]string, error) {
 			err := step.do()
-			return facts, err
+			return values, err
 		}); err != nil {
 			return err
 		}
@@ -329,7 +330,7 @@ func (d *Driver) started(ctx context.Context, after string) {
 
 // write sends rows one time. After a lost answer, only the rows decide.
 func (d *Driver) write(ctx context.Context, from, to int) (Revision, error) {
-	_, lost := d.ask(ctx, "write", WriteScript(d.Book.Run, from, to))
+	_, lost := d.ask(ctx, "write", facts.WriteScript(d.Book.Run, from, to))
 	r, err := d.lookAgain(ctx, to)
 	if err != nil {
 		return r, errors.Join(lost, err)

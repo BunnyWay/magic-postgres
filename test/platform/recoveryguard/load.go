@@ -5,19 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/load"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/outage"
 )
 
 // The group "load" restarts the source during writes, and restores all rows on a new
-// volume. The writer and the comparison are in the package reliability.
+// volume. The writer and the comparison are the shared check load.
 
 const (
 	// restartOrders need 90 seconds, because the platform stops the container up to 23
@@ -41,18 +44,50 @@ type event struct {
 	pid, word string
 }
 
-func (r *Restore) newLoad() *reliability.Load {
-	d := &reliability.Driver{CLI: r.CLI, Class: r.Class, Time: r.Time, Shape: host.Recorded, Log: r.Log}
-	load := d.NewLoad(r.source.dir, r.source.book)
-	r.source.found = load.Follow
-	return load
+// loadMarks are around each script of the load. The test account knows these scripts by this word.
+const loadMarks = base.Marks("reliability")
+
+// orders gives the container of an app to the shared check of the load.
+func (r *Restore) orders(u *unit) load.Database {
+	long := func(ctx context.Context, limit time.Duration, label, script string) (string, error) {
+		return r.long(ctx, u, limit, loadMarks, label, script)
+	}
+	text := func(ctx context.Context, label, script string) (string, error) {
+		out, err := long(ctx, u.Time.Call, label, script)
+		if err != nil {
+			return "", err
+		}
+		return out, nil
+	}
+	return load.Database{Time: u.Time, Log: u.Log, Long: long, Database: outage.Database{Text: text,
+		Values: func(ctx context.Context, label, script string) (map[string]string, error) {
+			out, err := text(ctx, label, script)
+			if err != nil {
+				return nil, err
+			}
+			return r.values(label, out)
+		},
+		Until: func(ctx context.Context, what string, look func() (bool, error)) error {
+			return u.Until(ctx, u.Time.Ready, what, look)
+		}}}
+}
+
+func (r *Restore) newLoad() *load.Load {
+	u := r.source
+	r.app.Store(new(*u.Book.App))
+	u.found = func(app base.Resource) { r.app.Store(&app) }
+	return load.New(u.Book.Run, r.orders(u), func(ctx context.Context, label, script string) (map[string]string, error) {
+		book := *u.Book
+		book.App = r.app.Load()
+		return r.orders(r.open(u.dir, &book)).Values(ctx, label, script)
+	}, filepath.Join(u.dir, load.OrdersFile))
 }
 
 // restartUnderLoad restarts the source during one batch of orders. The number of its orders
 // proves that the restart cut the batch. The writer sends them one after the other. So each
 // order that a look saw is still there only if the numbers have no gap, and do not go back.
-func (r *Restore) restartUnderLoad(ctx context.Context, load *reliability.Load) (map[string]string, error) {
-	last, err := load.Last()
+func (r *Restore) restartUnderLoad(ctx context.Context, work *load.Load) (map[string]string, error) {
+	last, err := work.Last()
 	if err != nil {
 		return nil, err
 	}
@@ -67,21 +102,21 @@ func (r *Restore) restartUnderLoad(ctx context.Context, load *reliability.Load) 
 	var facts map[string]string
 	var seen int64
 	var process string
-	archive, err := load.Watch(ctx, func() error {
+	archive, err := work.Watch(ctx, func() error {
 		writing, end := context.WithCancel(ctx)
 		defer end()
 		var broken error
 		var writer sync.WaitGroup
-		writer.Go(func() { _, broken = load.Orders(writing, restartOrders) })
-		err := r.until(ctx, r.Time.Ready, "first order of the batch", func() error {
-			n, newest, err := load.Count(ctx, last)
+		writer.Go(func() { _, broken = work.Orders(writing, restartOrders) })
+		err := r.source.until(ctx, r.Time.Ready, "first order of the batch", func() error {
+			n, newest, err := work.Count(ctx, last)
 			if seen = newest; err == nil && n == 0 {
 				err = platform.Plain("the batch has no order yet")
 			}
 			if err != nil {
 				return err
 			}
-			if process, err = load.Writer(ctx); err == nil && process == "none" {
+			if process, err = work.Writer(ctx); err == nil && process == "none" {
 				err = stop("the restart was not during the writes: the writer ended first, so this case is not proven")
 			}
 			return err
@@ -99,7 +134,7 @@ func (r *Restore) restartUnderLoad(ctx context.Context, load *reliability.Load) 
 		return nil, err
 	}
 	maps.Copy(facts, archive)
-	n, newest, err := load.Count(ctx, last)
+	n, newest, err := work.Count(ctx, last)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +145,7 @@ func (r *Restore) restartUnderLoad(ctx context.Context, load *reliability.Load) 
 		return nil, stop("the restart was not during the writes, so this case is not proven")
 	}
 	facts["orders_before_the_stop"] = strconv.Itoa(n)
-	return facts, r.until(ctx, r.Time.Ready, "clean stop in the log", func() error {
+	return facts, r.source.until(ctx, r.Time.Ready, "clean stop in the log", func() error {
 		list, err := r.events(ctx, r.source)
 		if err != nil {
 			return err
@@ -132,7 +167,7 @@ func (r *Restore) events(ctx context.Context, u *unit) ([]event, error) {
 		if err != nil {
 			return nil, err
 		}
-		err = host.LogTexts(answer, func(s string) {
+		err = applog.Texts(answer, func(s string) {
 			for _, m := range serverLine.FindAllStringSubmatch(s, -1) {
 				if at, err := time.Parse("2006-01-02 15:04:05.999999", m[1]+m[6]); err == nil {
 					found[event{at, m[2] + m[7], m[3] + m[4] + m[5] + m[8]}] = true

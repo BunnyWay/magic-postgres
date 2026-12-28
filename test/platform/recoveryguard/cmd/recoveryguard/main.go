@@ -14,10 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/recoveryguard"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
 const usage = `recoveryguard plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-minutes 30]
@@ -50,7 +49,7 @@ func run(args []string, out, problems io.Writer) int {
 		return 1
 	}
 	var c recoveryguard.Config
-	var cli host.Process
+	var cli base.Process
 	var root string
 	var dirs []string
 	switch args[0] {
@@ -94,9 +93,9 @@ func run(args []string, out, problems io.Writer) int {
 	// The signals stay caught during the cleanup.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	limits := host.Normal
+	limits := base.Normal
 	limits.Ready = 5 * time.Minute // Everything here is small.
-	d := recoveryguard.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: limits, Log: func(s string) { fmt.Fprintln(out, s) }}
+	d := recoveryguard.Driver{CLI: cli, Class: base.ClassPlatform, Time: limits, Log: func(s string) { fmt.Fprintln(out, s) }}
 	if args[0] == "cleanup" {
 		if len(dirs) == 0 {
 			return fail(errors.New("-dir is necessary"))

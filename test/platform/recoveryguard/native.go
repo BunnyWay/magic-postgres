@@ -6,17 +6,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 )
 
 // Native proves the refusal in the own start of the platform. The second app has no
@@ -25,7 +23,7 @@ import (
 type Native struct{ *Driver }
 
 // NativeResultFile is the result, in the folder of the source.
-const NativeResultFile = "evidence/nativestart.json"
+const NativeResultFile = base.EvidenceDir + "/nativestart.json"
 
 const (
 	codeReady    = "MP201"
@@ -48,7 +46,7 @@ var (
 	// signs must not be in the log of the second app.
 	signs = []string{codeCreating, codeReady, codeRestores}
 	// searches are the only words that a request can look for.
-	searches = append(append(slices.Clone(refusals), signs...), host.AnyRefusal)
+	searches = append(append(slices.Clone(refusals), signs...), applog.AnyRefusal)
 
 	plain = regexp.MustCompile(`^[A-Za-z_-]{1,30}\z`)
 )
@@ -72,17 +70,17 @@ type NativeSummary struct {
 	// Refusal is the code in the log of the second app, after the start by the platform.
 	Refusal string `json:"native_refusal"`
 	// Database is "no-sign-in-log" only after a pass of the last step.
-	Database  string              `json:"database"`
-	Restore   string              `json:"restore"`
-	Takeover  string              `json:"automatic_takeover"`
-	Fencing   string              `json:"fencing"`
-	Passed    []reliability.Step  `json:"passed_steps"`
-	NotProven []string            `json:"not_proven"`
-	Cleanup   string              `json:"cleanup"`
-	Problems  string              `json:"problems,omitempty"`
-	Source    *reliability.Ledger `json:"source"`
-	Second    *reliability.Ledger `json:"second"`
-	Ended     time.Time           `json:"ended_at"`
+	Database  string               `json:"database"`
+	Restore   string               `json:"restore"`
+	Takeover  string               `json:"automatic_takeover"`
+	Fencing   string               `json:"fencing"`
+	Passed    []base.Step          `json:"passed_steps"`
+	NotProven []string             `json:"not_proven"`
+	Cleanup   string               `json:"cleanup"`
+	Problems  string               `json:"problems,omitempty"`
+	Source    *base.Ledger[Record] `json:"source"`
+	Second    *base.Ledger[Record] `json:"second"`
+	Ended     time.Time            `json:"ended_at"`
 }
 
 // Run does the test, and always the cleanup.
@@ -90,9 +88,9 @@ func (n Native) Run(ctx context.Context, root string, c Config) (s NativeSummary
 	d := n.Driver
 	err = d.session(ctx, root, c, 2, NativeResultFile, n.test, func(end outcome) any {
 		s = NativeSummary{Result: end.result, Class: d.Class, Image: c.Image, Refusal: "not-proven", Database: "not-proven", Restore: "not-tested",
-			Takeover: "not-tested", Fencing: "not-claimed", Passed: d.steps, NotProven: NativeNotProven, Cleanup: end.cleanup, Problems: end.problems,
-			Source: d.source.book, Second: d.guard.book, Ended: end.ended}
-		for _, step := range d.steps {
+			Takeover: "not-tested", Fencing: "not-claimed", Passed: d.source.Passed, NotProven: NativeNotProven, Cleanup: end.cleanup, Problems: end.problems,
+			Source: d.source.Book, Second: d.guard.Book, Ended: end.ended}
+		for _, step := range d.source.Passed {
 			if step.Name == stepRefusal {
 				s.Refusal, s.Database = step.Facts["refused"], "no-sign-in-log"
 			}
@@ -106,7 +104,7 @@ func (n Native) Run(ctx context.Context, root string, c Config) (s NativeSummary
 }
 
 func (n Native) test(ctx context.Context) error {
-	if err := n.version(ctx, n.source); err != nil {
+	if err := n.source.Version(ctx); err != nil {
 		return err
 	}
 	for _, p := range []struct {
@@ -120,7 +118,7 @@ func (n Native) test(ctx context.Context) error {
 		{stepNative, func() (map[string]string, error) { return n.start(ctx, n.guard) }},
 		{stepRefusal, func() (map[string]string, error) { return n.refusal(ctx, n.guard, refusals, quietLooks) }},
 	} {
-		if err := n.step(p.name, p.do); err != nil {
+		if err := n.source.Step(p.name, p.do); err != nil {
 			return err
 		}
 	}
@@ -130,7 +128,7 @@ func (n Native) test(ctx context.Context) error {
 // control proves that the same search finds a creation and a start in a log that has
 // them. Without it, their absence in the other log means nothing.
 func (n Native) control(ctx context.Context) (facts map[string]string, err error) {
-	err = n.until(ctx, n.Time.Ready, "control in the log of the source", func() error {
+	err = n.source.until(ctx, n.Time.Ready, "control in the log of the source", func() error {
 		facts = map[string]string{}
 		for _, word := range []string{codeCreating, codeReady} {
 			found, err := n.search(ctx, n.source, word)
@@ -158,28 +156,22 @@ func (n Native) control(ctx context.Context) (facts map[string]string, err error
 // start deploys an app one time. The image must end there, so nobody knows if
 // the CLI reports a success. Its error is only a fact: the app itself is the proof.
 func (d *Driver) start(ctx context.Context, u *unit) (map[string]string, error) {
-	r := u.book.App
+	r := u.Book.App
 	// Except for the name, these are the settings of the source.
 	if err := d.write(u); err != nil {
 		return nil, err
 	}
-	if there, err := d.find(ctx, u, r); err != nil {
-		return nil, err
-	} else if there {
-		return nil, stop("a resource already has the name " + r.Name)
-	}
-	r.State, r.Began = reliability.Creating, time.Now().UTC()
-	if err := u.save(); err != nil {
+	if err := u.Begin(ctx, r); err != nil {
 		return nil, err
 	}
 	answer := "success"
-	failed := d.change(ctx, u, appDir, d.deployArgs())
+	failed := u.Change(ctx, appDir, u.Time.Change, d.deployArgs())
 	if failed != nil {
 		answer = "error"
 	}
 	facts := map[string]string{}
-	err := d.until(ctx, d.Time.Ready, "sign of "+r.Name, func() error {
-		there, err := d.find(ctx, u, r)
+	err := u.until(ctx, d.Time.Ready, "sign of "+r.Name, func() error {
+		there, err := u.Find(ctx, r)
 		if err == nil && !there {
 			err = platform.Plain("it is not in the list")
 		}
@@ -199,16 +191,12 @@ func (d *Driver) start(ctx context.Context, u *unit) (map[string]string, error) 
 // has, and no endpoint. The image ends again and again, so the
 // status and the number of instances are only facts.
 func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) {
-	r := u.book.App
-	out, err := d.read(ctx, u, platform.ListEndpoints)
-	if err != nil {
+	r := u.Book.App
+	if _, err := u.NoEndpoint(ctx, r); err != nil {
 		return nil, err
 	}
-	var endpoints []jsontext.Value
-	if json.Unmarshal(out, &endpoints) != nil || endpoints == nil || len(endpoints) > 0 {
-		return nil, stop("there is no proof that the app has no endpoint")
-	}
-	if out, err = d.read(ctx, u, platform.ShowApp); err != nil {
+	reply, err := u.Read(ctx, platform.ShowApp, r)
+	if err != nil {
 		return nil, err
 	}
 	var app struct {
@@ -222,7 +210,7 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 		} `json:"containerTemplates"`
 		Instances []jsontext.Value `json:"containerInstances"`
 	}
-	if json.Unmarshal(out, &app) != nil {
+	if json.Unmarshal(reply.Out, &app) != nil {
 		return nil, platform.Plain("apps show does not have the known form")
 	}
 	if app.ID != r.ID || app.Name != r.Name {
@@ -232,28 +220,25 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 	if len(app.Containers) != 1 || app.Containers[0].Name != database || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.config.Registry {
 		return nil, platform.Plain("the app does not have exactly the image and the registry of the run")
 	}
-	if err := base.Proves(d.config.Region, out, ""); err != nil { // At some moments, it has no pod.
+	if err := base.Proves(d.config.Region, reply.Out, ""); err != nil { // At some moments, it has no pod.
 		return nil, err
 	}
-	if out, err = d.read(ctx, u, platform.ListVolumes); err != nil {
-		return nil, err
-	}
-	list, err := volumes(r, out)
+	list, _, err := u.Volumes(ctx, r)
 	if err != nil {
 		return nil, err
 	}
-	if len(list) != 1 || !identity.MatchString(list[0].ID) {
+	if len(list) != 1 {
 		return nil, platform.Plain("the app has no volume with a known ID yet")
 	}
 	if err := base.Holds(d.config.Region, list[0].Instances); err != nil {
 		return nil, err
 	}
-	if u != d.source && list[0].ID == d.source.book.App.Volume {
+	if u != d.source && list[0].ID == d.source.Book.App.Volume {
 		return nil, stop("the second app has the volume of the source")
 	}
 	if r.Volume == "" {
 		r.Volume = list[0].ID
-		if err := u.save(); err != nil {
+		if err := u.Save(); err != nil {
 			return nil, err
 		}
 	}
@@ -268,7 +253,7 @@ func (d *Driver) exact(ctx context.Context, u *unit) (map[string]string, error) 
 func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int) (map[string]string, error) {
 	began, quiet := time.Now(), 0
 	facts := map[string]string{}
-	err := d.until(ctx, d.Time.Ready, "stable refusal in the log", func() error {
+	err := u.until(ctx, d.Time.Ready, "stable refusal in the log", func() error {
 		last := quiet
 		quiet = 0 // A failed look proves nothing.
 		for _, word := range signs {
@@ -291,7 +276,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 				facts["lines"] = strconv.Itoa(n)
 			}
 		}
-		all, err := d.search(ctx, u, host.AnyRefusal)
+		all, err := d.search(ctx, u, applog.AnyRefusal)
 		if err != nil {
 			return err
 		}
@@ -324,7 +309,7 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 	facts["quiet_looks"] = strconv.Itoa(quiet)
 	// Still the same private app and volume, after all looks.
 	var end map[string]string
-	err = d.until(ctx, d.Time.Ready, "last look at the app", func() (err error) {
+	err = u.until(ctx, d.Time.Ready, "last look at the app", func() (err error) {
 		end, err = d.exact(ctx, u)
 		return err
 	})
@@ -336,24 +321,14 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 }
 
 func (d *Driver) logArgs(u *unit, word string) []string {
-	return append([]string{"api", "GET", "/mc/apps/" + u.book.App.ID + "/logs?search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(host.LogLimit)}, d.tail()...)
+	return append([]string{"api", "GET", "/mc/apps/" + u.Book.App.ID + "/logs?search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(applog.Limit)}, d.tail()...)
 }
 
 // logs asks for the log of exactly this app. The answer can have secrets, so only codes
 // and an approval leave the callers.
 func (d *Driver) logs(ctx context.Context, u *unit, word string) ([]byte, error) {
-	r := u.book.App
-	if !slices.Contains(searches, word) && !slices.Contains(restoreSearches, word) || r.State != reliability.Owned || !identity.MatchString(r.ID) {
-		return nil, stop("the search is not permitted at this moment of the run")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	args := d.logArgs(u, word)
-	d.Log("bunny " + strings.Join(args, " "))
-	ctx, cancel := context.WithTimeout(ctx, d.Time.Call)
-	defer cancel()
-	reply, err := d.CLI.Run(ctx, filepath.Join(u.dir, emptyDir), args)
+	reply, err := u.Call(ctx, emptyDir, u.Time.Call, args, strings.Join(args, " "))
 	if err != nil {
 		return nil, fmt.Errorf("log: %w", err)
 	}
@@ -369,7 +344,7 @@ func (d *Driver) search(ctx context.Context, u *unit, word string) (map[string]i
 	if err != nil {
 		return nil, err
 	}
-	return host.LogCodes(answer, word)
+	return applog.Codes(answer, word)
 }
 
 // NativePlan returns the dry run as text. It starts nothing, and writes nothing.
@@ -377,27 +352,27 @@ func NativePlan(c Config) (string, error) {
 	if err := c.Check(); err != nil {
 		return "", err
 	}
-	part := c.parts(2)
-	source, guard := newUnit("", "RUN1", "", part[0]), newUnit("", "RUN2", "", part[1])
-	text, err := c.settings(guard.book.App.Name, source.book.Zone.Region.S3Host(), source.book.Zone.Name, named(placeName("RUN1")), nil)
+	d := dry(c, 2)
+	source, guard := d.source, d.guard
+	text, err := c.settings(guard.Book.App.Name, source.Book.Zone.Region.S3Host(), source.Book.Zone.Name, named(placeName("RUN1")), nil)
 	if err != nil {
 		return "", err
 	}
-	guard.book.App.ID = "ID"
+	guard.Book.App.ID = "ID"
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN1 and RUN2 are random texts.\n\nOwned by the run:\n")
 	fmt.Fprintf(&b, "- zone %s in %s\n- app  %s (source, stops before the next app exists)\n- app  %s (second app, new volume)\n\n",
-		source.book.Zone.Name, source.book.Zone.Region, source.book.App.Name, guard.book.App.Name)
+		source.Book.Zone.Name, source.Book.Zone.Region, source.Book.App.Name, guard.Book.App.Name)
 	fmt.Fprintf(&b, "Searches in the log of the second app, %d looks after the refusal:\n", quietLooks)
 	for _, word := range searches {
 		want := "must have no line"
 		switch {
 		case slices.Contains(refusals, word):
 			want = "exactly one of these two must have a line"
-		case word == host.AnyRefusal:
+		case word == applog.AnyRefusal:
 			want = "only records other codes"
 		}
-		fmt.Fprintf(&b, "- %s: %s\n", strings.Join((&Driver{config: c}).logArgs(guard, word)[:3], " "), want)
+		fmt.Fprintf(&b, "- %s: %s\n", strings.Join(d.logArgs(guard, word)[:3], " "), want)
 	}
 	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc of the second app. The source has only a different name:\n%s\n\nNot proven by a pass:\n- %s\n",
 		c.Minutes, c.Allowance, text, strings.Join(NativeNotProven, "\n- "))

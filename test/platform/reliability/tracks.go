@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/outage"
 )
 
@@ -63,8 +64,12 @@ func notProven(t Track) []string {
 
 // The database ----------------------------------------------------------------
 
+// marks is the word of this tool around the output of each script.
+const marks = base.Marks("reliability")
+
+var begin, framed = marks.Begin(), marks.Frame
+
 const (
-	begin = "@reliability begin"
 	// The command gets a terminal, so without pager=off psql waits for a key.
 	query = "psql -XAtqw -P pager=off -v ON_ERROR_STOP=1 -U postgres -d postgres -c "
 	// factsScript reads the identity of the database, its start, and all rows.
@@ -92,14 +97,7 @@ func sum(run string, rows int) string {
 	return fmt.Sprintf("%x", md5.Sum([]byte(strings.Join(all, ","))))
 }
 
-var (
-	ended = regexp.MustCompile(`^@reliability exit=([0-9]{1,3})\z`)
-	field = regexp.MustCompile(`^([a-z_0-9]+)=([0-9A-Za-z_.:-]{1,80})\z`)
-)
-
-func framed(script string) string {
-	return fmt.Sprintf(`echo "%s"; (set -euo pipefail; %s); echo "@reliability exit=$?"`, begin, script)
-}
+var field = regexp.MustCompile(`^([a-z_0-9]+)=([0-9A-Za-z_.:-]{1,80})\z`)
 
 // inside runs a fixed script in a container, and returns its output. The marks prove
 // that the output is complete. The error never has the output.
@@ -129,19 +127,15 @@ func (d *Driver) long(ctx context.Context, limit time.Duration, container, label
 		d.strange()
 		return "", fmt.Errorf("%s: %w", label, err)
 	}
-	_, text, ok := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), begin+"\n")
-	all := text
-	text = strings.TrimRight(text, "\n")
-	last := strings.LastIndex(text, "\n") + 1
-	code := ended.FindStringSubmatch(text[last:])
-	if !ok || code == nil || code[1] == "0" && reply.Code != 0 {
+	out, code, ok := marks.Read(reply)
+	if !ok {
 		d.strange()
-		return all, platform.Plain(label + ": the command did not end normally")
+		return marks.Partial(reply), platform.Plain(label + ": the command did not end normally")
 	}
-	if code[1] != "0" {
-		return all, platform.Plain(label + ": the command failed with the code " + code[1])
+	if code != "0" {
+		return out, platform.Plain(label + ": the command failed with the code " + code)
 	}
-	return text[:last], nil
+	return out, nil
 }
 
 func (d *Driver) strange() {

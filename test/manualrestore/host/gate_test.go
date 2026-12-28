@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
@@ -456,7 +457,7 @@ func TestGateScale(t *testing.T) {
 	args(false, approveArgs("p", source, "a1/a1/"+code))
 	b.look()
 	args(false, approveArgs("p", destination, "a2/a1/"+code)) // Not in the ledger.
-	b.book.Sent = append(b.book.Sent, ApprovalName)
+	b.book.Sent = append(b.book.Sent, applog.ApprovalName)
 	b.save()
 	for _, value := range []string{"a1/a1/" + code, "a2/a2/" + code, "a2/a1/" + code + "A", "a2/a1/" + code + "\n", "x"} {
 		b.look()

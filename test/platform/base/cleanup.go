@@ -29,7 +29,7 @@ func (s *Session[C]) CleanupWith(ctx context.Context, load func() error) error {
 	if !filepath.IsAbs(s.Dir) {
 		return platform.Plain("the folder of the run needs an absolute path")
 	}
-	unlock, err := lock(s.Dir, "a different process uses this run")
+	unlock, err := Lock(s.Dir, "a different process uses this run")
 	if err != nil {
 		return err
 	}

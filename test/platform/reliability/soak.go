@@ -1,10 +1,7 @@
 package reliability
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -21,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/load"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -29,7 +27,7 @@ import (
 // or one part of a sample, and never the run. Everything is on the disk directly.
 
 const (
-	ordersFile  = evidenceDir + "/orders.jsonl"
+	ordersFile  = load.OrdersFile
 	samplesFile = evidenceDir + "/samples.jsonl"
 	eventsFile  = evidenceDir + "/events.jsonl"
 	archiveFile = evidenceDir + "/archive.jsonl"
@@ -152,14 +150,7 @@ func (d *Driver) soak(ctx context.Context) error {
 		}},
 		part{"The receiver gets the test of the webhook", func() (map[string]string, error) { return s.testWebhook(ctx) }},
 		part{"Make the tables", func() (map[string]string, error) {
-			text, err := scale.LoadScript(layout, 0, 1, 64)
-			if err != nil {
-				return nil, err
-			}
-			return nil, d.Until(ctx, d.Time.Ready, "tables", func() (bool, error) {
-				_, err := s.sql(ctx, d.Time.Change, "tables", "set client_min_messages = error;\ndrop schema if exists magic_scale cascade;\n"+text)
-				return true, err
-			})
+			return nil, d.orders().Tables(ctx, layout)
 		}},
 		part{"Write orders, and take samples", func() (map[string]string, error) { return s.load(ctx) }},
 		part{"Compare all confirmed orders", func() (map[string]string, error) { return s.compare(ctx, layout) }},
@@ -244,34 +235,16 @@ const (
 const storedScript = `gosu postgres pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main --io-timeout=15 repo-ls --recurse --output=json | ` +
 	`perl -MJSON::PP -e 'local $/; my ($n, $b) = (0, 0); for (values %{decode_json(<STDIN>)}) { next if $_->{type} ne "file"; $n++; $b += $_->{size} } print "s3_bytes=$b\ns3_files=$n\n"'`
 
-// sql runs a script of the package scale. Base64 needs no quotes on the way, and without
-// gzip the scripts are longer than maxCommand.
-func (s *soaking) sql(ctx context.Context, limit time.Duration, label, text string) (string, error) {
-	var small bytes.Buffer
-	z := gzip.NewWriter(&small)
-	_, err := z.Write([]byte(text))
-	if err = errors.Join(err, z.Close()); err != nil {
-		return "", fatal{Err: err}
-	}
-	return s.long(ctx, limit, database, label, "echo "+base64.StdEncoding.EncodeToString(small.Bytes())+" | base64 -d | gzip -d | psql -Xw -U postgres -d postgres -f - 2>/dev/null")
+// orders gives the container of the database to the shared check of the load.
+func (d *Driver) orders() load.Database {
+	return load.Database{Database: d.s3(), Time: d.Time, Log: d.Log, Long: func(ctx context.Context, limit time.Duration, label, script string) (string, error) {
+		return d.long(ctx, limit, database, label, script)
+	}}
 }
 
-var confirmedLine = regexp.MustCompile(`(?m)^confirmed=([0-9]{1,18})\n`)
-
-// batch writes the orders one time. Each complete line of the output is an answer of
-// Postgres, also if the command failed later.
+// batch writes the orders one time.
 func (s *soaking) batch(ctx context.Context, first, last int64) map[int64]bool {
-	out, err := s.sql(ctx, 2*s.pace.batch+s.Time.Call, fmt.Sprintf("orders %d to %d", first, last), scale.BatchScript(first, last, orderPause))
-	if err != nil {
-		s.Log("# " + err.Error())
-	}
-	good := map[int64]bool{}
-	for _, m := range confirmedLine.FindAllStringSubmatch(out, -1) {
-		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil && n >= first && n <= last {
-			good[n] = true
-		}
-	}
-	return good
+	return s.orders().Batch(ctx, 2*s.pace.batch+s.Time.Call, first, last, orderPause)
 }
 
 func (s *soaking) load(ctx context.Context) (facts map[string]string, err error) {
@@ -368,28 +341,15 @@ func (s *soaking) compare(ctx context.Context, l scale.Layout) (map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	text, err := scale.CheckScript(l)
+	scan, err := s.orders().Scan(ctx, l, "orders")
 	if err != nil {
-		return nil, err
-	}
-	var scan scale.Scan
-	if err := s.Until(ctx, s.Time.Ready, "complete list of the orders", func() (bool, error) {
-		out, err := s.sql(ctx, s.Time.Change, "check of the orders", text)
-		if err == nil {
-			scan, err = scale.ParseScan(out)
-		}
-		return true, err
-	}); err != nil {
 		return nil, err
 	}
 	loss := scan.Orders(journal, time.Time{})
 	if len(loss.Problems) > 0 {
 		return nil, stop("ORDERS ARE LOST OR CHANGED: " + strings.Join(loss.Problems, "; "))
 	}
-	if loss.Confirmed == 0 {
-		return nil, stop("the database confirmed no order")
-	}
-	return map[string]string{"orders_confirmed": strconv.Itoa(loss.Confirmed), "orders_unknown": strconv.Itoa(loss.Uncertain), "orders_missing": strconv.Itoa(loss.Missing)}, nil
+	return load.Facts(loss)
 }
 
 // The webhook -----------------------------------------------------------------

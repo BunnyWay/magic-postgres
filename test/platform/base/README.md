@@ -15,7 +15,7 @@ Read this page, and not the code, if you change a tool.
 | `Start` | Starts a command without a wait for its end. The output arrives live. |
 | `Hide`, `Leaks` | `Hide` adds a secret. `Leaks` looks for all of them in a text, for example before you save evidence. |
 | `Process` | The real CLI. It sends a script above 1024 bytes in parts, and starts it only if its sum is right. |
-| `Marks` | `Frame` puts the word of the tool around a script. `Read` returns the output between the marks, and the exit code. |
+| `Marks` | `Frame` puts the word of the tool around a script. `Read` returns the output between the marks, and the exit code. `Partial` returns the output of a script that did not end normally. |
 | `Stop`, `Fatal` | An error that a new look cannot change |
 | `Typed`, `Packed`, `RandomHex` | Length of a command in a container, content for `base64 -d \| gzip -d`, random text |
 
@@ -40,6 +40,9 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | Offers | What it does |
 |---|---|
 | `Reserve` | Makes the folder of a new run, and its ledger with a random name for each resource |
+| `ReserveAll` | The same for a test with several apps. Each app has its own folder and ledger, and counts as one run. |
+| `Runs` | Reads the ledgers of all runs in one root folder. After a damaged one, the others are still in the result. |
+| `Lock` | Permits one process for a folder |
 | `Load` | Reads a ledger. Runs of an older build must stay readable, so the names and the form never change. |
 | `Frame` | Does the test with a time limit. Then it always does the cleanup, and saves the evidence of the tool. |
 | `Step`, `Until` | One part of the test with its facts, and looks that repeat until a limit |
@@ -68,7 +71,9 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | `Live` | Proves the exact private app. The tool gives the plan. |
 | `NoEndpoint`, `Volumes` | Two proofs of `Live`, also for an app that does not start |
 | `StopApp` | Stops the app. Several looks prove that no instance runs, and that the volume is there but not attached. |
+| `Stopped` | Only the proof of `StopApp`, for a tool that sends the stop itself |
 | `StartApp` | Deploys the stopped app again. The ledger has the time before the command. |
+| `Redeploy` | Only the deployment of `StartApp`. It sends the command one time, also without an answer. |
 | `Isolated` | Proves that a zone is in the region of its record, and that it has no pull zone |
 | `NewZone` | Creates the zone, proves that it is not public, and returns its password. The file with the password goes away at once. |
 
@@ -123,15 +128,15 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base |
-|---|---|---|---|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 |
-| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 |
-| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 |
-| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 |
-| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base | With `recoveryguard` on the base |
+|---|---|---|---|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 | 4,176 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 | 11,155 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 | 12,381 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 | 10,454 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 | 4,335 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 | 20,790 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 |
 
-The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill. `update` no longer loads the drill, `reliability`, and `rpo`.
+The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill. `update` no longer loads the drill, `reliability`, and `rpo`. `recoveryguard` no longer loads the drill, `reliability`, `retention`, and `update`.
