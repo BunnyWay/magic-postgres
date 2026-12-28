@@ -32,7 +32,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Writes continue without S3 | PL, ES, and IT: the tests closed S3 only in their own container, for some minutes at most. All change files arrived later. On an almost full volume in IT, the image gave up the changes with `MP314`, and closed the gap with `MP315`. |
 | Refusal of an empty volume if a backup exists | `MP420`, in PL, ES, and IT |
 | Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | The newest data in ES and IT, a moment and a copy in PL, with a small database. The old app stopped cleanly. In ES, a restore also continued after a stop of the container, but without encrypted backups. |
-| Restore of the newest data of a larger database | The image `19.0-v1` restored 2 GB and 81 GB in DE, with one run each. No confirmed order was missing. The old app stopped cleanly. See [the times](restore.md#how-long-it-takes). |
+| Restore of the newest data of a larger database | The test image `19.0-v2.rc1` restored 2 GB and 10 GB, with the app in ES and the storage zone in DE. The image `19.0-v1` restored 2 GB and 81 GB, with the app and the zone in DE. Each of these four restores had one run. No confirmed order was missing. The old app stopped cleanly, so the loss of writes after a sudden failure is not measured. See [the times and their limits](restore.md#how-long-it-takes). |
 | Refusal of the old volume while a restore is open, and after it | `MP409`, in ES |
 | Update and rollback with the same major version of Postgres, without load | ES: from `19.0-v1` to `19.0-v2.rc1`, and back, with a small database. With backups and the storage zone in DE, a second container of the app was without the database for 34 and 35 seconds. Without backups, the downtime for clients is not known: the log had about 2 seconds between the clean stop and the next start. |
 | Update and rollback after a crash, and an update while S3 is closed | App in ES, storage zone in DE: one run each, from `19.0-v1` to `19.0-v2.rc1`. Only the run with the crash went back. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
@@ -142,7 +142,7 @@ These can work. Do not depend on them before your own test.
 | Two databases in one app, or two copies with the same `BACKUP_NAME` | Use one app and one storage zone for each database. |
 | Deletion of old backups after 14 real days | Look for `MP317` and `MP318`, and at the size of the storage zone. |
 | Larger volume for an existing database | Make a backup first, and wait for `MP308`. |
-| Restore of more than 81 GB, and a moment or a copy of a large database | The tests of a moment and of a copy had some MB of data. |
+| Restore of more than 81 GB, and a moment or a copy of a large database | The restore of 81 GB used `19.0-v1`. The largest one with `19.0-v2.rc1` had 10 GB. The tests of a moment and of a copy had some MB of data. |
 | Copy of a database that works at the same time | The test on the platform stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |

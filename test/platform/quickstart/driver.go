@@ -383,7 +383,15 @@ func (r *run) command() error {
 	// The time limit is for an address that does not answer. A killed command leaves its container.
 	psql := "#!/bin/sh\nexec docker run --rm -it -e PGCONNECT_TIMEOUT=10 " + psqlImage + " psql \"$@\"\n"
 	bin := filepath.Join(r.Dir, "path")
-	return errors.Join(os.Mkdir(bin, 0o700), os.WriteFile(filepath.Join(bin, "bunny"), []byte(text), 0o700), os.WriteFile(filepath.Join(bin, "psql"), []byte(psql), 0o700))
+	return errors.Join(os.Mkdir(bin, 0o700), program(filepath.Join(bin, "bunny"), text), program(filepath.Join(bin, "psql"), psql))
+}
+
+// program writes a script that can start at once. Without the lock, a parallel start of a different
+// program can inherit the open file. Linux then refuses to start the script: "text file busy".
+func program(path, text string) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, []byte(text), 0o700)
 }
 
 // client downloads psql before the first change, so the time of the download does not count.
