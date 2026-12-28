@@ -197,13 +197,15 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	return slices.ContainsFunc(target(l, *l.App).Containers, func(c platform.TargetContainer) bool { return inside(l.App, c.Name) })
 }
 
-func (d *Driver) head(container string) []string {
-	a := d.Book.App
+// owner returns the app of a container.
+func (d *Driver) owner(container string) *Resource {
 	if container == receiver {
-		a = d.Book.Hook
+		return d.Book.Hook
 	}
-	return []string{"apps", "console", "--id", a.ID, "--pod", a.Pod, "--container", container, "--profile", d.Book.Config.Profile, "--", "bash", "-c"}
+	return d.Book.App
 }
+
+func (d *Driver) head(container string) []string { return d.Console(d.owner(container), container) }
 
 // The app ---------------------------------------------------------------------
 

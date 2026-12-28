@@ -22,7 +22,6 @@ import (
 	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/check"
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
@@ -98,7 +97,7 @@ type fakeVolume struct {
 	Size        int
 }
 
-// fake is bunny.net in memory. The recorded forms are the ones of the package host.
+// fake is bunny.net in memory. The recorded forms are the ones of the package base.
 // It proves nothing about the platform.
 type fake struct {
 	mu    sync.Mutex
@@ -150,7 +149,7 @@ func (f *fake) left() (names []string) {
 	return names
 }
 
-func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *fake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
@@ -160,19 +159,19 @@ func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, 
 		hook(call)
 	}
 	if ctx.Err() != nil {
-		return host.Reply{}, ctx.Err()
+		return base.Reply{}, ctx.Err()
 	}
 	out, code := f.answer(dir, args, call)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.lose != "" && strings.Contains(call, f.lose) {
 		f.lose = ""
-		return host.Reply{}, errors.New("no answer")
+		return base.Reply{}, errors.New("no answer")
 	}
 	if f.drop != nil && f.drop(call) {
-		return host.Reply{}, errors.New("no answer")
+		return base.Reply{}, errors.New("no answer")
 	}
-	return host.Reply{Out: []byte(out), Code: code}, nil
+	return base.Reply{Out: []byte(out), Code: code}, nil
 }
 
 func text(v any) (string, int) {
@@ -223,7 +222,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
 	case is("storage zones credentials"):
-		s, place := host.Recorded, base.Place(f.places[f.zones[args[3]]])
+		s, place := base.Recorded, base.Place(f.places[f.zones[args[3]]])
 		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=%s\n",
 			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, place.S3Host()+f.port, s.Region, place.S3Region()), 0o600)
 		return fakeKey, 0

@@ -109,7 +109,7 @@ func (d *Driver) inside(ctx context.Context, container, label, script string) (s
 	return text, nil
 }
 
-// maxCommand is the limit for one script. The CLI accepts less, so host.Process sends a long
+// maxCommand is the limit for one script. The CLI accepts less, so base.Process sends a long
 // script in parts. This limit keeps the number of the parts small. A quote needs 4 characters.
 const maxCommand = 3900
 
@@ -121,27 +121,11 @@ func (d *Driver) long(ctx context.Context, limit time.Duration, container, label
 	if tooLong(framed(script)) {
 		return "", stop(label + ": the command is too long")
 	}
-	args := append(d.head(container), framed(script))
-	reply, err := d.Call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
-	if err != nil {
-		d.strange()
-		return "", fmt.Errorf("%s: %w", label, err)
-	}
-	out, code, ok := marks.Read(reply)
-	if !ok {
-		d.strange()
-		return marks.Partial(reply), platform.Plain(label + ": the command did not end normally")
-	}
-	if code != "0" {
-		return out, platform.Plain(label + ": the command failed with the code " + code)
-	}
-	return out, nil
-}
-
-func (d *Driver) strange() {
-	if d.odd != nil {
+	out, ended, err := d.Inside(ctx, d.owner(container), container, marks, limit, label, script)
+	if !ended && d.odd != nil {
 		d.odd.Add(1)
 	}
+	return out, err
 }
 
 // strangeness adds the number to the facts of a step.

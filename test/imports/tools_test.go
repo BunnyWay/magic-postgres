@@ -174,8 +174,7 @@ var noTools = []string{liveList, base, checks}
 // oldImports has the imports of a tool that must go away. The list only gets shorter:
 // move what two tools need to the base or to the shared checks.
 var oldImports = map[string][]string{
-	tree + "/reliability": {drill},
-	tree + "/tls":         {drill, tree + "/reliability"},
+	tree + "/tls": {drill, tree + "/reliability"},
 }
 
 // in returns the one of these folders that has the package or file, or an empty text.

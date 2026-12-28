@@ -108,6 +108,20 @@ func TestSoakUnreadLog(t *testing.T) {
 	}
 }
 
+// TestSoakFullLog has one page of the log that is full, so more lines can exist.
+func TestSoakFullLog(t *testing.T) {
+	f := newFake()
+	f.log = func(a *fakeApp) []object {
+		line := object{"time": a.log[0]["time"], "log": "HINT: simulated"}
+		return append(slices.Clone(a.log), slices.Repeat([]object{line}, logLimit)...)
+	}
+	d := driver(f)
+	if _, err := d.Run(t.Context(), root(t), config(Soak)); err == nil || !strings.Contains(err.Error(), "too many lines with HINT") {
+		t.Error(err)
+	}
+	clean(t, f, d)
+}
+
 // recordedSoak has the samples of a complete soak of 24 hours on Magic Containers. The times
 // are moved, and the IDs are invented. That run did not count the files of the volume in its
 // samples: a look beside it did. The run closed S3 some seconds after the first group of

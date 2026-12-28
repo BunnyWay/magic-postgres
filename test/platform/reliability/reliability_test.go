@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 var foreign = []string{"production-app", "production-zone"}
@@ -45,9 +45,9 @@ func root(t *testing.T) string {
 // driver has limits that only stop a test that hangs. A test that waits for the end of a
 // limit uses short for exactly this one.
 func driver(f *fake) *Driver {
-	fast := host.Normal
+	fast := base.Normal
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 2*time.Minute, 2*time.Minute
-	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: host.Recorded, Log: func(string) {},
+	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: base.Recorded, Log: func(string) {},
 		// A batch has 3 orders, and the stand-in needs some milliseconds for it.
 		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 2 * time.Minute, settle: time.Millisecond}}
 }
@@ -254,6 +254,35 @@ func TestLostAnswers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFailedScript has the correct value in the output of a script that failed, or that perhaps
+// still runs. The value must not count.
+func TestFailedScript(t *testing.T) {
+	const good = "@reliability begin\nready=42\n"
+	for name, x := range map[string]struct {
+		out, lose, want string
+		code            int
+		odd             int64
+	}{
+		"good":      {out: good + "@reliability exit=0\n"},
+		"failed":    {out: good + "@reliability exit=1\n", code: 1, want: "failed with the code 1"},
+		"no end":    {out: good, want: "did not end normally", odd: 1},
+		"no answer": {out: good + "@reliability exit=0\n", lose: "apps console", want: "no answer", odd: 1},
+	} {
+		f := newFake()
+		f.apps = append(f.apps, &fakeApp{id: "SIM1", starts: 1})
+		f.exec = func(*fakeApp, string, string) (string, int) { return x.out, x.code }
+		f.lose = x.lose
+		d := driver(f)
+		d.odd = &atomic.Int64{}
+		d.open(t.TempDir(), newLedger(config(Persistence), "0123abcd", "simulated"))
+		d.Book.App.State, d.Book.App.ID, d.Book.App.Pod = Owned, "SIM1", "pod-SIM1-1"
+		got, err := d.ask(t.Context(), database, "ready", readyScript)
+		if (err == nil) != (x.want == "") || err != nil && !strings.Contains(err.Error(), x.want) || (got["ready"] == "42") != (x.want == "") || d.odd.Load() != x.odd {
+			t.Errorf("%s: %v %v, %d commands without a normal end", name, got, err, d.odd.Load())
+		}
 	}
 }
 

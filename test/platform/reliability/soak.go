@@ -505,16 +505,10 @@ func (s *soaking) lines(ctx context.Context, word string, until time.Time) (stri
 	if !from.Before(until) {
 		return "0", nil
 	}
-	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", s.Book.App.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
-		"--profile", s.Book.Config.Profile, "--output", "json"}
 	c.late = true
-	reply, err := s.Call(ctx, emptyDir, s.Time.Call, args, strings.Join(args, " "))
+	list, full, err := s.read(ctx, s.Book.App, word, from, until)
 	if err != nil {
 		return "", err
-	}
-	list, full, err := findLines(reply.Out, word, from, until)
-	if err != nil || reply.Code != 0 {
-		return "", platform.Plain("log " + word + ": the answer does not have the known form")
 	}
 	n := len(list)
 	for _, l := range list {
@@ -528,6 +522,19 @@ func (s *soaking) lines(ctx context.Context, word string, until time.Time) (stri
 	}
 	c.lines, c.more, c.late, c.until = c.lines+n, c.more || full, false, until
 	return (&count{lines: n, more: full, until: until}).String(), nil
+}
+
+// read returns the lines with the word in the log of an app, between two moments. full tells that more
+// lines can exist.
+func (d *Driver) read(ctx context.Context, r *Resource, word string, from, until time.Time) (list []Line, full bool, err error) {
+	answer, err := d.ReadLog(ctx, r, fmt.Sprintf("search=%s&limit=%d&from=%s&to=%s", word, logLimit, from.Format(logTime), until.Format(logTime)))
+	if err == nil {
+		list, full, err = findLines(answer, word, from, until)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("log %s: %w", word, err)
+	}
+	return list, full, nil
 }
 
 // has tells if a line counts for the word. The image writes each message as text and as
