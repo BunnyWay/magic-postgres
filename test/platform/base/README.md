@@ -113,9 +113,10 @@ A resource without this proof keeps the run open, and the error has its name. A 
 | Version, lists, creation, deletion, the 404 answers, volumes, the stop, the restart, a new setting, and the file with the ID of the app | `Deployed`: what starts in the containers after a deployment, a restart, or a new setting. `Ended`: what stops before it, or at a stop. |
 | One foreign app and one foreign zone. `Left` finds them if they are gone. | `Console` and `Logs`: the answers of the containers |
 | `Faults`: the list of the common faults | Its own faults, with `Fault`, `At`, and `Broken` |
+| Fields in `App` for an app that is not usual: its status, no instance, other regions, and endpoints | Their values, in `Deployed` |
 | `Calls`: all commands. `Hook` gets each one before its effect. `Lose` drops one answer. | The expected results |
 
-**Each tool with this account gives the complete list to its good run, with `Each`.** A table of the tool has the expected result of each row, or the reason why the row does not apply. A missing row fails the test, so a new row reaches all tools. A passed run must also show the fault, for example with one more command. `TestCommonFaults` of [`update`](../update) is an example. The one of [`recoveryguard`](../recoveryguard) has several kinds of runs.
+**Each tool with this account gives the complete list to its good run, with `Each`.** A table of the tool has the expected result of each row, or the reason why the row does not apply. A missing row fails the test, so a new row reaches all tools. A passed run must also show the fault, for example with one more command. `TestCommonFaults` of [`update`](../update) is an example. The ones of [`recoveryguard`](../recoveryguard) and [`reliability`](../reliability) have several kinds of runs.
 
 A test of the tool plants the rows with `Own`: the stop at each command, the end like SIGKILL, and too many open runs.
 

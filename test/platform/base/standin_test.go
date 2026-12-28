@@ -16,8 +16,7 @@ func (setup) Check() error      { return nil }
 func (setup) Account() string   { return "SIMULATED" }
 func (setup) Parts() base.Parts { return base.Parts{App: "app", Volume: "data"} }
 
-// TestStopApp has the common fault for StopApp. The tools with the test account do not use it: they
-// send the stop themselves, or have no proof of a stop.
+// TestStopApp has the common fault for StopApp.
 func TestStopApp(t *testing.T) {
 	for fault, want := range map[string]string{"": "", "volume stays attached": "still attached"} {
 		account := standin.New()

@@ -25,8 +25,8 @@ func TestSoakContinues(t *testing.T) {
 		}
 		if n == 30 && !restarted { // The app gets a new pod during the load.
 			restarted = true
-			for _, a := range f.apps {
-				if a.starts++; a.volume != "" {
+			for _, a := range f.inApp {
+				if a.Pods++; !a.bare() {
 					a.say("INFO MP201")
 				}
 			}
@@ -68,12 +68,12 @@ func TestSoakContinues(t *testing.T) {
 // TestSoakOpensS3 has no event before the limit. S3 is open again in the rest of the load.
 func TestSoakOpensS3(t *testing.T) {
 	f := newFake()
-	f.fault = "no wait"
+	f.plant("no wait")
 	d := driver(f)
 	// Long enough to close S3 before the limit, and to open it after, also on a busy computer.
 	d.pace.minute, d.pace.event = 8*time.Second, 5*time.Second
 	_, err := d.Run(t.Context(), root(t), config(Soak))
-	_, after, closed := strings.Cut(strings.Join(f.calls, "\n"), "hosts=closed")
+	_, after, closed := strings.Cut(strings.Join(f.Calls, "\n"), "hosts=closed")
 	if err == nil || !strings.Contains(err.Error(), "changes_wait") || !closed || !strings.Contains(after, "hosts=normal") {
 		t.Errorf("closed %v: %v", closed, err)
 	}
@@ -85,11 +85,11 @@ func TestSoakOpensS3(t *testing.T) {
 func TestSoakUnreadLog(t *testing.T) {
 	for _, back := range []bool{true, false} {
 		f := newFake()
-		f.hook = func(call string) {
+		f.Hook = func(call string) {
 			if strings.HasPrefix(call, "apps undeploy") {
-				f.fault = "no log"
-			} else if back && f.fault != "" && strings.HasPrefix(call, "apps deploy") {
-				f.fault = ""
+				f.plant("no log")
+			} else if back && f.Fault != "" && strings.HasPrefix(call, "apps deploy") {
+				f.plant("")
 			}
 		}
 		d := driver(f)
