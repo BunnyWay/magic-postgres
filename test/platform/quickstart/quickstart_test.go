@@ -80,10 +80,10 @@ func TestChangedText(t *testing.T) {
 		{"a different .env", guide, "SECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)", "SECRET_BACKUP_PASSPHRASE=secret", ".env is not equal to the template sidecar"},
 		{"a different template of .env", "templates/sidecar/env.template", "@localhost:5432", "@localhost:6432", ".env is not equal to the template sidecar"},
 		{"no end of .env", guide, "\nEND\n", "\n", "the line END is missing"},
-		{"no first query", readme, "bunny apps console -- psql", "bunny apps console -- echo psql", `"3. Run your first query"`},
+		{"no first query", guide, "bunny apps console -- psql", "bunny apps console -- echo psql", `"Check a standalone database"`},
 		{"a different first deploy", readme, "\nbunny apps deploy\n", "\nbunny apps up\n", `does not understand "bunny apps up"`},
-		{"no TLS", readme, "sslmode=require", "sslmode=disable", `"4. Connect from your computer"`},
-		{"no version of the query", readme, "The query must show PostgreSQL 19", "Look at the query", "version of a good query is missing"},
+		{"no TLS", readme, "sslmode=require", "sslmode=disable", `"Connect"`},
+		{"no version of the query", guide, "The result includes PostgreSQL 19", "Look at the query", "version of a good query is missing"},
 		{"no default of the days", readme, "| `BACKUP_DAYS` | `14` |", "| `BACKUP_DAYS` | None |", "the default of BACKUP_DAYS is missing"},
 		{"two instances", readme, `"max": 1`, `"max": 2`, "not the simple form"},
 		{"no port 80", readme, `, { "public": 80, "container": 80 }`, "", "not the simple form"},
@@ -92,11 +92,11 @@ func TestChangedText(t *testing.T) {
 		{"one more setting", readme, `"SECRET_POSTGRES_PASSWORD" }`, `"SECRET_POSTGRES_PASSWORD", "ALLOWED_IPS": "" }`, "not the simple form"},
 		{"a damaged file", readme, `"max": 1 }`, `"max": 1`, "not the simple form"},
 		{"a different open template", "templates/standalone/external.template.jsonc", `"max": 1`, `"max": 2`, "not the simple form"},
-		{"no password", readme, ` > .env &&`, ` > .env`, `"1. Make the files"`},
-		{"a fixed password", readme, "$(openssl rand -hex 24)", "secret", `"1. Make the files"`},
+		{"no password", readme, ` > .env &&`, ` > .env`, `"Configure the database"`},
+		{"a fixed password", readme, "$(openssl rand -hex 24)", "secret", `"Configure the database"`},
 		{"no end of the file", readme, "\nEND\n", "\n", "the line END is missing"},
 		{"backups stay off", guide, "<<END\nBACKUPS=on\n", "<<END\n", `"Turn on backups"`},
-		{"no empty link", readme, "echo '{}' > .bunny/app.json", "true", `"1. Make the files"`},
+		{"no empty link", readme, "echo '{}' > .bunny/app.json", "true", `"Configure the database"`},
 		{"a different setting for backups", guide, "S3_BUCKET=REPLACE", "S3_ZONE=REPLACE", `"Turn on backups"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -269,7 +269,7 @@ func TestPass(t *testing.T) {
 		want []string
 	}{
 		{side, []string{secretCheck, "grep REPLACE_ bunny.jsonc .env", "bunny apps deploy --container db", `\password app`, "bunny apps env push changed.env --container app"}},
-		{alone, []string{"bunny apps deploy", "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'", "bunny apps endpoints list", "cat .env",
+		{alone, []string{"bunny apps deploy", "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'", "bunny apps endpoints list",
 			`psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`, "bunny apps env push changed.env --container db", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
 	} {
 		for _, line := range c.want {
@@ -625,7 +625,7 @@ func TestClosedImage(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			r := newRig(t, mode)
 			r.Templates, r.Time.Ready = []string{Standalone}, 3*time.Second
-			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), `README.md, "4. Connect from your computer": `+problem) {
+			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), `README.md, "Connect": `+problem) {
 				t.Errorf("got %v\n%s", err, r.out)
 			}
 			s := r.summary()

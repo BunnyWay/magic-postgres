@@ -41,7 +41,7 @@ You need the [storage zone](#storage-zone), and the image of your app with its d
 
 ### Write two files
 
-This makes a folder outside Git, and writes the file `.env` with new passwords. If the folder exists already, it changes nothing. Then use a different name. For the file `.bunny/app.json`, see the [quick start](../README.md#1-make-the-files):
+This makes a folder outside Git, and writes the file `.env` with new passwords. If the folder exists already, it changes nothing. Then use a different name. For the file `.bunny/app.json`, see the [quick start](../README.md#configure-the-database):
 
 ```sh
 mkdir -m 700 ~/my-db && cd ~/my-db && mkdir .bunny && echo '{}' > .bunny/app.json &&
@@ -298,6 +298,16 @@ For daily work, create [a user for your app](extensions.md#a-user-for-your-app).
 **For a domain name,** create an A record with the address. Then set `TLS_DOMAIN`, [as below](#a-setting-that-is-not-a-secret), and do the steps 3 to 5 again.
 
 **For your own certificate,** add `"TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE"` and `"TLS_KEY": "SECRET_TLS_KEY"` to `env` before the deploy. Write both values into `.env`, between double quotes. For a domain in it, create an A record with the address. You can then remove port 80. Renew this certificate yourself: change both values with a file, [as below](#a-secret). If it expires, the access closes with `MP606`.
+
+### Check a standalone database
+
+To check PostgreSQL from inside the container, run this command in the linked app folder.
+
+```sh
+bunny apps console -- psql -U postgres -P pager=off -c 'select version()'
+```
+
+The result includes PostgreSQL 19. If the container is still starting, try again.
 
 ## Change something later
 

@@ -84,7 +84,7 @@ The live tool compares the complete text of the README and the guide for deploys
 | 5 | The default of 14 days for old backups, without a setting | `retention/default-days` | PL / DE | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** The run also did the quick start: 22.2 s, 39.5 s, and 85.5 s. |
 | 6 | Soak of 24 hours | `soak/24h` | PL / DE | running | |
 
-[What works](../what-works.md) shows each gap to the customer, and the [README](../../README.md#what-works) shows them in short.
+[What works](../what-works.md) shows each gap to the customer, and the [README](../../README.md#limits) links to the full list under Limits.
 
 ## History of older images
 

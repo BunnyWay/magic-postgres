@@ -26,9 +26,9 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 
 **Standalone** is the quick start of the README, for a person without a copy of the repository:
 
-1. "1. Make the files" and "2. Deploy". The tool writes the image, the name, and the region into the pasted file.
-2. "3. Run your first query", in the console.
-3. "4. Connect from your computer", from the computer of the tool. The name `psql` starts the one of `postgres:19-trixie` with Docker.
+1. "Configure the database" and "Deploy". The tool writes the image, the name, and the region into the pasted file.
+2. "Check a standalone database" from the deployment guide, in the console.
+3. "Connect", from the computer of the tool. The name `psql` starts the one of `postgres:19-trixie` with Docker.
 4. The status must show that backups are off, and the tool writes a row. Guide: "Storage zone", "Turn on backups", and "Check that it works". Then the row must still be there.
 5. Guide: "A setting that is not a secret", without the approval of a restore, and "A secret" for `POSTGRES_PASSWORD`.
 
