@@ -244,48 +244,82 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 	return &l, nil
 }
 
+// Runs reads the ledgers of all runs in root, by their folders. others are folders that are no run.
+// A damaged ledger is an error, but the other ledgers are still in the result.
+func Runs[C Setup](root string, others []string) (map[string]*Ledger[C], error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, platform.Plain("the root folder is not readable")
+	}
+	list := map[string]*Ledger[C]{}
+	var problems []error
+	for _, e := range entries {
+		if e.Name() == lockFile || slices.Contains(others, e.Name()) || !e.IsDir() && !runName.MatchString(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		if l, err := read[C](dir); err != nil {
+			problems = append(problems, err)
+		} else {
+			list[dir] = l
+		}
+	}
+	return list, errors.Join(problems...)
+}
+
 // Reserve makes the folder of a new run in root. It permits only some open runs in root,
 // and counts the runs of all tools. The region must be in the setting.
 func Reserve[C Setup](root string, c C, class string) (dir string, l *Ledger[C], err error) {
-	if _, err := c.Parts().Region.New(); err != nil {
+	list, err := ReserveAll(root, class, nil, c)
+	if err != nil {
 		return "", nil, err
+	}
+	return filepath.Join(root, list[0].Run), list[0], nil
+}
+
+// ReserveAll is Reserve for a test with several apps. Each one has its own folder and ledger, and
+// is one open run. others are folders in root that are no run.
+func ReserveAll[C Setup](root, class string, others []string, all ...C) (list []*Ledger[C], err error) {
+	for _, c := range all {
+		if _, err := c.Parts().Region.New(); err != nil {
+			return nil, err
+		}
 	}
 	if err := SafeRoot(root, class); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	unlock, err := lock(root, "a different run starts now. Try again")
+	unlock, err := Lock(root, "a different run starts now. Try again")
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	defer unlock()
-	entries, err := os.ReadDir(root)
+	old, err := Runs[anySetup](root, others)
 	if err != nil {
-		return "", nil, platform.Plain("the root folder is not readable")
+		return nil, err // An unknown run can be open.
 	}
 	open := 0
-	for _, e := range entries {
-		if e.Name() == lockFile || !e.IsDir() && !runName.MatchString(e.Name()) {
-			continue
-		}
-		old, err := read[anySetup](filepath.Join(root, e.Name()))
-		if err != nil {
-			return "", nil, err // An unknown run can be open.
-		}
-		if !old.Closed {
+	for _, l := range old {
+		if !l.Closed {
 			open++
 		}
 	}
-	if open >= maxOpen {
-		return "", nil, platform.Plain(fmt.Sprintf("%d runs are open in this folder. End one, or use cleanup", open))
+	if open+len(all) > maxOpen {
+		return nil, platform.Plain(fmt.Sprintf("%d runs are open in this folder, and the test needs %d of %d places. End one, or use cleanup", open, len(all), maxOpen))
 	}
-	l = NewLedger(c, RandomHex(4), class)
-	dir = filepath.Join(root, l.Run)
-	for _, path := range []string{dir, filepath.Join(dir, EmptyDir), filepath.Join(dir, EvidenceDir), filepath.Join(dir, PrivateDir)} {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			return "", nil, err
+	for _, c := range all {
+		l := NewLedger(c, RandomHex(4), class)
+		dir := filepath.Join(root, l.Run)
+		for _, path := range []string{dir, filepath.Join(dir, EmptyDir), filepath.Join(dir, EvidenceDir), filepath.Join(dir, PrivateDir)} {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				return nil, err
+			}
 		}
+		if err := l.Save(dir); err != nil {
+			return nil, err
+		}
+		list = append(list, l)
 	}
-	return dir, l, l.Save(dir)
+	return list, nil
 }
 
 // SafeRoot refuses a folder in a repository, and one below settings of the CLI. The CLI
@@ -320,9 +354,9 @@ func Apart(folder string) error {
 	}
 }
 
-// lock permits only one process for a folder. The system removes it with the process, also
-// after SIGKILL.
-func lock(dir, busy string) (unlock func(), err error) {
+// Lock permits only one process for a folder. The system removes it with the process, also
+// after SIGKILL. busy is the error for a second process.
+func Lock(dir, busy string) (unlock func(), err error) {
 	f, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, platform.Plain("a folder is not usable")

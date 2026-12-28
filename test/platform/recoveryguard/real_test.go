@@ -2,11 +2,8 @@ package recoveryguard
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,7 +14,8 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/retention"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/files"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/gotest"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -149,21 +147,11 @@ func TestRealRestore(t *testing.T) {
 				time.AfterFunc(5*time.Second, func() { f.store.SetFaults() })
 			}
 		}
-		runs[group].S3 = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-			pool := x509.NewCertPool()
-			pool.AppendCertsFromPEM(f.store.CA)
-			local := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, DisableKeepAlives: true,
-				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-					return new(net.Dialer).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", f.store.Port))
-				}}
-			return local.RoundTrip(r)
-		})}
+		runs[group].Connect = func(_ base.Place, zone, key string) (*files.Zone, error) {
+			return files.Local(fmt.Sprintf("127.0.0.1:%d", f.store.Port), zone, key, s3.Region, f.store.CA)
+		}
 	}
 	local := runs[groupDeletion]
-	local.Connect = func(_ base.Place, zone, key string) (*retention.Zone, error) {
-		store := platforms[groupDeletion].store
-		return retention.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
-	}
 	local.Test = func(ctx context.Context, name string, env ...string) (string, error) {
 		store, dir := platforms[groupDeletion].store, filepath.Join(local.source.dir, historyDir)
 		if name == "TestMoments" {
@@ -172,7 +160,7 @@ func TestRealRestore(t *testing.T) {
 			}
 			env = append(env, fmt.Sprintf("RETENTION_LOCAL_PORT=%d", store.Port))
 		}
-		return retention.GoTest(ctx, "../../..", local.source.book.Run, "", nil, 1, 10*time.Minute, "./test/platform/retention", "^"+name+"$", append(env, "RETENTION_TEST_IMAGE="+image)...)
+		return gotest.Run(ctx, "../../..", local.source.Book.Run, "", nil, 1, 10*time.Minute, "./test/platform/retention", "^"+name+"$", append(env, "RETENTION_TEST_IMAGE="+image)...)
 	}
 	results, err := RunGroups(t.Context(), dir, c, GroupNames, func(group string) *Restore { return runs[group] })
 	for _, s := range results {

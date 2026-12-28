@@ -53,7 +53,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 ## Rules
 
 - `permitted` in `driver.go` has every command of the test. None of them deletes. The guard app cannot start before 3 looks prove the stop of the source.
-- The cleanup is the one of [reliability](../reliability/README.md), which passed on the platform. So the apps have the names `mpg-rel-RUN-s3-outage` (source) and `mpg-rel-RUN-persistence` (guard).
+- The cleanup is the one of the [common base](../base/README.md#cleanup). Its ledgers have the form of [reliability](../reliability/README.md), so the apps have the names `mpg-rel-RUN-s3-outage` (source) and `mpg-rel-RUN-persistence` (guard).
 - Nothing repeats a start of the image after a lost answer. The run then fails.
 - Secrets are only in `private`, with mode 600. No command, log, or evidence has one.
 - The evidence has only message codes and numbers, and no line of a log.

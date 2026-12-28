@@ -3,17 +3,20 @@ package base
 import (
 	"context"
 	"errors"
-	"github.com/BunnyWay/magic-postgres/test/platform"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // setup is a configuration of a tool with one app and one zone.
-type setup struct{}
+type setup struct {
+	Word string `json:"word"`
+}
 
 func (setup) Check() error    { return nil }
 func (setup) Account() string { return "SIMULATED" }
@@ -158,5 +161,77 @@ func TestStartWithoutLink(t *testing.T) {
 				t.Errorf("%v", err)
 			}
 		})
+	}
+}
+
+// TestReserveAll has a root folder with other folders, and a test with several apps. All of them get
+// a place, or none.
+func TestReserveAll(t *testing.T) {
+	root := t.TempDir()
+	if err := errors.Join(os.Chmod(root, 0o700), os.Mkdir(filepath.Join(root, "group"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	reserve := func(n int, others ...string) ([]*Ledger[setup], error) {
+		return ReserveAll(root, "simulated", others, make([]setup, n)...)
+	}
+	if _, err := reserve(1); err == nil {
+		t.Error("an unknown folder can be an open run")
+	}
+	if _, err := reserve(4, "group"); err == nil || !strings.Contains(err.Error(), "needs 4 of 3 places") {
+		t.Errorf("too many apps: %v", err)
+	}
+	list, err := reserve(2, "group")
+	if err != nil || len(list) != 2 || list[0].Run == list[1].Run {
+		t.Fatalf("%v %v", list, err)
+	}
+	if _, err := reserve(2, "group"); err == nil || !strings.Contains(err.Error(), "2 runs are open") {
+		t.Errorf("a place too many: %v", err)
+	}
+	if runs, err := Runs[setup](root, []string{"group"}); err != nil || len(runs) != 2 {
+		t.Errorf("a refused test left a folder: %v %v", runs, err)
+	}
+	// One damaged ledger does not hide the other runs from a cleanup.
+	first, second := filepath.Join(root, list[0].Run), filepath.Join(root, list[1].Run)
+	if err := os.WriteFile(filepath.Join(first, LedgerFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := Runs[setup](root, []string{"group"}); err == nil || len(runs) != 1 || runs[second] == nil {
+		t.Errorf("%v %v", runs, err)
+	}
+	if _, err := reserve(1, "group"); err == nil {
+		t.Error("a damaged run can be open")
+	}
+}
+
+// TestRedeploy has a deployment without a good answer. The app can still start, so the ledger must
+// not say that it started, and nobody sends it again.
+func TestRedeploy(t *testing.T) {
+	for name, x := range map[string]struct {
+		code          int
+		change        error
+		started, sent bool
+	}{
+		"good":            {0, nil, true, true},
+		"no good answer":  {1, nil, false, true},
+		"no new settings": {0, errors.New("no settings"), false, false},
+	} {
+		calls := 0
+		var s *Session[setup]
+		s = session(t, func(context.Context, string, []string) (Reply, error) {
+			calls++
+			if l, err := read[setup](s.Dir); err != nil || l.StartAsked.IsZero() || l.Started {
+				t.Errorf("%s: the ledger does not have the start before the command: %v", name, err)
+			}
+			return Reply{Code: x.code}, nil
+		})
+		s.Book.App.State, s.Book.App.ID, s.Book.Started = Owned, "SIM1", true
+		link := filepath.Join(s.Dir, LinkFile)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o700), os.WriteFile(link, []byte(`{"id": "SIM1"}`), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		sent, err := s.Redeploy(t.Context(), []string{"apps", "deploy"}, func() error { return x.change })
+		if err != x.change || (sent != nil) != (x.code != 0) || (calls == 1) != x.sent || s.Book.Started != x.started || s.Book.StartAsked.IsZero() {
+			t.Errorf("%s: %d commands, started=%t: %v, %v", name, calls, s.Book.Started, sent, err)
+		}
 	}
 }

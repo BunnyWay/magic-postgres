@@ -13,9 +13,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 )
 
 const (
@@ -80,13 +80,13 @@ func (f *fake) left() (names []string) {
 	return names
 }
 
-func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *fake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
 	if f.hook != nil {
 		f.hook(call)
 	}
 	if ctx.Err() != nil {
-		return host.Reply{}, ctx.Err()
+		return base.Reply{}, ctx.Err()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -94,9 +94,9 @@ func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, 
 	out, code := f.answer(dir, args, call)
 	if f.lose != "" && strings.Contains(call, f.lose) {
 		f.lose = ""
-		return host.Reply{}, errors.New("no answer")
+		return base.Reply{}, errors.New("no answer")
 	}
-	return host.Reply{Out: []byte(out), Code: code}, nil
+	return base.Reply{Out: []byte(out), Code: code}, nil
 }
 
 func text(v any) (string, int) {
@@ -145,7 +145,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 		f.zones[strconv.Itoa(5000+f.number)] = args[3]
 		return hunter, 0
 	case is("storage zones credentials"):
-		s := host.Recorded
+		s := base.Recorded
 		os.WriteFile(filepath.Join(dir, ".env"), fmt.Appendf(nil, "%s=%s\n%s=%s\n%s=https://%s\n%s=%s\n",
 			s.Bucket, f.zones[args[3]], s.Secret, fakeKey, s.Endpoint, f.place.S3Host()+f.port, s.Region, f.place.S3Region()), 0o600)
 		return fakeKey, 0
@@ -173,7 +173,7 @@ func (f *fake) answer(dir string, args []string, call string) (string, int) {
 				found = append(found, object{"message": line, "secret": hunter})
 			}
 		}
-		return text(object{"items": found[:min(len(found), host.LogLimit)]})
+		return text(object{"items": found[:min(len(found), applog.Limit)]})
 	case is("apps env set"), is("apps env remove"), is("apps restart"):
 		// The platform gives the volume to a new container.
 		f.stopped(a)

@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 )
 
 // nativeFake adds the logs, and a second app that ends again and again. The form of the
@@ -42,14 +43,14 @@ func (f *nativeFake) second() *fakeApp {
 	return nil
 }
 
-func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
 	if strings.HasPrefix(call, "api GET") && strings.Contains(call, "/logs?") {
 		if f.hook != nil {
 			f.hook(call)
 		}
 		if ctx.Err() != nil {
-			return host.Reply{}, ctx.Err()
+			return base.Reply{}, ctx.Err()
 		}
 		f.calls = append(f.calls, call)
 		return f.log(args[2])
@@ -57,7 +58,7 @@ func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (host.R
 	isSecond := strings.HasPrefix(call, "apps deploy") && strings.Contains(strings.Join(f.calls, "\n"), "apps deploy")
 	if isSecond && f.broken == "no app" {
 		f.calls = append(f.calls, call)
-		return host.Reply{Out: []byte(hunter), Code: 1}, nil
+		return base.Reply{Out: []byte(hunter), Code: 1}, nil
 	}
 	reply, err := f.fake.Run(ctx, dir, args)
 	a := f.second()
@@ -89,7 +90,7 @@ func (f *nativeFake) Run(ctx context.Context, dir string, args []string) (host.R
 }
 
 // log answers with the real texts of the image, and with a secret beside them.
-func (f *nativeFake) log(path string) (host.Reply, error) {
+func (f *nativeFake) log(path string) (base.Reply, error) {
 	id, query, _ := strings.Cut(strings.TrimPrefix(path, "/mc/apps/"), "/logs?search=")
 	word, _, _ := strings.Cut(query, "&")
 	f.looks[id]++
@@ -135,7 +136,7 @@ func (f *nativeFake) log(path string) (host.Reply, error) {
 		}
 	}
 	if native && f.broken == "search without effect" && len(items) == 0 {
-		for range host.LogLimit {
+		for range applog.Limit {
 			items = append(items, object{"message": "[magic] INFO MP215: x"})
 		}
 	}
@@ -148,7 +149,7 @@ func (f *nativeFake) log(path string) (host.Reply, error) {
 		code = 1
 	}
 	out, _ := json.Marshal(answer)
-	return host.Reply{Out: out, Code: code}, nil
+	return base.Reply{Out: out, Code: code}, nil
 }
 
 func native(f *nativeFake) Native {
@@ -293,7 +294,7 @@ func TestNativePlan(t *testing.T) {
 	if _, err := n.search(t.Context(), n.guard, codeReady); err == nil {
 		t.Error("a search before the app exists")
 	}
-	n.guard.book.App.State, n.guard.book.App.ID = "owned", "SIM1"
+	n.guard.Book.App.State, n.guard.Book.App.ID = "owned", "SIM1"
 	if _, err := n.search(t.Context(), n.guard, "password"); err == nil {
 		t.Error("a search for a different word")
 	}

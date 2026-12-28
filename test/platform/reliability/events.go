@@ -156,11 +156,11 @@ func (s *soaking) prepareExtensions(ctx context.Context) error {
 		}
 		done := `select 'installed=' || count(*) from pg_extension where extname in ('` + strings.Join(part, "', '") + "');\n"
 		if err := s.Until(ctx, s.Time.Ready, "extensions "+part[0]+" to "+part[len(part)-1], func() (bool, error) {
-			out, err := s.sql(ctx, s.Time.Change, "installed extensions", "\\pset format unaligned\n\\pset tuples_only on\n"+done)
+			out, err := s.orders().SQL(ctx, s.Time.Change, "installed extensions", "\\pset format unaligned\n\\pset tuples_only on\n"+done)
 			if err != nil || strings.Contains(out, fmt.Sprintf("installed=%d\n", len(part))) {
 				return err == nil, err
 			}
-			_, err = s.sql(ctx, s.Time.Change, "install extensions", text+"commit;\n")
+			_, err = s.orders().SQL(ctx, s.Time.Change, "install extensions", text+"commit;\n")
 			return false, err
 		}); err != nil {
 			return err
@@ -181,7 +181,7 @@ func (s *soaking) askExtensions(ctx context.Context) (map[string]string, error) 
 		}
 		var out string
 		if err := s.Until(ctx, s.Time.Ready, "answers of the extensions", func() (_ bool, err error) {
-			out, err = s.sql(ctx, s.Time.Change, "questions to the extensions", text)
+			out, err = s.orders().SQL(ctx, s.Time.Change, "questions to the extensions", text)
 			return true, err
 		}); err != nil {
 			return nil, err
@@ -194,7 +194,7 @@ func (s *soaking) askExtensions(ctx context.Context) (map[string]string, error) 
 		}
 	}
 	// The image must have no extension without a question.
-	out, err := s.sql(ctx, s.Time.Call, "available extensions", "\\pset format unaligned\n\\pset tuples_only on\nselect 'available=' || count(*) from pg_available_extensions where name !~ '^postgis.*-3$';\n")
+	out, err := s.orders().SQL(ctx, s.Time.Call, "available extensions", "\\pset format unaligned\n\\pset tuples_only on\nselect 'available=' || count(*) from pg_available_extensions where name !~ '^postgis.*-3$';\n")
 	if err == nil && !strings.Contains(out, fmt.Sprintf("available=%d\n", len(names))) {
 		err = stop("the image has a different number of extensions than the list of the questions")
 	}

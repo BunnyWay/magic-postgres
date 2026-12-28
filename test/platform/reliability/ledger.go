@@ -131,8 +131,8 @@ func (c Config) target(r Resource, ours bool) platform.Target {
 	return t
 }
 
-// The record, the resources, and the cleanup are in the package base. The tools update, tls, and
-// recoveryguard still use the names with a capital letter.
+// The record, the resources, and the cleanup are in the package base. The tool tls still uses the
+// names with a capital letter.
 type (
 	State    = base.State
 	Resource = base.Resource

@@ -17,6 +17,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -329,7 +330,7 @@ func TestRealDamage(t *testing.T) {
 	if err := d.until(t.Context(), time.Minute, "ready database", func() error { return d.ready(t.Context()) }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ask(t.Context(), "extensions", ExtensionScript); err != nil {
+	if _, err := d.ask(t.Context(), "extensions", facts.InstallScript); err != nil {
 		t.Fatal(err)
 	}
 	const rows = 500
@@ -338,7 +339,7 @@ func TestRealDamage(t *testing.T) {
 	}
 
 	index := map[string]string{"vector": "update_vector_v_idx", "postgis": "update_postgis_place_idx", "trgm": "update_trgm_w_idx", "hstore": "update_hstore_h_idx"}
-	questions := question.FindAllStringSubmatch(FactsScript, -1)
+	questions := question.FindAllStringSubmatch(facts.Script, -1)
 	if len(questions) != len(index) {
 		t.Fatalf("%d questions", len(questions))
 	}

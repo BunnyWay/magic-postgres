@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/retention"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/gotest"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/history"
 )
 
 // The group "deletion" proves that the normal program of the image deletes old backups. The
@@ -39,7 +41,7 @@ var waiting = []string{"bash", "-c", `until [ -e "$PGDATA/PG_VERSION" ]; do slee
 // fillScript reads the volume from S3, and gives it its name in one last step.
 func fillScript() string {
 	return `umask 077; w=$(mktemp -d /run/guard-XXXXXX); trap 'rm -rf "$w"' EXIT; new=` + mount + `/new; ` + toolConf("/") +
-		`pgbackrest --config="$w/conf" --allow-root repo-get ` + retention.VolumeKey + ` >"$w/volume"; echo sum=$(sha256sum <"$w/volume" | cut -c1-64); ` +
+		`pgbackrest --config="$w/conf" --allow-root repo-get ` + history.VolumeKey + ` >"$w/volume"; echo sum=$(sha256sum <"$w/volume" | cut -c1-64); ` +
 		`mkdir -m 755 $new; tar -xzpf "$w/volume" --numeric-owner -C $new; rmdir ` + mount + `/19 2>/dev/null || true; mv -T $new/19 ` + mount + `/19; rmdir $new`
 }
 
@@ -63,11 +65,10 @@ func notProven(group string) []string {
 func (r *Restore) deletion(ctx context.Context) error {
 	dir := filepath.Join(r.source.dir, historyDir)
 	var (
-		f       retention.Fixture
+		f       history.Fixture
 		content map[string][]byte
 		volume  []byte
-		s       retention.Selection
-		zone    *retention.Zone
+		s       history.Selection
 		reason  string
 	)
 	r.plain, r.source.command = true, waiting
@@ -76,10 +77,10 @@ func (r *Restore) deletion(ctx context.Context) error {
 			if _, err := r.local(ctx, "TestHistory", "RETENTION_HISTORY_OUT="+dir); err != nil {
 				return nil, err
 			}
-			if f, content, err = retention.Load(dir); err != nil {
+			if f, content, err = history.Load(dir); err != nil {
 				return nil, err
 			}
-			if volume, err = os.ReadFile(filepath.Join(dir, retention.VolumeKey)); err != nil {
+			if volume, err = os.ReadFile(filepath.Join(dir, history.VolumeKey)); err != nil {
 				return nil, platform.Plain("the volume is missing")
 			}
 			if s, err = f.Select(time.Now()); err != nil {
@@ -91,21 +92,15 @@ func (r *Restore) deletion(ctx context.Context) error {
 		}},
 		{"Create one zone without a pull zone", func() (map[string]string, error) { return r.zone(ctx) }},
 		{"Upload the backups, and compare them", func() (_ map[string]string, err error) {
-			connect := r.Connect
-			if connect == nil {
-				connect = retention.Bunny
-			}
-			if zone, err = connect(r.source.book.Zone.Region, r.source.book.Zone.Name, r.key); err != nil {
+			r.store.Write, r.store.Grows = true, true
+			if _, err := r.store.Ready(ctx, r.Time.Ready, min(r.Time.Poll, 2*time.Second)); err != nil {
 				return nil, err
 			}
-			zone.Grows = true
-			if _, err := zone.Ready(ctx, r.Time.Ready, min(r.Time.Poll, 2*time.Second)); err != nil {
+			if err := r.store.Upload(ctx, f, content); err != nil {
 				return nil, err
 			}
-			if err := zone.Upload(ctx, f, content); err != nil {
-				return nil, err
-			}
-			return map[string]string{"files": strconv.Itoa(len(f.Objects))}, zone.SendVolume(ctx, volume)
+			// The zone has the volume only until the app has it.
+			return map[string]string{"files": strconv.Itoa(len(f.Objects))}, r.store.Put(ctx, history.VolumeKey, volume)
 		}},
 		{"Give the database to a new app, which then starts the normal program", func() (map[string]string, error) {
 			if err := r.deploy(ctx, r.source); err != nil {
@@ -118,7 +113,7 @@ func (r *Restore) deletion(ctx context.Context) error {
 			if sum := sha256.Sum256(volume); got["sum"] != hex.EncodeToString(sum[:]) {
 				return nil, stop("the volume did not arrive")
 			}
-			return map[string]string{"app": r.source.book.App.ID, "volume": r.source.book.App.Volume}, zone.RemoveVolume(ctx)
+			return map[string]string{"app": r.source.Book.App.ID, "volume": r.source.Book.App.Volume}, r.store.Delete(ctx, history.VolumeKey)
 		}},
 		{"Wait until the image deleted the old backups", func() (facts map[string]string, err error) {
 			fulls := 0
@@ -133,19 +128,19 @@ func (r *Restore) deletion(ctx context.Context) error {
 		{"Stop the app", func() (map[string]string, error) { return nil, r.stopUnit(ctx, r.source) }},
 		{"Compare all files with the rule of the guide", func() (map[string]string, error) {
 			// After a refusal, the comparison still tells if the image deleted something.
-			left, err := zone.Audit(ctx, f, s, reason == "")
+			left, err := r.store.Audit(ctx, f, s, reason == "")
 			if reason != "" {
 				err = errors.Join(stop(fmt.Sprintf("the image refused: %s. %d of %d old files stay", reason, left, len(s.Delete))), err)
 			}
 			return map[string]string{"old_files": strconv.Itoa(left), "same_files": strconv.Itoa(len(s.Keep))}, err
 		}},
 		{"Restore the oldest, the first kept, and the newest moment", func() (map[string]string, error) {
-			out, err := r.local(ctx, "TestMoments", "RETENTION_FIXTURE="+dir, "BUNNY_S3_REGION="+string(r.source.book.Zone.Region), "BUNNY_S3_ZONE="+r.source.book.Zone.Name, "BUNNY_S3_KEY="+r.key)
+			out, err := r.local(ctx, "TestMoments", "RETENTION_FIXTURE="+dir, "BUNNY_S3_REGION="+string(r.source.Book.Zone.Region), "BUNNY_S3_ZONE="+r.source.Book.Zone.Name, "BUNNY_S3_KEY="+r.key)
 			if err != nil {
 				return nil, err
 			}
 			facts := map[string]string{}
-			for _, name := range retention.MomentNames {
+			for _, name := range history.MomentNames {
 				if !strings.Contains(out, "--- PASS: TestMoments/"+strings.ReplaceAll(name, " ", "_")+" ") {
 					return nil, stop("nobody restored the moment: " + name)
 				}
@@ -154,7 +149,7 @@ func (r *Restore) deletion(ctx context.Context) error {
 			return facts, nil
 		}},
 	} {
-		if err := r.step(p.name, p.do); err != nil {
+		if err := r.source.Step(p.name, p.do); err != nil {
 			return err
 		}
 	}
@@ -175,7 +170,7 @@ func (d *Driver) removeLocal(dir string) error {
 	if !usesDocker(dir) {
 		return nil
 	}
-	free, err := lock(filepath.Join(dir, "lock"))
+	free, err := base.Lock(dir, "a different process uses this folder. Try again")
 	if err != nil {
 		return err
 	}
@@ -195,7 +190,7 @@ func (r *Restore) local(ctx context.Context, name string, env ...string) (string
 	run := r.Test
 	if run == nil {
 		run = func(ctx context.Context, name string, env ...string) (string, error) {
-			return retention.GoTest(ctx, r.Repo, r.source.book.Run, r.key, nil, 1, 30*time.Minute, "./test/platform/retention", "^"+name+"$", env...)
+			return gotest.Run(ctx, r.Repo, r.source.Book.Run, r.key, nil, 1, 30*time.Minute, "./test/platform/retention", "^"+name+"$", env...)
 		}
 	}
 	// The file is there before the first container, so a later cleanup looks in Docker too.
@@ -207,7 +202,7 @@ func (r *Restore) local(ctx context.Context, name string, env ...string) (string
 	if r.leaks(out) {
 		return "", stop("a secret is in the output of a test")
 	}
-	return out, errors.Join(err, os.WriteFile(filepath.Join(r.source.dir, "evidence", name+".log"), []byte(out), 0o600))
+	return out, errors.Join(err, os.WriteFile(filepath.Join(r.source.dir, base.EvidenceDir, name+".log"), []byte(out), 0o600))
 }
 
 // deleted waits for one message for each old full backup. The reason is not empty if the image
@@ -215,7 +210,7 @@ func (r *Restore) local(ctx context.Context, name string, env ...string) (string
 func (r *Restore) deleted(ctx context.Context, fulls int) (facts map[string]string, reason string, err error) {
 	u, began := r.source, time.Now()
 	facts = map[string]string{}
-	err = r.until(ctx, r.Time.Ready, "end of the deletion", func() error {
+	err = u.until(ctx, r.Time.Ready, "end of the deletion", func() error {
 		counts := map[string]int{}
 		for _, code := range []string{codeReady, codeDamaged, codeKept, codeDeleted} {
 			found, err := r.search(ctx, u, code)
@@ -248,7 +243,7 @@ func (r *Restore) keptFor(ctx context.Context) (reason string, err error) {
 	if err != nil {
 		return "", err
 	}
-	err = host.LogTexts(answer, func(s string) {
+	err = applog.Texts(answer, func(s string) {
 		if m := keptReason.FindStringSubmatch(s); m != nil {
 			reason = codeKept + ", " + strings.TrimRight(m[1], ". ")
 		}

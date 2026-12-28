@@ -1,21 +1,29 @@
-package reliability
+// Package load writes orders and bulk rows into a database, and finds each lost one. The scripts and
+// the comparison are in test/scale.
+package load
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/outage"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
+// OrdersFile is the journal of the orders, in the folder of the run.
+const OrdersFile = base.EvidenceDir + "/orders.jsonl"
+
 const (
+	query = "psql -XAtqw -P pager=off -v ON_ERROR_STOP=1 -U postgres -d postgres -c "
+
 	// loadPause gives up to 50 orders each second on one connection.
 	loadPause = 20 * time.Millisecond
 	loadBatch = 200
@@ -41,26 +49,92 @@ const (
 		`(select min(xmin::text::bigint) from magic_scale.chunks where chunk > 0) and (select max(xmin::text::bigint) from magic_scale.chunks)"`
 )
 
-// Load writes orders and bulk rows into the app of a different package, and finds each lost
-// one. It uses the writer of the soak, and the checks of the package scale.
+// Database is how the tool reaches the container of its database. All fields are necessary.
+type Database struct {
+	outage.Database
+	Time base.Timing
+	Log  func(string)
+	// Long runs a script with its own limit. After an error, it also returns the output until there.
+	Long func(ctx context.Context, limit time.Duration, label, script string) (string, error)
+}
+
+// SQL runs a script of the package scale. Base64 needs no quotes on the way, and gzip makes the
+// script short enough.
+func (d Database) SQL(ctx context.Context, limit time.Duration, label, text string) (string, error) {
+	return d.Long(ctx, limit, label, "echo "+base.Packed([]byte(text))+" | base64 -d | gzip -d | psql -Xw -U postgres -d postgres -f - 2>/dev/null")
+}
+
+// Tables makes the tables, with the first bulk rows.
+func (d Database) Tables(ctx context.Context, l scale.Layout) error {
+	text, err := scale.LoadScript(l, 0, 1, loadWaiting)
+	if err != nil {
+		return base.Fatal{Err: err}
+	}
+	return d.Until(ctx, "tables", func() (bool, error) {
+		_, err := d.SQL(ctx, d.Time.Change, "tables", "set client_min_messages = error;\ndrop schema if exists magic_scale cascade;\n"+text)
+		return true, err
+	})
+}
+
+var confirmedLine = regexp.MustCompile(`(?m)^confirmed=([0-9]{1,18})\n`)
+
+// Batch writes the orders one time, and returns the confirmed ones. Each complete line of the
+// output is an answer of Postgres, also if the command failed later.
+func (d Database) Batch(ctx context.Context, limit time.Duration, first, last int64, pause time.Duration) map[int64]bool {
+	out, err := d.SQL(ctx, limit, fmt.Sprintf("orders %d to %d", first, last), scale.BatchScript(first, last, pause))
+	if err != nil {
+		d.Log("# " + err.Error())
+	}
+	good := map[int64]bool{}
+	for _, m := range confirmedLine.FindAllStringSubmatch(out, -1) {
+		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil && n >= first && n <= last {
+			good[n] = true
+		}
+	}
+	return good
+}
+
+// Scan reads all rows. what is their name in the errors.
+func (d Database) Scan(ctx context.Context, l scale.Layout, what string) (scan scale.Scan, err error) {
+	text, err := scale.CheckScript(l)
+	if err != nil {
+		return scan, err
+	}
+	return scan, d.Until(ctx, "complete list of the "+what, func() (bool, error) {
+		out, err := d.SQL(ctx, d.Time.Change, "check of the "+what, text)
+		if err == nil {
+			scan, err = scale.ParseScan(out)
+		}
+		return true, err
+	})
+}
+
+// Facts are the orders of a comparison, for the evidence. Without a confirmed order, it proved nothing.
+func Facts(loss scale.Loss) (map[string]string, error) {
+	if loss.Confirmed == 0 {
+		return nil, base.Stop("the database confirmed no order")
+	}
+	return map[string]string{"orders_confirmed": strconv.Itoa(loss.Confirmed), "orders_unknown": strconv.Itoa(loss.Uncertain),
+		"orders_missing": strconv.Itoa(loss.Missing)}, nil
+}
+
+// Load is the work of two sessions: one writes orders, and one writes bulk rows.
 type Load struct {
-	s      *soaking
-	layout scale.Layout
-	sums   scale.Manifest
-	// app is a copy for the looks, because a restart can change the pod during a look.
-	app atomic.Pointer[Resource]
+	Database
+	see          Look
+	journal, run string
+	layout       scale.Layout
+	sums         scale.Manifest
 }
 
-// NewLoad has the journal of the orders in the folder dir, in the form of this package.
-func (d *Driver) NewLoad(dir string, book *Ledger) *Load {
-	d.open(dir, book)
-	l := &Load{s: &soaking{Driver: d}, layout: scale.Layout{Version: scale.LayoutVersion, Seed: book.Run, Chunks: loadChunks}}
-	l.Follow(*book.App)
-	return l
-}
+// Look is Values for the looks at the archive. They come while the tool starts the app again, so it
+// must find a new pod itself.
+type Look func(ctx context.Context, label, script string) (map[string]string, error)
 
-// Follow gives the looks the newest state of the app.
-func (l *Load) Follow(app Resource) { l.app.Store(&app) }
+// New is the load of one run. journal is the file with its orders.
+func New(run string, d Database, see Look, journal string) *Load {
+	return &Load{Database: d, see: see, journal: journal, run: run, layout: scale.Layout{Version: scale.LayoutVersion, Seed: run, Chunks: loadChunks}}
+}
 
 // look is the archive at one moment, in seconds of the clock of the database.
 type look struct {
@@ -72,12 +146,9 @@ type look struct {
 }
 
 func (l *Load) look(ctx context.Context) (x look, err error) {
-	d, book := *l.s.Driver, *l.s.Book
-	book.App = l.app.Load()
-	d.open(d.dir, &book)
 	ctx, cancel := context.WithTimeout(ctx, lookLimit)
 	defer cancel()
-	got, err := d.ask(ctx, database, "archive", lookScript)
+	got, err := l.see(ctx, "archive", lookScript)
 	if err != nil {
 		return x, err
 	}
@@ -121,7 +192,7 @@ func longest(looks []look) (delay float64) {
 func (l *Load) Watch(ctx context.Context, work func() error) (map[string]string, error) {
 	var looks []look
 	sure := func() error {
-		return l.s.Until(ctx, l.s.Time.Ready, "look at the archive", func() (bool, error) {
+		return l.Until(ctx, "look at the archive", func() (bool, error) {
 			x, err := l.look(ctx)
 			if err == nil {
 				looks = append(looks, x)
@@ -141,7 +212,7 @@ func (l *Load) Watch(ctx context.Context, work func() error) (map[string]string,
 				select {
 				case <-stop:
 					return
-				case <-time.After(min(lookPause, l.s.Time.Poll)):
+				case <-time.After(min(lookPause, l.Time.Poll)):
 				}
 				if x, err := l.look(ctx); err == nil {
 					looks = append(looks, x)
@@ -151,9 +222,9 @@ func (l *Load) Watch(ctx context.Context, work func() error) (map[string]string,
 		if err := work(); err != nil {
 			return err
 		}
-		wal, err := l.s.endFile(ctx)
+		wal, err := l.EndFile(ctx)
 		if err == nil {
-			_, err = l.s.arrives(ctx, wal)
+			_, err = l.Arrives(ctx, wal)
 		}
 		return err
 	}(); err != nil {
@@ -167,17 +238,10 @@ func (l *Load) Watch(ctx context.Context, work func() error) (map[string]string,
 
 // Write makes the tables. Then one session writes bulk rows, and a second one writes orders.
 func (l *Load) Write(ctx context.Context) (map[string]string, error) {
-	text, err := scale.LoadScript(l.layout, 0, 1, loadWaiting)
-	if err != nil {
-		return nil, fatal{Err: err}
-	}
 	confirmed := 0
 	facts, err := l.Watch(ctx, func() error {
 		// The first bulk rows come with the tables, so the looks begin before them.
-		if err := l.s.Until(ctx, l.s.Time.Ready, "tables", func() (bool, error) {
-			_, err := l.s.sql(ctx, l.s.Time.Change, "tables", "set client_min_messages = error;\ndrop schema if exists magic_scale cascade;\n"+text)
-			return true, err
-		}); err != nil {
+		if err := l.Tables(ctx, l.layout); err != nil {
 			return err
 		}
 		var bulk, broken error
@@ -204,14 +268,14 @@ func (l *Load) Write(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	var got map[string]string
-	if err := l.s.Until(ctx, l.s.Time.Ready, "orders beside the bulk rows", func() (bool, error) {
-		got, err = l.s.ask(ctx, database, "orders beside the bulk rows", besideScript)
+	if err := l.Until(ctx, "orders beside the bulk rows", func() (bool, error) {
+		got, err = l.Values(ctx, "orders beside the bulk rows", besideScript)
 		return true, err
 	}); err != nil {
 		return nil, err
 	}
 	if n, err := strconv.Atoi(got["beside"]); err != nil || n == 0 || confirmed == 0 {
-		return nil, stop("the database confirmed no order between the first and the last bulk transaction, so this case is not proven")
+		return nil, base.Stop("the database confirmed no order between the first and the last bulk transaction, so this case is not proven")
 	}
 	facts["orders_beside_bulk"], facts["orders_confirmed"], facts["bulk_bytes"] = got["beside"], strconv.Itoa(confirmed), strconv.FormatInt(int64(l.sums.Data), 10)
 	return facts, nil
@@ -221,15 +285,15 @@ func (l *Load) Write(ctx context.Context) (map[string]string, error) {
 func (l *Load) bulk(ctx context.Context) error {
 	text, err := scale.LoadScript(l.layout, 1, l.layout.Chunks, loadWaiting)
 	if err != nil {
-		return fatal{Err: err}
+		return base.Fatal{Err: err}
 	}
-	out, err := l.s.sql(ctx, l.s.Time.Change, "bulk rows", text)
+	out, err := l.SQL(ctx, l.Time.Change, "bulk rows", text)
 	if err != nil {
 		return err
 	}
 	scan, err := scale.ParseScan(out)
 	if err == nil {
-		l.sums, err = scan.Manifest(l.s.Book.Run, l.layout)
+		l.sums, err = scan.Manifest(l.run, l.layout)
 	}
 	return err
 }
@@ -253,29 +317,19 @@ func (l *Load) More(ctx context.Context) (map[string]string, error) {
 
 // Orders writes one batch. An order without an answer is unknown, and never an error.
 func (l *Load) Orders(ctx context.Context, count int) (confirmed int, err error) {
-	record, err := scale.OpenBatches(filepath.Join(l.s.dir, ordersFile))
+	record, err := scale.OpenBatches(l.journal)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, record.Close()) }()
 	return record.Write(count, func(first, last int64) map[int64]bool {
-		out, err := l.s.sql(ctx, l.s.Time.Change, fmt.Sprintf("orders %d to %d", first, last), scale.BatchScript(first, last, loadPause))
-		if err != nil {
-			l.s.Log("# " + err.Error())
-		}
-		good := map[int64]bool{}
-		for _, m := range confirmedLine.FindAllStringSubmatch(out, -1) {
-			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil && n >= first && n <= last {
-				good[n] = true
-			}
-		}
-		return good
+		return l.Batch(ctx, l.Time.Change, first, last, loadPause)
 	})
 }
 
 // Last is the highest number that the journal has. The next batch begins after it.
 func (l *Load) Last() (last int64, err error) {
-	journal, err := scale.ReadJournal(filepath.Join(l.s.dir, ordersFile))
+	journal, err := scale.ReadJournal(l.journal)
 	for _, o := range journal.Orders {
 		last = max(last, o.N)
 	}
@@ -284,8 +338,8 @@ func (l *Load) Last() (last int64, err error) {
 
 // Count is how many orders with a higher number than last are in the database, also unknown
 // ones, and the highest number of them.
-func (l *Load) Count(ctx context.Context, last int64) (count int, newest int64, err error) {
-	got, err := l.s.ask(ctx, database, "number of orders", fmt.Sprintf(countScript, last))
+func (d Database) Count(ctx context.Context, last int64) (count int, newest int64, err error) {
+	got, err := d.Values(ctx, "number of orders", fmt.Sprintf(countScript, last))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -296,33 +350,22 @@ func (l *Load) Count(ctx context.Context, last int64) (count int, newest int64, 
 
 // Writer is the process of Postgres that writes a batch now, or "none".
 func (l *Load) Writer(ctx context.Context) (string, error) {
-	got, err := l.s.ask(ctx, database, "process of the writer", writerScript)
+	got, err := l.Values(ctx, "process of the writer", writerScript)
 	if err == nil && strings.Contains(got["writer"], "_") {
 		err = platform.Plain("more than one writer")
 	}
 	return got["writer"], err
 }
 
-// Compare reads all rows in the app of the ledger. No confirmed order and no bulk row can be
-// missing or different.
-func (l *Load) Compare(ctx context.Context, book *Ledger) (map[string]string, error) {
-	l.s.Book = book
-	journal, err := scale.ReadJournal(filepath.Join(l.s.dir, ordersFile))
+// Compare reads all rows in a database: this one, or its copy. No confirmed order and no bulk row can
+// be missing or different.
+func (l *Load) Compare(ctx context.Context, d Database) (map[string]string, error) {
+	journal, err := scale.ReadJournal(l.journal)
 	if err != nil {
 		return nil, err
 	}
-	text, err := scale.CheckScript(l.layout)
+	scan, err := d.Scan(ctx, l.layout, "rows")
 	if err != nil {
-		return nil, err
-	}
-	var scan scale.Scan
-	if err := l.s.Until(ctx, l.s.Time.Ready, "complete list of the rows", func() (bool, error) {
-		out, err := l.s.sql(ctx, l.s.Time.Change, "check of the rows", text)
-		if err == nil {
-			scan, err = scale.ParseScan(out)
-		}
-		return true, err
-	}); err != nil {
 		return nil, err
 	}
 	loss := scan.Orders(journal, time.Time{})
@@ -331,12 +374,13 @@ func (l *Load) Compare(ctx context.Context, book *Ledger) (map[string]string, er
 		return nil, err
 	}
 	if problems := append(loss.Problems, rows.Problems...); len(problems) > 0 {
-		return nil, stop("ROWS ARE LOST OR CHANGED: " + strings.Join(problems, "; "))
+		return nil, base.Stop("ROWS ARE LOST OR CHANGED: " + strings.Join(problems, "; "))
 	}
-	if loss.Confirmed == 0 {
-		return nil, stop("the database confirmed no order")
+	facts, err := Facts(loss)
+	if err != nil {
+		return nil, err
 	}
-	count, _, err := l.Count(ctx, 0)
-	return map[string]string{"orders_confirmed": strconv.Itoa(loss.Confirmed), "orders_unknown": strconv.Itoa(loss.Uncertain),
-		"orders_missing": strconv.Itoa(loss.Missing), "orders_in_database": strconv.Itoa(count)}, err
+	count, _, err := d.Count(ctx, 0)
+	facts["orders_in_database"] = strconv.Itoa(count)
+	return facts, err
 }

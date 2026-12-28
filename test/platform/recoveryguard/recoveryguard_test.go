@@ -13,9 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 func config() Config {
@@ -37,7 +36,7 @@ func root(t *testing.T) string {
 const short = 5 * time.Second
 
 func driver(f *fake) *Driver {
-	fast := host.Normal
+	fast := base.Normal
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 2*time.Minute, 2*time.Minute
 	return &Driver{CLI: f, Class: "simulated", Time: fast, Log: func(string) {}, RemoveDocker: func(string) error { return nil }}
 }
@@ -54,10 +53,8 @@ func safe(t *testing.T, f *fake, d *Driver) {
 		}
 		return nil
 	})
-	for _, s := range append([]string{fakeKey, hunter}, d.secrets...) {
-		if strings.Contains(all, s) {
-			t.Error("a secret is in a command or in the folder")
-		}
+	if strings.Contains(all, fakeKey) || strings.Contains(all, hunter) || d.leaks(all) {
+		t.Error("a secret is in a command or in the folder")
 	}
 	if m := regexp.MustCompile(`(?m)^(apps|storage zones) (undeploy|delete|console|deploy|create).*(foreign1| 11 |production).*$`).FindString(all); m != "" {
 		t.Errorf("a foreign resource is in %q", m)
@@ -70,7 +67,7 @@ func clean(t *testing.T, f *fake, d *Driver) {
 		t.Errorf("left: %q", left)
 	}
 	for _, u := range d.units {
-		if l, err := loadLedger(u.dir); err != nil || !l.Closed {
+		if l, err := base.Load[Record](u.dir); err != nil || !l.Closed {
 			t.Errorf("a ledger is open: %v", err)
 		}
 	}
@@ -247,7 +244,7 @@ func TestKilled(t *testing.T) {
 			d.test(t.Context())
 		}()
 		f.hook = nil
-		d.source.dir, d.guard.dir = filepath.Join(saved, d.source.book.Run), filepath.Join(saved, d.guard.book.Run)
+		d.source.dir, d.guard.dir = filepath.Join(saved, d.source.Book.Run), filepath.Join(saved, d.guard.Book.Run)
 		again := driver(f)
 		for _, u := range []*unit{d.guard, d.source} {
 			if err := again.Cleanup(t.Context(), u.dir); err != nil {
@@ -258,7 +255,7 @@ func TestKilled(t *testing.T) {
 			}
 		}
 		clean(t, f, d)
-		again.Class = reliability.ClassPlatform
+		again.Class = base.ClassPlatform
 		if again.Cleanup(t.Context(), d.source.dir) == nil {
 			t.Error("a simulation used the real CLI")
 		}
@@ -274,7 +271,7 @@ func TestReserve(t *testing.T) {
 		t.Errorf("a run too many: %v", err)
 	}
 	os.WriteFile(filepath.Join(filepath.Dir(dir), ".env"), nil, 0o600)
-	if safeRoot(dir, reliability.ClassPlatform) == nil {
+	if base.SafeRoot(dir, base.ClassPlatform) == nil {
 		t.Error("a folder below .env")
 	}
 	for name, change := range map[string]func(*Config){
@@ -296,9 +293,9 @@ func TestPermitted(t *testing.T) {
 	if err := d.reserve(root(t), config(), 2); err != nil {
 		t.Fatal(err)
 	}
-	a, z := d.source.book.App, d.source.book.Zone
-	a.State, a.ID, a.Pod, z.State, z.ID = reliability.Owned, "SIM1", "pod-1", reliability.Owned, "5001"
-	d.guard.book.App.State = reliability.Creating
+	a, z := d.source.Book.App, d.source.Book.Zone
+	a.State, a.ID, a.Pod, z.State, z.ID = base.Owned, "SIM1", "pod-1", base.Owned, "5001"
+	d.guard.Book.App.State = base.Creating
 	if d.permitted(d.guard, appDir, d.deployArgs()) {
 		t.Error("the guard app can start before the source stopped")
 	}

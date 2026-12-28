@@ -197,4 +197,10 @@ func TestMarks(t *testing.T) {
 			t.Errorf("%s: %q, %q, %v", name, out, code, ok)
 		}
 	}
+	// Without an end, the lines before the cut still count, but never the ones before the begin.
+	for text, want := range map[string]string{"x=1\r\n" + begin + "a=1\r\nb=": "a=1\nb=", "a=1\n": "", "": ""} {
+		if out := m.Partial(Reply{Out: []byte(text)}); out != want {
+			t.Errorf("%q: %q", text, out)
+		}
+	}
 }

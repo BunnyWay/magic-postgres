@@ -20,9 +20,10 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
-	"github.com/BunnyWay/magic-postgres/test/platform/update"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/files"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -240,14 +241,14 @@ func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
 		}
 		out += "Last backup   " + d.label + ", from 2026-12-25T10:00:00Z\nYour request  done at 2026-12-25T10:00:00Z: " + d.label +
 			"\nChanges       0 files wait for S3\nGaps          none\n"
-	case is(update.FactsScript):
+	case is(facts.Script):
 		system := "7"
 		if f.broken == "other database" && d.held {
 			system = "8"
 		}
 		// The driver knows the sum of its rows.
 		out = fmt.Sprintf("build=b\nversion=180001\nsystem_id=%s\ncatalog=1\nstarted=%d\nrows=%d\nsum=%s\nindexes=9\nask_vector=500\nask_postgis=499-500-501\nask_trgm=%s\nask_hstore=500\n",
-			system, d.started().UnixMicro(), d.rows, update.Sum(strings.Split(f.source, "-")[2], d.rows), "99-990-991-992-993-994-995-996-997-998-999")
+			system, d.started().UnixMicro(), d.rows, facts.Sum(strings.Split(f.source, "-")[2], d.rows), "99-990-991-992-993-994-995-996-997-998-999")
 		for _, x := range []string{"amcheck", "vector", "postgis", "pg_trgm", "hstore"} {
 			out += "ext_" + x + "=1.0\n"
 		}
@@ -258,7 +259,7 @@ func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
 		}
 		out = fmt.Sprintf("jobs=1\nlaunch=%s\nbefore=%d\nslept=6\nafter=%d\n", launch, d.ticks, after)
 		d.ticks = after
-	case is(update.ExtensionScript):
+	case is(facts.InstallScript):
 		out = "installed=5\n"
 	case is(jobScript):
 		out = "job=1\n"
@@ -415,7 +416,21 @@ func (f *restoreFake) zone(r *http.Request) (*http.Response, error) {
 
 func restore(f *restoreFake, group string) *Restore {
 	d := driver(f.fake)
-	d.S3 = &http.Client{Transport: roundTrip(f.zone)}
+	d.Connect = func(region base.Place, zone, key string) (*files.Zone, error) {
+		z, err := files.Bunny(region, zone, key)
+		if err == nil {
+			z.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				answer, err := f.zone(r)
+				if err == nil { // The shared check also wants the name of the zone.
+					text, _ := io.ReadAll(answer.Body)
+					named := strings.Replace(string(text), "<ListBucketResult>", "<ListBucketResult><Name>"+zone+"</Name>", 1)
+					answer.Body = io.NopCloser(strings.NewReader(named))
+				}
+				return answer, err
+			})
+		}
+		return z, err
+	}
 	f.interrupted = group == groupInterrupted && f.broken != "too fast"
 	return &Restore{Driver: d, Group: group, Files: 250}
 }
@@ -541,7 +556,7 @@ func TestRestoreKilled(t *testing.T) {
 			}
 			f.hook = nil
 			for _, u := range r.units {
-				u.dir = filepath.Join(saved, group, u.book.Run)
+				u.dir = filepath.Join(saved, group, u.Book.Run)
 			}
 			if err := driver(f.fake).CleanupAll(t.Context(), saved); err != nil {
 				t.Errorf("%s %d: %v", group, at, err)
@@ -583,7 +598,7 @@ func TestLoadTimes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		i := slices.IndexFunc(s.Passed, func(s reliability.Step) bool { return strings.Contains(s.Name, "restart the source") })
+		i := slices.IndexFunc(s.Passed, func(s base.Step) bool { return strings.Contains(s.Name, "restart the source") })
 		first, restart := s.Passed[i-1].Facts, s.Passed[i].Facts
 		if got := [2]string{first["archive_seconds"], restart["archive_seconds"]}; got != want || restart["stop_seconds"] != "3.5" {
 			t.Errorf("%s: %v %v", broken, first, restart)
@@ -598,7 +613,7 @@ func TestRestoreCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := r.guard
-	u.env, u.book.App.State, u.book.App.ID = named("p"), "owned", "SIM2"
+	u.env, u.Book.App.State, u.Book.App.ID = named("p"), "owned", "SIM2"
 	for _, args := range [][]string{r.approveArgs(u), r.restartArgs(u), r.stopArgs(u)} {
 		if r.permitted(u, emptyDir, args) {
 			t.Errorf("permitted without an approval: %q", args)
@@ -611,7 +626,7 @@ func TestRestoreCommands(t *testing.T) {
 	}
 	// Two apps with one backup name never work at the same time.
 	third := r.units[2]
-	third.env, third.book.App.State, r.source.stopped = named("p"), "creating", true
+	third.env, third.Book.App.State, r.source.stopped = named("p"), "creating", true
 	if r.permitted(third, appDir, r.deployArgs()) {
 		t.Error("a second app can start in the same place")
 	}
@@ -620,7 +635,7 @@ func TestRestoreCommands(t *testing.T) {
 		t.Error("the third app cannot start")
 	}
 	for _, s := range []string{firstScript, jobScript, ticksScript, momentScript, backupScript, filesScript(filesOne),
-		update.FactsScript, update.ExtensionScript, update.WriteScript("0123abcd", 1, 1500)} {
+		facts.Script, facts.InstallScript, facts.WriteScript("0123abcd", 1, 1500)} {
 		if n := len(framed(s)); n > 2400 || strings.Contains(s, "\n") {
 			t.Errorf("%d bytes: %.60s", n, s)
 		}
@@ -629,12 +644,12 @@ func TestRestoreCommands(t *testing.T) {
 	line := "[magic] - The setting is " + approvalName + "=SIM2/p/" + strings.Repeat("A", 26)
 	for text, want := range map[string]string{line: "SIM2/p/" + strings.Repeat("A", 26), strings.ToLower(line): "", line + "B": ""} {
 		answer, _ := json.Marshal(object{"items": []object{{"message": text}}})
-		if got, err := host.LogApproval(answer, "SIM2", "p"); got != want || err != nil {
+		if got, err := applog.Approval(answer, "SIM2", "p"); got != want || err != nil {
 			t.Errorf("%q %v", got, err)
 		}
 	}
 	answer, _ := json.Marshal(object{"items": []object{{"a": line}, {"a": strings.Replace(line, "AAA", "BBB", 1)}}})
-	if _, err := host.LogApproval(answer, "SIM2", "p"); err == nil {
+	if _, err := applog.Approval(answer, "SIM2", "p"); err == nil {
 		t.Error("two approvals")
 	}
 }

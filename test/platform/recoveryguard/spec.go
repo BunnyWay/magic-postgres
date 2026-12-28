@@ -5,23 +5,14 @@
 package recoveryguard
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"errors"
+	"cmp"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
 // Config is what the operator selects. It has no field for a secret.
@@ -40,17 +31,13 @@ const (
 	volumeName = "postgres-data"
 	volumeGB   = 1
 	maxMinutes = 45
-	// maxOpen is how many open runs reliability permits in one folder. Each app of this
-	// package is one of them.
-	maxOpen = 3
 
-	ledgerFile = "ledger.json"
-	emptyDir   = "empty"
-	privateDir = "private"
-	appDir     = privateDir + "/app"
-	keyDir     = privateDir + "/key"
+	emptyDir   = base.EmptyDir
+	privateDir = base.PrivateDir
+	appDir     = base.AppDir
+	keyDir     = base.KeyDir
 	// ResultFile is the result, in the folder of the source.
-	ResultFile = "evidence/recoveryguard.json"
+	ResultFile = base.EvidenceDir + "/recoveryguard.json"
 )
 
 // idle keeps the container of the guard app alive without a start of the image. It is
@@ -66,16 +53,15 @@ var NotProven = []string{
 	"A real outage of Bunny Storage. The run closes the name of S3 only in its own container.",
 }
 
-// parts splits the run into one ledger of the package reliability for each app, because
-// one ledger has only one app. So its proven cleanup works for all. The first one is the
-// source, and has the zone.
-func (c Config) parts(apps int) []reliability.Config {
-	list := make([]reliability.Config, apps)
+// parts splits the run into one ledger for each app, because one ledger has only one app. So the
+// proven cleanup of the base works for all. The first one is the source, and has the zone.
+func (c Config) parts(apps int) []Record {
+	list := make([]Record, apps)
 	for i := range list {
-		list[i] = reliability.Config{Track: reliability.Persistence, Profile: c.Profile, Image: c.Image, Registry: c.Registry, Region: c.Region,
+		list[i] = Record{Track: persistence, Profile: c.Profile, Image: c.Image, Registry: c.Registry, Region: c.Region,
 			Minutes: c.Minutes, Allowance: c.Allowance / float64(apps)}
 	}
-	list[0].Track = reliability.S3Outage
+	list[0].Track = withZone
 	return list
 }
 
@@ -90,7 +76,67 @@ func (c Config) Check() error {
 	return c.parts(1)[0].Check()
 }
 
-func (c Config) target(r reliability.Resource) platform.Target {
+func (c Config) target(r base.Resource) platform.Target {
+	return c.parts(1)[0].target(r)
+}
+
+// The names of the two tracks are the ones of the tool reliability, because each cleanup must read
+// the ledgers of the other tool.
+const (
+	persistence = "persistence"
+	withZone    = "s3-outage"
+)
+
+// tracks has what a run of each track can own. The command nativestart cleanup also ends the runs of
+// the tools reliability and update.
+var tracks = map[string]base.Parts{
+	persistence:    {},
+	withZone:       {Zone: true},
+	"sidecar":      {},
+	"soak":         {Zone: true, Hook: true},
+	"no-volume":    {Bare: true},
+	"wrong-folder": {Bare: true, Other: "other-data"},
+	"events":       {Zone: true, Hook: true},
+	"moves":        {},
+}
+
+// Record is the configuration in a ledger. Its form never changes.
+type Record struct {
+	Track          string     `json:"track"`
+	Profile        string     `json:"profile"`
+	Image          string     `json:"image"`
+	Registry       string     `json:"registry"`
+	PublicRegistry string     `json:"public_registry,omitzero"`
+	Region         base.Place `json:"region,omitzero"`
+	Minutes        int        `json:"minutes"`
+	Load           int        `json:"load_minutes,omitzero"`
+	Allowance      float64    `json:"allowance_usd"`
+	// Outside is only in older ledgers. Nothing reads the value.
+	Outside *float64 `json:"outside_usd,omitzero"`
+}
+
+// Check refuses a ledger that no tool wrote. The limits of the other tools are in these tools.
+func (c Record) Check() error {
+	if _, ok := tracks[c.Track]; !ok {
+		return platform.Plain("the ledger has an unknown track")
+	}
+	if c.Minutes < 1 || !(c.Allowance > 0 && c.Allowance <= 5) {
+		return platform.Plain("the test needs a limit of at least 1 minute, and an allowance above 0, and 5 USD at most")
+	}
+	return cmp.Or(c.Region.Check(), c.target(base.Resource{ID: "check", Name: "check"}).Check())
+}
+
+// Account is the profile of the CLI.
+func (c Record) Account() string { return c.Profile }
+
+// Parts has the resources of a run.
+func (c Record) Parts() base.Parts {
+	p := tracks[c.Track]
+	p.App, p.Volume, p.Region = c.Track, volumeName, c.Region
+	return p
+}
+
+func (c Record) target(r base.Resource) platform.Target {
 	return platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.Region.Code(), Pod: r.Pod,
 		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
 		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: volumeGB}}
@@ -98,8 +144,8 @@ func (c Config) target(r reliability.Resource) platform.Target {
 
 // unit is one app with its folder and its ledger. The source also has the zone.
 type unit struct {
-	dir  string
-	book *reliability.Ledger
+	*base.Session[Record]
+	dir string
 	// env has the settings of the app that the other apps do not have. Nil is the backup
 	// name of the run, and no approval.
 	env map[string]string
@@ -111,170 +157,63 @@ type unit struct {
 	stopped  bool
 	approval string
 	// found gets the app after each good look at it. Nil is no function.
-	found func(reliability.Resource)
+	found func(base.Resource)
 }
 
-func (u *unit) save() error { return save(filepath.Join(u.dir, ledgerFile), u.book) }
-
-// newUnit uses the exact names of the package reliability: its cleanup accepts no others.
-func newUnit(root, run, class string, c reliability.Config) *unit {
-	l := &reliability.Ledger{Run: run, Class: class, Config: c, Began: time.Now().UTC(),
-		App: &reliability.Resource{Kind: platform.App, Name: "mpg-rel-" + run + "-" + string(c.Track), State: reliability.Planned}}
-	if c.Track == reliability.S3Outage {
-		zone, _ := c.Region.New() // Without a region, no command can create the zone.
-		l.Zone = &reliability.Resource{Kind: platform.Zone, Name: "mpg-rel-" + run + "-s3", Region: zone, State: reliability.Planned}
-	}
-	return &unit{dir: filepath.Join(root, run), book: l}
-}
-
-var runName = regexp.MustCompile(`^[0-9a-f]{8}\z`)
-
-func loadLedger(dir string) (*reliability.Ledger, error) {
-	var l reliability.Ledger
-	text, err := os.ReadFile(filepath.Join(dir, ledgerFile))
-	if err != nil || json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || l.App == nil || !(l.Config.Allowance > 0) {
-		return nil, platform.Plain("the ledger is missing or damaged: " + filepath.Base(dir))
-	}
-	return &l, nil
-}
-
-// ledgers returns the ledgers of all runs in root, with their folders.
-func ledgers(root string) (map[string]*reliability.Ledger, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, platform.Plain("the root folder is not readable")
-	}
-	list := map[string]*reliability.Ledger{}
-	for _, e := range entries {
-		if e.Name() == "lock" || Groups[e.Name()] > 0 || !e.IsDir() && !runName.MatchString(e.Name()) {
-			continue
+// open begins to work with the folder of a run.
+func (d *Driver) open(dir string, book *base.Ledger[Record]) *unit {
+	u := &unit{dir: dir}
+	permit := func(dir string, args []string) error {
+		if d.leaks(strings.Join(args, "\x00")) {
+			return stop("a secret must not be in a command")
 		}
-		dir := filepath.Join(root, e.Name())
-		if list[dir], err = loadLedger(dir); err != nil {
-			return nil, err // An unknown run can be open.
+		if !d.permitted(u, dir, args) {
+			return stop("the command is not permitted at this moment of the run")
 		}
+		return nil
 	}
-	return list, nil
+	u.Session = &base.Session[Record]{Runner: base.Runner{CLI: d.CLI, Dir: dir, Permit: permit, Log: d.Log},
+		Book: book, Class: d.Class, Time: d.Time, Shape: base.Recorded}
+	return u
 }
 
 // reserve makes the folders of all apps before anything exists on the platform.
 func (d *Driver) reserve(root string, c Config, apps int) error {
-	if err := safeRoot(root, d.Class); err != nil {
-		return err
-	}
-	unlock, err := lock(filepath.Join(root, "lock"))
+	books, err := base.ReserveAll(root, d.Class, GroupNames, c.parts(apps)...)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	old, err := ledgers(root)
-	if err != nil {
-		return err
+	d.config = c
+	d.use(root, books)
+	return nil
+}
+
+func (d *Driver) use(root string, books []*base.Ledger[Record]) {
+	d.units = nil
+	for _, l := range books {
+		d.units = append(d.units, d.open(filepath.Join(root, l.Run), l))
 	}
-	open := 0
-	for _, l := range old {
-		if !l.Closed {
-			open++
-		}
-	}
-	if open+apps > maxOpen {
-		return platform.Plain(fmt.Sprintf("%d runs are open in this folder, and this run needs %d of %d places", open, apps, maxOpen))
-	}
-	d.config, d.units = c, nil
-	for _, part := range c.parts(apps) {
-		u := newUnit(root, randomHex(4), d.Class, part)
-		if err := os.Mkdir(u.dir, 0o700); err != nil {
-			return err
-		}
-		for _, name := range []string{emptyDir, "evidence", privateDir} {
-			if err := os.Mkdir(filepath.Join(u.dir, name), 0o700); err != nil {
-				return err
-			}
-		}
-		if err := u.save(); err != nil {
-			return err
-		}
-		d.units = append(d.units, u)
-	}
-	d.source = d.units[0]
-	if apps > 1 {
+	if d.source = d.units[0]; len(books) > 1 {
 		d.guard = d.units[1]
 	}
-	return nil
 }
 
-// safeRoot refuses a folder in a repository, and one below settings of the CLI: the
-// CLI looks there too, and could change a foreign app.
-func safeRoot(root, class string) error {
-	info, err := os.Lstat(root)
-	if !filepath.IsAbs(root) || err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-		return platform.Plain("the root folder needs an absolute path, must exist, and needs the mode 700")
+// dry returns the driver of a dry run. The runs have the names RUN1, RUN2, and so on.
+func dry(c Config, apps int) *Driver {
+	d := &Driver{config: c}
+	var books []*base.Ledger[Record]
+	for i, p := range c.parts(apps) {
+		books = append(books, base.NewLedger(p, fmt.Sprintf("RUN%d", i+1), ""))
 	}
-	for up := filepath.Clean(root); class == reliability.ClassPlatform; up = filepath.Dir(up) {
-		for _, name := range []string{".git", ".env", ".bunny", "bunny.jsonc"} {
-			if _, err := os.Lstat(filepath.Join(up, name)); !os.IsNotExist(err) {
-				return platform.Plain("the root folder, or one above it, has " + name)
-			}
-		}
-		if up == filepath.Dir(up) {
-			break
-		}
-	}
-	return nil
-}
-
-func lock(path string) (unlock func(), err error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, platform.Plain("a folder is not usable")
-	}
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		f.Close()
-		return nil, platform.Plain("a different process uses this folder. Try again")
-	}
-	return func() {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		f.Close()
-	}, nil
-}
-
-// save replaces a file, so that a crash leaves the old or the new one.
-func save(path string, v any) error {
-	text, err := json.Marshal(v, jsontext.WithIndent("  "), json.Deterministic(true))
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".new-") // It has the mode 600.
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(append(text, '\n'))
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	folder, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(folder.Sync(), folder.Close())
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+	d.use("", books)
+	return d
 }
 
 // secretNames are the lines in .env. bunny.jsonc has only these names.
 var secretNames = []string{"SECRET_POSTGRES_PASSWORD", "SECRET_BACKUP_PASSPHRASE", "SECRET_S3_SECRET_KEY"}
 
 // settings returns bunny.jsonc. more has the settings that are not the same in all apps.
-// An empty value is no setting. The name of the app comes first, because the guard
-// of the test host reads it there.
+// An empty value is no setting.
 func (c Config) settings(app, endpoint, zone string, more map[string]string, command []string) ([]byte, error) {
 	type object = map[string]any
 	env := map[string]string{"POSTGRES_PASSWORD": secretNames[0], "BACKUPS": "on", "BACKUP_PASSPHRASE": secretNames[1],
@@ -286,14 +225,7 @@ func (c Config) settings(app, endpoint, zone string, more map[string]string, com
 	if command != nil {
 		container["command"] = command
 	}
-	type body struct {
-		Name       string   `json:"name"`
-		Regions    []string `json:"regions"`
-		Scaling    object   `json:"scaling"`
-		Containers object   `json:"containers"`
-	}
-	return json.Marshal(object{"version": "2026-05-11", "app": body{app, []string{string(c.Region)}, object{"min": 1, "max": 1}, object{database: container}}},
-		jsontext.WithIndent("  "), json.Deterministic(true))
+	return base.Settings(app, c.Region, object{database: container})
 }
 
 func placeName(run string) string { return "guard-" + run }
@@ -306,16 +238,16 @@ func Plan(c Config) (string, error) {
 	if err := c.Check(); err != nil {
 		return "", err
 	}
-	part := c.parts(2)
-	source, guard := newUnit("", "RUN1", "", part[0]), newUnit("", "RUN2", "", part[1])
-	text, err := c.settings(guard.book.App.Name, source.book.Zone.Region.S3Host(), source.book.Zone.Name, named(placeName("RUN1")), idle)
+	d := dry(c, 2)
+	source, guard := d.source, d.guard
+	text, err := c.settings(guard.Book.App.Name, source.Book.Zone.Region.S3Host(), source.Book.Zone.Name, named(placeName("RUN1")), idle)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run. Nothing starts, and nothing is saved. RUN1 and RUN2 are random texts.\n\nOwned by the run:\n")
 	fmt.Fprintf(&b, "- zone %s in %s\n- app  %s (source, stops before the next app exists)\n- app  %s (guard, new volume)\n\nCases in the guard app:\n",
-		source.book.Zone.Name, source.book.Zone.Region, source.book.App.Name, guard.book.App.Name)
+		source.Book.Zone.Name, source.Book.Zone.Region, source.Book.App.Name, guard.Book.App.Name)
 	for _, x := range cases("RUN1") {
 		fmt.Fprintf(&b, "- %s: %s\n", x.name, x.expect)
 	}

@@ -17,7 +17,8 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/retention"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/files"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/history"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -26,9 +27,9 @@ import (
 func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 	f, volume := newFake(), []byte("volume")
 	var (
-		store   *s3.Server
-		history retention.Fixture
-		log     string
+		store *s3.Server
+		made  history.Fixture
+		log   string
 	)
 	f.hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
@@ -42,39 +43,39 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 	}
 	f.logs = func(*fakeApp) string { return log }
 	f.exec = func(a *fakeApp, script string) (string, int) {
-		if script != framed(fillScript()) || a.db.Env["BACKUP_NAME"] != history.Name || a.db.Env["BACKUP_PASSPHRASE"] != "" {
+		if script != framed(fillScript()) || a.db.Env["BACKUP_NAME"] != made.Name || a.db.Env["BACKUP_PASSPHRASE"] != "" {
 			return hunter, 1
 		}
-		got, _ := store.Read(retention.VolumeKey)
+		got, _ := store.Read(history.VolumeKey)
 		sum := sha256.Sum256(got)
 		say := func(m message.Message, details ...string) { log += m.Text(details...) }
 		say(message.Ready)
-		s, err := history.Select(time.Now())
+		s, err := made.Select(time.Now())
 		if err != nil {
 			t.Error(err)
 		}
-		store.Write(history.Root()+"archive/main/19-1/0000000100000000/0000000100000000000000FF-"+strings.Repeat("b", 40)+".gz", []byte("new"))
+		store.Write(made.Root()+"archive/main/19-1/0000000100000000/0000000100000000000000FF-"+strings.Repeat("b", 40)+".gz", []byte("new"))
 		switch broken {
 		case "refuses", "refuses, and changes":
 			if broken != "refuses" {
-				store.Write(history.Root()+s.Keep[5].Key, []byte("changed"))
+				store.Write(made.Root()+s.Keep[5].Key, []byte("changed"))
 			}
 			say(message.BackupsKept, "The reason: the backup tool did not confirm the backups that stay: S3 does not answer.")
 			return fmt.Sprintf("%s\nsum=%x\n@guard exit=0\n", begin, sum), 0
 		case "kept file changed":
-			store.Write(history.Root()+s.Keep[5].Key, []byte("changed"))
+			store.Write(made.Root()+s.Keep[5].Key, []byte("changed"))
 		case "kept file gone":
-			store.Delete(history.Root() + s.Keep[5].Key)
+			store.Delete(made.Root() + s.Keep[5].Key)
 		case "damage":
 			say(message.DeletionWrong)
 		case "volume cut":
 			sum = sha256.Sum256(got[1:])
 		case "old backup returns":
-			store.Write(history.Root()+"backup/main/"+s.Old[0]+"/new", []byte("x"))
+			store.Write(made.Root()+"backup/main/"+s.Old[0]+"/new", []byte("x"))
 		}
 		for i, o := range s.Delete {
 			if i > 0 || broken != "old file stays" {
-				store.Delete(history.Root() + o.Key)
+				store.Delete(made.Root() + o.Key)
 			}
 		}
 		for _, label := range s.Old {
@@ -89,16 +90,16 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 		d.Time.Ready = short
 	}
 	r := &Restore{Driver: d, Group: groupDeletion, Files: 1}
-	r.Connect = func(region base.Place, zone, key string) (*retention.Zone, error) {
+	r.Connect = func(region base.Place, zone, key string) (*files.Zone, error) {
 		if region != f.place {
 			t.Errorf("the tool looks for the zone in %s, and it is in %s", region, f.place)
 		}
-		return retention.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
+		return files.Local(fmt.Sprintf("127.0.0.1:%d", store.Port), zone, key, s3.Region, store.CA)
 	}
 	r.Test = func(ctx context.Context, name string, _ ...string) (string, error) {
 		if name == "TestMoments" {
 			out := ""
-			for i, m := range retention.MomentNames {
+			for i, m := range history.MomentNames {
 				if i > 0 || broken != "moment missing" {
 					out += "    --- PASS: TestMoments/" + strings.ReplaceAll(m, " ", "_") + " (1.00s)\n"
 				}
@@ -106,12 +107,12 @@ func deletionRun(t *testing.T, broken string) (*fake, *Restore) {
 			return out, ctx.Err()
 		}
 		var content map[string][]byte
-		history, content = retention.Example(time.Now())
+		made, content = history.Example(time.Now())
 		dir := filepath.Join(r.source.dir, historyDir)
-		if err := history.Save(dir, content); err != nil {
+		if err := made.Save(dir, content); err != nil {
 			return "", err
 		}
-		return "", os.WriteFile(filepath.Join(dir, retention.VolumeKey), volume, 0o600)
+		return "", os.WriteFile(filepath.Join(dir, history.VolumeKey), volume, 0o600)
 	}
 	return f, r
 }
@@ -160,7 +161,7 @@ func TestDeletionKilled(t *testing.T) {
 	}()
 	d, calls, bad := driver(newFake()), []string{}, errors.New("no answer")
 	d.RemoveDocker = func(run string) error { calls = append(calls, run); return bad }
-	free, err := lock(filepath.Join(r.source.dir, "lock"))
+	free, err := base.Lock(r.source.dir, "busy")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +178,7 @@ func TestDeletionKilled(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if run := r.source.book.Run; !slices.Equal(calls, []string{run, run}) {
+	if run := r.source.Book.Run; !slices.Equal(calls, []string{run, run}) {
 		t.Errorf("calls %q for the run %s", calls, run)
 	}
 }

@@ -212,10 +212,15 @@ func (s *Session[C]) StopApp(ctx context.Context) error {
 			return sent
 		}
 	}
-	if err := s.in(ctx, s.Time.Ready, "complete stop", func() error { return s.stopped(ctx, s.Book.App) }); err != nil {
+	if err := s.Stopped(ctx); err != nil {
 		return errors.Join(sent, err)
 	}
 	return nil
+}
+
+// Stopped is the proof of StopApp, for a tool that sends the stop itself.
+func (s *Session[C]) Stopped(ctx context.Context) error {
+	return s.in(ctx, s.Time.Ready, "complete stop", func() error { return s.stopped(ctx, s.Book.App) })
 }
 
 func (s *Session[C]) stopped(ctx context.Context, r *Resource) error {
@@ -248,10 +253,7 @@ func (s *Session[C]) stopped(ctx context.Context, r *Resource) error {
 	return nil
 }
 
-// StartApp deploys the stopped app again with args, in the folder of the first deployment. The
-// CLI must know the app there: without its ID in the folder, a deployment could create a new app,
-// or change a different one.
-// change changes the settings before the start, or does nothing. live proves the exact app.
+// StartApp starts the stopped app again with Redeploy. live proves the exact app.
 func (s *Session[C]) StartApp(ctx context.Context, args []string, change func() error, live func() error) error {
 	app := s.Book.App
 	if err := s.Until(ctx, s.Time.Ready, "answer about the stopped app", func() (bool, error) {
@@ -263,30 +265,10 @@ func (s *Session[C]) StartApp(ctx context.Context, args []string, change func() 
 	}); err != nil {
 		return err
 	}
-	// The CLI deploys to the app in the field id. The ID at a different place proves nothing.
-	var link struct {
-		ID string `json:"id"`
-	}
-	text, err := os.ReadFile(filepath.Join(s.Dir, LinkFile))
-	if err != nil || json.Unmarshal(text, &link) != nil || link.ID != app.ID {
-		return Stop("BLOCKED: the CLI did not save the ID of the app in its folder, so a start could create a second app")
-	}
-	s.Book.StartAsked = time.Now().UTC()
-	if err := s.Save(); err != nil {
+	// After a lost answer, the exact app decides.
+	sent, err := s.Redeploy(ctx, args, change)
+	if err != nil {
 		return err
-	}
-	if err := change(); err != nil {
-		return err
-	}
-	// Nobody sends the start a second time. After a lost answer, the exact app decides.
-	sent := s.change(ctx, AppDir, args)
-	if _, ok := errors.AsType[Fatal](sent); ok {
-		return sent
-	}
-	if s.Book.Started = sent == nil; s.Book.Started {
-		if err := s.Save(); err != nil {
-			return err
-		}
 	}
 	if err := s.Until(ctx, s.Time.Ready, "ready app after the start", func() (bool, error) { return true, live() }); err != nil {
 		return errors.Join(sent, err)
@@ -296,6 +278,37 @@ func (s *Session[C]) StartApp(ctx context.Context, args []string, change func() 
 	}
 	s.Book.Started = true
 	return s.Save()
+}
+
+// Redeploy deploys a stopped app one more time with args, in the folder of the first deployment. The
+// CLI must know the app there: without its ID in the folder, a deployment could create a new app,
+// or change a different one.
+// change changes the settings before the start, or does nothing. sent is the answer of the CLI: after
+// an error there, the app can still start, and nobody sends the start a second time.
+func (s *Session[C]) Redeploy(ctx context.Context, args []string, change func() error) (sent, err error) {
+	// The CLI deploys to the app in the field id. The ID at a different place proves nothing.
+	var link struct {
+		ID string `json:"id"`
+	}
+	text, err := os.ReadFile(filepath.Join(s.Dir, LinkFile))
+	if err != nil || json.Unmarshal(text, &link) != nil || link.ID != s.Book.App.ID {
+		return nil, Stop("BLOCKED: the CLI did not save the ID of the app in its folder, so a start could create a second app")
+	}
+	s.Book.StartAsked, s.Book.Started = time.Now().UTC(), false // It can be the second start.
+	if err := s.Save(); err != nil {
+		return nil, err
+	}
+	if err := change(); err != nil {
+		return nil, err
+	}
+	sent = s.change(ctx, AppDir, args)
+	if _, ok := errors.AsType[Fatal](sent); ok {
+		return nil, sent
+	}
+	if s.Book.Started = sent == nil; s.Book.Started {
+		err = s.Save()
+	}
+	return sent, err
 }
 
 // NewZone creates the zone of the run, proves that no public address leads to it, and returns

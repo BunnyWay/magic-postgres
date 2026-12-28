@@ -17,10 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/recoveryguard"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
 const usage = `nativestart plan -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-minutes 30]
@@ -62,7 +61,7 @@ func run(args []string, out, problems io.Writer) int {
 		return 1
 	}
 	var c recoveryguard.Config
-	var cli host.Process
+	var cli base.Process
 	var root, group, repo string
 	files, groups, minutes := 0, recoveryguard.GroupNames, 30
 	if restore {
@@ -112,19 +111,19 @@ func run(args []string, out, problems io.Writer) int {
 	// The signals stay caught during the cleanup.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	driver := func(prefix string, time host.Timing) *recoveryguard.Driver {
-		return &recoveryguard.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: time,
+	driver := func(prefix string, time base.Timing) *recoveryguard.Driver {
+		return &recoveryguard.Driver{CLI: cli, Class: base.ClassPlatform, Time: time,
 			Log: func(s string) { fmt.Fprintln(out, prefix+s) }}
 	}
 	switch args[0] {
 	case "cleanup":
-		if err := driver("", host.Normal).CleanupAll(ctx, root); err != nil {
+		if err := driver("", base.Normal).CleanupAll(ctx, root); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(out, "cleanup=complete")
 		return 0
 	case "restore":
-		fine := host.Normal
+		fine := base.Normal
 		fine.Poll = 5 * time.Second // The times to the first query depend on it.
 		results, err := recoveryguard.RunGroups(ctx, root, c, groups, func(group string) *recoveryguard.Restore {
 			return &recoveryguard.Restore{Driver: driver("["+group+"] ", fine), Group: group, Files: files, Repo: repo}
@@ -137,7 +136,7 @@ func run(args []string, out, problems io.Writer) int {
 		}
 		return 0
 	}
-	s, err := recoveryguard.Native{Driver: driver("", host.Normal)}.Run(ctx, root, c)
+	s, err := recoveryguard.Native{Driver: driver("", base.Normal)}.Run(ctx, root, c)
 	if err != nil {
 		return fail(err)
 	}

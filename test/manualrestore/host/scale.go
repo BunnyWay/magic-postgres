@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
@@ -88,7 +89,7 @@ var (
 	calmFiles = regexp.MustCompile(`(?m)^Changes +[0-9]+ files wait for S3\s*$`)
 	noGaps    = regexp.MustCompile(`(?m)^Gaps +none\s*$`)
 	// logWords are the only words that the driver looks for in the log of the copy.
-	logWords = []string{codeCreating, codeReady, codeBegins, codeRestored, codeNeeded, AnyRefusal, ApprovalName, "setting"}
+	logWords = []string{codeCreating, codeReady, codeBegins, codeRestored, codeNeeded, applog.AnyRefusal, applog.ApprovalName, "setting"}
 )
 
 func (c Config) full() bool { return c.Scale != nil && c.Scale.Full }
@@ -162,7 +163,7 @@ func (c Config) scalePlan() string {
 	fmt.Fprintf(&b, "Large run, only with the normal ways of the image:\n- data: %v in %d chunks, and %d of them while the backup runs\n- volumes: 2 with %d GB\n"+
 		"- backup: by the schedule of the image, after the load\n- loss: the app and its volume are deleted\n- restore: by the image, with %s\n"+
 		"- time: at most %v hours, and then %v hours for the cleanup, so %v hours together\n",
-		l.Size(), l.Chunks, l.Chunks-head, c.GB, ApprovalName, c.Scale.MaxHours, cleanup.Hours(), c.Scale.MaxHours+cleanup.Hours())
+		l.Size(), l.Chunks, l.Chunks-head, c.GB, applog.ApprovalName, c.Scale.MaxHours, cleanup.Hours(), c.Scale.MaxHours+cleanup.Hours())
 	if e := c.Scale.Estimate(); e.Cost != nil {
 		fmt.Fprintf(&b, "- estimated cost: at most %.2f USD (%s), never measured\n", *e.Cost, e.Basis)
 	}
@@ -758,7 +759,7 @@ func (d *Driver) search(ctx context.Context, r *Resource, word string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	return LogCodes(reply, word)
+	return applog.Codes(reply, word)
 }
 
 func (d *Driver) logs(ctx context.Context, r *Resource, word string) ([]byte, error) {
@@ -772,7 +773,7 @@ func (d *Driver) logs(ctx context.Context, r *Resource, word string) ([]byte, er
 
 // refusedBy is a final error if the image refused for a reason that is not the approval.
 func (l *large) refusedBy(ctx context.Context, r *Resource) error {
-	found, err := l.d.search(ctx, r, AnyRefusal)
+	found, err := l.d.search(ctx, r, applog.AnyRefusal)
 	if err != nil {
 		return err
 	}
@@ -803,7 +804,7 @@ func (l *large) replace(ctx context.Context, r *Resource) error {
 func (l *large) approve(ctx context.Context, r *Resource) (err error) {
 	defer func() { err = inRestore(err) }()
 	d, place := l.d, l.d.book.Source.ID
-	if slices.Contains(d.book.Sent, ApprovalName) {
+	if slices.Contains(d.book.Sent, applog.ApprovalName) {
 		return nil // The log tells if it arrived.
 	}
 	d.say("The empty volume must refuse, and show the approval")
@@ -822,12 +823,12 @@ func (l *large) approve(ctx context.Context, r *Resource) (err error) {
 		if found, err := d.search(ctx, r, codeNeeded); err != nil || found[codeNeeded] == 0 {
 			return false, err
 		}
-		for _, word := range []string{ApprovalName, "setting"} { // A search can split the name.
+		for _, word := range []string{applog.ApprovalName, "setting"} { // A search can split the name.
 			answer, err := d.logs(ctx, r, word)
 			if err == nil {
-				value, err = LogApproval(answer, r.ID, place)
+				value, err = applog.Approval(answer, r.ID, place)
 			}
-			if errors.Is(err, ErrOtherApproval) {
+			if errors.Is(err, applog.ErrOtherApproval) {
 				return false, fatal{Err: err}
 			}
 			if err != nil || value != "" {
@@ -850,7 +851,7 @@ func (l *large) approve(ctx context.Context, r *Resource) (err error) {
 		return err
 	}
 	l.saved.Approved = time.Now().UTC()
-	if err := errors.Join(l.save(), l.sends(ctx, ApprovalName)); err != nil {
+	if err := errors.Join(l.save(), l.sends(ctx, applog.ApprovalName)); err != nil {
 		return err
 	}
 	if l.failed = d.change(ctx, emptyDir, approveArgs(d.Config.Profile, r, value)); l.failed != nil {

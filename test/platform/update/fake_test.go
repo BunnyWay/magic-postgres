@@ -236,7 +236,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 			rows = "6 rows and a different one"
 		}
 		out = fmt.Sprintf("kept=%d\nsum=%s\n", kept, contentOf(rows))
-	case strings.Contains(script, ExtensionScript):
+	case strings.Contains(script, facts.InstallScript):
 		out = "installed=5\n"
 	case m != nil:
 		a.run = m[1]
@@ -253,7 +253,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		if f.Broken("no app after the change") {
 			out = "downtime_us=none\n"
 		}
-	case strings.Contains(script, FactsScript):
+	case strings.Contains(script, facts.Script):
 		running, starts := a.image(database), a.starts
 		if a.old > 0 {
 			a.old--
@@ -269,7 +269,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 			return map[bool]string{true: bad, false: good}[f.Broken(fault)]
 		}
 		out = fmt.Sprintf("container=%d\nbuild=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", fakeStart.Unix()+int64(60*starts), contentOf(running),
-			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, Sum(a.run, a.rows))
+			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, facts.Sum(a.run, a.rows))
 		for _, name := range facts.Extensions {
 			out += name + "=" + pick("extension version", "2.0", "1.0") + "\n"
 		}
