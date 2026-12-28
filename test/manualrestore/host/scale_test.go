@@ -230,6 +230,32 @@ func TestScaleFast(t *testing.T) {
 	}
 }
 
+// TestScaleBusy has a platform that shows an app with new settings late as active. The first look at
+// the free space does not wait for it, but the next step does.
+func TestScaleBusy(t *testing.T) {
+	host.SkipSlow(t)
+	t.Parallel()
+	p, d := startLarge(t, fake.Large())
+	p.Set(func(p *fake.Platform) { p.Faults.Busy = 8 })
+	s, err := d.Run(t.Context())
+	good(t, d, s, err)
+	for _, c := range []struct{ change, id, next string }{{"apps env push", "SIM2", " -v n=1 "}, {"apps env set", "SIM3", "search=MP407"}} {
+		calls, shows, look := p.Calls(), 0, 0
+		for _, call := range calls[slices.IndexFunc(calls, func(call string) bool { return strings.Contains(call, c.change) }):] {
+			if strings.Contains(call, "apps show --id "+c.id) {
+				shows++
+			} else if look == 0 && strings.Contains(call, "df --output") {
+				look = shows
+			} else if strings.Contains(call, c.next) {
+				break
+			}
+		}
+		if look != 1 || shows <= 8 {
+			t.Errorf("%s: the first look came after %d answers, and the next step after %d", c.change, look, shows)
+		}
+	}
+}
+
 // TestScaleParts damages one part of a long output. The sum shows it, and a new read
 // repairs it.
 func TestScaleParts(t *testing.T) {

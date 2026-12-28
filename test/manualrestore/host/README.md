@@ -159,7 +159,7 @@ Then it goes on with the first step without a saved result:
 | `cleanup` | Continues: completes only the cleanup, with the known version of the CLI |
 
 - **No job starts again.** With `absent` or `lost`, the run fails. A run that fails names the step, and cleans up.
-- **A new container needs a look in 140 seconds.** Its small program for the free space starts with the first look. So the run fails if the driver is dead for longer directly after `backups on` or the approval.
+- **A new container needs a look in 140 seconds.** Its small program for the free space starts with the first look. This look does not wait until the platform shows the app as active. So the run fails if the driver is dead for longer directly after `backups on` or the approval.
 - **Evidence:** `continued` counts the new drivers, and `continued_in` has the step of each one. All checks stay the same. Without a driver, no order goes out, and `not_proven` says for how long.
 
 ### Result

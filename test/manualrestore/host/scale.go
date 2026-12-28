@@ -554,15 +554,18 @@ func (l *large) protect(ctx context.Context, r *Resource) error {
 	}
 	err := d.steady(ctx, d.Time.Ready, "start with backups", func() (bool, error) {
 		r.Pod = "" // The old one can still be there.
-		if ok, err := d.live(ctx, r); err != nil || !ok {
+		if ok, err := d.running(ctx, r); err != nil || !ok {
 			return false, err
 		}
 		if _, err := l.room(ctx, r); err != nil { // Soon, because the new container has no program yet.
 			return false, err
 		}
 		out, err := d.inside(ctx, r, d.Time.Call, "status", statusScript)
-		m := backupID.FindStringSubmatch(out) // Without backups, there is none.
-		return m != nil && m[1] == r.ID, err
+		// Without backups, there is no ID.
+		if m := backupID.FindStringSubmatch(out); err != nil || m == nil || m[1] != r.ID {
+			return false, err
+		}
+		return d.live(ctx, r)
 	})
 	if err != nil {
 		return errors.Join(err, l.failed)
@@ -873,7 +876,8 @@ func (l *large) restore(ctx context.Context, r *Resource) (err error) {
 	d := l.d
 	look := func() (bool, error) {
 		r.Pod = "" // The approval makes a new one.
-		if ok, err := d.live(ctx, r); err != nil || !ok {
+		// The platform can show the app as not active for minutes, while the image already restores.
+		if ok, err := d.running(ctx, r); err != nil || !ok {
 			return false, err
 		}
 		return true, l.beat(ctx, r)
@@ -903,8 +907,13 @@ func (l *large) restore(ctx context.Context, r *Resource) (err error) {
 			return false, err
 		}
 		out, err := d.inside(ctx, r, d.Time.Call, "first query", firstScript)
-		first = time.Now().UTC()
-		return out == "42\n", err
+		if err != nil || out != "42\n" {
+			return false, err
+		}
+		if first.IsZero() {
+			first = time.Now().UTC()
+		}
+		return d.live(ctx, r)
 	})
 	if err != nil {
 		return err
