@@ -1,6 +1,6 @@
 # Release gates and test evidence
 
-This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The images in the [history](#history-of-older-images) are old test images, and not released versions.
+This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). In the [history](#history-of-older-images), only `19.0-v1` is a released version. All others are old test images.
 
 ## What must pass
 
@@ -13,11 +13,90 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 
 ## Evidence of the candidate
 
-**State: released as `19.0-v1`.** Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests passed. The owner accepted this candidate as the release. The repository is public. The tags `19.0-v1` and `19` give the digest of this candidate.
+**State: `19.0-v2.rc1` is not released.** All short live tests passed, and the quick start by hand passed too. The soak and the restores of 2 GB and 10 GB still run, and have no result here.
 
 This table is the only place that names the candidate. A new candidate changes it, and needs a new result for each row below.
 
 | Value | Candidate |
+|---|---|
+| Image | `bunnyway/magic-postgres:19.0-v2.rc1` |
+| Digest | `sha256:16f40cdcd0e8e118b7c31c499a3996f2560fad2ad0a8a0713b080f763a8c00d3` |
+| Commit | `b1c836028b6a2a0cd36e58da17b75005df4ba57d` |
+| Build time | 2026-12-28 08:48:08 UTC |
+| Base image | `sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
+| GitHub run | [52259600429](https://github.com/BunnyWay/magic-postgres/actions/runs/52259600429) |
+| Release tags | None yet |
+| PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
+| Extensions | pg_cron 1.6.8-2.pgdg13+1, pgvector 1.0.0-1.pgdg13+1, PostGIS 3.7.1+dfsg-1.pgdg13+1 |
+| Commit of the live test tools | `489630598669fd37d9cfde3736a95c2ec80e8e6a`. The second attempt of `restore/copy` records `2e6f05125203f498c41fc5d78470f3fe695bf45c`. Its files are equal to those of `dbdd50b0434fb891fae7873b0668cf408ee908ef` on `main`. |
+| Image for a rollback | The release [`19.0-v1`](#release-190-v1), `sha256:e8e23bd4bd6801e7d0dbe5d93c409aaa26aa7679a6f9c0f4cf205cdde39a25e6` |
+
+The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
+
+The two runs by hand are not in the live list: `QUICK-START-WALK` and `SECRET-NAME-REFUSED`. Both were in DE, and had no storage zone.
+
+Each run of the list passed in its first attempt, except `restore/copy`. All resources of these runs are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner. The word "running" is not a result.
+
+The live tool compares the complete text of the README and the guide for deploys. After a change of only their prose, it does not count `quick-start/readme` and `retention/default-days`. Both runs still cover the same commands. To see them, use `-repo` with a checkout of the commit of the live test tools.
+
+| Gate | Required proof | Entry | App / zone | Result | Limit |
+|---|---|---|---|---|---|
+| 1 | Full suite and `go vet` on the commit | Full suite on the test host, exit code 0 | Local | pass | It tests the commit, and not this image file. Three GDAL packages in the image are newer: 3.13.4+dfsg-1 instead of 3.13.3+dfsg-2. The other 243 packages and the program are the same (`CANDIDATE-PACKAGES`). |
+| 2 | One build and one push | GitHub run, "Authorize" and "Publish" | None | pass | |
+| 2 | Download without a login, commit, versions | GitHub run, "Verify" | None | pass | First attempt |
+| 2 | Pull by Magic Containers without a login | `quick-start/readme`, sidecar | PL / DE | pass | The quick start of the README names no registry, and the CLI can select one with a login. It did so in the walk by hand. |
+| 2 | Settings that the platform suggests for the image | Answer of the platform to a dry run of a deploy, `19.0-v2.rc1-config-suggestions/answer.json` | None | pass | All 22 settings of the image and `PGDATA`, with the same defaults, for the same digest. `ALLOWED_IPS` has `0.0.0.0/0`. The suggested public port for 5432 is 5433. No setting in this answer has a description. **Gap: the dashboard.** Nobody looked at it. |
+| 2 | No secret and no internal data in the image | Scan before and after the push, `CANDIDATE-SCAN` | None | pass | Not the layers of the official base image |
+| 3 | Restart, stop, and start on the same volume | `update/persistence` | ES / none | pass | `MP208` only for a second start in the same container |
+| 3 | Sidecar with a password, and no endpoint | `basic/sidecar` | PL / none | pass | The same image stands in for the app. **Gap: no run records if a connection in the app has TLS.** |
+| 3 | Quick start with the commands of the README, also from the own computer | `quick-start/readme` | PL / DE | pass | Standalone: first query after 16.1 s, login after 22.7 s, first backup after 78.8 s. Sidecar from the guide: 15.8 s and 32.5 s. Not the time of a person. The tool put the image and the region into the text. |
+| 3 | Quick start by hand, from a clean start | `QUICK-START-WALK` | DE / none | pass | One walk. First query after 142 s, of which the first download of the image needed 124 s. Login from the own computer after 191 s, with about 35 s from a fault of the test terminal. No manual edit of a file. An agent pasted the commands, so there is no time to read. Not the installation, and not the logins of the CLI. |
+| 3 | Refusal of the name of a secret as the password, `MP105` | `SECRET-NAME-REFUSED`, in the walk by hand | DE / none | pass | One app without `.env`, with an empty volume. Not an existing database. |
+| 3 | Start without settings | `events/all` | IT / DE | pass | A loop in the container starts the image |
+| 3 | Writes while S3 is closed, and all change files later | `basic/s3-outage` | PL / DE | pass | S3 is closed only in the container. No real outage of Bunny Storage. |
+| 3 | Empty volume: refusal with `MP420` and `MP304`, a wait with `MP305` while S3 does not answer, and a normal start in an empty place | `basic/guard`, `basic/native-guard` | ES / DE, PL / DE | pass | The start by the platform has only `MP420`, and only the log proves it. `MP305` is no refusal: the image waited, and did not start Postgres. The test then stopped it. |
+| 3 | Warning without a volume, `MP206` | `basic/no-volume` | IT / none | pass | Not the loss of the data |
+| 3 | Refusal of a volume in a wrong folder, `MP207` | `basic/wrong-folder` | ES / none | pass | A new volume only at `/data`. With a second volume for the database, the image starts without a message. **Gap: a volume with files or a database, and the correction in the dashboard.** |
+| 3 | Update from the release `19.0-v1` and rollback, without and with backups | `update/plain`, `update/backups`, `update/persistence-previous` | ES / DE with backups, and none without | pass | The same PostgreSQL, no load. `update/persistence-previous` tests only `19.0-v1`. With backups, a second container of the app was without the database for 34 s in the update, and 35 s in the rollback. Without backups, the log had 2 s from `MP215` to `MP201`. This is not the downtime for clients, which is unknown. The run gives only an upper limit from the command: 45 s. |
+| 3 | Crash of Postgres, also with an update from `19.0-v1` and a rollback | `crash-restart/update-and-rollback` | ES / DE | pass | 247 of 247 confirmed rows. SIGKILL of Postgres, and not the loss of a computer. |
+| 3 | Update from `19.0-v1` and crash while S3 is closed | `long-outage/update-and-crash` | ES / DE | pass | 368 of 368 confirmed rows. No rollback, and not a full volume. |
+| 3 | Official volume, import, export, `MP316` without backups | `moves/all` | IT / none | pass | Small data, and a clean stop of the official image |
+| 3 | All extensions, after a crash and a restore | `events/all` | IT / DE | pass | 53 extensions, one simple question each. Only 5 of them in the updates. |
+| 3 | Refusals `MP203`, `MP209`, `MP220`, `MP402`, `MP602` | `events/all` | IT / DE | pass | A loop in the container starts the image |
+| 4 | Load, archive delay, clean stop, and all rows later | `load/load-and-replay` | IT / DE | pass | 12.1 s and 1.5 s. 1,852 of 1,852 confirmed orders. About 150 MB, and no large load. |
+| 4 | Restore of 2 GB by the image itself | `restore-size/2gb` | ES / DE | running | Selected in the entry `restore sizes` |
+| 4 | Restore of 10 GB by the image itself | `restore-size/10gb` | ES / DE | running | Selected in the entry `restore sizes` |
+| 4 | Restore of 80 GB by the image itself | `restore sizes` | None | not selected | No material change in backup, restore, WAL, disk I/O, or volume layout since `19.0-v1.rc1`, which passed 80 GB. PostgreSQL, pgBackRest, all 246 packages, the base image, and the default configuration of Postgres are the same. |
+| 5 | Restore of a lost volume, the same approval again, and refusal of a used one | `restore/lost` | ES / DE | pass | First query 46.7 s after the approval. Some MB. The used approval is refused in a different app, and only a local test has the same app. |
+| 5 | Copy, and a moment | `restore/copy`, attempt 2 | PL / DE | pass | 67.4 s and 100.8 s after the approval. Some MB. The source was stopped. Attempt 1 failed in the same region: a console session closed during the last status check, and the test tool did not look again. Both restores had passed before. The tool now looks again. An end of the container as the cause is not excluded. |
+| 5 | Interrupted restore, and refusal of the old volume | `restore/interrupted` | ES / DE | pass | 900 change files, without a passphrase. No fencing. |
+| 5 | Lost writes after a sudden loss: 60 s at most | `crash/slow`, `crash/slow-later`, `crash/fast` | PL / DE, ES / DE, IT / DE | pass | 27.7 s (10 of 55 orders), 1.2 s (1 of 56), 7.4 s (37 of 854). Three moments, and no upper limit. The backup tool did the restore, and not the image. |
+| 5 | Access by default, without `ALLOWED_IPS`: everybody with TLS and the password | `certificate/production` | ES / none; second computer in IT | pass | Two computers with different IPv4 addresses. No TLS and a wrong password are refused. **Gap: a different public port than 5432.** |
+| 5 | Access with a list: TLS, password, denied client | `tls/outside` | ES / none; second computer in IT | pass | IPv4 and Anycast. No load. |
+| 5 | Own certificate: chain from files, change, wrong pair | `tls/outside` | ES / none | pass | 2 certificates. **Gap: a chain in the setting `TLS_CERTIFICATE` has no test.** |
+| 5 | First certificate of Let's Encrypt | `certificate/production` | ES / none | pass | 33 s after the deploy, with the first request |
+| 5 | The same with staging, for the address and for a domain | `certificate/staging`, `certificate/domain` | ES / none | pass | 134 s and 56 s after the change of the setting. The address had one failed check of port 80. **Gap: a domain with the production directory.** |
+| 5 | No request without port 80 | `certificate/no-port-80` | ES / none | pass | `MP614`, and no request in a minute |
+| 5 | Renewal, failed renewal, and the way back | `certificate/renewal` | ES / none | pass | Test authority, certificates of 5 minutes. New certificate 701 s after the authority was back. After the end of the old certificate, a client that ignored the end connected, and `verify-full` refused, also after a restart. **Gap: a renewal with Let's Encrypt.** |
+| 5 | Webhook: delivery, and no secret in a call | `events/all`, `certificate/renewal` | IT / DE, ES / none | pass | 21 events. The run saves the facts in each call, but does not compare them. **Gap: `backups_kept` and `deletion_wrong`.** |
+| 5 | Deletion of old backups by the image | `retention/image` | IT / DE | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
+| 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | Local / DE | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
+| 5 | The default of 14 days for old backups, without a setting | `retention/default-days` | PL / DE | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** The run also did the quick start: 22.2 s, 39.5 s, and 85.5 s. |
+| 6 | Soak of 24 hours | `soak/24h` | PL / DE | running | |
+
+[What works](../what-works.md) shows each gap to the customer, and the [README](../../README.md#what-works) shows them in short.
+
+## History of older images
+
+Record each run as: case ID, source revision and digest, platform/region, time, result (`pass`, `fail`, `running`, `blocked`, or `not run`), scope, relevant measurements, evidence handle, and verified cleanup. A pass is for that artifact and scope. Keep compact sanitized evidence, not credentials or raw logs. A failed run and its follow-up are separate records.
+
+**No entry below is evidence for the candidate.**
+
+### Release `19.0-v1`
+
+Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests passed. The owner accepted this image as the release. The tag `19.0-v1` gives the digest below. The guides still use its values where the candidate has no newer ones.
+
+| Value | Release |
 |---|---|
 | Image | `bunnyway/magic-postgres:19.0-v1.rc1` |
 | Digest | `sha256:e8e23bd4bd6801e7d0dbe5d93c409aaa26aa7679a6f9c0f4cf205cdde39a25e6` |
@@ -33,8 +112,6 @@ This table is the only place that names the candidate. A new candidate changes i
 | Image for a rollback | The earlier private build from commit `10e3089`, `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`. No release exists before `v1`. |
 
 The live runs were on Magic Containers in DE. The short ones ran on 27 December 2026, between 06:11 and 08:41 UTC. The restore of 80 GB ended on 28 December at 01:34 UTC, and the soak at 07:06 UTC. The quick start with the public tag ran after the release. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
-
-The live tool compares the complete text of the README and the guide for deploys. After a change of only their prose, it does not count `quick-start/readme` and `retention/default-days`. Both runs still cover the same commands. To see them, use `-repo` with a checkout of the commit of the live test tools.
 
 | Gate | Required proof | Entry | Result | Limit |
 |---|---|---|---|---|
@@ -52,7 +129,7 @@ The live tool compares the complete text of the README and the guide for deploys
 | 3 | Quick start with the commands of the README | `quick-start/readme` | pass | First query after 18.5 s and 24.7 s, first backup after 22.9 s and 32.4 s. Not the template with a public endpoint, and not the time of a person. |
 | 3 | Start without settings | `events/all` | pass | A loop in the container starts the image |
 | 3 | Writes while S3 is closed, and all change files later | `basic/s3-outage` | pass | S3 is closed only in the container. No real outage of Bunny Storage. |
-| 3 | Refusal of an empty volume: `MP420`, `MP304`, `MP305`, and a normal start in an empty place | `basic/guard`, `basic/native-guard` | pass | The start by the platform has only `MP420`, and only the log proves it |
+| 3 | Empty volume: refusal with `MP420` and `MP304`, a wait with `MP305` while S3 does not answer, and a normal start in an empty place | `basic/guard`, `basic/native-guard` | pass | The start by the platform has only `MP420`, and only the log proves it |
 | 3 | Warning without a volume, `MP206` | `basic/no-volume` | pass | Not the loss of the data |
 | 3 | Update and rollback, without and with backups | `update/plain`, `update/backups`, `update/persistence-previous` | pass | One older build, the same PostgreSQL, no load. `update/persistence-previous` tests only this older build. With backups, a second container of the app was without the database for 34 s. Without backups, the log had 4 s and 5 s from `MP215` to `MP201`. This is not the downtime for clients, which is unknown. The run gives only an upper limit from the command: 55 s. |
 | 3 | Crash of Postgres, also with an update and a rollback | `crash-restart/update-and-rollback` | pass | 250 of 250 confirmed rows. SIGKILL of Postgres, and not the loss of a computer. |
@@ -76,16 +153,8 @@ The live tool compares the complete text of the README and the guide for deploys
 | 5 | Webhook: delivery, and no secret in a call | `events/all`, `certificate/renewal` | pass | 21 events. The run saves the facts in each call, but does not compare them. **Gap: `backups_kept` and `deletion_wrong`.** |
 | 5 | Deletion of old backups by the image | `retention/image` | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
 | 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
-| 5 | Deletion after 14 days without a setting | `retention/default-days` | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** |
+| 5 | The default of 14 days for old backups, without a setting | `retention/default-days` | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** |
 | 6 | Soak of 24 hours | `soak/24h` | pass | 415,200 confirmed orders, none missing, also after a clean stop and a start. No restart before the stop. The 3 expected webhooks arrived. Oldest waiting change file 19 s, outside of the planned outage. Memory of the programs: 93 MB to 187 MB in 20 hours, then stable, with -0.08 MB in the last 2 hours. Two samples were higher, 211 MB at most. 2 console commands had no normal end, and the run does not record which ones. Small writes from one connection. No growth that needs more than a day to show. |
-
-[What works](../what-works.md) shows each gap to the customer.
-
-## History of older images
-
-Record each run as: case ID, source revision and digest, platform/region, time, result (`pass`, `fail`, `running`, `blocked`, or `not run`), scope, relevant measurements, evidence handle, and verified cleanup. A pass is for that artifact and scope. Keep compact sanitized evidence, not credentials or raw logs. A failed run and its follow-up are separate records.
-
-**No entry below is evidence for the candidate.**
 
 ### Image from commit `10e3089`
 

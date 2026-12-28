@@ -4,7 +4,7 @@ Magic Postgres is not an official bunny.net project at the moment. It is tested,
 
 | Group | Meaning |
 |---|---|
-| [Tested on Magic Containers](#tested-on-magic-containers) | It passed there with test data, and most of it also in local tests. The region is DE, if the row names no other one. An "earlier build" is an image from before `19.0-v1`: this version has no newer value. |
+| [Tested on Magic Containers](#tested-on-magic-containers) | It passed there with test data, and most of it also in local tests. The region is DE, if the row names no other one. For `19.0-v2.rc1` and `19.0-v1`, each storage zone was in DE. Tests without backups had no zone. The image is `19.0-v2.rc1`, if the row names no other one: a test image for the release `19.0-v2`. An "earlier build" is an image from before `19.0-v1`. |
 | [Tested only locally](#tested-only-locally) | It passed with the real image on a local computer, with a stand-in for the storage. |
 | [Does not work](#does-not-work) | The image cannot do it, or refuses it. |
 | [Not tested](#not-tested) | It can work, but nobody proved it. |
@@ -15,48 +15,54 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 
 | Subject | What the tests showed |
 |---|---|
-| Start without settings, with a generated password | The password from the log works, and a wrong one is refused. |
-| First deploy with the [sidecar and the standalone template](magic-containers.md#deploy-with-a-template) | Three starts, with the copied templates. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
-| Pull of the image from Docker Hub | It passed. |
-| Restart, and stop and start, on the same volume | All rows stay. |
-| [Changed settings](magic-containers.md#change-something-later) with `env set` and `env push` | Both passed. |
-| Clean stop in the 30 seconds of the platform | 2.3 seconds, during writes. An earlier build in SE: 3.3 and 5.4 seconds, with 50 updates each second. |
-| Crash of Postgres on the same volume | All confirmed rows stay. |
-| Warning about a missing volume, `MP206` | It comes only without a volume. |
-| Your app and the database as two containers of one app, with a password | A wrong password is refused. |
-| [Backups](backups.md) to Bunny Storage, with and without a passphrase | Both could be restored. |
-| Writes continue without S3 | The tests closed S3 only in their own container, for some minutes at most. All change files arrived later. On an almost full volume, the image gave up the changes with `MP314`, and closed the gap with `MP315`. |
-| Refusal of an empty volume if a backup exists | `MP420` |
-| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | With a small database. The old app stopped cleanly. A restore also continued after a stop of the container, but without encrypted backups. |
-| Restore of the newest data of a larger database | The image `19.0-v1` restored 2 GB and 81 GB, with one run each. No confirmed order was missing. The old app stopped cleanly. See [the times](restore.md#how-long-it-takes). |
-| Refusal of the old volume while a restore is open, and after it | `MP409` |
-| Update and rollback with the same major version of Postgres, without load | From an earlier build to `19.0-v1`, and back, with a small database. With backups, a second container of the app was without the database for 34 seconds. Without backups, the downtime for clients is not known: the log had 4 to 5 seconds between the clean stop and the next start. |
-| Update and rollback after a crash, and an update while S3 is closed | One run each. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
-| All extensions in [the list](extensions.md#list) | Each one gives a correct answer to one question, also after a crash and a restore. `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector` also work after an update and a rollback. |
-| Scheduled jobs are on after a restore, and stay off in a copy | The copy had one run. |
-| [Access from outside](outside.md) with TLS, a password, and a list of IPv4 addresses | [One run](#access-from-outside) |
-| [Your own certificate](outside.md#change-your-certificate) from files, with a chain of 2 certificates | [The same run](#access-from-outside) |
-| [Automatic certificate](outside.md#certificate) from Let's Encrypt for the public address, without a setting | [One run](#access-from-outside), and two with the test directory of Let's Encrypt |
-| Renewal of the automatic certificate, **only with a test authority** | [One run](#access-from-outside) |
-| Deletion of [old backups](backups.md#old-backups) | [One run](#deletion-of-old-backups), with backups of an invented age |
-| Warning about an almost full volume, `MP316`, also with `BACKUPS=off` | It came with 172 MB of 920 MB free. |
-| Volume of `postgres:19-trixie` | It continues with its rows and settings, after a clean stop. |
-| Import from Postgres 18, and export to a normal Postgres 19, with `pg_dump` | The same data, in a small database |
-| Status command | It shows the state of the database and of the backups. |
-| [Webhook](webhook.md): 21 of the 23 events | They arrived at a public address. The test did not compare the `facts` in the calls. |
-| 24 hours of operation with small writes | [One run](#24-hours-of-operation) of the image `19.0-v1` |
+| Start without settings, with a generated password | IT: the password from the log works, and a wrong one is refused. |
+| The [quick start](../README.md#quick-start), with the login from your own computer, and [backups turned on later](magic-containers.md#turn-on-backups) | Two runs of a test tool in PL, and [one run by hand](#quick-start) in DE, without the backups |
+| [Your app and the database](magic-containers.md#your-app-and-the-database-sidecar), without a copy of the repository | [One run](#quick-start) of a test tool in PL |
+| First deploy with the [sidecar and the standalone template](magic-containers.md#deploy-with-a-template) | Three starts of `19.0-v1`, with the copied templates. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
+| Refusal of the name of a secret as the password, [`MP105`](messages.md#settings) | One new app in DE, without `.env` |
+| Pull of the image from Docker Hub | It passed in PL, ES, IT, and DE. |
+| Restart, and stop and start, on the same volume | ES: all rows stay. |
+| [Changed settings](magic-containers.md#change-something-later) with `env set` and `env push` | Both passed in PL. |
+| Clean stop in the 30 seconds of the platform | App in IT, storage zone in DE: 1.5 seconds, during writes. An earlier build in SE: 3.3 and 5.4 seconds, with 50 updates each second. |
+| Crash of Postgres on the same volume | ES: all confirmed rows stay. |
+| Warning about a missing volume, `MP206` | IT: it comes only without a volume. |
+| Refusal of a new volume in a folder outside `/var/lib/postgresql`, [`MP207`](magic-containers.md#the-volume) | ES: the message names the folder. With a second volume at `/var/lib/postgresql`, the database starts without a message. |
+| Your app and the database as two containers of one app, with a password | PL: a wrong password is refused. |
+| [Backups](backups.md) to Bunny Storage, with and without a passphrase | Both could be restored: with a passphrase in PL, ES, and IT, and without one in ES. |
+| Writes continue without S3 | PL, ES, and IT: the tests closed S3 only in their own container, for some minutes at most. All change files arrived later. On an almost full volume in IT, the image gave up the changes with `MP314`, and closed the gap with `MP315`. |
+| Refusal of an empty volume if a backup exists | `MP420`, in PL, ES, and IT |
+| Restore of the newest data, a moment, or a copy, after an [approval](restore.md) | The newest data in ES and IT, a moment and a copy in PL, with a small database. The old app stopped cleanly. In ES, a restore also continued after a stop of the container, but without encrypted backups. |
+| Restore of the newest data of a larger database | The image `19.0-v1` restored 2 GB and 81 GB in DE, with one run each. No confirmed order was missing. The old app stopped cleanly. See [the times](restore.md#how-long-it-takes). |
+| Refusal of the old volume while a restore is open, and after it | `MP409`, in ES |
+| Update and rollback with the same major version of Postgres, without load | ES: from `19.0-v1` to `19.0-v2.rc1`, and back, with a small database. With backups and the storage zone in DE, a second container of the app was without the database for 34 and 35 seconds. Without backups, the downtime for clients is not known: the log had about 2 seconds between the clean stop and the next start. |
+| Update and rollback after a crash, and an update while S3 is closed | App in ES, storage zone in DE: one run each, from `19.0-v1` to `19.0-v2.rc1`. Only the run with the crash went back. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
+| All extensions in [the list](extensions.md#list) | IT: each one gives a correct answer to one question, also after a crash and a restore. ES: `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector` also work after an update and a rollback. |
+| Scheduled jobs are on after a restore, and stay off in a copy | PL. The copy had one run. |
+| [Access from outside](outside.md#who-can-connect) without a list: everybody with TLS and the password | [One run](#access-from-outside): the app in ES, and a second computer in IT |
+| [Access from outside](outside.md) with TLS, a password, and a list of IPv4 addresses | [One run](#access-from-outside): the app in ES, and the refused computer in IT |
+| [Your own certificate](outside.md#change-your-certificate) from files, with a chain of 2 certificates | [The same run](#access-from-outside) as for the list, in ES |
+| [Automatic certificate](outside.md#certificate) from Let's Encrypt for the public address, without a setting | [One run](#access-from-outside), and two with the test directory of Let's Encrypt, all in ES |
+| Renewal of the automatic certificate, **only with a test authority** | [One run](#access-from-outside) in ES |
+| Deletion of [old backups](backups.md#old-backups) | [One run](#deletion-of-old-backups) in IT, with backups of an invented age |
+| Warning about an almost full volume, `MP316`, also with `BACKUPS=off` | IT: it came with 172 MB of 920 MB free. |
+| Volume of `postgres:19-trixie` | IT: it continues with its rows and settings, after a clean stop. |
+| Import from Postgres 18, and export to a normal Postgres 19, with `pg_dump` | IT: the same data, in a small database |
+| Status command | PL, ES, and IT: it shows the state of the database and of the backups. |
+| [Webhook](webhook.md): 21 of the 23 events | IT: they arrived at a public address. The test did not compare the `facts` in the calls. |
+| 24 hours of operation with small writes | [One run](#24-hours-of-operation) of the image `19.0-v1` in DE |
 
 ## Tested only locally
 
 | Subject | What is open |
 |---|---|
 | Deletion of old backups after a restore, and after an interruption by a crash | The same by the image on the platform. See [the runs](#deletion-of-old-backups). |
-| [Access from outside](outside.md#who-can-connect) without a list: everybody with TLS and the password | The same with an Anycast address on the platform |
+| [`ALLOWED_IPS`](outside.md#limits) with a different public port than 5432 | The same on the platform |
+| [TLS in the app](outside.md#who-can-connect): not necessary for your containers without the public port 5432, and necessary with it | The same on the platform. Containers connected there, but the tests did not record if they used TLS. |
 | [Unclear place in S3](backups.md#the-place-in-s3-is-not-clear-mp307), `MP307` | The same on Bunny Storage |
 | Update and rollback during the first full backup | The same on the platform |
 | The events `backups_kept` and `deletion_wrong` of the [webhook](webhook.md) | The same on the platform |
 | [Restore on your own PostgreSQL server](own-server.md), on Debian 13 | The same with Bunny Storage, and with a large database |
-| Refusal of a volume in a folder outside `/var/lib/postgresql`, [`MP207`](magic-containers.md#the-volume) | The same on the platform. The test used recorded data of the platform. |
+| Refusal of a volume in a folder outside `/var/lib/postgresql` that has a database, and the [warning](magic-containers.md#the-volume) for one with other files | The same on the platform. The test used recorded data of the platform. |
 | The list of [changed PostgreSQL settings](postgres-settings.md) | The same on the platform. The test compares each row with all settings of this image and of `postgres:19-trixie`. It also tries to change each setting, except `wal_segment_size` and the settings that a restore leaves. A different test does this for the jobs of a copy. |
 
 ## Does not work
@@ -142,44 +148,64 @@ These can work. Do not depend on them before your own test.
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
 | Renewal with Let's Encrypt, and a domain with its production directory | No test ran for the about 6 days of a [certificate](outside.md#certificate). |
 | A chain of several certificates directly in the setting `TLS_CERTIFICATE` | No test, also no local one. The chain from files passed. |
-| The [quick start](../README.md#quick-start), and [backups turned on later](magic-containers.md#turn-on-backups) | The new steps passed only with a stand-in for the platform. A local test turns on backups for a database with data. |
-| The [steps for your app and the database](magic-containers.md#your-app-and-the-database-sidecar), without a copy of the repository | Their configuration is equal to the sidecar template, which passed. The commands that write and check the files passed only with a stand-in. |
 | The template with a public endpoint | The tests on the platform had their own configuration. |
+| The suggestions of the dashboard for this image | Nobody looked at the dashboard. In a dry run of a deploy, the answer of the platform had all settings and their defaults, but no [descriptions](../README.md#settings). It had the public port 5433, and the database [opens only with 5432](outside.md#who-can-connect). |
 | The command that adds a [public endpoint for your app](magic-containers.md#a-public-endpoint-for-your-app) | No test |
 | The steps in the dashboard to [move or add a volume](magic-containers.md#the-volume) | They come from the documentation of bunny.net. |
 | Update or rollback under load, during a backup, or during a restore | Stop the writes. Wait until `magic-postgres status` shows no waiting changes and no running backup. |
-| Update to a new minor version of Postgres, and from each older image | The tests compared only two builds, both with Postgres 19.0. Make a backup before an update. |
+| Update to a new minor version of Postgres, and from each older image | The tests compared only `19.0-v1` and `19.0-v2.rc1`, both with Postgres 19.0. Make a backup before an update. |
 | The time until the database returns after an image with a wrong major version | The image refuses with `MP203`. Nobody measured the way back on Magic Containers. |
 | Clean stop during a large load | If Postgres needs more than 30 seconds, the platform ends it. The next start then repairs the database. `bunny.jsonc` has no field for this time. |
 | `alter extension ... update` | No test updates an extension from an older image. Make a copy with `pg_dump` first. |
 | Restore without `POSTGRES_PASSWORD` | The restore tests always set it. Set it for a restore. |
 | Many connections, long transactions, large sorts, and cleanup of large tables | The image has no own tests for them. |
-| Other regions than DE, SE, and AMS | Use the same region for the app and its storage zone. |
+| Other regions than PL, ES, IT, DE, SE, and AMS | Use the same region for the app and its storage zone. |
 | Weeks of operation | The longest test had 24 hours. No app runs all the time, and no weekly restore test exists. |
 
 ## Details of some tests
+
+### Quick start
+
+This is about the [quick start](../README.md#quick-start) of the README, with `19.0-v2.rc1`. Each time starts with the first command.
+
+| Run | App | Storage zone | First query | Login from the own computer | First backup |
+|---|---|---|---|---|---|
+| By hand, one time | DE | None | 142 seconds | 191 seconds | Not tested |
+| Test tool | PL | DE | 16 seconds | 23 seconds | 79 seconds |
+| Test tool | PL | DE | 22 seconds | 40 seconds | 86 seconds |
+
+**The run by hand** is one measurement. It was less than five minutes, and needed no manual change of a file.
+
+- **Included:** paste each command, run the first query again until it works, copy the address and the password, and write the address into the last command.
+- **The longest part:** the first download of the image in the region needed 124 seconds. The query worked with attempt 31.
+- **A fault of the test:** the login includes about 35 seconds from an extra key press of the test terminal.
+- **Not included:** the time to read, because a software agent pasted the commands. Also not the account, the installation of the CLI and its login, and the installation of `psql`. All of these existed before.
+
+**Your app and the database,** with the [steps of the guide](magic-containers.md#your-app-and-the-database-sidecar): one run of the test tool, with the app in PL and the storage zone in DE. First query after 16 seconds, and first backup after 32 seconds. The zone existed before.
 
 ### Access from outside
 
 This is about [Connect from outside](outside.md).
 
-**A list of addresses:** one run on Magic Containers with an Anycast address and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second address that was not on the list. The run had one region (DE), no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
+**Without a list:** one run in ES with an Anycast address and without `ALLOWED_IPS`. Two computers with different IPv4 addresses, one of them in IT, logged in with TLS and the password. The server refused a connection without TLS, and a wrong password.
+
+**A list of addresses:** one run on Magic Containers with an Anycast address and an own certificate. The client on the list logged in with TLS and `sslmode=verify-full`. The server saw its real address. It refused the same client without TLS and with a wrong password, and refused a second computer in IT, which was not on the list. The app ran only in ES, with no load, and no domain in DNS. The first login worked about 20 seconds after the platform gave the address.
 
 **Your own certificate,** in the same run: it was in files, with a chain of 2 certificates. A client that had only the root certificate logged in. New files replaced the certificate without a stop of Postgres, and an open connection continued. A wrong pair changed nothing.
 
-**The automatic certificate,** with one run on Magic Containers for each row:
+**The automatic certificate,** with one run on Magic Containers in ES for each row:
 
 | Case | Authority | Result |
 |---|---|---|
-| The address, without a setting | Let's Encrypt, production | Certificate 144 seconds after the deploy, with the second request. Let's Encrypt could not connect to port 80 first. |
-| The address | Let's Encrypt, test directory ("staging") | Certificate after 55 seconds |
-| A domain | Let's Encrypt, test directory | Certificate after 166 seconds, with the second request, as in the first row |
-| Renewal, and a failed renewal | **Only a test authority**, with certificates for 5 minutes | Postgres did not stop, and an open connection continued. Without the authority, the access stayed open with the old certificate, also after a restart, and an alert arrived. The new certificate came 13 minutes after the authority was back. |
+| The address, without a setting | Let's Encrypt, production | Certificate 33 seconds after the deploy, with the first request |
+| The address | Let's Encrypt, test directory ("staging") | Certificate after 134 seconds, with the second request. Let's Encrypt could not connect to port 80 first. |
+| A domain | Let's Encrypt, test directory | Certificate after 56 seconds |
+| Renewal, and a failed renewal | **Only a test authority**, with certificates for 5 minutes | Postgres did not stop, and an open connection continued. Without the authority, an alert arrived, and the certificate expired. Then only clients that ignored its end could connect. Clients with `verify-full` failed. Both stayed so after a restart. The new certificate came 12 minutes after the authority was back. |
 | No port 80 | None | `MP614`, and no request |
 
 ### 24 hours of operation
 
-One run of the image `19.0-v1` on Magic Containers with Bunny Storage. One connection wrote small orders all the time. The test closed S3 one time, for about 2 minutes, only in its own container.
+One run of the image `19.0-v1` on Magic Containers in DE with Bunny Storage. One connection wrote small orders all the time. The test closed S3 one time, for about 2 minutes, only in its own container.
 
 | Subject | Result |
 |---|---|
@@ -193,19 +219,19 @@ Not tested: the load of a real app, and a growth that needs more than a day to s
 
 ### Backup ID
 
-This is about [The backup ID](backup-identity.md). "Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is a run there with Bunny Storage, in the region DE.
+This is about [The backup ID](backup-identity.md). "Local" is the real image with an S3 stand-in and an invented app ID. "Magic Containers" is a run there with Bunny Storage. The cell names the region of the app, and the storage zone was in DE.
 
 | Case | Local | Magic Containers |
 |---|---|---|
-| Only the app ID: the place has this ID | Passed | Passed |
-| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed, with an earlier version of the image |
-| `BACKUP_NAME` | Passed | Passed |
+| Only the app ID: the place has this ID | Passed | Passed in PL, ES, and IT |
+| Same place after a restart, a changed setting, and an undeploy with a new deploy | A new container on the same volume passed | Passed in DE, with an earlier version of the image |
+| `BACKUP_NAME` | Passed | Passed in PL, ES, and IT |
 | No name and no app ID: `MP101` | Passed | Not tested |
 | New app, old volume, old backup ID: same place | Passed | Not tested |
-| New app, empty volume, old backup ID: refused, S3 unchanged | Passed | Passed, with `MP420` |
-| The restore after this refusal, with an approval | Passed | Passed, see [Restore](restore.md#how-long-it-takes) |
+| New app, empty volume, old backup ID: refused, S3 unchanged | Passed | Passed in PL, ES, and IT, with `MP420` |
+| The restore after this refusal, with an approval | Passed | Passed in PL, ES, and IT, see [Restore](restore.md#how-long-it-takes) |
 | New app, empty volume, no name: new empty database, with `MP321` | Passed | Not tested |
-| Copy with a `BACKUP_NAME` | Passed | Passed |
+| Copy with a `BACKUP_NAME` | Passed | Passed in PL |
 | Copy only with the ID of its own app | Passed | Not tested |
 | Two copies with the same `BACKUP_NAME` | Not tested | Not tested |
 | Two databases in one app | Not tested | Not tested |
@@ -217,8 +243,8 @@ This is about [Old backups](backups.md#old-backups).
 | Where | What passed |
 |---|---|
 | Local, with the S3 stand-in | The normal image with the default settings deletes old backups. The first and the last moment of the 14 days can be restored. The same after the container dies during a deletion, and after the next deletion. The deletion after one restore, and after two. |
-| Bunny Storage, one run with a passphrase and one without | **The code of the deletion ran on a local computer, and not in the image.** 13 backups from 34 invented days, and 14 days stay. The files that must stay did not change, also after two interruptions. Three moments could be restored after each step. After the early interruption, the next deletion refused with `MP318`, and 22 of 24 old files stayed. |
-| Magic Containers with Bunny Storage, one run | The image deleted all 24 old files in two steps, each with `MP317`. The 88 files that must stay did not change. Three moments could be restored after it, in local containers. The age of the backups was invented. |
+| Bunny Storage in DE, one run with a passphrase and one without | **The code of the deletion ran on a local computer, and not in the image.** 13 backups from 34 invented days, and 14 days stay. The files that must stay did not change, also after two interruptions. Three moments could be restored after each step. After the early interruption, the next deletion refused with `MP318`, and 22 of 24 old files stayed. |
+| Magic Containers in IT with Bunny Storage in DE, one run | The image deleted all 24 old files in two steps, each with `MP317`. The 88 files that must stay did not change. Three moments could be restored after it, in local containers. The age of the backups was invented. |
 
 Not tested: a deletion after a restore on Bunny Storage, an interruption of the image itself there, and two containers that use the same place in S3.
 

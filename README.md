@@ -17,7 +17,7 @@ Begin with the [quick start](#quick-start). Read the [limits](#limits) before yo
 
 ## Quick start
 
-Deploy a database on Magic Containers, and run your first query. You need no copy of this repository, and edit no file. The target is five minutes, after you have these items:
+Deploy a database on Magic Containers, and run your first query. You need no copy of this repository, and edit no file. The target is five minutes, and [one run by hand](docs/what-works.md#quick-start) needed less. The time starts after you have these items:
 
 - A bunny.net account with Magic Containers.
 - macOS or Linux, with `openssl`. Use one terminal for all steps.
@@ -77,7 +77,7 @@ This command starts `psql`, the command-line client of PostgreSQL, in the contai
 bunny apps console -- psql -U postgres -P pager=off -c 'select version()'
 ```
 
-The query must show PostgreSQL 19. In the first minute, the command can fail, for example with `has no containers`. Then run it again.
+The query must show PostgreSQL 19. In the first three minutes, the command can fail, because the platform first downloads the image. Examples are `has no containers`, and directly before the success `connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: No such file or directory`. Then run it again.
 
 **This database has no backups yet.** If you lose its volume, you lose all data. [Turn on backups](docs/magic-containers.md#turn-on-backups) before you store data that you need.
 
@@ -135,7 +135,14 @@ Other limits:
 
 [What works](docs/what-works.md) shows what passed on Magic Containers, and what passed only locally. It also lists what does not work, and what nobody tested.
 
-**Some parts are tested only in part, or not at all.** Examples are the open access by default, the renewal of the certificate, and the deletion of old backups.
+**Some parts are tested only in part, or not at all.** The most important ones are:
+
+- **Certificate:** a renewal with Let's Encrypt, a domain with its production directory, and a chain in `TLS_CERTIFICATE`.
+- **Backups:** the deletion after 14 real days, and after a restore on Bunny Storage.
+- **Access:** a different public port than 5432, and the use of TLS inside an app.
+- **Volume:** one in a wrong folder that has data, and the correction in the dashboard.
+- **Dashboard:** its suggestions for the settings of this image.
+- **Webhook:** the events `backups_kept` and `deletion_wrong`.
 
 ## When something fails
 

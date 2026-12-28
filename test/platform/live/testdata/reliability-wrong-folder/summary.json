@@ -1,15 +1,84 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "track": "wrong-folder",
- "product_refusal": "MP207: a new volume outside the database folder",
- "ledger": {
-  "config": {
-   "track": "wrong-folder",
-   "image": "IMAGE",
-   "minutes": 45,
-   "allowance_usd": 1
-  }
- }
+  "result": "pass",
+  "track": "wrong-folder",
+  "class": "platform",
+  "automatic_takeover": "not-implemented: a start with an empty volume refuses, and this run does not test it",
+  "fencing": "not-claimed",
+  "product_refusal": "MP207: a new volume outside the database folder",
+  "passed_steps": [
+    {
+      "name": "Deploy one private app with a volume only at /data",
+      "ended_at": "2026-12-28T09:53:58.700260064Z",
+      "seconds": 4.189122531
+    },
+    {
+      "name": "The image refuses this volume, and names its folder",
+      "ended_at": "2026-12-28T09:54:53.930732805Z",
+      "seconds": 55.230441222,
+      "facts": {
+        "folder": "/data",
+        "only_other_MP201": "0",
+        "only_other_MP202": "0",
+        "only_other_MP206": "0",
+        "only_other_MP207": "1",
+        "only_other_MP223": "0",
+        "refused": "MP207"
+      }
+    },
+    {
+      "name": "Deploy one private app with a volume for the database, and a second one at /data",
+      "ended_at": "2026-12-28T09:55:11.298490042Z",
+      "seconds": 17.367743902
+    },
+    {
+      "name": "The app with two volumes starts without a message about a volume",
+      "ended_at": "2026-12-28T09:55:46.652430349Z",
+      "seconds": 35.353889417,
+      "facts": {
+        "two_volumes_MP201": "1",
+        "two_volumes_MP206": "0",
+        "two_volumes_MP207": "0",
+        "two_volumes_MP223": "0"
+      }
+    },
+    {
+      "name": "Both apps are still the planned ones",
+      "ended_at": "2026-12-28T09:55:50.2771796Z",
+      "seconds": 3.62473461
+    }
+  ],
+  "not_proven": [
+    "Automatic takeover: the image does not have it. An empty volume with a backup refuses to start without the approval of an operator.",
+    "Fencing: a stopped app and a free volume do not prove that no old writer exists.",
+    "A sudden loss of the container, the volume, or the computer.",
+    "A volume in a wrong folder that has files or a database. The volume of the test is new.",
+    "The correction of the folder in the dashboard."
+  ],
+  "cleanup": "complete",
+  "ledger": {
+    "class": "platform",
+    "config": {
+      "track": "wrong-folder",
+      "profile": "default",
+      "image": "IMAGE",
+      "registry": "REGISTRY",
+      "region": "ES",
+      "minutes": 45,
+      "allowance_usd": 1
+    },
+    "began": "2026-12-28T09:53:54.242301823Z",
+    "app": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-28T09:54:54.27426916Z"
+    },
+    "bare": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-28T09:53:54.857114755Z"
+    },
+    "started": false,
+    "closed": true
+  },
+  "ended_at": "2026-12-28T09:57:04.408951972Z"
 }

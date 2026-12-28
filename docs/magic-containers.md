@@ -8,7 +8,7 @@ Magic Postgres is not an official bunny.net project at the moment. It is tested,
 
 You need:
 
-- **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. The steps for the first two templates passed on Magic Containers with this version.
+- **Bunny CLI 0.25.1:** `npm install -g @bunny.net/cli@0.25.1`. The `apps` commands are a preview, and a different version can behave differently. The steps for [your app and the database](#your-app-and-the-database-sidecar) passed on Magic Containers with this version.
 - **A terminal with `openssl`.** Use the same one for all steps.
 - **For backups, an empty storage zone** with S3, only for this database: see [Storage zone](#storage-zone).
 
@@ -193,7 +193,7 @@ bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 -
 
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
 
-The first two templates passed the steps of this guide on Magic Containers. **Nobody deployed `external.template.jsonc` yet.** See [What works](what-works.md#not-tested).
+The first two templates passed on Magic Containers with the image `19.0-v1`. **Nobody deployed `external.template.jsonc` yet.** See [What works](what-works.md#not-tested).
 
 | Template | Use it for | Public endpoint |
 |---|---|---|
@@ -309,7 +309,7 @@ For about 30 seconds, the old and the new instance exist. `apps console` then en
 
 ### The image
 
-**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update.
+**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update. The update from `19.0-v1` to the test image `19.0-v2.rc1` and the way back [passed](what-works.md#tested-on-magic-containers) on Magic Containers.
 
 1. Look at the status. With backups, it must show `Protected`:
 
@@ -366,7 +366,7 @@ A deploy does not add a volume to an existing app, and does not move one to a di
 
 With a volume at `/var/lib/postgresql`, a second volume in a different folder gives no message.
 
-The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. **Nobody tested them with this image, or the refusal for a folder outside `/var/lib/postgresql` on Magic Containers.** See [What works](what-works.md). Correct `bunny.jsonc` too, for a new app.
+The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. **Nobody tested them with this image.** The refusal of a new volume outside `/var/lib/postgresql` is tested on Magic Containers. See [What works](what-works.md#tested-on-magic-containers). Correct `bunny.jsonc` too, for a new app.
 
 ### Copy a database without a volume (MP206)
 
