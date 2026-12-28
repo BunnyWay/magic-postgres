@@ -97,11 +97,11 @@ psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"
 
 1. The first command shows the address in the column `Host`, before `:5432`. If it is empty, wait and run the command again.
 2. The second command shows the password, after `=`. Copy it into your password manager.
-3. In the third command, write your address instead of `ADDRESS`. Then enter the password. `postgres=#` means that you are connected. `\q` ends `psql`.
+3. In the third command, write your address instead of `ADDRESS`. Then enter the password. `postgres=#` means that you are connected. `\q` ends `psql`. If `psql` shows `No route to host` directly after the address appears, wait and run the command again.
 
 ### Next steps
 
-Keep the complete folder, and show `.env` to nobody. **Never deploy a new app without `.env`:** the CLI then sends the text `SECRET_POSTGRES_PASSWORD` as the password, and everybody can know this text.
+Keep the complete folder, and show `.env` to nobody. **Never deploy a new app without `.env`:** the CLI then sends the name of the secret as the password, and the image refuses the start with [`MP105`](docs/messages.md#settings).
 
 - [Turn on backups](docs/magic-containers.md#turn-on-backups). The storage costs money.
 - [Run your app and the database in one app](docs/magic-containers.md#your-app-and-the-database-sidecar), without a public address for the database.
