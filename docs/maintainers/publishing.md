@@ -73,15 +73,17 @@ It pushes nothing, and changes nothing.
 
    ```sh
    gh api --method POST repos/BunnyWay/magic-postgres/statuses/FULL_SHA \
-     -f state=success -f context=factory/full-suite -f description="Full suite passed"
+     -f state=success -f context=full-suite -f description="Full suite passed"
    ```
 
 3. Read the statuses. The first line is the newest one, and it must be `success`.
 
    ```sh
    gh api "repos/BunnyWay/magic-postgres/commits/FULL_SHA/statuses?per_page=100" \
-     --jq '.[] | select(.context == "factory/full-suite") | [.created_at, .state] | @tsv'
+     --jq '.[] | select(.context == "full-suite") | [.created_at, .state] | @tsv'
    ```
+
+   **Only the exact name `full-suite` counts.** The workflows refuse a commit that has only statuses with other names. Then write the status of step 2, but only if the full suite passed on exactly this commit.
 
 4. Start the run with the same commit and the next tag, for example `19.0-v1.rc1`:
 
@@ -105,7 +107,7 @@ The workflow refuses the tag in these cases:
 The branch can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
 
 - The commit is in the history of `main`, or of the branch of the release. The newest commit is a part of the history.
-- The newest status `factory/full-suite` of the commit is `success`.
+- The newest status `full-suite` of the commit is `success`.
 
 The rules are the same for each attempt. An error or an unclear answer is a refusal. A later failed status stops a push that did not start.
 
@@ -180,7 +182,7 @@ The conditions:
 - The digest is the last candidate of this release on Docker Hub: `19.0-v1` needs the digest of the newest `19.0-v1.rc…`. The list of Docker Hub and the list of the registry must show the same versions, and the registry must say that the next candidate with the same version of PostgreSQL does not exist. See [the limit](#old-tag-lists).
 - The number of the release is the next one.
 - The release tag does not exist, or has exactly this digest.
-- The commit is in the history of `main`, or of [the branch of the release](#the-branch-of-a-release). For `19.0-v1`, this is `release/v1`. Its newest status `factory/full-suite` is `success`.
+- The commit is in the history of `main`, or of [the branch of the release](#the-branch-of-a-release). For `19.0-v1`, this is `release/v1`. Its newest status `full-suite` is `success`.
 
 An error or an unclear answer is a refusal. The workflow builds nothing, runs no tests, and never writes `latest`.
 
@@ -241,7 +243,7 @@ The summary of "Page" links the README on GitHub at the commit of the release. A
 - A person who can merge to `main` can change the workflows.
 - A person who can push to `release/v<number>` can add a commit there. The workflows do not check its review.
 - The branch can lose the commit, or the status can change, during a push. The last check is directly before it.
-- A person with write access to the repository can write the status `factory/full-suite`. The workflow does not check who wrote it.
+- A person with write access to the repository can write the status `full-suite`. The workflow does not check who wrote it.
 - Both tag lists can miss the same new tag. See [Old tag lists](#old-tag-lists).
 - A new attempt uses the scripts from the start of the run.
 - If the repository becomes public, its workflow logs and summaries also become public, with the old ones.

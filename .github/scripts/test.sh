@@ -113,7 +113,7 @@ compare() { # status, ahead, behind, merge base, newest commit of the branch
 ahead=$(compare ahead 2 0 "$sha")
 status() { # ID, state, context, commit
   printf '{"id":%s,"state":"%s","context":"%s","url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
-    "$1" "$2" "${3:-factory/full-suite}" "${4:-$sha}"
+    "$1" "$2" "${3:-full-suite}" "${4:-$sha}"
 }
 green=$(status 5 success)
 echo "[$(status 6 failure),$green]" >"$work/red"
@@ -464,7 +464,10 @@ live_state() { # script
 
   SUITE_NOW="[$(status 7 failure other/check),$green,$(status 4 failure)]" accepts "$script: green after a failure" "$script" X=
   SUITE_NOW='[]' refuses "$script: no status" "$none" "$script" X=
-  SUITE_NOW="[$(status 5 success factory/full-suite-2)]" refuses "$script: only a different check" "$none" "$script" X=
+  # Only the exact name counts.
+  for answer in other/full-suite full-suite-2 Full-Suite; do
+    SUITE_NOW="[$(status 5 success "$answer")]" refuses "$script: only the status '$answer'" "$none" "$script" X=
+  done
   for state in failure error pending; do
     SUITE_NOW="[$(status 5 "$state")]" refuses "$script: full suite $state" "$red" "$script" X=
     SUITE_NOW="[$(status 6 "$state"),$green]" refuses "$script: $state after green" "$red" "$script" X=
