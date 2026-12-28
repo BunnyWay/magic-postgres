@@ -19,7 +19,7 @@ Jump to the [quick start](#quick-start), [settings](#settings), or [guides](#gui
 
 ## Quick start
 
-Deploy one database in Germany with a 1 GB volume and a public Anycast address. Backups are off.
+Deploy one database in Italy with a 1 GB volume and a public Anycast address. Backups are off.
 The app, volume, and address incur charges. Deployment accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/).
 
 Use Bunny CLI 0.25.1 (`npm install -g @bunny.net/cli@0.25.1`), `openssl`, and [psql](https://www.postgresql.org/download/).
@@ -29,42 +29,45 @@ These instructions use `bunnyway/magic-postgres:19.0-v2`. Until that tag appears
 
 ### Configure the database
 
-<details>
-<summary>Create bunny.jsonc and generate a password</summary>
-
-Paste this block into a macOS or Linux terminal. It creates a private folder at `~/my-db`.
-If the folder already exists, choose another folder name before you continue.
+**Create the app folder and password.** Paste these commands into a macOS or Linux terminal.
+They create a new folder at `~/my-db` and save the database password in `.env`.
+If setup reports an error, stop before deployment.
 
 ```sh
-mkdir -m 700 ~/my-db && cd ~/my-db && mkdir .bunny && echo '{}' > .bunny/app.json &&
-install -m 600 /dev/null .env && password=$(openssl rand -hex 24) &&
-echo "SECRET_POSTGRES_PASSWORD=$password" > .env &&
-cat > bunny.jsonc <<'END'
+mkdir -m 700 ~/my-db && cd ~/my-db &&
+mkdir .bunny && echo '{}' > .bunny/app.json &&
+password=$(openssl rand -hex 24) &&
+(umask 077 && echo "SECRET_POSTGRES_PASSWORD=$password" > .env)
+```
+
+**Save the app configuration.** Copy this block into a new file named `bunny.jsonc` in the app folder.
+
+```jsonc
 {
   "version": "2026-05-11",
   "app": {
     "name": "my-db",
-    "regions": ["DE"],
+    "regions": ["IT"],
     "scaling": { "min": 1, "max": 1 },
     "containers": {
       "db": {
         "image": "bunnyway/magic-postgres:19.0-v2",
         "env": { "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD" },
         "endpoints": [
-          { "type": "anycast", "ports": [{ "public": 5432, "container": 5432 }, { "public": 80, "container": 80 }] }
+          {
+            "type": "anycast",
+            "ports": [
+              { "public": 5432, "container": 5432 },
+              { "public": 80, "container": 80 }
+            ]
+          }
         ],
         "volumes": [{ "name": "postgres-data", "mount": "/var/lib/postgresql", "size": 1 }]
       }
     }
   }
 }
-END
 ```
-
-Keep the folder. The CLI stores the app ID in `.bunny/app.json`.
-Keep the generated password in `.env` for the first connection.
-
-</details>
 
 ### Deploy
 
