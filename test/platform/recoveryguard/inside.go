@@ -152,7 +152,7 @@ const marks = base.Marks("guard")
 var begin, framed = marks.Begin(), marks.Frame
 
 func (d *Driver) head(u *unit) []string {
-	return []string{"apps", "console", "--id", u.Book.App.ID, "--pod", u.Book.App.Pod, "--container", database, "--profile", d.config.Profile, "--", "bash", "-c"}
+	return u.Console(u.Book.App, database)
 }
 
 // inside runs a fixed script, and returns its output. The marks prove that the output
@@ -168,19 +168,8 @@ func (d *Driver) inside(ctx context.Context, u *unit, limit time.Duration, label
 // long is inside with other marks. After a command that did not end normally, it returns the output
 // until there together with the error.
 func (d *Driver) long(ctx context.Context, u *unit, limit time.Duration, marks base.Marks, label, script string) (string, error) {
-	args := append(d.head(u), marks.Frame(script))
-	reply, err := u.Call(ctx, emptyDir, limit, args, strings.Join(args[:len(args)-1], " ")+" <"+label+">")
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", label, err)
-	}
-	out, code, ok := marks.Read(reply)
-	if !ok {
-		return marks.Partial(reply), platform.Plain(label + ": the command did not end normally")
-	}
-	if code != "0" {
-		return out, platform.Plain(label + ": the command failed with the code " + code)
-	}
-	return out, nil
+	out, _, err := u.Inside(ctx, u.Book.App, database, marks, limit, label, script)
+	return out, err
 }
 
 // ask wants exactly these names, as NAME=VALUE lines.

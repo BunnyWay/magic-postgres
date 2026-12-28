@@ -320,22 +320,22 @@ func (d *Driver) refusal(ctx context.Context, u *unit, want []string, looks int)
 	return facts, nil
 }
 
+func logQuery(word string) string {
+	return "search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(applog.Limit)
+}
+
 func (d *Driver) logArgs(u *unit, word string) []string {
-	return append([]string{"api", "GET", "/mc/apps/" + u.Book.App.ID + "/logs?search=" + strings.ReplaceAll(word, " ", "%20") + "&limit=" + strconv.Itoa(applog.Limit)}, d.tail()...)
+	return u.LogArgs(u.Book.App, logQuery(word))
 }
 
 // logs asks for the log of exactly this app. The answer can have secrets, so only codes
 // and an approval leave the callers.
 func (d *Driver) logs(ctx context.Context, u *unit, word string) ([]byte, error) {
-	args := d.logArgs(u, word)
-	reply, err := u.Call(ctx, emptyDir, u.Time.Call, args, strings.Join(args, " "))
+	answer, err := u.ReadLog(ctx, u.Book.App, logQuery(word))
 	if err != nil {
 		return nil, fmt.Errorf("log: %w", err)
 	}
-	if reply.Code != 0 {
-		return nil, platform.Plain(fmt.Sprintf("log: the CLI ended with the code %d", reply.Code))
-	}
-	return reply.Out, nil
+	return answer, nil
 }
 
 // search returns how many entries of the log have each code.

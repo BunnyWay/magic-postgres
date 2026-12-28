@@ -2,11 +2,9 @@ package reliability
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -135,15 +133,6 @@ func (d *Driver) says(ctx context.Context, r *Resource, code string) (int, error
 // search returns the lines with this word in the log of one app, since the start of the run.
 func (d *Driver) search(ctx context.Context, r *Resource, word string) ([]Line, error) {
 	from, until := d.Book.Began.UTC().Truncate(time.Millisecond), time.Now().UTC().Truncate(time.Millisecond)
-	args := []string{"api", "GET", fmt.Sprintf("/mc/apps/%s/logs?search=%s&limit=%d&from=%s&to=%s", r.ID, word, logLimit, from.Format(logTime), until.Format(logTime)),
-		"--profile", d.Book.Config.Profile, "--output", "json"}
-	reply, err := d.Call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
-	if err != nil {
-		return nil, err
-	}
-	list, _, err := findLines(reply.Out, word, from, until)
-	if err != nil || reply.Code != 0 {
-		return nil, platform.Plain("log " + word + ": the answer does not have the known form")
-	}
-	return list, nil
+	list, _, err := d.read(ctx, r, word, from, until)
+	return list, err
 }

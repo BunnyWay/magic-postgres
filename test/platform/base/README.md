@@ -16,6 +16,8 @@ Read this page, and not the code, if you change a tool.
 | `Hide`, `Leaks` | `Hide` adds a secret. `Leaks` looks for all of them in a text, for example before you save evidence. |
 | `Process` | The real CLI. It sends a script above 1024 bytes in parts, and starts it only if its sum is right. |
 | `Marks` | `Frame` puts the word of the tool around a script. `Read` returns the output between the marks, and the exit code. `Partial` returns the output of a script that did not end normally. |
+| `Inside`, `Console` | `Inside` runs a script in a container with its marks, and returns its output. It also tells if the end of the script is proven. `Console` is the command before the script, for `Permit`. |
+| `ReadLog`, `LogArgs` | `ReadLog` returns the answer for the log of an app. The tool gives the search, and decides what the lines mean. `LogArgs` is the command, for `Permit`. |
 | `Stop`, `Fatal` | An error that a new look cannot change |
 | `Typed`, `Packed`, `RandomHex` | Length of a command in a container, content for `base64 -d \| gzip -d`, random text |
 
@@ -128,15 +130,17 @@ for tool in platform/{quickstart,rpo,retention,reliability,update,tls,recoverygu
 done
 ```
 
-| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base | With `recoveryguard` on the base |
-|---|---|---|---|---|---|---|---|---|
-| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 | 4,176 |
-| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 | 11,155 |
-| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 | 12,381 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 |
-| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 | 10,454 |
-| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 | 4,335 |
-| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 | 20,790 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 |
+| Tool | Before the base | With the runner | Without the planning tool | With the record and the cleanup | With `quickstart` on the base | With `retention` on the base | With `update` on the base | With `recoveryguard` on the base | With `reliability` on the base |
+|---|---|---|---|---|---|---|---|---|---|
+| `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 | 4,176 | 4,228 |
+| `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 | 11,155 | 11,207 |
+| `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 | 12,381 | 12,433 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 | 5,520 |
+| `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 | 10,454 | 10,488 |
+| `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 | 4,335 | 4,387 |
+| `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 | 20,790 | 20,824 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 | 11,481 |
 
 The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill. `update` no longer loads the drill, `reliability`, and `rpo`. `recoveryguard` no longer loads the drill, `reliability`, `retention`, and `update`.
+
+`reliability` no longer needs the drill. Only its tests imported it, and this table counts no tests. So the number of the tool does not get smaller.
