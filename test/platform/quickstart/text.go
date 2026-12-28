@@ -47,8 +47,9 @@ const secretCheck = `for n in $(grep -oE '"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -
 const newFolder = "mkdir -m 700 ~/NAME && cd ~/NAME && mkdir .bunny && echo '{}' > .bunny/app.json &&\ninstall -m 600 /dev/null .env && "
 
 var (
-	pastePart = part{readme, "Configure the database", []string{newFolder + "password=$(openssl rand -hex 24) &&\n" +
-		`echo "SECRET_POSTGRES_PASSWORD=$password" > .env &&` + "\ncat > bunny.jsonc <<'END'"}}
+	pastePart = part{readme, "Configure the database", []string{"mkdir -m 700 ~/NAME && cd ~/NAME &&\n" +
+		"mkdir .bunny && echo '{}' > .bunny/app.json &&\npassword=$(openssl rand -hex 24) &&\n" +
+		`(umask 077 && echo "SECRET_POSTGRES_PASSWORD=$password" > .env)`}}
 	createPart = part{readme, "Deploy", []string{"bunny apps deploy"}}
 	queryPart  = part{guide, "Check a standalone database", []string{"bunny apps console -- psql -U postgres -P pager=off -c 'select version()'"}}
 	// A person writes the address of the first command into the last one.
@@ -83,6 +84,8 @@ type Text struct {
 	Days string
 	// Config is the bunny.jsonc of the sidecar in the guide.
 	Config string
+	// StandaloneConfig is the bunny.jsonc in the README.
+	StandaloneConfig string
 	// Good has the good value of each line of the status. Empty is a name and a time.
 	Good map[string]string
 	// labels has the name of an S3 value in the output of the CLI.
@@ -153,6 +156,7 @@ func Read(repo string) (*Text, error) {
 	t.CLI = fact(readme, "Quick start", "the install command with the version of the CLI", cliVersion)
 	t.Postgres = fact(queryPart.file, queryPart.section, "the version of a good query", goodQuery)
 	t.Config = fact(guide, filesPart.section, "bunny.jsonc", configBlock)
+	t.StandaloneConfig = fact(readme, pastePart.section, "bunny.jsonc", configBlock)
 	t.Days = fact(readme, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
 	if err != nil {
 		return nil, err
@@ -196,7 +200,7 @@ func (t *Text) same(repo string) error {
 }
 
 // The values of the quick start, instead of the ones that a person writes into a template.
-const exampleApp, exampleRegion = `"name": "my-db"`, `"regions": ["DE"]`
+const exampleApp, exampleRegion = `"name": "my-db"`, `"regions": ["IT"]`
 
 // simple proves that the file of the quick start is the template with a public endpoint, without
 // the parts that need a value of the person: the backups, the list of addresses, and the registry.
@@ -207,9 +211,8 @@ func (t *Text) simple(repo string) error {
 		return err
 	}
 	full := strings.NewReplacer(`"name": "REPLACE_APP_NAME"`, exampleApp, `"regions": ["REPLACE_REGION"]`, exampleRegion, `"REPLACE_SIZE_GB"`, "1").Replace(comments.ReplaceAllString(string(text), ""))
-	_, file, _ := strings.Cut(t.start[Standalone][0], "<<'END'\n")
 	var want, got map[string]any
-	err = errors.Join(json.Unmarshal([]byte(full), &want), json.Unmarshal([]byte(strings.TrimSuffix(file, "END")), &got))
+	err = errors.Join(json.Unmarshal([]byte(full), &want), json.Unmarshal([]byte(t.StandaloneConfig), &got))
 	if err == nil {
 		db := want["app"].(map[string]any)["containers"].(map[string]any)["db"].(map[string]any)
 		delete(db, "registry")
@@ -292,7 +295,7 @@ func (p part) commands(text string) (commands []string, err error) {
 		}
 		if m := fence.FindStringSubmatch(line); m != nil {
 			code = !code
-			if config = code && m[1] == "jsonc" && p.section == filesPart.section; code && !config && !slices.Contains([]string{"sh", "sql"}, m[1]) {
+			if config = code && m[1] == "jsonc" && (p.section == filesPart.section || p.section == pastePart.section); code && !config && !slices.Contains([]string{"sh", "sql"}, m[1]) {
 				return nil, fmt.Errorf("%s, %q: the script does not know a code block of the type %q", p.file, p.section, m[1])
 			}
 			continue

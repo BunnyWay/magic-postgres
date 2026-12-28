@@ -86,15 +86,15 @@ func TestChangedText(t *testing.T) {
 		{"no version of the query", guide, "The result includes PostgreSQL 19", "Look at the query", "version of a good query is missing"},
 		{"no default of the days", readme, "| `BACKUP_DAYS` | `14` |", "| `BACKUP_DAYS` | None |", "the default of BACKUP_DAYS is missing"},
 		{"two instances", readme, `"max": 1`, `"max": 2`, "not the simple form"},
-		{"no port 80", readme, `, { "public": 80, "container": 80 }`, "", "not the simple form"},
+		{"wrong certificate port", readme, `"public": 80`, `"public": 81`, "not the simple form"},
 		{"no volume", readme, `/var/lib/postgresql", "size"`, `/data", "size"`, "not the simple form"},
 		{"a password in the file", readme, `"SECRET_POSTGRES_PASSWORD" }`, `"secret" }`, "not the simple form"},
 		{"one more setting", readme, `"SECRET_POSTGRES_PASSWORD" }`, `"SECRET_POSTGRES_PASSWORD", "ALLOWED_IPS": "" }`, "not the simple form"},
 		{"a damaged file", readme, `"max": 1 }`, `"max": 1`, "not the simple form"},
 		{"a different open template", "templates/standalone/external.template.jsonc", `"max": 1`, `"max": 2`, "not the simple form"},
-		{"no password", readme, ` > .env &&`, ` > .env`, `"Configure the database"`},
+		{"no password", readme, ` > .env)`, ` > password.txt)`, `"Configure the database"`},
 		{"a fixed password", readme, "$(openssl rand -hex 24)", "secret", `"Configure the database"`},
-		{"no end of the file", readme, "\nEND\n", "\n", "the line END is missing"},
+		{"no standalone config", readme, "```jsonc", "```", "code block of the type"},
 		{"backups stay off", guide, "<<END\nBACKUPS=on\n", "<<END\n", `"Turn on backups"`},
 		{"no empty link", readme, "echo '{}' > .bunny/app.json", "true", `"Configure the database"`},
 		{"a different setting for backups", guide, "S3_BUCKET=REPLACE", "S3_ZONE=REPLACE", `"Turn on backups"`},
@@ -538,17 +538,19 @@ func TestPaste(t *testing.T) {
 	for _, app := range []string{Sidecar, Standalone} {
 		paste(t, must(Read("../../..")).start[app][0]+"\n")
 	}
-	// Without a password, the quick start makes no configuration, so there is nothing to deploy.
+	// If password generation fails, setup must stop before it writes a credential.
 	home := t.TempDir()
 	cmd := exec.Command("bash")
 	cmd.Dir, cmd.Env = home, []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
 	cmd.Stdin = strings.NewReader("openssl() { return 1; }\n" + must(Read("../../..")).start[Standalone][0] + "\n")
-	cmd.Run()
-	if _, err := os.Stat(filepath.Join(home, "my-db", ".env")); err != nil {
-		t.Error("the block did not start")
+	if cmd.Run() == nil {
+		t.Fatal("setup succeeded after password generation failed")
 	}
-	if _, err := os.Stat(filepath.Join(home, "my-db", "bunny.jsonc")); err == nil {
-		t.Error("the block continued without a password")
+	if _, err := os.Stat(filepath.Join(home, "my-db", ".bunny", "app.json")); err != nil {
+		t.Fatal("setup did not reach password generation", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "my-db", ".env")); !os.IsNotExist(err) {
+		t.Error("expected no password file after password generation failed", err)
 	}
 }
 

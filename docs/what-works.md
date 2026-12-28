@@ -166,7 +166,8 @@ These can work. Do not depend on them before your own test.
 
 ### Quick start
 
-This is about the [quick start](../README.md#quick-start) of the README, with `19.0-v2.rc1`. Each time starts with the first command.
+These runs used the earlier quick start with `19.0-v2.rc1`. Its setup command wrote the configuration file.
+The [current quick start](../README.md#quick-start) asks you to save that file. Each time below starts with the first command.
 
 | Run | App | Storage zone | First query | Login from the own computer | First backup |
 |---|---|---|---|---|---|

@@ -851,11 +851,15 @@ func (p *person) deploy(ctx context.Context, name, resource, query string, value
 	}
 	folder := filepath.Join(p.home, strings.TrimPrefix(chosen, "~/"))
 	config, env := filepath.Join(folder, "bunny.jsonc"), filepath.Join(folder, ".env")
-	if name == Sidecar { // The guide says: save this.
-		if err := os.WriteFile(config, []byte(p.text.Config), 0o600); err != nil {
+	configText := p.text.Config
+	if name == Standalone {
+		var err error
+		configText, err = example(p.text.StandaloneConfig, resource, string(p.Region))
+		if err != nil {
 			return nil, nil, err
 		}
-	} else if err := example(config, resource, string(p.Region)); err != nil {
+	}
+	if err := os.WriteFile(config, []byte(configText), 0o600); err != nil {
 		return nil, nil, err
 	}
 	if _, err := p.complete(config, p.Image, values); err != nil {
@@ -913,19 +917,15 @@ func (p *person) deploy(ctx context.Context, name, resource, query string, value
 	return x, secrets, p.created(ctx, x)
 }
 
-// example writes the name of the run and its region into the file of the README.
-func example(path, name, region string) error {
-	text, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+// example replaces the app name and region from the README with those of the run.
+func example(text, name, region string) (string, error) {
 	for old, own := range map[string]string{exampleApp: `"name": "` + name + `"`, exampleRegion: `"regions": ["` + region + `"]`} {
-		if bytes.Count(text, []byte(old)) != 1 {
-			return fmt.Errorf("bunny.jsonc does not have %s one time", old)
+		if strings.Count(text, old) != 1 {
+			return "", fmt.Errorf("bunny.jsonc does not have %s one time", old)
 		}
-		text = bytes.Replace(text, []byte(old), []byte(own), 1)
+		text = strings.Replace(text, old, own, 1)
 	}
-	return os.WriteFile(path, text, 0o600)
+	return text, nil
 }
 
 // protected waits for the first backup, and reads the days of the deletion.
