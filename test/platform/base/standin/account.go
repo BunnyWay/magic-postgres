@@ -36,6 +36,9 @@ type Object = map[string]any
 type Container struct {
 	Image, Registry string
 	Volumes         []Volume
+	Command         []string
+	// Env has the names from the file .env. In an App, it has the values.
+	Env map[string]string
 }
 
 // Volume has an ID only in an App.
@@ -51,7 +54,7 @@ type App struct {
 	Volumes          []Volume
 	// Secrets has the file .env of the first deployment.
 	Secrets map[string]string
-	// Pods is the number of the present pod. Each deployment makes a new one.
+	// Pods is the number of the present pod. Each deployment, restart, and new setting makes a new one.
 	Pods    int
 	Stopped bool
 }
@@ -61,7 +64,10 @@ func (a *App) Pod() string { return fmt.Sprintf("pod-%s-%d", a.ID, a.Pods) }
 
 // Account is a base.CLI. A tool adds the answers of its containers, and its own faults.
 type Account struct {
-	mu     sync.Mutex
+	// Mu is locked during Deployed, Ended, Console, and Logs. A script that needs time can open it, so
+	// that other commands work at the same time.
+	Mu sync.Mutex
+
 	number int
 	used   map[string]bool     // The IDs that were in a command.
 	left   map[string][]Volume // The volumes of deleted apps.
@@ -91,7 +97,10 @@ type Account struct {
 
 	// Deployed comes after each deployment. before is the app before a change, or nil for a new
 	// app. The tool can change the app, and the files in dir.
+	// After a restart or a new setting, dir is empty.
 	Deployed func(dir string, a, before *App)
+	// Ended comes when the pod of an app ends: at a stop, a restart, or a new setting. It can be nil.
+	Ended func(a *App)
 	// Console answers a script in a container, and Logs a request for the log.
 	Console func(a *App, container, script string) (string, int)
 	Logs    func(a *App, path string) (string, int)
@@ -129,8 +138,8 @@ func (c *Account) Run(ctx context.Context, dir string, args []string) (base.Repl
 	if ctx.Err() != nil {
 		return base.Reply{}, ctx.Err()
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
 	c.Calls = append(c.Calls, call)
 	out, code := c.answer(dir, args, call)
 	if c.Lose != "" && strings.Contains(call, c.Lose) {
@@ -265,6 +274,24 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 			"overview":       Object{"regions": []Object{{"region": a.Region, "pods": pods}}}})
 	case is("apps undeploy"):
 		a.Stopped = true
+		c.ended(a)
+		return Hunter, 0
+	case is("apps env set"), is("apps env remove"), is("apps restart"):
+		c.ended(a)
+		before := *a
+		if !is("apps restart") {
+			name := args[slices.Index(args, "--container")+1]
+			x := a.Containers[name]
+			if x.Env = maps.Clone(x.Env); is("apps env set") {
+				x.Env[args[3]] = args[4]
+			} else {
+				delete(x.Env, args[3])
+			}
+			a.Containers = maps.Clone(a.Containers)
+			a.Containers[name] = x
+		}
+		a.Pods++
+		c.Deployed("", a, &before)
 		return Hunter, 0
 	case is("apps delete"):
 		if !c.Broken("app stays") {
@@ -284,6 +311,12 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 		return strings.ReplaceAll(strings.ReplaceAll(out, "\r", ""), "\n", "\r\n"), code
 	}
 	return Hunter, 1
+}
+
+func (c *Account) ended(a *App) {
+	if c.Ended != nil {
+		c.Ended(a)
+	}
 }
 
 func volumes(list []Volume, region string, attached int) (string, int) {
@@ -373,9 +406,16 @@ func (c *Account) deploy(dir string) (string, int) {
 		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
 		a.Secrets[name] = value
 	}
+	for _, x := range a.Containers {
+		for name, value := range x.Env {
+			if secret, ok := a.Secrets[value]; ok {
+				x.Env[name] = secret
+			}
+		}
+	}
 	c.Apps = append(c.Apps, a)
 	if c.Broken("foreign names") {
-		c.Apps = append(c.Apps, &App{ID: "foreign2", Name: a.Name + "-2"})
+		c.Apps = append(c.Apps, &App{ID: "foreign2-" + a.ID, Name: a.Name + "-2"})
 		c.Foreign = append(c.Foreign, a.Name+"-2")
 	}
 	text, _ = json.Marshal(saved)

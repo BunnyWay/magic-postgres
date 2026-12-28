@@ -73,7 +73,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/recoveryguard/...    # 10 seconds, no Docker, no network
+go test -race -short ./test/platform/recoveryguard/...    # 3 minutes, mostly waits. No Docker, no network
 
 # With Docker, 45 seconds. Without the variable, it builds the project.
 GUARD_TEST_IMAGE=IMAGE go test -count=1 -run TestRealImage -v ./test/platform/recoveryguard/

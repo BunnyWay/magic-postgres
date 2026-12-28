@@ -32,8 +32,8 @@ type realPlatform struct {
 
 func newRealPlatform(t *testing.T, image string) *realPlatform {
 	f := &realPlatform{fake: newFake(), image: image, volumes: map[string]string{}, containers: map[string][]*docker.Container{}}
-	last := func(a *fakeApp) *docker.Container { return f.containers[a.id][len(f.containers[a.id])-1] }
-	f.hook = func(call string) {
+	last := func(a *fakeApp) *docker.Container { return f.containers[a.ID][len(f.containers[a.ID])-1] }
+	f.Hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 			var err error
 			if f.store, err = s3.Start(words[3], fakeKey, "read-only-password"); err != nil {
@@ -41,20 +41,20 @@ func newRealPlatform(t *testing.T, image string) *realPlatform {
 				return
 			}
 			t.Cleanup(f.store.Close)
-			f.port = fmt.Sprintf(":%d", f.store.Port)
+			f.Port = fmt.Sprintf(":%d", f.store.Port)
 		}
 	}
 	f.started = func(a *fakeApp) {
-		if f.volumes[a.id] == "" {
-			f.volumes[a.id] = docker.Volume(t)
+		if f.volumes[a.ID] == "" {
+			f.volumes[a.ID] = docker.Volume(t)
 		}
-		o := docker.Options{Image: image, Ports: []string{}, Env: maps.Clone(a.db.Env), Hosts: []string{f.place.S3Host()}, Files: map[string][]byte{caFile: f.store.CA},
-			Volumes: map[string]string{f.volumes[a.id]: mount}}
-		o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.id
-		if a.db.Command != nil {
-			o.Entrypoint, o.Args = a.db.Command[0], a.db.Command[1:]
+		o := docker.Options{Image: image, Ports: []string{}, Env: maps.Clone(a.db().Env), Hosts: []string{f.Place.S3Host()}, Files: map[string][]byte{caFile: f.store.CA},
+			Volumes: map[string]string{f.volumes[a.ID]: mount}}
+		o.Env["SSL_CERT_FILE"], o.Env["BUNNYNET_MC_APPID"] = caFile, a.ID
+		if a.db().Command != nil {
+			o.Entrypoint, o.Args = a.db().Command[0], a.db().Command[1:]
 		}
-		f.containers[a.id] = append(f.containers[a.id], docker.Start(t, o))
+		f.containers[a.ID] = append(f.containers[a.ID], docker.Start(t, o))
 		// Like the platform, Docker starts a container again after its end. Docker refuses
 		// the change at the moment when a container ends, so a second try is necessary.
 		for try := 1; ; try++ {
@@ -73,16 +73,16 @@ func newRealPlatform(t *testing.T, image string) *realPlatform {
 	f.exec = func(a *fakeApp, script string) (string, int) {
 		cmd := exec.Command("docker", "exec", "-t", last(a).ID, "bash", "-c", script)
 		// Like on the platform, a restart can come while a script runs.
-		f.mu.Unlock()
+		f.Mu.Unlock()
 		out, _ := cmd.CombinedOutput()
-		f.mu.Lock()
+		f.Mu.Lock()
 		if text := string(out); !strings.Contains(text, "@guard exit=0") {
 			t.Logf("%s", text)
 		}
 		return string(out), cmd.ProcessState.ExitCode()
 	}
 	f.logs = func(a *fakeApp) (all string) {
-		for _, c := range f.containers[a.id] {
+		for _, c := range f.containers[a.ID] {
 			all += c.Logs()
 		}
 		return all
@@ -131,8 +131,8 @@ func TestRealRestore(t *testing.T) {
 	for _, group := range GroupNames {
 		f := newRealPlatform(t, image)
 		platforms[group], runs[group] = f, &Restore{Driver: f.driver(), Group: group, Files: 20}
-		zone, slow := f.hook, false
-		f.hook = func(call string) {
+		zone, slow := f.Hook, false
+		f.Hook = func(call string) {
 			switch zone(call); {
 			case group != groupInterrupted:
 			case strings.HasPrefix(call, "apps env set"):

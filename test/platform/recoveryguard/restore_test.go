@@ -78,10 +78,10 @@ type restoreFake struct {
 func newRestoreFake(broken string) *restoreFake {
 	f := &restoreFake{fake: newFake(), broken: broken, disks: map[string]*disk{}, files: map[string]map[string]string{}, rows: map[string]int{}, orders: map[string][][2]int{}, owner: map[string]string{}, done: map[string]bool{}, quit: func() bool { return false }}
 	f.started, f.stopped = f.start, func(*fakeApp) {}
-	f.logs = func(a *fakeApp) string { return f.disks[a.id].log }
+	f.logs = func(a *fakeApp) string { return f.disks[a.ID].log }
 	f.exec = f.script
 	if broken == "writer ends before the restart" {
-		f.hook = func(call string) {
+		f.Hook = func(call string) {
 			for i := 0; i < 5000 && strings.HasPrefix(call, "apps restart") && !f.ended.Load(); i++ {
 				time.Sleep(time.Millisecond)
 			}
@@ -99,17 +99,17 @@ func (f *restoreFake) backup(d *disk) {
 }
 
 func (f *restoreFake) start(a *fakeApp) {
-	d, env := f.disks[a.id], a.db.Env
+	d, env := f.disks[a.ID], a.db().Env
 	if f.source == "" {
-		f.source, f.passphrase = a.name, env["BACKUP_PASSPHRASE"]
+		f.source, f.passphrase = a.Name, env["BACKUP_PASSPHRASE"]
 	}
 	if d == nil {
 		d = &disk{}
-		f.disks[a.id] = d
+		f.disks[a.ID] = d
 	}
 	say := func(m message.Message, details ...string) { d.log += m.Text(details...) + "\n" }
 	if d.place = env["BACKUP_NAME"]; d.place == "" {
-		d.place = a.id
+		d.place = a.ID
 	}
 	from := d.place
 	if env["RESTORE_FROM"] != "" {
@@ -153,7 +153,7 @@ func (f *restoreFake) start(a *fakeApp) {
 	}
 	owner := f.owner[d.place]
 	switch {
-	case d.open && owner != "" && owner != a.id && f.broken != "old volume opens" && !(f.broken == "old volume opens later" && f.done[d.place]):
+	case d.open && owner != "" && owner != a.ID && f.broken != "old volume opens" && !(f.broken == "old volume opens later" && f.done[d.place]):
 		reason := "an earlier restore did not end: a restore to a different volume has the ID x"
 		if f.done[d.place] && f.broken != "wrong reason" {
 			reason = "this volume is older than the last restore: that restore has the ID x"
@@ -173,7 +173,7 @@ func (f *restoreFake) start(a *fakeApp) {
 	case valid:
 		say(message.Restoring)
 		if from == d.place {
-			f.owner[d.place] = a.id
+			f.owner[d.place] = a.ID
 		}
 		if !d.begun && f.interrupted {
 			d.begun = true
@@ -205,7 +205,7 @@ func (f *restoreFake) start(a *fakeApp) {
 		say(message.ApprovalWrong)
 		return
 	case len(f.files[from]) > 0:
-		if d.approval = a.id + "/" + d.place + "/" + strings.Repeat("A", 26); f.broken == "approval of another app" {
+		if d.approval = a.ID + "/" + d.place + "/" + strings.Repeat("A", 26); f.broken == "approval of another app" {
 			d.approval = "other/" + d.place + "/" + strings.Repeat("A", 26)
 		}
 		if f.broken == "refusal writes" {
@@ -226,7 +226,7 @@ func (f *restoreFake) start(a *fakeApp) {
 }
 
 func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
-	d := f.disks[a.id]
+	d := f.disks[a.ID]
 	if strings.Contains(script, "@reliability begin") {
 		return f.load(d, script)
 	}
@@ -320,9 +320,9 @@ func (f *restoreFake) load(d *disk, script string) (string, int) {
 			code, confirmed = 1, end-10
 			d.writing = f.broken != "writer ends at once"
 			for i := 0; i < 5000 && d.writing && d.starts == starts && !f.quit() && (f.broken != "writer ends before the restart" || !d.found); i++ {
-				f.mu.Unlock()
+				f.Mu.Unlock()
 				time.Sleep(time.Millisecond)
-				f.mu.Lock()
+				f.Mu.Lock()
 			}
 			d.writing = false
 			f.ended.Store(true)
@@ -389,8 +389,8 @@ var batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) 
 
 // zone answers the list of S3, one file on each page.
 func (f *restoreFake) zone(r *http.Request) (*http.Response, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
 	if strings.HasSuffix(r.URL.Path, listFile) {
 		text := cipherMark + "x"
 		if (f.passphrase == "") != (f.broken == "other encryption") {
@@ -517,13 +517,13 @@ func TestRestoreFaults(t *testing.T) {
 // TestRestoreKilled leaves the folders of a run at each change, like SIGKILL. One command
 // removes everything.
 func TestRestoreKilled(t *testing.T) {
-	for _, group := range []string{groupLost, groupInterrupted, groupLoad} {
+	for _, group := range []string{groupLost, groupCopy, groupInterrupted, groupLoad} {
 		for at := 1; ; at++ {
 			f := newRestoreFake("")
 			r := restore(f, group)
 			dir, n := root(t), 0
 			own, saved := filepath.Join(dir, group), filepath.Join(t.TempDir(), "saved")
-			f.hook = func(call string) {
+			f.Hook = func(call string) {
 				if strings.HasPrefix(call, "storage zones create") || strings.HasPrefix(call, "apps ") && !slices.Contains([]string{"list", "show", "volumes", "endpoints", "console"}, strings.Fields(call)[1]) {
 					if n++; n == at {
 						os.CopyFS(saved, os.DirFS(dir))
@@ -554,7 +554,7 @@ func TestRestoreKilled(t *testing.T) {
 				}
 				break
 			}
-			f.hook = nil
+			f.Hook = nil
 			for _, u := range r.units {
 				u.dir = filepath.Join(saved, group, u.Book.Run)
 			}
@@ -568,14 +568,14 @@ func TestRestoreKilled(t *testing.T) {
 
 // TestRestoreInterrupted stops the run at some commands. The cleanup removes everything.
 func TestRestoreInterrupted(t *testing.T) {
-	for _, group := range []string{groupCopy, groupInterrupted, groupLoad} {
+	for _, group := range []string{groupLost, groupCopy, groupInterrupted, groupLoad} {
 		for at := 5; at < 400; at += 13 {
 			f := newRestoreFake("")
 			r := restore(f, group)
 			ctx, cancel := context.WithCancel(t.Context())
 			f.quit = func() bool { return ctx.Err() != nil }
 			var n atomic.Int64
-			f.hook = func(string) {
+			f.Hook = func(string) {
 				if n.Add(1) == int64(at) {
 					cancel()
 				}
