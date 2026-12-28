@@ -2,6 +2,8 @@
 
 **Do not delete anything yet.** Read the log first.
 
+If the log contains no `[magic]` entry, open the **System** tab. If the image pull fails, check `image` and `registry` in [the app configuration](magic-containers.md#the-values).
+
 ## Read the log
 
 Each line of the image starts with `[magic]`. All other lines come from Postgres.

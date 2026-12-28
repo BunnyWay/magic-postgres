@@ -47,12 +47,12 @@ const secretCheck = `for n in $(grep -oE '"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -
 const newFolder = "mkdir -m 700 ~/NAME && cd ~/NAME && mkdir .bunny && echo '{}' > .bunny/app.json &&\ninstall -m 600 /dev/null .env && "
 
 var (
-	pastePart = part{readme, "1. Make the files", []string{newFolder + "password=$(openssl rand -hex 24) &&\n" +
+	pastePart = part{readme, "Configure the database", []string{newFolder + "password=$(openssl rand -hex 24) &&\n" +
 		`echo "SECRET_POSTGRES_PASSWORD=$password" > .env &&` + "\ncat > bunny.jsonc <<'END'"}}
-	createPart = part{readme, "2. Deploy", []string{"bunny apps deploy"}}
-	queryPart  = part{readme, "3. Run your first query", []string{"bunny apps console -- psql -U postgres -P pager=off -c 'select version()'"}}
+	createPart = part{readme, "Deploy", []string{"bunny apps deploy"}}
+	queryPart  = part{guide, "Check a standalone database", []string{"bunny apps console -- psql -U postgres -P pager=off -c 'select version()'"}}
 	// A person writes the address of the first command into the last one.
-	computerPart = part{readme, "4. Connect from your computer", []string{"bunny apps endpoints list", "cat .env", `psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`}}
+	computerPart = part{readme, "Connect", []string{"bunny apps endpoints list", `psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`}}
 
 	zonePart   = part{guide, "Storage zone", []string{"bunny storage zones create * --region * --tier * --s3 --force", "bunny storage zones credentials * --connection s3 --show-secret"}}
 	filesPart  = part{guide, "Write two files", []string{newFolder + "cat > .env <<END"}}
@@ -103,7 +103,7 @@ var (
 	heading     = regexp.MustCompile(`^#+ (.+?)\s*$`)
 	replace     = regexp.MustCompile(`REPLACE_[A-Z0-9_]+`)
 	cliVersion  = regexp.MustCompile("`npm install -g @bunny.net/cli@([0-9]+\\.[0-9]+\\.[0-9]+)`")
-	goodQuery   = regexp.MustCompile(`The query must show PostgreSQL ([0-9]+)`)
+	goodQuery   = regexp.MustCompile(`The result includes PostgreSQL ([0-9]+)`)
 	defaultDays = regexp.MustCompile("(?m)^\\| `BACKUP_DAYS` \\| `([0-9]+)` \\|")
 	goodLine    = regexp.MustCompile("(?m)^\\| `([^`]+)` \\| (?:`([^`]+)`|A name and a time) \\|$")
 )
@@ -151,7 +151,7 @@ func Read(repo string) (*Text, error) {
 		return m[1]
 	}
 	t.CLI = fact(readme, "Quick start", "the install command with the version of the CLI", cliVersion)
-	t.Postgres = fact(readme, queryPart.section, "the version of a good query", goodQuery)
+	t.Postgres = fact(queryPart.file, queryPart.section, "the version of a good query", goodQuery)
 	t.Config = fact(guide, filesPart.section, "bunny.jsonc", configBlock)
 	t.Days = fact(readme, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
 	if err != nil {

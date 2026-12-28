@@ -725,9 +725,9 @@ func (p *person) sql(ctx context.Context, what, sql, want string) error {
 var publicAddress = regexp.MustCompile(`\b((?:[0-9]{1,3}\.){3}[0-9]{1,3}):5432\b`)
 
 // ownComputer connects from this computer to the public address, with the address and the
-// password that the commands show.
+// password from the app folder.
 func (p *person) ownComputer(ctx context.Context, x *Resource, password string) error {
-	list, show, connect := p.text.computer[0], p.text.computer[1], p.text.computer[2]
+	list, connect := p.text.computer[0], p.text.computer[1]
 	if err := p.until(ctx, p.Time.Ready, "public address with the port 5432", func() (bool, error) {
 		got, err := p.try(ctx, list, p.Time.Call, false)
 		m := publicAddress.FindStringSubmatch(got.out)
@@ -740,11 +740,6 @@ func (p *person) ownComputer(ctx context.Context, x *Resource, password string) 
 		return err
 	}
 	p.passed(list)
-	if out, err := p.must(ctx, show, true); err != nil {
-		return err
-	} else if strings.TrimSpace(out) != "SECRET_POSTGRES_PASSWORD="+password {
-		return fmt.Errorf("%q does not show only the password", show)
-	}
 	if err := p.until(ctx, p.Time.Ready, "login from the own computer", func() (ok bool, err error) {
 		err = p.console(ctx, strings.Replace(connect, "ADDRESS", x.Address, 1), func(t *terminal) error { ok, err = t.answer(password); return err })
 		return ok, err
