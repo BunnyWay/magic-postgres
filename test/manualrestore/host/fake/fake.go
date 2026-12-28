@@ -114,6 +114,8 @@ type App struct {
 	log    []string
 	looks  int
 	hidden int
+	// busy is what is left of Faults.Busy.
+	busy int
 }
 
 type zone struct {
@@ -160,6 +162,8 @@ type Faults struct {
 	Attached bool
 	// Running keeps the instance of a stopped app in its answer.
 	Running bool
+	// Busy is how many answers show an app with new settings as "progressing", while its container works.
+	Busy int
 	// OtherImage reports a different digest.
 	OtherImage bool
 	// Volume shows the volume of each app in a different "region", or with a "second" instance.
@@ -605,7 +609,12 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 		if !a.Stopped && !a.Refuses || p.Faults.Running {
 			instances = append(instances, object{"podId": a.pod()})
 		}
-		return answer(object{"id": a.ID, "name": a.Name, "status": status(a), "containerInstances": instances,
+		shown := status(a)
+		if shown == "active" && a.busy > 0 {
+			a.busy--
+			shown = "progressing"
+		}
+		return answer(object{"id": a.ID, "name": a.Name, "status": shown, "containerInstances": instances,
 			"containerTemplates": []object{{"name": "db", "image": platform.Shown(c.Image), "imageDigest": digest, "imageRegistryId": c.Registry, "environmentVariables": a.Env}}})
 	case has("apps", "undeploy"):
 		a.Stopped = true
@@ -628,6 +637,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 			a.Env[name] = value
 		}
 		p.restart(a)
+		a.busy = p.Faults.Busy
 		return answer(object{"id": a.ID})
 	case has("apps", "env", "set"):
 		if len(args) < 5 || option("--container") != "db" {
@@ -635,6 +645,7 @@ func (p *Platform) answer(q request, stream io.Writer) (r response, later func()
 		}
 		a.Env[args[3]] = args[4]
 		p.restart(a)
+		a.busy = p.Faults.Busy
 		return answer(object{"id": a.ID})
 	case has("apps", "console"):
 		i := slices.Index(args, "--")

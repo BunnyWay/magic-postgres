@@ -160,6 +160,12 @@ func TestCompare(t *testing.T) {
 		if got.App != "" {
 			t.Errorf("%s: a result with an error: %+v", name, got)
 		}
+		// The platform can show an app that runs as not active, but no other difference.
+		if got, err := target().CompareRunning(a); name != "not active" {
+			refuses(t, name+", running", err, c.want)
+		} else if err != nil || got.Pod != "pod-1" || got.Volume.ID != "volume1" {
+			t.Errorf("%s: refused for an app that runs: %+v, %v", name, got, err)
+		}
 		// An app that starts can have a different state, but no other difference.
 		err = target().CompareStarting(a)
 		if slices.Contains([]string{"not active", "no pod", "no instances", "pod is an option", "not attached", "other state"}, name) {

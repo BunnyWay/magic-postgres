@@ -426,11 +426,20 @@ func (d *Driver) launch(ctx context.Context, r *Resource, env, secrets map[strin
 // live proves the ID, the name, the digest, the registry, one pod, one attached
 // volume, and no endpoint. It learns the IDs of the pod and of the volume.
 func (d *Driver) live(ctx context.Context, r *Resource) (bool, error) {
+	return d.proved(ctx, r, platform.Target.Compare)
+}
+
+// running is live for an app that the platform does not show as active yet.
+func (d *Driver) running(ctx context.Context, r *Resource) (bool, error) {
+	return d.proved(ctx, r, platform.Target.CompareRunning)
+}
+
+func (d *Driver) proved(ctx context.Context, r *Resource, compare func(platform.Target, platform.Answers) (platform.Target, error)) (bool, error) {
 	a, err := d.observe(ctx, r)
 	if err != nil {
 		return false, err
 	}
-	found, err := d.Config.target(*r).Compare(a)
+	found, err := compare(d.Config.target(*r), a)
 	if err != nil {
 		return false, err
 	}
