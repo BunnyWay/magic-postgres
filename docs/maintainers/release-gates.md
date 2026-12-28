@@ -13,7 +13,7 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 
 ## Evidence of the candidate
 
-**State: accepted as the release `19.0-v1`.** Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests passed. The owner accepted this candidate as the release. The repository is public. The final tags come after the last scan and the access checks of the owner.
+**State: released as `19.0-v1`.** Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests passed. The owner accepted this candidate as the release. The repository is public. The tags `19.0-v1` and `19` give the digest of this candidate.
 
 This table is the only place that names the candidate. A new candidate changes it, and needs a new result for each row below.
 
@@ -25,12 +25,14 @@ This table is the only place that names the candidate. A new candidate changes i
 | Build time | 2026-12-27 03:15:36 UTC |
 | Base image | `sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
 | GitHub run | [52049058923](https://github.com/BunnyWay/magic-postgres/actions/runs/52049058923) |
+| Release tags | `bunnyway/magic-postgres:19.0-v1` and `bunnyway/magic-postgres:19`, both with the digest above |
+| Release run | [52256795774](https://github.com/BunnyWay/magic-postgres/actions/runs/52256795774) |
 | PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
 | Extensions | pg_cron 1.6.8-2.pgdg13+1, pgvector 1.0.0-1.pgdg13+1, PostGIS 3.7.1+dfsg-1.pgdg13+1 |
 | Commit of the live test tools | `8bf825a96f0a6034a9e0f589819b7dcaae462847` |
 | Image for a rollback | The earlier private build from commit `10e3089`, `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`. No release exists before `v1`. |
 
-The live runs were on Magic Containers in DE. The short ones ran on 27 December 2026, between 06:11 and 08:41 UTC. The restore of 80 GB ended on 28 December at 01:34 UTC, and the soak at 07:06 UTC. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
+The live runs were on Magic Containers in DE. The short ones ran on 27 December 2026, between 06:11 and 08:41 UTC. The restore of 80 GB ended on 28 December at 01:34 UTC, and the soak at 07:06 UTC. The quick start with the public tag ran after the release. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
 
 The live tool compares the complete text of the README and the guide for deploys. After a change of only their prose, it does not count `quick-start/readme` and `retention/default-days`. Both runs still cover the same commands. To see them, use `-repo` with a checkout of the commit of the live test tools.
 
@@ -39,8 +41,11 @@ The live tool compares the complete text of the README and the guide for deploys
 | 1 | Full suite and `go vet` on the commit | Full suite on the test host, exit code 0 | pass | It tests the commit, and not this image file. Three GDAL packages in the image are newer: 3.13.4+dfsg-1 instead of 3.13.3+dfsg-2. |
 | 2 | One build and one push | GitHub run, "Authorize" and "Publish" | pass | |
 | 2 | Download without a login, commit, versions | GitHub run, "Verify", attempt 2 | pass | Attempt 1 failed before the download: Docker Hub showed the new tag, but a count of 0. Only "Verify" ran again. Nothing was built or pushed again. |
-| 2 | Pull by Magic Containers without a login | `quick-start/readme` | pass | With the tag of the candidate and its digest. The tag `19.0-v1` does not exist yet. |
-| 2 | Settings that the platform suggests for the image | Answer of the platform, `19.0-v1.rc1-config-suggestions/answer.json` | pass | All 22 settings of the image, with the same defaults, for the same digest. The descriptions are missing, because the page on Docker Hub was empty. It does not prove what the dashboard shows. |
+| 2 | Pull by Magic Containers without a login | `quick-start/readme` | pass | With the tag of the candidate and its digest. The next rows have the tag `19.0-v1`. |
+| 2 | Release tags with the digest of the candidate, without a login | Release run, "Check", "Tag", "Verify", and "Page" | pass | One run. Nothing was built again. A pull without a login gave the same digest for both tags. |
+| 2 | Quick start with the public image `19.0-v1` | `quick-start/readme`, `19.0-v1-public/quick-start-readme/1/runs/run/evidence/summary.json` | pass | The live test ran the commands, and not a person. It used the commit of the live test tools. The README and the templates there are equal to those of the image. No registry credential. Sidecar: first query after 25.5 s, first backup after 30.1 s. Standalone: 23.4 s and 38.2 s. |
+| 2 | Settings that the platform suggests for the image | Answer of the platform, `19.0-v1.rc1-config-suggestions/answer.json` | pass | All 22 settings of the image, with the same defaults, for the same digest. The descriptions are missing. The page on Docker Hub was empty at that time. It does not prove what the dashboard shows. |
+| 2 | The same for the public image `19.0-v1` | Answer of the platform, `19.0-v1-public-checks/answer-later.json` | pass | All 22 settings and `PGDATA`, with the same defaults and the same digest. **Gap: none of the 23 has a description**, about 10 minutes after the page on Docker Hub had them. The reason is not known. The suggested public port for the container port 5432 is now 5433, and was 5432 before. |
 | 2 | No secret and no internal data in the image | Scan before and after the push | pass | Not the layers of the official base image |
 | 3 | Restart, stop, and start on the same volume | `update/persistence` | pass | `MP208` only for a second start in the same container |
 | 3 | Sidecar with a password, and no endpoint | `basic/sidecar` | pass | The same image stands in for the app |
