@@ -55,6 +55,8 @@ func (d *disk) started() time.Time {
 type restoreFake struct {
 	*fake
 	broken string
+	// closes is how many looks at a used approval end without the last mark.
+	closes int
 	// interrupted is true if a restore needs a second start.
 	interrupted bool
 	disks       map[string]*disk
@@ -235,6 +237,13 @@ func (f *restoreFake) script(a *fakeApp, script string) (string, int) {
 	switch {
 	case !d.open:
 		return hunter, 1
+	case is(statusScript) && d.state != "" && f.closes > 0:
+		if f.closes--; f.broken == "container ends" {
+			d.starts++
+		} else if f.broken == "status fails" {
+			return begin + "\n@guard exit=7\n", 0
+		}
+		return begin + "\n" + hunter, 1
 	case is(statusScript):
 		if d.state != "" {
 			out = "Approval      " + d.state + "\n"
@@ -508,6 +517,37 @@ func TestRestoreFaults(t *testing.T) {
 			s, err := r.Run(t.Context(), root(t), config())
 			if err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x[1]) || strings.Contains(err.Error(), hunter) {
 				t.Fatalf("%s %v", s.Result, err)
+			}
+			clean(t, f.fake, r.Driver)
+		})
+	}
+}
+
+// TestClosedSession closes a session during the status. Only this gets a new look, and only the
+// same start of the database can pass.
+func TestClosedSession(t *testing.T) {
+	for name, x := range map[string]struct {
+		broken string
+		closes int
+		want   string
+	}{
+		"two times":          {"", 2, ""},
+		"always":             {"", 1 << 30, "no status with an end"},
+		"container ends":     {"container ends", 1, "STARTED AGAIN DURING THE STATUS"},
+		"the command failed": {"status fails", 1, "status: the command failed with the code 7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRestoreFake(x.broken)
+			f.closes = x.closes
+			r := restore(f, groupCopy)
+			if x.want == "no status with an end" {
+				r.Time.Call = short
+			}
+			s, err := r.Run(t.Context(), root(t), config())
+			if x.want == "" && (err != nil || s.Result != "pass" || f.closes != 0) ||
+				x.want != "" && (err == nil || s.Result != "fail" || !strings.Contains(err.Error(), x.want) || strings.Contains(err.Error(), hunter)) {
+				t.Fatalf("%s %v, %d left", s.Result, err, f.closes)
 			}
 			clean(t, f.fake, r.Driver)
 		})

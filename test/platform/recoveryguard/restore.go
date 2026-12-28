@@ -549,10 +549,31 @@ func (r *Restore) changed(ctx context.Context, u *unit, args []string) error {
 	return err
 }
 
-func (r *Restore) approvalState(ctx context.Context, u *unit) (string, error) {
-	out, err := r.inside(ctx, u, r.Time.Call, "status", statusScript)
-	if err != nil {
+// approvalState reads what the status says about the approval. The platform can close a session
+// before the end of the script, so it looks again. It then proves that the database did not start
+// again since started: the end of the container closes a session too. A failed command is no reason
+// for a new look.
+func (r *Restore) approvalState(ctx context.Context, u *unit, started string) (string, error) {
+	var out string
+	closed := false
+	if err := u.until(ctx, 3*r.Time.Call, "status with an end", func() error {
+		text, ended, err := u.Inside(ctx, u.Book.App, database, marks, r.Time.Call, "status", statusScript)
+		if ended && err != nil {
+			return base.Fatal{Err: err}
+		}
+		out, closed = text, closed || err != nil
+		return err
+	}); err != nil {
 		return "", err
+	}
+	if closed {
+		now, err := r.sql(ctx, u, "facts after a closed session", facts.Script, facts.Names...)
+		if err != nil {
+			return "", err
+		}
+		if now["started"] != started {
+			return "", stop("THE DATABASE STARTED AGAIN DURING THE STATUS")
+		}
 	}
 	if m := approvalLine.FindStringSubmatch(out); m != nil {
 		return m[1], nil
@@ -582,7 +603,7 @@ func (r *Restore) finish(ctx context.Context, u *unit, rows int, jobs string, be
 		return nil, err
 	}
 	facts["jobs"] = jobs
-	state, err := r.approvalState(ctx, u)
+	state, err := r.approvalState(ctx, u, facts["started"])
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +690,7 @@ func (r *Restore) normalStart(ctx context.Context, u *unit, rows int, jobs strin
 	if err := r.jobs(ctx, u, jobs); err != nil {
 		return nil, err
 	}
-	got, err := r.approvalState(ctx, u)
+	got, err := r.approvalState(ctx, u, facts["started"])
 	if err != nil {
 		return nil, err
 	}
