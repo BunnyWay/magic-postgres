@@ -13,7 +13,7 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 
 ## Evidence of the candidate
 
-**State: `19.0-v2.rc1` is not released.** All short live tests passed, and the quick start by hand passed too. The soak and the restores of 2 GB and 10 GB still run, and have no result here.
+**State: `19.0-v2.rc1` is not released.** All short live tests passed, and the quick start by hand passed too. The restores of 2 GB and 10 GB passed. Only the soak has no result here: it still runs.
 
 This table is the only place that names the candidate. A new candidate changes it, and needs a new result for each row below.
 
@@ -31,7 +31,7 @@ This table is the only place that names the candidate. A new candidate changes i
 | Commit of the live test tools | `489630598669fd37d9cfde3736a95c2ec80e8e6a`. The second attempt of `restore/copy` records `2e6f05125203f498c41fc5d78470f3fe695bf45c`. Its files are equal to those of `dbdd50b0434fb891fae7873b0668cf408ee908ef` on `main`. |
 | Image for a rollback | The release [`19.0-v1`](#release-190-v1), `sha256:e8e23bd4bd6801e7d0dbe5d93c409aaa26aa7679a6f9c0f4cf205cdde39a25e6` |
 
-The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
+The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. The restores of 2 GB and 10 GB ran one after the other on the same day, between 08:56 and 11:03 UTC. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
 
 The two runs by hand are not in the live list: `QUICK-START-WALK` and `SECRET-NAME-REFUSED`. Both were in DE, and had no storage zone.
 
@@ -64,8 +64,8 @@ The live tool compares the complete text of the README and the guide for deploys
 | 3 | All extensions, after a crash and a restore | `events/all` | IT / DE | pass | 53 extensions, one simple question each. Only 5 of them in the updates. |
 | 3 | Refusals `MP203`, `MP209`, `MP220`, `MP402`, `MP602` | `events/all` | IT / DE | pass | A loop in the container starts the image |
 | 4 | Load, archive delay, clean stop, and all rows later | `load/load-and-replay` | IT / DE | pass | 12.1 s and 1.5 s. 1,852 of 1,852 confirmed orders. About 150 MB, and no large load. |
-| 4 | Restore of 2 GB by the image itself | `restore-size/2gb` | ES / DE | running | Selected in the entry `restore sizes` |
-| 4 | Restore of 10 GB by the image itself | `restore-size/10gb` | ES / DE | running | Selected in the entry `restore sizes` |
+| 4 | Restore of 2 GB by the image itself | `restore-size/2gb` | ES / DE | pass | 2.01 GB: backup 99 s with writes at the same time, first query 317 s after the approval and 423 s after the command to delete the source, next full backup 142 s. None of the 25 confirmed orders is missing, and all data is correct. Highest use in repeated looks: 3.04 GB on the old volume and 2.14 GB on the new one, of 9.74 GB each. One run without a continue, the newest data, and a clean stop of the source: the loss of writes is not measured. |
+| 4 | Restore of 10 GB by the image itself | `restore-size/10gb` | ES / DE | pass | 10.13 GB: backup 566 s with writes at the same time, first query 1,488 s after the approval and 1,595 s after the command to delete the source, next full backup 506 s. None of the 39 confirmed orders is missing, and all data is correct. Highest use in repeated looks: 10.75 GB on the old volume and 10.35 GB on the new one, of 29.35 GB each. One run without a continue, the newest data, and a clean stop of the source: the loss of writes is not measured. |
 | 4 | Restore of 80 GB by the image itself | `restore sizes` | None | not selected | No material change in backup, restore, WAL, disk I/O, or volume layout since `19.0-v1.rc1`, which passed 80 GB. PostgreSQL, pgBackRest, all 246 packages, the base image, and the default configuration of Postgres are the same. |
 | 5 | Restore of a lost volume, the same approval again, and refusal of a used one | `restore/lost` | ES / DE | pass | First query 46.7 s after the approval. Some MB. The used approval is refused in a different app, and only a local test has the same app. |
 | 5 | Copy, and a moment | `restore/copy`, attempt 2 | PL / DE | pass | 67.4 s and 100.8 s after the approval. Some MB. The source was stopped. Attempt 1 failed in the same region: a console session closed during the last status check, and the test tool did not look again. Both restores had passed before. The tool now looks again. An end of the container as the cause is not excluded. |

@@ -184,7 +184,7 @@ func serial(t *testing.T, mode string) *rig {
 	r := &rig{T: t, home: home, out: &bytes.Buffer{}}
 	cli := filepath.Join(home, "the cli") // Also the quotes in the command "bunny" must be correct.
 	// With -race, each process sleeps one second at its end. The stand-in has no goroutines.
-	must(0, os.WriteFile(cli, []byte("#!/bin/sh\nGORACE=atexit_sleep_ms=0 STANDIN='"+home+"' exec '"+must(os.Executable())+"' \"$@\"\n"), 0o700))
+	must(0, program(cli, "#!/bin/sh\nGORACE=atexit_sleep_ms=0 STANDIN='"+home+"' exec '"+must(os.Executable())+"' \"$@\"\n"))
 	must(0, os.WriteFile(filepath.Join(home, "mode"), []byte(mode), 0o600))
 	r.Config = config(home)
 	r.Log = r.out

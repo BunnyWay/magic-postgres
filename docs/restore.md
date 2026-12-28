@@ -2,7 +2,7 @@
 
 The image restores a lost volume from the backups in S3, after a one-time approval.
 
-**The largest tested restore had 81 GB of data, with the image `19.0-v1`.** Nobody tested a larger one, or a sudden loss of the old volume. See [How long it takes](#how-long-it-takes) and [What works](what-works.md).
+**The largest tested restore had 81 GB of data, with the image `19.0-v1`.** With the test image `19.0-v2.rc1`, it had 10 GB. Nobody tested a larger one, or a sudden loss of the old volume. See [How long it takes](#how-long-it-takes) and [What works](what-works.md).
 
 To restore to a PostgreSQL server outside Magic Containers, see [Restore on your own PostgreSQL server](own-server.md).
 
@@ -169,18 +169,22 @@ The copy has the scheduled jobs of the original, for example "send invoices". So
 
 ## How long it takes
 
-Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The first two rows are from the test image `19.0-v2.rc1`, the next two from `19.0-v1`, and all others from an earlier build. The zone was in the region of the app, if the row names no other one.
+Measured on Magic Containers with Bunny Storage. Each value is one measurement, and no guarantee. The first four rows are from the test image `19.0-v2.rc1`, the next two from `19.0-v1`, and all others from an earlier build. The zone was in the region of the app, if the row names no other one.
 
 | Restore | Region | Change files after the backup | Time |
 |---|---|---|---|
 | Some MB: newest data | App in ES, zone in DE | Not counted | 47 seconds from the approval to the first query |
 | Some MB: a copy, and a moment | App in PL, zone in DE | Not counted | 67 and 101 seconds from the approval to the first query |
+| 2 GB | App in ES, zone in DE | Not counted | 317 seconds from the approval to the first query, and 423 seconds from the command to delete the old app |
+| 10 GB | App in ES, zone in DE | Not counted | 24.8 minutes from the approval to the first query, and 26.6 minutes from the command to delete the old app |
 | 2 GB | DE | Not counted | 309 seconds from the approval to the first query, and 414 seconds from the deletion of the old app |
 | 81 GB | DE | Not counted | 2 hours and 30 minutes from the approval to the first query, and 2 hours and 32 minutes from the deletion of the old app |
 | 490 MB | SE | 348 | 168 seconds from the approval. The download needed 55 seconds of them. |
 | An almost empty backup, and then all changes of a load | SE | 3,034, about 3 GB | 11.6 minutes from the approval. The replay needed 10.5 minutes of them. |
 | 10 GB, by the test script | App in AMS, zone in DE | About 700 MB | 24.7 minutes after the stop of the old app. The download needed 16.9 minutes of them, and the replay 3.4. |
 
+- **The restores of 2 GB, 10 GB, and 81 GB have one run for each row.** The old app stopped cleanly before its deletion. So these runs do not measure the loss of writes after a sudden failure.
+- **Highest use of the new volume with `19.0-v2.rc1`:** 2.14 GB for the restore of 2 GB, and 10.35 GB for 10 GB. The values come from repeated looks, so a short peak can be higher.
 - **The number of change files can decide the time.** One file needed 0.2 seconds on average. Half of them needed 0.1 seconds or less, but a single file can need up to 15.5 seconds. The cause is not known.
 - **Use one region for the app and the storage zone.** With 76 MB of data, the replay needed 8 seconds in one region. With the app in AMS and the zone in DE, it needed 16 seconds. This is about 0.1 seconds more for each change file.
 
