@@ -290,9 +290,9 @@ func TestSizes(t *testing.T) {
 		return report
 	}
 
-	// Without an answer, nothing of this test starts. All others do not need one.
+	// Only a selection that includes 80 GB needs an answer.
 	r.Restore80GB = nil
-	for _, only := range [][]string{nil, {"restore-size"}, {"restore-size/10gb"}} {
+	for _, only := range [][]string{nil, {"restore-size"}, {large}} {
 		r.Only = only
 		_, started := r.Start(t.Context(), must(List()))
 		_, planned := r.Plan(must(List()))

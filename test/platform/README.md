@@ -16,8 +16,7 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
   -root "$HOME/.local/state/magic-postgres-live/RELEASE"                       # not in a repository, and not below a .env
   -profile PROFILE                                                             # of the CLI
   -registry REGISTRY_ID                                                        # Docker Hub without a login, from "bunny apps registries list"
-  -public-registry REGISTRY_ID                                                 # the same ID
-  -restore-80gb "no: REASON")                                                  # or "yes: REASON", see "Sizes of the restore"
+  -public-registry REGISTRY_ID)                                                # the same ID
 # options+=(-regions PL,ES)                                                    # only a part of the setting, see "Regions"
 
 /tmp/live plan "${options[@]}"     # shows order, time, cost, and region. Starts nothing.
@@ -32,7 +31,7 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 | Subject | Value |
 |---|---|
 | Order | The longest chain of runs starts first. A run waits for the runs that it needs. At most 4 runs at the same time, so the number of resources stays limited. |
-| Time | About 25 hours, and 29 at most, because of the soak. All other commands need about 4 hours, or about 20 with the restore of 80 GB. |
+| Time | The release includes runs with a usual time of at most 120 minutes each. See [Long tests](#long-tests). |
 | Cost | `plan` shows it. It is a careful guess, and never a measured cost. |
 | Limit | One round has a fixed cost limit. `plan` shows it. A round has all attempts with one image digest, also the failed ones. Earlier rounds do not count. A round above the limit does not start. |
 
@@ -78,11 +77,33 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 - Later starts keep this region for the run. All other runs keep theirs. So a run can have a different region than the evidence that it uses. Then it refuses to start: use `-only` with this run and one region.
 - If the new attempt does not start, this command never reports `pass`. The earlier result stays in the table.
 
+### Long tests
+
+Use the latest published candidate from `main`. Skip commits without a candidate and images from release branches.
+Each test runs independently. When it finishes, check for a newer candidate and run only the newest one.
+Keep one root per test and image. Record the digest, commit, results and cleanup.
+The release verdict excludes these runs, even if they fail.
+
+Use the same options for `plan`, `run` and `table`. Give the full run name with `-only`.
+For example, set `options` as above and use a separate folder for the soak.
+
+```sh
+soak=("${options[@]}" -root "$HOME/.local/state/magic-postgres-live/RELEASE-soak" -only soak/24h)
+/tmp/live plan "${soak[@]}"
+/tmp/live run "${soak[@]}"
+/tmp/live table "${soak[@]}"
+```
+
+- **Soak.** Run `soak/24h` with test writes for 24 hours. Check the samples, logs and cleanup.
+- **Restore.** Run `restore-size/10gb`. Select `restore-size/80gb` separately under the rule below.
+- **Certificate renewal.** Use the [TLS tool](tls/README.md) for `production-renewal`. The release still checks renewal with a test authority.
+
 ### Sizes of the restore
 
-`restore-size` loses a volume, and the image itself restores it. **Each round has 2 GB, and then 10 GB. 80 GB runs only after a material change.** It waits only for 2 GB.
-
-`-restore-80gb` is the answer for this round, with its reason: `"yes: REASON"` or `"no: REASON"`. Without it, `plan` and `run` refuse, if `restore-size` is in their scope. The table shows the reason. It is a public text, so it has no names or IDs of an account.
+`restore-size` removes a volume and checks that the image restores the data.
+Each release checks 2 GB. Each larger test runs its own 2 GB check first.
+For 80 GB, give `-only restore-size/80gb -restore-80gb "yes: REASON"`. Record the reason even if you skip the test.
+Keep account names and IDs out of the reason.
 
 **To decide,** compare the new image with the last image that has a passed 80 GB restore by the image itself. **Compare the source and the images.** Each build takes the newest base image and Debian packages, so an image can change without a change of the source.
 
@@ -109,10 +130,8 @@ inside OLD_IMAGE >"$out/old" && inside IMAGE >"$out/new" && diff "$out/old" "$ou
 
 - One material change in one part, from the source, the base image, or a package: `yes`. Name the part in the reason.
 - No such change in both comparisons: `no`. Name the version that you compared.
-- **No image with such a restore, a comparison that failed, or not sure: `yes`.** A restore by a test script does not count.
-- Each new round and each later release decides again for its own commit.
-
-After a "no", the answer can change to "yes" for the same digest. Then only 80 GB runs. **An attempt with 80 GB and this digest always counts.** A later "no" does not hide it: it only cleans up, and starts no new attempt.
+- If you cannot complete the comparison, record the gap. Resolve it before you start the 80 GB test.
+- Compare each candidate with the last image that passed the 80 GB test.
 
 ### Verdict
 
