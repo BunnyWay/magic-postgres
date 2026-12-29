@@ -17,7 +17,7 @@ test-image:
 image:
 	docker build -t magic-postgres .
 
-# Starts the database, the S3 stand-in, and the webhook viewer.
+# Starts the database and the S3 stand-in.
 local:
 	docker compose up --build
 

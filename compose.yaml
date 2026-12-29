@@ -25,8 +25,7 @@ services:
     entrypoint: ["psql", "postgres://postgres:local-password@localhost:5432/postgres"]
     profiles: [app]
 
-  # The S3 stand-in, which keeps the backups in memory, and the webhook viewer.
-  # The image cannot use the viewer: it calls only public addresses with HTTPS.
+  # The S3 stand-in, which keeps the backups in memory.
   local:
     image: golang:1.27.5-trixie
     working_dir: /src
@@ -41,14 +40,14 @@ services:
     networks:
       default:
         aliases: [de-s3.storage.bunnycdn.com]
-    # The viewer starts last.
+    # The stand-in must answer with the certificate in the file. A file from an
+    # earlier start fails. An answer without a key is 403, and that is enough.
     healthcheck:
-      test: ["CMD", "bash", "-c", "</dev/tcp/localhost/8080"]
+      test: ["CMD", "curl", "-sS", "--noproxy", "*", "-o", "/dev/null", "--cacert", "/certificate/ca.pem", "https://localhost:9000/"]
       interval: 1s
       retries: 120
     ports:
       - 127.0.0.1:9000:9000
-      - 127.0.0.1:8080:8080
 
 volumes:
   db:
