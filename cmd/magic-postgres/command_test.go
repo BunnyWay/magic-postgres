@@ -144,9 +144,12 @@ func TestStatus(t *testing.T) {
 		"a gap": {func(s *control.Status) {
 			s.Gaps = control.Gaps{State: control.GapsOpen, List: []control.Gap{{From: "000000010000000000000010", To: "000000010000000000000012", Since: at, Found: at, Open: true}}}
 		}, []string{"AT RISK", "000000010000000000000010"}, []string{good}},
-		"no days": {func(s *control.Status) { s.Gates.Days = 0 }, []string{"BACKUP_DAYS (not known)"}, nil},
-		"off":     {func(s *control.Status) { *s = control.Status{Taken: at, Backups: control.BackupsOff} }, []string{"Backups are off", "MP302"}, []string{good, "AT RISK"}},
-		"nothing": {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
+		"encrypted":     {func(s *control.Status) { s.Encryption = control.EncryptionOn }, []string{"Encryption  "}, []string{"MP324", "MP325"}},
+		"not encrypted": {func(s *control.Status) { s.Encryption = control.EncryptionOff }, []string{good, "off. See MP324"}, nil},
+		"known name":    {func(s *control.Status) { s.Encryption = control.EncryptionKnownName }, []string{good, "See MP325"}, nil},
+		"no days":       {func(s *control.Status) { s.Gates.Days = 0 }, []string{"BACKUP_DAYS (not known)"}, nil},
+		"off":           {func(s *control.Status) { *s = control.Status{Taken: at, Backups: control.BackupsOff} }, []string{"Backups are off", "MP302"}, []string{good, "AT RISK"}},
+		"nothing":       {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
 		"old look": {func(s *control.Status) { s.Storage.State = control.StorageStale }, []string{"not known", "too old"},
 			[]string{good}},
 		"approval stays": {func(s *control.Status) { s.Approval = control.ApprovalUnused }, []string{good, "Remove RESTORE_APPROVAL"}, nil},

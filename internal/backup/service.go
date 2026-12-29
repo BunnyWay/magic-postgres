@@ -32,8 +32,17 @@ const (
 
 // Service makes the backups of the database on the volume.
 type Service struct {
+	// config has no passphrase until Look, if the setting has only the name of a
+	// secret. This name is then in "name".
 	config Config
+	name   Secret
+	// encryption is the result of the last look.
+	encryption Encryption
+	// empty tells that the last look found nothing at the own place.
+	empty  bool
 	server *server.Server
+	// group can read the files with the passphrase and the key.
+	group  int
 	report func(message.Message, ...string)
 	tool   Tool
 	major  string
@@ -86,7 +95,11 @@ func New(v settings.Values, environ []string, data string) (*Service, []string) 
 			problems = append(problems, "The backups cannot use a setting: "+err.Error()+".")
 		}
 	}
-	return &Service{config: c, state: state}, problems
+	s := &Service{config: c, state: state}
+	if settings.IsSecretName(string(c.Passphrase)) {
+		s.name, s.config.Passphrase = c.Passphrase, ""
+	}
+	return s, problems
 }
 
 func cutName(line, name string) (value string, ok bool) {
@@ -98,7 +111,7 @@ func cutName(line, name string) (value string, ok bool) {
 
 // Use connects the backups with the programs of Postgres and with the log.
 func (s *Service) Use(srv *server.Server, major string, report func(message.Message, ...string)) {
-	s.server, s.major, s.report = srv, major, report
+	s.server, s.group, s.major, s.report = srv, srv.Group(), major, report
 	s.tool = Tool{Config: filepath.Join(server.Folder, configFile), Command: srv.Command}
 }
 
@@ -114,16 +127,14 @@ func (s *Service) Days() int { return s.config.Days }
 // Look reads the backups in S3, and changes nothing there or on the volume. If
 // S3 does not answer, it waits. For a zone that does not exist, it waits only
 // for a short time. The identity is empty for an empty volume. With an identity,
-// the result can be without the backups: see identify.
+// the result can be without the backups: see identify. It also finds the
+// passphrase of the place: see open.
 func (s *Service) Look(ctx context.Context, id server.Identity) (Repository, error) {
-	if err := s.config.Write(s.tool.Config, s.server.Group()); err != nil {
-		return Repository{}, err
-	}
 	var missing time.Time
 	for waits := false; ; {
-		r := s.tool.identify(ctx, s.want(id))
-		if ctx.Err() != nil {
-			return Repository{}, ctx.Err()
+		r, err := s.lookOwn(ctx, s.want(id))
+		if err = errors.Join(err, ctx.Err()); err != nil {
+			return Repository{}, err
 		}
 		noZone := r.State == Unknown && r.Failure == FailureZone
 		switch {
@@ -160,12 +171,17 @@ func pause(ctx context.Context) error {
 // the next start of Postgres. Call it only for a database that is complete.
 func (s *Service) Prepare(id server.Identity, interval time.Duration) error {
 	s.config.Port = s.server.Port
-	if err := s.config.Write(s.tool.Config, s.server.Group()); err != nil {
+	if err := s.config.Write(s.tool.Config, s.group); err != nil {
 		return err
 	}
 	s.store = Store{Path: filepath.Join(s.state, "journal.json"), SystemID: id.SystemID, SegmentSize: id.SegmentSize}
 	if err := prepareState(s.state, s.config.Spool, s.server.Own); err != nil {
 		return err
+	}
+	if s.empty {
+		if err := archiveHistories(s.config.Data); err != nil {
+			return err
+		}
 	}
 	a := archiving{Config: s.tool.Config, Stopping: filepath.Join(server.Folder, stoppingFile), WAL: s.wal(), Journal: s.store}
 	if err := os.Remove(a.Stopping); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -176,7 +192,7 @@ func (s *Service) Prepare(id server.Identity, interval time.Duration) error {
 		return err
 	}
 	setup := filepath.Join(server.Folder, setupFile)
-	if err := replace(setup, content, 0o640, -1, s.server.Group()); err != nil {
+	if err := replace(setup, content, 0o640, -1, s.group); err != nil {
 		return err
 	}
 	program, err := os.Executable()

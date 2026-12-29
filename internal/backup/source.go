@@ -8,7 +8,6 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/internal/restore"
-	"github.com/BunnyWay/magic-postgres/internal/server"
 )
 
 // Source is one place in S3, for a restore. It only reads.
@@ -16,21 +15,25 @@ type Source struct {
 	service *Service
 	config  Config
 	tool    Tool
+	// closed means that nobody knows the passphrase of this place yet.
+	closed bool
 	// last is why the newest question has no answer.
 	last Failure
 }
 
 // Source returns the place of a database in the same zone. An empty name means
-// the own place. Call Look of the service first.
+// the own place. Call Look of the service first. A different place can have a
+// different passphrase, if the setting has only the name of a secret. So call Look
+// of the source first.
 func (s *Service) Source(name string) (*Source, error) {
 	from := &Source{service: s, config: s.config, tool: s.tool}
 	if name == "" || name == s.config.Name {
 		return from, nil
 	}
 	// The programs that write get the file of the own place, and never this one.
-	from.config.Name = name
-	from.tool.Config = filepath.Join(server.Folder, "source.conf")
-	return from, from.config.Write(from.tool.Config, s.server.Group())
+	from.config.Name, from.closed = name, s.PassphraseIsName()
+	from.tool.Config = filepath.Join(filepath.Dir(s.tool.Config), "source.conf")
+	return from, from.config.Write(from.tool.Config, s.group)
 }
 
 // Place returns where the backups are.
@@ -46,7 +49,25 @@ func (s *Source) Backrest() restore.Backrest {
 // Look reads what the place holds. It waits while S3 does not answer.
 func (s *Source) Look(ctx context.Context) (a restore.Archive, err error) {
 	return a, s.wait(ctx, func() error {
-		a, err = s.catalog().Look(ctx)
+		if !s.closed {
+			a, err = s.catalog().Look(ctx)
+			return err
+		}
+		var answer error
+		_, err := s.service.open(&s.config, s.tool.Config, func() Repository {
+			s.last = FailureUnknown
+			if a, answer = s.catalog().Look(ctx); answer != nil {
+				return Repository{Failure: s.last}
+			}
+			if a.State == restore.Empty {
+				return Repository{State: Empty}
+			}
+			return Repository{State: Usable}
+		})
+		if err == nil {
+			err = answer
+		}
+		s.closed = err != nil
 		return err
 	})
 }

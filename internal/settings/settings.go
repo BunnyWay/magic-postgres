@@ -83,7 +83,7 @@ var All = []Setting{
 	{Name: BackupName, DefaultText: "From the app", check: backupName,
 		Help: "The backup ID. It selects the backup location of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app."},
 	{Name: BackupPassphrase, First: true, Secret: true, check: oneLine,
-		Help: "Encrypts the backups. If you lose it, nobody can read them."},
+		Help: "Encrypts the backups. Without it, or with only the name of a secret, new backups are not encrypted. If you lose it, nobody can read them."},
 
 	{Name: AutoRestore, Default: "on", check: oneOf("on", "off"),
 		Help: "Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`."},

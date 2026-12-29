@@ -27,6 +27,7 @@ Use one storage zone for each database.
 | [A new app for the same database](#a-new-app-for-the-same-database) | The backup ID of the old app |
 | A second database in one app, also [a copy](#a-copy) | A [random ID](#make-a-random-backup-id), because both have the same app ID |
 | `MP306`, `MP307`, or `MP413` asks for a new ID | A [random ID](#make-a-random-backup-id) |
+| `MP324` or `MP325`, and you want a real passphrase | Do only [these steps](backups.md#encrypt-the-backups-of-an-existing-database). **Never send `BACKUP_NAME` alone:** the new backups are then not encrypted. |
 | There is no app ID, for example outside of Magic Containers (`MP101`) | A [random ID](#make-a-random-backup-id) |
 
 Set it in `env` of `bunny.jsonc`, before the first deploy of the app. A copy of this repository has a check for it, which connects to nobody:
@@ -45,7 +46,7 @@ It cannot see which IDs other apps use.
 echo "db-$(openssl rand -hex 6)"
 ```
 
-For an existing app, [send it with `env set`](magic-containers.md#a-setting-that-is-not-a-secret), and write it into `bunny.jsonc` too. [Keep it](#write-down-the-backup-id) like each backup ID.
+For an existing app, but not after `MP324` or `MP325`, [send it with `env set`](magic-containers.md#a-setting-that-is-not-a-secret), and write it into `bunny.jsonc` too. [Keep it](#write-down-the-backup-id) like each backup ID.
 
 ## A new app for the same database
 

@@ -14,7 +14,7 @@ To restore to a PostgreSQL server outside Magic Containers, see [Restore on your
 
 **For a new app, start with [A new app for the same database](backup-identity.md#a-new-app-for-the-same-database).** It sends you back here for the approval.
 
-1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings.
+1. **Do not delete the backups.** Keep `BACKUP_PASSPHRASE`, and all other settings. This is also true if its value is only the name of a secret (`MP325`).
 2. Look for the old volume. A volume is on one computer: if its disk fails, the platform gives you an empty one. If you have the old volume, attach it at `/var/lib/postgresql`, start the container, and stop here. It needs no restore, and no approval.
 3. Stop the old instance, and make sure that it cannot start again. **The image cannot check this.** `bunny apps undeploy --id OLD_ID` stops an app, and keeps its volume. Wait until `bunny apps show --id OLD_ID` shows `inactive`.
 4. Start the image with an empty volume. In a new app, set `BACKUP_NAME` to the [backup ID](backup-identity.md#a-new-app-for-the-same-database) of the old app. **Without it, you get a new and empty database.** The image refuses with `MP420`. `MP416` shows the setting, for example `RESTORE_APPROVAL=APP/NAME/ID`.
@@ -156,7 +156,7 @@ A copy takes the data of a different database in the same storage zone:
 1. Use a new app with an empty volume.
 2. Set `RESTORE_FROM` to the [backup ID](backup-identity.md#write-down-the-backup-id) of the original. For point-in-time recovery, also set `RESTORE_TO`.
 3. Leave `BACKUP_NAME` out: the copy uses the ID of its own app. Only a second database in one app needs a [random ID](backup-identity.md#make-a-random-backup-id).
-4. Use the same `BACKUP_PASSPHRASE` as the original.
+4. Use the same `BACKUP_PASSPHRASE` as the original. If it is only the name of a secret, the copy does not encrypt its own backups (`MP324`).
 5. [Set](#set-or-remove-the-approval) the approval from `MP416` for the copy, and not for the original.
 
 The restore only reads the backup location of the original. **But the copy has the same S3 key.** This key can change and delete the backups of the original. So make a copy only in an app that you trust. If not, use `pg_dump` and a new database with its own storage zone.

@@ -133,7 +133,7 @@ See [when settings take effect](docs/magic-containers.md#when-settings-take-effe
 | `S3_BUCKET` | None | The name of the storage zone. This is also the access key. |
 | `S3_SECRET_KEY` | None | The password of the storage zone. |
 | `BACKUP_DAYS` | `14` | The recovery window in days: how far back you can restore. |
-| `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
+| `BACKUP_PASSPHRASE` | None | Encrypts the backups. Without it, or with only the name of a secret, new backups are not encrypted. If you lose it, nobody can read them. |
 | `ALLOWED_IPS` | `0.0.0.0/0` | Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432. |
 | `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
 

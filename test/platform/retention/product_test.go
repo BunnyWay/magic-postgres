@@ -75,8 +75,9 @@ func TestProduct(t *testing.T) {
 		if left := r.left(); left > 0 {
 			t.Errorf("%d old files stay", left)
 		}
-		if log := c.Logs(); strings.Contains(log, "[magic] WARNING") {
-			t.Error("the log has a warning")
+		// These backups have no passphrase, and this is the only warning.
+		if log := c.Logs(); strings.Count(log, "[magic] WARNING") != strings.Count(log, "[magic] WARNING "+message.EncryptionOff.Code) {
+			t.Error("the log has a different warning")
 		}
 		r.restores()
 	})

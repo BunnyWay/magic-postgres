@@ -92,7 +92,7 @@ Save this as `bunny.jsonc` in the same folder:
 
 Then replace each `REPLACE_…` in both files, see [The values](#the-values).
 
-Copy the content of `.env` into your password manager. **Without `SECRET_BACKUP_PASSPHRASE`, nobody can read the backups.**
+Copy the content of `.env` into your password manager. **Without `SECRET_BACKUP_PASSPHRASE`, nobody can read the backups.** If `.env` does not have it at the first deploy, the backups are [not encrypted](backups.md#encryption).
 
 ### The values
 
@@ -445,7 +445,7 @@ Use a file, because the shell keeps each command in its history.
 
 4. Delete the file. Keep the new secret in your password manager.
 
-**Never change `BACKUP_PASSPHRASE` or `BACKUP_NAME` of an existing database.**
+**Never change `BACKUP_PASSPHRASE` or `BACKUP_NAME` of an existing database,** except with [these steps](backups.md#encrypt-the-backups-of-an-existing-database).
 
 ### The password of the user `app`
 

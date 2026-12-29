@@ -115,6 +115,8 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP321` | WARNING | The image creates an empty database, but the storage zone has other backups. The log has up to 10 backup IDs. | A new database: nothing. A lost app: set `BACKUP_NAME` to its backup ID. A copy: set `RESTORE_FROM`. Both need a new, empty volume. |
 | `MP322` | WARNING | The image could not check the storage zone for other backups. It creates the empty database. | If the app replaces a lost one, find its backup ID in `/magic-postgres` in the storage zone. |
 | `MP323` | WARNING | The storage zone does not exist. The image tries again for up to one minute, and then refuses with `MP304`. | A new zone: wait. If not, correct `S3_BUCKET`. |
+| `MP324` | WARNING | The backups are not encrypted, because there is no passphrase, or only the name of a secret. The log then says so. | To encrypt them, set a passphrase [together with a new backup ID](backups.md#encrypt-the-backups-of-an-existing-database). |
+| `MP325` | WARNING | An older image encrypted the backups with the name of a secret. They continue, but everybody can know this name. | Keep `BACKUP_PASSPHRASE` for these backups. For a real one, do [the same steps](backups.md#encrypt-the-backups-of-an-existing-database). |
 | `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. If it is lost, follow `MP416`. |
 | `MP404` | REFUSED | The settings ask for a restore, but backups are off. | Set `BACKUPS` to `auto` or `on`. |
 | `MP405` | REFUSED | An earlier restore on this volume did not end, and its backup is not in S3. | Correct the S3 settings, `BACKUP_NAME`, and `RESTORE_FROM`. |

@@ -6,6 +6,11 @@ Each release has the differences that you can see, and what to do before an upda
 
 ### Before you update from 19.0-v2
 
+**Look at the value of `BACKUP_PASSPHRASE`.** If it is the name of a secret, for example `SECRET_BACKUP_PASSPHRASE`, `19.0-v2` encrypted the backups with this name.
+
+- **Do not change it before the update.** With a different value, the image refuses with `MP304`. The new image continues these backups, and shows `MP325`.
+- After the update, do [these steps](docs/backups.md#encrypt-the-backups-of-an-existing-database) to get a real passphrase.
+
 Automatic certificates stay on by default. To turn them off, [check your clients first](docs/lets-encrypt-certificates.md#turn-off-automatic-certificates).
 Clients with `sslmode=verify-full` need a trusted certificate for the public address or domain.
 
@@ -17,6 +22,10 @@ Clients with `sslmode=verify-full` need a trusted certificate for the public add
 - **Standard PostgreSQL terms** in the guides and the `MP` messages, for example "WAL segment" and "collation".
   Some detail lines in the log still say `change file` and `sort order`.
   The `message` field of webhook events has the new texts. The codes, event names and facts stay the same.
+- **Backup encryption:** the image never encrypts new backups with the name of a secret. Without a real passphrase, they are not encrypted, and each start shows `MP324`. See [Encryption](docs/backups.md#encryption).
+- **`19.0-v2` cannot read such new backups while the setting has the name.** Before you go back to it, remove `BACKUP_PASSPHRASE`.
+- **Status:** `magic-postgres status` has the line `Encryption`.
+- **New `BACKUP_NAME` after a restore:** the image can restore from the new backup location. In `19.0-v2`, this location has no timeline history file of the earlier restore, and the image refuses a restore from it. If you did this before, set another new `BACKUP_NAME` after the update.
 
 ## 19.0-v2
 

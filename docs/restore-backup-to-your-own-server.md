@@ -28,7 +28,7 @@ This is also true if the old app still runs, or stopped cleanly. `MP215` says th
 | S3 | The endpoint, for example `de-s3.storage.bunnycdn.com`, and the name of the storage zone. The region is the first part of the endpoint, for example `de`. |
 | Backup ID | The line `Backup ID` in your notes. If you do not have it, see step 1 of [A new app for the same database](backup-identity.md#a-new-app-for-the-same-database): it shows where to find the ID. |
 | **Read-only password** of the storage zone | The command below shows it as `Secret Access Key`. Do not use the normal password: it can change and delete the backups. |
-| `BACKUP_PASSPHRASE` | The passphrase of the old app, if it had one. **Without it, nobody can read an encrypted backup.** |
+| `BACKUP_PASSPHRASE` | The passphrase of the old app, if it had one. **Without it, nobody can read an encrypted backup.** With [`MP324`](backups.md#encryption) in the log, the backups have none. |
 
 ```sh
 bunny storage zones credentials STORAGE_ZONE --connection s3 --read-only --show-secret

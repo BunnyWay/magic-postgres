@@ -53,11 +53,19 @@ func newCalendar(t *testing.T, s *s3.Server, keep int, passphrase string) *calen
 		t.Fatal(err)
 	}
 	volume := docker.Volume(t)
+	if passphrase == secretName {
+		// Only an older image encrypts with the name of a secret.
+		old := Start(t, Options{Image: release2, Volume: volume, S3: s, Env: with(normal, "BACKUP_PASSPHRASE", passphrase, "BACKUP_INTERVAL", "5s")})
+		waitFor(t, old, fullDone, 1, time.Minute)
+		old.Stop()
+	}
 	d := Start(t, Options{Image: image, Volume: volume, S3: s, Files: map[string][]byte{"/clock": content},
 		Env: with(normal, "BACKUP_PASSPHRASE", passphrase, "BACKUP_INTERVAL", "5s", "LD_PRELOAD", "/faketime.so", "FAKETIME_TIMESTAMP_FILE", fakeTime,
 			"FAKETIME_NO_CACHE", "1", "FAKETIME_DONT_FAKE_MONOTONIC", "1")})
 	root(t, d, "chmod 755 /clock")
-	waitFor(t, d, fullDone, 1, time.Minute)
+	if passphrase != secretName {
+		waitFor(t, d, fullDone, 1, time.Minute)
+	}
 	d.Query("create table days (day int, at timestamptz default now())")
 	return &calendar{Database: d, t: t, s: s, keep: keep, volume: volume}
 }
@@ -310,10 +318,12 @@ func (c *calendar) restore(moment string) {
 //
 // Two full backups go in one pass, and two more in a later pass. S3 keeps the empty
 // folders of the deleted backups, and they must not stop the next deletion.
+//
+// An older image encrypted the backups with the name of a secret.
 func TestDeletionAfterRestore(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
-	c := newCalendar(t, s, 6, "")
+	c := newCalendar(t, s, 6, secretName)
 	days := func(want string, days ...int) {
 		t.Helper()
 		for _, day := range days {

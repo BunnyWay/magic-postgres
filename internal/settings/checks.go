@@ -34,8 +34,11 @@ const isName = "is the name of a secret, and not its value"
 // gives this problem its own message.
 const PasswordIsName = Password + " " + isName + "."
 
+// IsSecretName tells if a value has the form of a name in the file .env.
+func IsSecretName(v string) bool { return secretPattern.MatchString(v) }
+
 func password(v string) string {
-	if secretPattern.MatchString(v) {
+	if IsSecretName(v) {
 		return isName
 	}
 	return ""

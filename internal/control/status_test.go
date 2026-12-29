@@ -21,6 +21,7 @@ func healthy() Status {
 		Taken: at(0), Database: DatabaseRunning, Postgres: "19.1",
 		Extensions:  []string{"pg_cron 1.7", "postgis 3.6.1", "vector 0.8.1"},
 		Backups:     BackupsOn,
+		Encryption:  EncryptionOn,
 		Place:       Place{Zone: "shop-zone", BackupID: "app-1"},
 		Storage:     Storage{State: StorageVerified, Looked: at(time.Hour)},
 		Last:        Last{State: LastGood, Backup: label + "_20261224-030000I", Ended: at(12 * time.Hour)},
@@ -131,6 +132,9 @@ func TestClaimsNeedEvidence(t *testing.T) {
 			}
 			if s.Oldest.State != c.oldest || s.Oldest.Why != c.why || s.Gaps.State != c.gaps || s.Last.State != c.last {
 				t.Errorf("oldest %q (%q), gaps %q, last %q", s.Oldest.State, s.Oldest.Why, s.Gaps.State, s.Last.State)
+			}
+			if (s.Encryption == EncryptionUnknown) != (s.Backups == BackupsOff) {
+				t.Errorf("%s: the encryption is %q", name, s.Encryption)
 			}
 			if (s.Place == Place{}) != (s.Backups == BackupsOff) {
 				t.Errorf("the place is %+v", s.Place)
