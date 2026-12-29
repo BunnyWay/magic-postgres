@@ -11,7 +11,7 @@ One private app with a 1 GB volume gets a new image. Most cases then deploy the 
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-Earlier builds passed `plain`, `backups`, `outage`, and `crash` on Magic Containers. Those runs did not check client TLS or interrupt a backup.
+Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. A new image needs its own runs.
 
 ## What it proves
 
@@ -38,10 +38,10 @@ It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first
 
 Each case starts with an empty storage zone. When pgBackRest starts a worker, the test pauses the parent process. It checks that the full backup is paused and no backup is complete. Then it updates the image.
 
-- `first-update` lets the target finish a new full backup.
-- `first-rollback` pauses the full backup again on the target. The original image must finish a new full backup after rollback.
+- `first-update` lets the target finish the full backup.
+- `first-rollback` pauses the full backup again on the target. The original image must finish the full backup after rollback.
 
-The test checks all rows after each image change. It checks that the next backup uses the new full backup as its base. It counts the write-ahead log (WAL) files in S3 from that base through a new WAL segment.
+The test checks all rows after each image change. The full backup must start after the last image change. It keeps the label of the first attempt, because pgBackRest resumes the interrupted backup. The test checks that the next backup uses it as its base. It counts the write-ahead log (WAL) files in S3 from that base through a new WAL segment.
 
 ### After a crash
 

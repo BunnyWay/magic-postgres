@@ -80,6 +80,17 @@ func TestSoakOpensS3(t *testing.T) {
 	clean(t, f, d)
 }
 
+// TestSoakSlowSamples has a sample due in each turn of the load. The outage must still happen.
+func TestSoakSlowSamples(t *testing.T) {
+	f := newFake()
+	d := driver(f)
+	d.pace.sample, d.pace.event = time.Microsecond, 20*time.Second
+	if _, err := d.Run(t.Context(), root(t), config(Soak)); err != nil {
+		t.Error(err)
+	}
+	clean(t, f, d)
+}
+
 // TestSoakUnreadLog loses the log at the stop. The count must not look complete. The last
 // look reads the missing lines, and without it nothing is proven.
 func TestSoakUnreadLog(t *testing.T) {
