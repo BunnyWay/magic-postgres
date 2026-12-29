@@ -2,34 +2,34 @@
 
 PostgreSQL 19 for bunny.net Magic Containers, with IP certificates, S3 backups, and point-in-time recovery.
 This is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time.
-The image is [tested](docs/test-results.md), and you can use it. Open an [issue](https://github.com/BunnyWay/magic-postgres/issues) for questions or problems.
+The image is tested, and you can use it. Open an [issue](https://github.com/BunnyWay/magic-postgres/issues) for questions or problems.
 
 [![Docker pulls](https://img.shields.io/docker/pulls/bunnyway/magic-postgres)](https://hub.docker.com/r/bunnyway/magic-postgres) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+[Quick start](#quick-start) · [Settings](#settings) · [Guides](docs/guides.md)
+
 ## Features
 
-- **[Optimized for Magic Containers](docs/magic-containers-optimizations.md).** New databases use small write-ahead log segments and checkpoint settings based on volume size.
-- **[Automatic IP certificates](docs/lets-encrypt-certificates.md).** Get a Let's Encrypt certificate for your public Anycast IPv4 address without a domain name.
-- **[Database firewall](docs/firewall-allowed-ips.md).** Restrict external PostgreSQL connections to specific IPv4 addresses or networks with `ALLOWED_IPS`.
-- **[Automatic S3 backups](docs/backups.md).** Archive database changes to Bunny Storage. The default recovery window is 14 days.
-- **[Point-in-time recovery](docs/restore.md).** Approve a restore to an empty volume. Recover the latest archived changes or select a recovery time.
-- **[Restore to your own server](docs/restore-backup-to-your-own-server.md).** Recover an S3 backup on a Linux server outside Magic Containers.
-- **[PostgreSQL extensions](docs/extensions.md).** Use pgvector for vector search, PostGIS for spatial queries, and pg_cron for scheduled jobs.
-- **[Standalone or sidecar deployment](docs/standalone-or-sidecar.md).** Run a dedicated database or connect through `localhost` from another container in the same app.
-- **[Webhook alerts](docs/webhook.md).** Send backup, recovery, and certificate events to an HTTPS endpoint.
-
-Jump to the [quick start](#quick-start), [settings](#settings), or [guides](#guides).
+- **Optimized for Magic Containers.** New databases use small write-ahead log segments and checkpoint settings based on volume size.
+- **Automatic IP certificates.** Get a Let's Encrypt certificate for your public Anycast IPv4 address without a domain name.
+- **Database firewall.** Restrict external PostgreSQL connections to specific IPv4 addresses or networks with `ALLOWED_IPS`.
+- **Automatic S3 backups.** Archive database changes to Bunny Storage. The default recovery window is 14 days.
+- **Point-in-time recovery.** Approve a restore to an empty volume. Recover the latest archived changes or select a recovery time.
+- **Restore to your own server.** Recover an S3 backup on a Linux server outside Magic Containers.
+- **PostgreSQL extensions.** Use pgvector for vector search, PostGIS for spatial queries, and pg_cron for scheduled jobs.
+- **Standalone or sidecar deployment.** Run a dedicated database or connect through `localhost` from another container in the same app.
+- **Webhook alerts.** Send backup, recovery, and certificate events to an HTTPS endpoint.
 
 ## Non-goals and limits
 
-- **No replicas or automatic failover.** Magic Postgres runs one instance per volume. If PostgreSQL crashes, the container exits. Magic Containers [restarts it automatically](https://bunny.net/docs/magic-containers/restart-policy), even without [health checks](docs/magic-containers.md#parts-that-are-off). [Configure your app to reconnect](docs/test-results.md#updates-and-availability).
-- **Node outages.** The [volume stays on its node](https://bunny.net/docs/magic-containers/persistent-volumes#node-unavailability). If the node goes offline, Magic Containers restarts the app when the node returns.
-- **Persistent storage.** Mount a [volume](docs/magic-containers.md#the-volume) at `/var/lib/postgresql`. Without it, a new container loses the database.
-- **Recovery.** Without backups, you lose the database if you lose the volume. [Approve each restore](docs/restore.md#a-lost-volume-restore_approval) and check [which writes you can lose](docs/restore.md#what-you-can-lose).
-- **Backup retention.** [Automatic deletion stops](docs/backups.md#when-old-backups-stay-mp318) above 100 GB of backups. Storage costs can increase.
-- **Major upgrades.** [Export and import your data](docs/magic-containers-optimizations.md#use-a-volume-of-the-official-image) to change PostgreSQL major versions.
+- **No replicas or automatic failover.** Magic Postgres runs one instance per volume. If PostgreSQL crashes, Magic Containers automatically restarts the container, even without health checks. Configure your app to reconnect.
+- **Node outages.** The volume stays on its node. If the node goes offline, Magic Containers restarts the app when the node returns.
+- **Persistent storage.** Mount a volume at `/var/lib/postgresql`. Without it, a new container loses the database.
+- **Recovery.** Without backups, you lose the database if you lose the volume. Check which writes you can lose before you [approve each restore](docs/restore.md#a-lost-volume-restore_approval).
+- **Backup retention.** Automatic deletion stops above 100 GB of backups. Storage costs can increase.
+- **Major upgrades.** Export and import your data to change PostgreSQL major versions.
 
-See the full [design choices](docs/test-results.md#design-choices) and [operating limits](docs/test-results.md#operating-limits).
+See [test results and deployment limits](docs/test-results.md).
 
 ## Quick start
 
@@ -103,7 +103,7 @@ At the password prompt, open `.env` in your app folder and enter the value after
 At the `postgres=#` prompt, try `SELECT version();`.
 
 By default, any IPv4 client with valid credentials can connect.
-[Restrict client addresses](docs/firewall-allowed-ips.md) and [verify the server certificate](docs/lets-encrypt-certificates.md#verify-the-server).
+Restrict client addresses with `ALLOWED_IPS` and verify the server certificate.
 [Enable backups](docs/magic-containers.md#turn-on-backups) before you store data you need.
 
 ## Settings
@@ -147,16 +147,6 @@ See [when settings take effect](docs/magic-containers.md#when-settings-take-effe
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
 
 <!-- settings: end -->
-
-## Guides
-
-- [Deploy on Magic Containers](docs/magic-containers.md) covers templates, persistent volumes, and configuration updates.
-- [Backup identity](docs/backup-identity.md) explains how to select the correct backup when you replace or copy a database.
-- [PostgreSQL settings](docs/postgres-settings.md) lists the image defaults and the settings you can change.
-- [Sort order](docs/sort-order.md) covers new databases and compatibility checks for existing volumes.
-- [Log codes](docs/log-codes.md) explains each `MP` code and what to do when it appears.
-- [Test results](docs/test-results.md) show the configurations that passed local and platform tests.
-- [Contributing](CONTRIBUTING.md) explains how to build and test the image.
 
 ## Try it locally
 
