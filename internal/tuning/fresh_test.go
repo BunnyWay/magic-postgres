@@ -7,6 +7,11 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/backup"
 )
 
+const (
+	mb = int64(1) << 20
+	gb = int64(1) << 30
+)
+
 func TestFresh(t *testing.T) {
 	for name, c := range map[string]struct {
 		volume, segment int64
@@ -51,5 +56,20 @@ func TestFreshKeepsTheReserve(t *testing.T) {
 		if high > floor/2 {
 			t.Errorf("volume of %d MB: %d MB of change files, and a reserve of %d MB", volume/mb, high/mb, floor/mb)
 		}
+	}
+}
+
+func TestText(t *testing.T) {
+	for value, want := range map[int64]string{gb: "1GB", 1536 * mb: "1536MB", 64 << 10: "64kB", 100: "100B"} {
+		if got := (Setting{Value: value, Bytes: true}).Text(); got != want {
+			t.Errorf("%d is %s, want %s", value, got, want)
+		}
+	}
+	// Postgres uses -1 for "not set".
+	if got := (Setting{Value: -1, Bytes: true}).Text(); got != "-1" {
+		t.Errorf("not set is %s", got)
+	}
+	if got := (Setting{Value: gb}).Text(); got != "1073741824" {
+		t.Errorf("a number is %s", got)
 	}
 }

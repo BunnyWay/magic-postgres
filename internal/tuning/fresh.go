@@ -1,15 +1,47 @@
+// Package tuning sets WAL limits for new PostgreSQL databases.
 package tuning
 
+import (
+	"strconv"
+	"strings"
+)
+
 const (
+	// smallestWAL is the minimum max_wal_size that the image sets.
+	smallestWAL = 128 << 20
 	// FreshMost is the largest max_wal_size for a new database. On Magic
 	// Containers, 256 MB made the slowest updates 2 to 3 times slower. See the
 	// README of test/tuning.
-	FreshMost = 128 << 20
+	FreshMost = smallestWAL
 	// freshShare is the part of the volume for the change files of a new
 	// database. The image protects a tenth of the volume or 4 GB, and gives up
 	// changes below half of that. A share of 1/32 stays below this half.
 	freshShare = 32
 )
+
+// Setting is one PostgreSQL option for initdb.
+type Setting struct {
+	Name  string
+	Value int64
+	// Bytes tells that Value is a size in bytes.
+	Bytes bool
+}
+
+// Text writes the value for postgresql.conf.
+func (s Setting) Text() string {
+	if !s.Bytes || s.Value < 0 {
+		return strconv.FormatInt(s.Value, 10)
+	}
+	for _, unit := range []struct {
+		name string
+		size int64
+	}{{"GB", 1 << 30}, {"MB", 1 << 20}, {"kB", 1 << 10}} {
+		if s.Value >= unit.size && s.Value%unit.size == 0 {
+			return strconv.FormatInt(s.Value/unit.size, 10) + unit.name
+		}
+	}
+	return strconv.FormatInt(s.Value, 10) + "B"
+}
 
 // Fresh recommends max_wal_size and min_wal_size for a database that initdb
 // makes now. Do not use it for a database that exists, or for a restore: their
@@ -29,12 +61,11 @@ func fresh(volume, segment, most int64, assigned []string) []Setting {
 	if volume <= 0 || segment <= 0 || high < smallestWAL || low < 2*segment {
 		return nil
 	}
-	theirs := map[string]bool{}
 	for _, name := range assigned {
-		theirs[normal(name)] = true
-	}
-	if conflict("max_wal_size", theirs) != "" {
-		return nil
+		switch strings.ReplaceAll(strings.ToLower(name), "-", "_") {
+		case "max_wal_size", "min_wal_size":
+			return nil
+		}
 	}
 	return []Setting{{"max_wal_size", high, true}, {"min_wal_size", low, true}}
 }
