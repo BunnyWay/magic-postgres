@@ -20,6 +20,17 @@ The image is [tested](docs/test-results.md), and you can use it. Open an [issue]
 
 Jump to the [quick start](#quick-start), [settings](#settings), or [guides](#guides).
 
+## Non-goals and limits
+
+- **No replicas or automatic failover.** Magic Postgres runs one instance per volume. If PostgreSQL crashes, the container exits. Magic Containers [restarts it automatically](https://bunny.net/docs/magic-containers/restart-policy), even without [health checks](docs/magic-containers.md#parts-that-are-off). [Configure your app to reconnect](docs/test-results.md#updates-and-availability).
+- **Node outages.** The [volume stays on its node](https://bunny.net/docs/magic-containers/persistent-volumes#node-unavailability). If the node goes offline, Magic Containers restarts the app when the node returns.
+- **Persistent storage.** Mount a [volume](docs/magic-containers.md#the-volume) at `/var/lib/postgresql`. Without it, a new container loses the database.
+- **Recovery.** Without backups, you lose the database if you lose the volume. [Approve each restore](docs/restore.md#a-lost-volume-restore_approval) and check [which writes you can lose](docs/restore.md#what-you-can-lose).
+- **Backup retention.** [Automatic deletion stops](docs/backups.md#when-old-backups-stay-mp318) above 100 GB of backups. Storage costs can increase.
+- **Major upgrades.** [Export and import your data](docs/magic-containers-optimizations.md#use-a-volume-of-the-official-image) to change PostgreSQL major versions.
+
+See the full [design choices](docs/test-results.md#design-choices) and [operating limits](docs/test-results.md#operating-limits).
+
 ## Quick start
 
 Deploy one database in Italy with a 1 GB volume and a public Anycast address. Backups are off.
@@ -169,16 +180,6 @@ The database needs some seconds to start. Use one terminal for all commands, bec
 | With `.rc` and a number at the end | Only for tests, and not a release. Do not use it. |
 
 The [changelog](CHANGELOG.md) has the differences between the releases, and what to do before an update.
-
-## Deployment scope
-
-- **One instance.** Magic Postgres runs one instance per volume, without replicas or automatic failover.
-- **Persistent storage.** Mount a [volume](docs/magic-containers.md#the-volume) at `/var/lib/postgresql`. Without it, a new container loses the database.
-- **Recovery.** Without backups, you lose the database if you lose the volume. [Approve each restore](docs/restore.md#a-lost-volume-restore_approval) and check [which writes you can lose](docs/restore.md#what-you-can-lose).
-- **Backup retention.** [Automatic deletion stops](docs/backups.md#when-old-backups-stay-mp318) above 100 GB of backups. Storage costs can increase.
-- **Major upgrades.** [Export and import your data](docs/magic-containers-optimizations.md#use-a-volume-of-the-official-image) to change PostgreSQL major versions.
-
-See the full [design choices](docs/test-results.md#design-choices) and [operating limits](docs/test-results.md#operating-limits).
 
 ## License
 
