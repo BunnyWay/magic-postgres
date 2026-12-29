@@ -61,9 +61,10 @@ type Options struct {
 	// Folder replaces Root as the place of the volume.
 	Folder string
 	// Second is one more volume, at /data.
-	Second string
-	Files  map[string][]byte
-	Args   []string
+	Second     string
+	Files      map[string][]byte
+	Entrypoint string
+	Args       []string
 	// User replaces the Linux user of the container.
 	User string
 	// Image replaces the image of the project.
@@ -150,7 +151,7 @@ func Run(t *testing.T, o Options) *Database {
 		d.Name = name
 	}
 	options := docker.Options{
-		Image: image, Env: maps.Clone(o.Env), Files: o.Files, Args: o.Args, User: o.User,
+		Image: image, Env: maps.Clone(o.Env), Files: o.Files, Entrypoint: o.Entrypoint, Args: o.Args, User: o.User,
 		Ports: append([]string{"5432", podPort}, o.Ports...),
 	}
 	options.Volumes = map[string]string{}

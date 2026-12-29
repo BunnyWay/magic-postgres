@@ -32,8 +32,7 @@ type outside struct {
 	open     bool
 	networks tlsconfig.Networks
 	manager  *tlsconfig.Manager
-	// renewal is nil without port 80 of a public address, or with a certificate of
-	// the customer. If not, it looks after the certificate.
+	// renewal is nil unless the image uses an automatic certificate.
 	renewal *renewal
 
 	// environ has the settings, if the certificate is from the customer.
@@ -53,9 +52,7 @@ func reason(err error) string { return "The reason: " + err.Error() + "." }
 func (s *supervisor) secure(environ []string) {
 	s.outside = outside{rules: access.Pod}
 	supplied, allowed := s.values.IsSet(settings.TLSCertificate), s.values.Outside()
-	if !supplied {
-		s.automatic(environ)
-	}
+	s.automatic(environ)
 	if !allowed {
 		if supplied {
 			s.say(message.CertificateUnused)

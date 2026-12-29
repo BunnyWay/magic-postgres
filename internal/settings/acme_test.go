@@ -17,6 +17,7 @@ func TestPublic(t *testing.T) {
 		names  string
 		port80 bool
 	}{
+		"issuance off":            {[]string{host, endpoints("9.9.9.9:5432,9.9.9.9:80"), TLSAutoCert + "=off"}, "9.9.9.9", true},
 		"both ports":              {[]string{host, endpoints("9.9.9.9:5432,9.9.9.9:80")}, "9.9.9.9", true},
 		"other order, spaces":     {[]string{host, endpoints(" 9.9.9.9:80 , 9.9.9.9:5432,")}, "9.9.9.9", true},
 		"other port of Postgres":  {[]string{host, endpoints("9.9.9.9:6432,9.9.9.9:80")}, "", false},
@@ -72,6 +73,9 @@ func TestPublic(t *testing.T) {
 
 func TestACMESettings(t *testing.T) {
 	v, _, _ := Load(nil)
+	if got := v.Get(TLSAutoCert); got != "on" {
+		t.Errorf("automatic certificates default to %q", got)
+	}
 	if got := v.Get(ACMEDirectory); got != "https://acme-v02.api.letsencrypt.org/directory" {
 		t.Errorf("the default is %q", got)
 	}
@@ -85,7 +89,7 @@ func TestACMESettings(t *testing.T) {
 	for _, line := range []string{
 		ACMEDirectory + "=http://a.example.com/", ACMEDirectory + "=a.example.com", ACMEDirectory + "=https://user:secret@a.example.com/",
 		ACMEDirectory + "=https://a.example.com/?key=secret", ACMEDirectory + "=https:///x",
-		TLSDomain + "=9.9.9.9", TLSDomain + "=db",
+		TLSAutoCert + "=no", TLSDomain + "=9.9.9.9", TLSDomain + "=db",
 	} {
 		if _, problems, _ := Load([]string{line}); len(problems) != 1 || strings.Contains(problems[0], "secret") {
 			t.Errorf("%s: %v", line, problems)

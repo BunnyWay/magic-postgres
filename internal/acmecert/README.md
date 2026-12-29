@@ -6,6 +6,9 @@ Gets and renews the certificate of a public authority. `tlsconfig` checks, store
 2. If the address has port 80, the image orders a certificate with the profile `shortlived` from Let's Encrypt. It accepts the terms for the customer. `TLS_DOMAIN` replaces the address, and `ACME_DIRECTORY` the authority.
 3. Port 80 of the container is open only during an order.
 
+With `TLS_AUTO_CERTIFICATE=off`, the supervisor skips this controller. PostgreSQL uses the supplied certificate or a self-signed one for TLS.
+The stored certificate, account key and retry schedule stay on the volume.
+
 With `TLS_CERTIFICATE`, without the variable, without public port 5432, without port 80, with a private domain, or without a volume, nobody asks an authority. Without port 80 or with a private domain, Postgres uses the self-signed certificate, also if the volume has one of the authority. Without public port 5432, the start is the same as without the variable: the self-signed certificate with a list in `ALLOWED_IPS`, and no TLS with its default.
 
 **Tested on Magic Containers:** the first certificate for the address, from the production and the staging directory, and for a domain, only from staging. A renewal, and a failed one, passed only with a test authority. A renewal with Let's Encrypt has no proof. See [the results](../../docs/lets-encrypt-certificates.md).

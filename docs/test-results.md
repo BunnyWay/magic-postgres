@@ -75,6 +75,7 @@ Use the last column to see which cases still need a test on Magic Containers or 
 |---|---|---|
 | [Database firewall](firewall-allowed-ips.md#limits) | On public port 5432, clients connected with the default policy. A restricted list blocked an unlisted client. | A Docker test simulated public port 6432. With `ALLOWED_IPS=0.0.0.0/0`, the database refused external connections. |
 | [TLS within the app](firewall-allowed-ips.md#who-can-connect) | Containers in the same app connected. The tests did not record whether they used TLS. | With the default policy, clients in the app need TLS when port 5432 is public. Otherwise, TLS is optional. |
+| [Automatic certificates off](lets-encrypt-certificates.md#turn-off-automatic-certificates) | The Magic Containers test is pending. | In Docker, a web server keeps port 80 through a PostgreSQL restart. The test authority receives no requests. With supplied and self-signed certificates, PostgreSQL accepts TLS and refuses plaintext. |
 | [Backup retention](#deletion-of-old-backups) | The image deleted old backups on Bunny Storage. | With a local S3 service, the image also handled deletion after a restore and after a crash during deletion. |
 | [Backup location](backups.md#the-place-in-s3-is-not-clear-mp307) | The image refused to start on an empty volume when a backup already existed (`MP420`). | With a local S3 service, the image refused to start when it could not identify the backup location (`MP307`). |
 | Updates and rollback | Both passed on the same volume without load. | After an update or rollback interrupted the first full backup, the replacement image completed a new backup. |
@@ -225,6 +226,10 @@ All runs in the table used `19.0-v2.rc1`. The [present quick start](../README.md
 ### Access from outside
 
 This is about [Connect from outside](firewall-allowed-ips.md).
+
+**Update from `19.0-v2` in Docker.** The default keeps and renews the certificate from the test authority.
+With `TLS_AUTO_CERTIFICATE=off`, PostgreSQL serves the self-signed certificate. Both updates preserve the test data.
+Removing the setting restores the stored certificate and renewal with the same account.
 
 **Without a list:** one run in ES with an Anycast address and without `ALLOWED_IPS`. Two computers with different IPv4 addresses, one of them in IT, logged in with TLS and the password. The server refused a connection without TLS, and a wrong password.
 
