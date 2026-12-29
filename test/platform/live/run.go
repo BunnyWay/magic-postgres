@@ -158,13 +158,44 @@ func (c Config) Check() error {
 	return checkRegions(c.Regions)
 }
 
+// Round returns the release checks, or an explicit long run with its prerequisites.
+// Plan, execution and verdict must use the same list. Each round has its own root.
+func (c Config) Round(runs []*Run) ([]*Run, error) {
+	const limit = 120
+	var release []*Run
+	inRelease := map[string]bool{}
+	for _, r := range runs { // Prerequisites come first.
+		if r.Minutes > limit {
+			if slices.Contains(c.Only, r.Key) {
+				if len(c.Only) != 1 {
+					return nil, errors.New("give one long run with -only and a separate root")
+				}
+				chosen, _, err := c.selected(runs)
+				return chosen, err
+			}
+			continue
+		}
+		for _, key := range r.Needs {
+			if !inRelease[key] {
+				return nil, fmt.Errorf("release test %s needs long run %s", r.Key, key)
+			}
+		}
+		release = append(release, r)
+		inRelease[r.Key] = true
+	}
+	if c.Restore80GB != nil && c.Restore80GB.Yes {
+		return nil, errors.New("use -only restore-size/80gb with a separate root")
+	}
+	return release, nil
+}
+
 // selected returns the named runs, and all that they need. named has only the first ones. With
 // the answer "no", the run with 80 GB stays in it: its old attempts can need a cleanup.
 func (c Config) selected(runs []*Run) (chosen, named []*Run, err error) {
 	defer func() {
 		if i := slices.IndexFunc(chosen, (*Run).previous); c.Previous == "" && i >= 0 {
 			chosen, named, err = nil, nil, fmt.Errorf("%s needs the previous image. Give it with -previous", chosen[i].Key)
-		} else if c.Restore80GB == nil && slices.ContainsFunc(chosen, func(r *Run) bool { return strings.HasPrefix(r.Key, sizes) }) {
+		} else if c.Restore80GB == nil && slices.ContainsFunc(chosen, func(r *Run) bool { return r.Key == large }) {
 			chosen, named, err = nil, nil, errors.New("restore-size needs an answer: does this round restore 80 GB, and why? Give it with -restore-80gb")
 		} else if c.Restore80GB != nil && !c.Restore80GB.Yes && slices.Contains(c.Only, large) {
 			chosen, named, err = nil, nil, errors.New("-only names "+large+", but the answer of -restore-80gb is no")

@@ -29,7 +29,8 @@ OPTIONS: -image NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
          [-restore-80gb "yes: REASON" or "no: REASON"]
          [-regions R,R] [-only TEST[/RUN],...] [-parallel 4] [-cli PATH] [-home PATH] [-repo .]
 An image is bunnyway/magic-postgres:TAG@sha256:DIGEST. -previous is the last release. Only the runs with an update need it.
--restore-80gb selects the restore of 80 GB, or not. restore-size needs this answer. The reason is a public text.
+The release excludes runs over 120 minutes. Use -only TEST/RUN with a separate root for one long run.
+-only restore-size/80gb needs -restore-80gb "yes: REASON". The reason is a public text.
 The runs use the regions of the setting in test/platform/region.go in turn. -regions selects some of them. The root folder keeps them.
 With -only TEST/RUN and one region, this run gets a new attempt in that region. The setting also has the region of each storage zone.
 -registry and -public-registry are the same ID: Docker Hub without a login.
@@ -92,6 +93,10 @@ func run(args []string, out, problems io.Writer) int {
 		return fail(err)
 	}
 	if err := c.Check(); err != nil {
+		return fail(err)
+	}
+	runs, err = c.Round(runs)
+	if err != nil {
 		return fail(err)
 	}
 	var report live.Report
