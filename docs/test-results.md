@@ -85,7 +85,7 @@ Use the last column to see which cases still need a test on Magic Containers or 
 
 ### Database and recovery
 
-- **One instance per database.** The image has no replicas or automatic failover. Give each database its own [backup ID](backup-identity.md).
+- **One instance per database.** The image has no replicas, automatic failover, sharding, or multi-master replication. Give each database its own [backup ID](backup-identity.md).
 - **Manual approval.** Stop the old instance before you [approve a restore](restore.md). The image cannot [check that the old instance stopped](restore.md#what-the-image-cannot-prove).
 - **One restore at a time.** Wait for it to finish or replace the request with a new approval.
 - **Separate copies.** A copy cannot take over as the original. Its [scheduled jobs stay off](restore.md#the-jobs-of-a-copy-stay-off).
@@ -93,7 +93,6 @@ Use the last column to see which cases still need a test on Magic Containers or 
 
 ### Installation and updates
 
-- **One PostgreSQL major version.** The image refuses a volume from another major version with `MP203`. Stop writes, export with `pg_dump`, then import into a new database.
 - **Fixed [extension list](extensions.md).** The image has no installer for other extensions. Check for updates yourself and update each extension in your database.
 - **Built-in [sort order](sort-order.md#a-new-database).** Other values of `SORT_ORDER` cause `MP209`. Select a different order in a query or column.
 - **Bunny CLI templates.** Deploy the [templates](magic-containers.md#deploy-with-a-template) with the CLI. The dashboard cannot use them.
@@ -114,7 +113,8 @@ Use the last column to see which cases still need a test on Magic Containers or 
 |---|---|
 | No volume (`MP206`) | **A new container loses all data.** [Attach a volume](magic-containers.md#the-volume) before writing data. A restore needs an empty volume. |
 | Volume at `PGDATA` | Mount it at `/var/lib/postgresql`. A new database refuses to start with `MP207`. An existing database makes a full backup with each new container. |
-| Volume size | Magic Containers permits up to 100 GB. Leave space for changes. |
+| [Volume size](https://bunny.net/docs/magic-containers/persistent-volumes) | Allow space for data, indexes, and write-ahead logs. One volume holds up to 100 GB on standard accounts and 30 GB on trial accounts. |
+| [Volume throughput](https://bunny.net/docs/magic-containers/persistent-volumes) | Each volume allows 10 MB/s for reads and 10 MB/s for writes. See [write times](#write-times). |
 | Missing change file | Restore to a time before the gap. |
 | [Copy](restore.md#a-copy-restore_from) | Use the same zone and a key with write access. **This key can delete the original backups.** |
 | Tablespaces or logical subscriptions | Avoid tablespaces for restores. Remove subscriptions before you back up a database for a copy, or use `pg_dump`. |
@@ -125,6 +125,7 @@ Use the last column to see which cases still need a test on Magic Containers or 
 
 | Condition | Action |
 |---|---|
+| Volume from another PostgreSQL major version ([`MP203`](log-codes.md)) | The image refuses to start and leaves the volume unchanged. Use the original image. To change major versions, stop writes, export with `pg_dump`, and import into a new database. |
 | Rollback after an approved restore | Check [which images can open the volume](magic-containers.md#the-image). |
 | Indexes need repair after an operating system change (`MP220`) | [Move the data](sort-order.md#move-the-data-mp220) with `pg_dump`. |
 | Variable write times | See [write times](#write-times) before you set timeouts. |

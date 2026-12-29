@@ -22,12 +22,12 @@ The image is tested, and you can use it.
 
 ## Non-goals and limits
 
-- **No replicas or automatic failover.** Magic Postgres runs one instance per volume. If PostgreSQL crashes, Magic Containers automatically restarts the container, even without health checks. Configure your app to reconnect.
+- **Single instance.** Magic Postgres does not support replicas, automatic failover, sharding, or multi-master replication.
+- **Crash recovery.** If PostgreSQL crashes, Magic Containers restarts the container even without health checks. Configure your app to reconnect.
 - **Node outages.** The volume stays on its node. If the node goes offline, Magic Containers restarts the app when the node returns.
-- **Persistent storage.** Mount a volume at `/var/lib/postgresql`. Without it, a new container loses the database.
-- **Recovery.** Without backups, you lose the database if you lose the volume. Check which writes you can lose before you [approve each restore](docs/restore.md#a-lost-volume-restore_approval).
+- **Database size.** Data, indexes, and write-ahead logs must fit on one volume. Magic Containers allows up to 100 GB per volume on standard accounts and 30 GB on trial accounts.
+- **Storage performance.** Magic Containers limits each volume to 10 MB/s for reads and 10 MB/s for writes.
 - **Backup retention.** Automatic deletion stops above 100 GB of backups. Storage costs can increase.
-- **Major upgrades.** Export and import your data to change PostgreSQL major versions.
 
 See [test results and deployment limits](docs/test-results.md).
 
