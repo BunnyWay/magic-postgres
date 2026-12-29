@@ -92,13 +92,6 @@ const (
 	Container = "db"
 )
 
-// Args returns the arguments without a check, for a text with values that do not exist
-// yet. Only Command makes a call.
-func (s Spec) Args(op Op, r Resource) []string {
-	args, _ := s.args(op, r)
-	return args
-}
-
 // args returns the arguments, and those of them that need a check.
 func (s Spec) args(op Op, r Resource) (args, values []string) {
 	args = strings.Fields(string(op))

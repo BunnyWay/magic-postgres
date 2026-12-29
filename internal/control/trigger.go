@@ -14,9 +14,6 @@ func (t *Trigger) Ask() Backup {
 	return BackupAccepted
 }
 
-// Waiting tells if there is a request, and leaves it there.
-func (t *Trigger) Waiting() bool { return t.waiting.Load() }
-
 // Take is for the schedule, just before it starts the backup. A request that
 // comes later gets its own backup.
 func (t *Trigger) Take() bool { return t.waiting.Swap(false) }
