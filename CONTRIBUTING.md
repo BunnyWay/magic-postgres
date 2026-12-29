@@ -24,13 +24,12 @@ You need Docker. For the tests and the generator, you also need Go. `go.mod` has
 
 ## Local setup
 
-`make local` starts three things:
+`make local` starts two services:
 
 | Service | Address | State |
 |---|---|---|
 | Database | Only for containers of the same app: `make psql` | Works. The password is `local-password`. |
 | S3 stand-in | `https://localhost:9000`, with its own certificate | Works. It keeps the backups in memory. |
-| Webhook viewer | `http://localhost:8080` | The image cannot use it: it calls only public addresses with HTTPS. Send your own calls. |
 
 The database uses a real address of Bunny S3, which leads to the stand-in. After a restart of only the database with an empty volume, it refuses with `MP420`. Use `docker compose down -v` to start again.
 
@@ -59,7 +58,7 @@ Each part has one responsibility:
 | `internal/operations` | Connects the commands with the backups and the webhook |
 | `cmd/magic-postgres` | The program, and the output of the commands |
 | `tools/generate` | `make generate`: writes the settings into the texts and the Dockerfile. Not in the image. |
-| `tools/local` | The S3 stand-in and the webhook viewer of `make local`. Not in the image. |
+| `tools/local` | The S3 stand-in of `make local`. Not in the image. |
 
 [AGENTS.md](AGENTS.md#test-tools) has the folders of the tests, and the first file to read for a usual change.
 
