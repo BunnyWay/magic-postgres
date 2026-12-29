@@ -13,9 +13,16 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 
 ## Evidence of the candidate
 
-**State: `19.0-v2.rc1` is not released, and not ready for the final tags.** Each gate for the image has evidence, with the limits and gaps below. The texts of the release have an open gap.
+**State: `19.0-v2.rc1` is not released. Each gate has evidence for this candidate,** with the limits and gaps below. The final tags come next.
 
-**Gap: the commit of the image does not have the final texts.** "Release" makes [the page on Docker Hub](publishing.md#the-page-on-docker-hub) from this commit, with links to its guides. There, the README is the version from before its last revision. The guides have no results of the soak and of the restores by size for this image. A later change on `main` does not correct them. Before the tags, the owner decides how the release gets the final texts.
+**Decision of the owner: `19.0-v2` gets no new candidate for its final texts.** The commit of the image has the README from before its last revision. Its guides have no results of the soak and of the restores by size for this image. This does not hold up the tags:
+
+1. "Release" writes [the page on Docker Hub](publishing.md#the-page-on-docker-hub) from the commit of the image, as for each release.
+2. After the tags, `page-text.sh` makes the text of the page from one fixed commit of `main`.
+3. The owner puts this text on Docker Hub by hand.
+4. The [changelog](../../CHANGELOG.md) links the README of the release at this commit.
+
+Then the page and its links show the final README, and the guides with the results of the long tests. **Limit:** a new run of the job "Page" writes the earlier text again.
 
 This table is the only place that names the candidate. A new candidate changes it, and needs a new result for each row below.
 
@@ -30,18 +37,29 @@ This table is the only place that names the candidate. A new candidate changes i
 | Release tags | None yet |
 | PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
 | Extensions | pg_cron 1.6.8-2.pgdg13+1, pgvector 1.0.0-1.pgdg13+1, PostGIS 3.7.1+dfsg-1.pgdg13+1 |
-| Commit of the live test tools | `489630598669fd37d9cfde3736a95c2ec80e8e6a`. The second attempt of `restore/copy` records `2e6f05125203f498c41fc5d78470f3fe695bf45c`. Its files are equal to those of `dbdd50b0434fb891fae7873b0668cf408ee908ef` on `main`. |
+| Commit of the live test tools | `489630598669fd37d9cfde3736a95c2ec80e8e6a`. The second attempt of `restore/copy` records `2e6f05125203f498c41fc5d78470f3fe695bf45c`. Its files are equal to those of `dbdd50b0434fb891fae7873b0668cf408ee908ef` on `main`. The runs with [the text of `main`](#two-texts-of-the-quick-start) record `8179b26355cb69437f5d2c988472c2f41a65f149`, and `650c06293dd3db723062cf67444db4692a0b0196` for the second run of `quick-start/readme`. The files of the second one are equal to those of `d4e674d0ba4a530aea316821d799c074867d6d18` on `main`, except one README. |
 | Image for a rollback | The release [`19.0-v1`](#release-190-v1), `sha256:e8e23bd4bd6801e7d0dbe5d93c409aaa26aa7679a6f9c0f4cf205cdde39a25e6` |
 
-The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. The restores of 2 GB and 10 GB ran one after the other on the same day, between 08:56 and 11:03 UTC. The soak ran from 28 December, 08:57 UTC, to 29 December, 09:05 UTC. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
+The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. The restores of 2 GB and 10 GB ran one after the other on the same day, between 08:56 and 11:03 UTC. The soak ran from 28 December, 08:57 UTC, to 29 December, 09:05 UTC. The three runs with the text of `main` were on 29 December, between 09:29 and 09:50 UTC. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
 
 The two runs by hand are not in the live list: `QUICK-START-WALK` and `SECRET-NAME-REFUSED`. Both were in DE, and had no storage zone.
 
-Each run of the list passed in its first attempt, except `restore/copy`. All resources of these runs are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner. Each row has a result, or `not selected` with its reason.
+Each run of the list passed in its first attempt, except `restore/copy`. With the text of `main`, `quick-start/readme` passed two times: the second run added the first query from the own computer. All resources of these runs are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner. Each row has a result, or `not selected` with its reason.
 
-The live tool compares the complete text of the README and the guide for deploys. After a change of this text, it does not count `quick-start/readme` and `retention/default-days`. To see them, use `-repo` with a checkout of the commit of the live test tools.
+### Two texts of the quick start
 
-**Gap: no live run used the current quick start of the README.** It changed after the three runs with it, so their times are for the earlier text. The setup commands have a new form, and the reader saves `bunny.jsonc`. In this file, only the region is different. Local tests check the new text.
+The quick start of the README changed after the commit of the image. `quick-start/readme` and `retention/default-days` ran with both texts, and each result counts only for its own text:
+
+| Name in the table | Commit of the text | Where a reader finds it |
+|---|---|---|
+| Text of the image | `b1c836028b6a2a0cd36e58da17b75005df4ba57d` | The page that "Release" writes |
+| Text of `main` | `73733d40fe0e2b628f5d5cb9ac15bf4d0aea88f0` | The README on `main`, and the page after the change by hand |
+
+The live tool compares the complete text of the README, the guide for deploys, and the templates. After a change of one of them, it does not count these two runs. To see the results for the text of the image, use `-repo` with a checkout of its commit.
+
+**The text of `main` has no step for `No route to host`.** In its three standalone runs, the first `psql` command from the own computer gave this error, because the address did not accept connections yet. The tool tried again, and the login worked 11 to 18 s after the first try. The text of the image tells the reader to wait and to run the command again.
+
+### Results
 
 | Gate | Required proof | Entry | App / zone | Result | Limit |
 |---|---|---|---|---|---|
@@ -53,8 +71,9 @@ The live tool compares the complete text of the README and the guide for deploys
 | 2 | No secret and no internal data in the image | Scan before and after the push, `CANDIDATE-SCAN` | None | pass | Not the layers of the official base image |
 | 3 | Restart, stop, and start on the same volume | `update/persistence` | ES / none | pass | `MP208` only for a second start in the same container |
 | 3 | Sidecar with a password, and no endpoint | `basic/sidecar` | PL / none | pass | The same image stands in for the app. **Gap: no run records if a connection in the app has TLS.** |
-| 3 | Quick start with the commands of the README, also from the own computer | `quick-start/readme` | PL / DE | pass, earlier text | Standalone: first query after 16.1 s, login after 22.7 s, first backup after 78.8 s. Sidecar from the guide: 15.8 s and 32.5 s. Not the time of a person. The tool put the image and the region into the text. |
-| 3 | Quick start by hand, from a clean start | `QUICK-START-WALK` | DE / none | pass, earlier text | One walk. First query after 142 s, of which the first download of the image needed 124 s. Login from the own computer after 191 s, with about 35 s from a fault of the test terminal. No manual edit of a file. An agent pasted the commands, so there is no time to read. Not the installation, and not the logins of the CLI. |
+| 3 | Quick start with the commands of the README, also from the own computer | `quick-start/readme` | PL / DE | pass, text of the image | Standalone: first query after 16.1 s, login after 22.7 s, first backup after 78.8 s. Sidecar from the guide: 15.8 s and 32.5 s. Not the time of a person. The tool put the image and the region into the text. |
+| 3 | The same | `quick-start/readme`, two runs | IT / DE | pass, text of `main` | Standalone: first query in the console after 15.9 s and 16.2 s, login after 36.8 s and 37.2 s, first backup after 83.6 s and 86.6 s. **Each login needed 5 more tries,** in 17 s and 18 s. Only the second run did the first query of the README from the own computer. Sidecar from the guide: first query after 18.5 s and 19.0 s, first backup after 27.7 s and 43.8 s. Not the time of a person. The tool put the image, the name, and the region into the text. |
+| 3 | Quick start by hand, from a clean start | `QUICK-START-WALK` | DE / none | pass, text of the image | One walk. First query after 142 s, of which the first download of the image needed 124 s. Login from the own computer after 191 s, with about 35 s from a fault of the test terminal. No manual edit of a file. An agent pasted the commands, so there is no time to read. Not the installation, and not the logins of the CLI. |
 | 3 | Refusal of the name of a secret as the password, `MP105` | `SECRET-NAME-REFUSED`, in the walk by hand | DE / none | pass | One app without `.env`, with an empty volume. Not an existing database. |
 | 3 | Start without settings | `events/all` | IT / DE | pass | A loop in the container starts the image |
 | 3 | Writes while S3 is closed, and all change files later | `basic/s3-outage` | PL / DE | pass | S3 is closed only in the container. No real outage of Bunny Storage. |
@@ -85,7 +104,8 @@ The live tool compares the complete text of the README and the guide for deploys
 | 5 | Webhook: delivery, and no secret in a call | `events/all`, `certificate/renewal` | IT / DE, ES / none | pass | 21 events. The run saves the facts in each call, but does not compare them. **Gap: `backups_kept` and `deletion_wrong`.** |
 | 5 | Deletion of old backups by the image | `retention/image` | IT / DE | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
 | 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | Local / DE | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
-| 5 | The default of 14 days for old backups, without a setting | `retention/default-days` | PL / DE | pass | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** The run also did the quick start with the earlier text: 22.2 s, 39.5 s, and 85.5 s. |
+| 5 | The default of 14 days for old backups, without a setting | `retention/default-days` | PL / DE | pass, text of the image | Only the status. **Gap: 14 real days, and a deletion after a restore on Bunny Storage.** The run also did the standalone quick start: 22.2 s, 39.5 s, and 85.5 s. |
+| 5 | The same | `retention/default-days` | IT / DE | pass, text of `main` | Only the status, with the same gap. The run also did the standalone quick start: 21.7 s, 35.6 s, and 81.9 s. The login needed 3 more tries, in 11 s. |
 | 6 | Soak of 24 hours | `soak/24h` | PL / DE | pass | 423,000 confirmed orders, none missing, also after a clean stop and a start. No restart before the stop. The 3 expected webhooks arrived, and no other. Oldest waiting change file in the looks, one each 2 minutes: 1 s outside of the planned outage, and 121 s in it. Memory of the programs: 93 MB to 187 MB in 20 hours, then stable, with -0.07 MB in the last 2 hours. 1 console command had no normal end, and the run does not record which one. Small writes from one connection. The run cannot show a growth that needs more than a day. |
 
 [What works](../what-works.md) shows each gap to the customer, and the [README](../../README.md#limits) links to the full list under Limits.
