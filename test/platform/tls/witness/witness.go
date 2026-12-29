@@ -18,8 +18,11 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 )
 
-// Port is the public port of Postgres.
-const Port = 5432
+// The second computer accepts only these public ports.
+const (
+	Port       = 5432
+	MappedPort = 6432
+)
 
 const maxRequest = 4 << 20
 
@@ -86,7 +89,8 @@ const (
 func Try(ctx context.Context, dial Dial, r Request, password string) (Answer, error) {
 	a := Answer{Run: r.Run, Nonce: r.Nonce, Print: r.Print, Seen: seenNone}
 	to, err := netip.ParseAddrPort(r.Address)
-	if err != nil || !PublicIPv4(to.Addr()) || to.Port() != Port || !RunName.MatchString(r.Run) ||
+	mapped := to.Port() == MappedPort && password == "" && r.Name == ServerName(r.Run)
+	if err != nil || !PublicIPv4(to.Addr()) || to.Port() != Port && !mapped || !RunName.MatchString(r.Run) ||
 		r.Name != ServerName(r.Run) && r.Name != to.Addr().String() {
 		return a, errors.New("the request does not have the known form")
 	}

@@ -1,0 +1,11 @@
+{
+  "result": "pass",
+  "class": "platform",
+  "case": "port-6432",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "default_closed": "proven",
+  "listed_tls_login": "proven",
+  "denial_from_second_computer": "proven",
+  "endpoint_end": "removed"
+}

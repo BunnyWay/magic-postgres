@@ -1,8 +1,14 @@
-{"name": "tls", "gate": 5, "about": "Access from outside with TLS and a list of addresses from the first deploy on: the list refuses a second computer. Also the change of an own certificate in files. Opens port 5432 for about 2 minutes.", "runs": [
-  {"name": "outside", "cases": ["MC-EXTERNAL-TLS", "MC-OWN-CERTIFICATE-CHANGE"], "minutes": 15, "usd": 3, "needs": ["update/persistence"],
+{"name": "tls", "gate": 5, "about": "External access with TLS and ALLOWED_IPS on public ports 5432 and 6432.", "runs": [
+  {"name": "outside", "about": "Check the address list on port 5432 and change the certificate in files.", "cases": ["MC-EXTERNAL-TLS", "MC-OWN-CERTIFICATE-CHANGE"], "minutes": 15, "usd": 3, "needs": ["update/persistence"],
    "region_in": ["ledger.config.region"],
-   "command": "{repo}/test/platform/live/start.sh tls {start} canary={evidence:update/persistence}",
+   "command": "env MAGIC_POSTGRES_TLS_CASE= {repo}/test/platform/live/start.sh tls {start} canary={evidence:update/persistence}",
    "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
    "file": "*/evidence/tls.json",
-   "expect": {"result": "pass", "class": "platform", "denial_from_second_computer": "proven", "certificate_change": "proven", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"}
+   "expect": {"result": "pass", "class": "platform", "denial_from_second_computer": "proven", "certificate_change": "proven", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "port-6432", "about": "Check the default refusal, a listed TLS login and an unlisted client on port 6432.", "cases": ["MC-ALLOWED-IPS-6432"], "minutes": 15, "usd": 3, "needs": ["update/persistence"],
+   "region_in": ["ledger.config.region"],
+   "command": "env MAGIC_POSTGRES_TLS_CASE=port-6432 {repo}/test/platform/live/start.sh tls {start} canary={evidence:update/persistence}",
+   "cleanup": "{repo}/test/platform/live/start.sh tls-cleanup {start}",
+   "file": "*/evidence/tls.json",
+   "expect": {"result": "pass", "class": "platform", "case": "port-6432", "default_closed": "proven", "listed_tls_login": "proven", "denial_from_second_computer": "proven", "image": "{image}", "endpoint_end": "removed", "cleanup": "complete"}, "gone": "cleanup"}
 ]}

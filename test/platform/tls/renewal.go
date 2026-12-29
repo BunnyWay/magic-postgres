@@ -71,22 +71,31 @@ func (d *Driver) container() string {
 	return database
 }
 
-// ports are the public ports of the app. Each one leads to the same port of the container.
+// ports are the public ports of the app.
 func (d *Driver) ports() []int {
 	switch {
 	case len(d.state.Ports) > 0:
 		return d.state.Ports
+	case d.state.Mapped:
+		return []int{witness.MappedPort}
 	case d.Case == "" || d.Case == NoPort80:
 		return []int{port}
 	}
 	return []int{port, httpPort}
 }
 
+func containerPort(public int) int {
+	if public == witness.MappedPort {
+		return port
+	}
+	return public
+}
+
 // mapped is how the CLI writes these ports.
 func mapped(ports []int) string {
 	var list []string
 	for _, p := range ports {
-		list = append(list, fmt.Sprintf("%d\u2192%d", p, p))
+		list = append(list, fmt.Sprintf("%d\u2192%d", p, containerPort(p)))
 	}
 	return strings.Join(list, ", ")
 }

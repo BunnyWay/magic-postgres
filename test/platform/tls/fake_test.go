@@ -142,7 +142,8 @@ func (f *fake) Run(ctx context.Context, dir string, args []string) (base.Reply, 
 // 0.22.0 gave on the platform.
 func (f *fake) endpoint(e object) object {
 	e = maps.Clone(e)
-	e["host"] = public + ":5432"
+	number, _, _ := strings.Cut(e["ports"].(string), "→")
+	e["host"] = public + ":" + number
 	maps.Copy(e, map[string]object{
 		"cdn":               {"type": "cdn"},
 		"type case":         {"type": "Anycast"},
@@ -235,6 +236,13 @@ func (f *fake) console(app *standin.App, _, script string) (string, int) {
 	a := f.inApp[app.ID]
 	if strings.Contains(script, ownDir) {
 		return f.script(a, script)
+	}
+	if strings.Contains(script, listenerScript) {
+		listen := "localhost"
+		if a.allow != everybody || f.Fault == "public listener" {
+			listen = "0.0.0.0"
+		}
+		return begin + "\nsystem_id=" + system + "\nlisten=" + listen + "\n@tls exit=0\n", 0
 	}
 	if !strings.Contains(script, factsScript) {
 		return hunter, 1
@@ -338,7 +346,7 @@ func (f *fake) dial(source string) Dial {
 		f.Mu.Lock()
 		defer f.Mu.Unlock()
 		refused := &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
-		if network != "tcp4" || address != public+":5432" {
+		if network != "tcp4" {
 			return nil, refused
 		}
 		// After the deletion, the last app can stay reachable by a fault.
@@ -348,6 +356,16 @@ func (f *fake) dial(source string) Dial {
 			if f.Fault == "network is down" && f.open != nil {
 				return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ENETUNREACH}
 			}
+			return nil, refused
+		}
+		want := public + ":5432"
+		if f.open.ports == "6432→5432" {
+			want = public + ":6432"
+			if f.open.allow == everybody && f.Fault != "open default" {
+				return nil, refused
+			}
+		}
+		if address != want {
 			return nil, refused
 		}
 		l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -434,6 +452,9 @@ func (f *fake) serve(conn net.Conn, a *fakeApp, source, fault string) {
 		return
 	}
 	listed := source == a.allow || a.allow == everybody || source == "127.0.0.1" || fault == "list has no effect"
+	if fault == "refuse listed" && source == first {
+		listed = false
+	}
 	if fault == "only the first computer" {
 		listed = source == first
 	}

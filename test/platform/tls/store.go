@@ -34,6 +34,8 @@ type state struct {
 	// ACME marks a flow of the automatic certificate. Shown has the fingerprints of all
 	// certificates that its server showed.
 	ACME bool `json:"acme,omitempty"`
+	// Mapped keeps the port for cleanup after an interruption.
+	Mapped bool `json:"mapped,omitempty"`
 	// Ports are the public ports of the app of the authority. Empty is an app with Postgres.
 	Ports []int    `json:"ports,omitempty"`
 	Shown []string `json:"shown,omitempty"`

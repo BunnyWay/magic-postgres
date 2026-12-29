@@ -22,6 +22,7 @@ const usage = `tls plan    -spec FILE
       Checks all inputs, and shows the plan. Starts nothing.
 tls run     -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one app, OPENS ITS PORT 5432 TO THE INTERNET, and removes both.
+      MAGIC_POSTGRES_TLS_CASE=port-6432 opens port 6432 instead and checks the default policy first.
 tls acme    -case staging|domain|production|no-port-80|renewal|production-renewal -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       Creates one app, OPENS ITS PORTS 80 AND 5432 TO THE INTERNET, and removes all. The
       image orders one certificate, and ACCEPTS THE TERMS OF LET'S ENCRYPT. Only the case
@@ -91,7 +92,16 @@ func run(args []string, out, problems io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
+		if args[0] != "acme" {
+			flow = os.Getenv("MAGIC_POSTGRES_TLS_CASE")
+			if flow != "" && flow != string(tls.Port6432) {
+				return fail(fmt.Errorf("unknown MAGIC_POSTGRES_TLS_CASE"))
+			}
+		}
 		if args[0] == "plan" {
+			if flow != "" {
+				return fail(fmt.Errorf("for port 6432, use live plan with -only tls/port-6432"))
+			}
 			text, err := spec.Plan()
 			if err != nil {
 				return fail(err)
@@ -103,8 +113,9 @@ func run(args []string, out, problems io.Writer) int {
 			return fail(err)
 		}
 		d := driver()
-		if d.Case = tls.Case(flow); flow == "" && args[0] == "acme" {
-			return fail(fmt.Errorf("acme needs -case"))
+		d.Case = tls.Case(flow)
+		if args[0] == "acme" && (flow == "" || d.Case == tls.Port6432) {
+			return fail(fmt.Errorf("acme needs -case with an automatic certificate"))
 		}
 		s, err := d.Run(ctx, root, spec)
 		if err != nil {

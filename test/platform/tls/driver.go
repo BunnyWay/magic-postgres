@@ -25,8 +25,7 @@ type Driver struct {
 	Class string
 	Time  base.Timing
 	Dial  Dial
-	// Case selects a flow of the automatic certificate, in acme.go. Empty is the test of
-	// ALLOWED_IPS with an own certificate.
+	// Case selects the public port test or an automatic certificate test. Empty selects tls/outside.
 	Case Case
 	// Log gets each step and each command, but never an output or a secret.
 	Log func(string)
@@ -85,6 +84,9 @@ type Summary struct {
 	// Default is only for the case production: everybody with the password can connect to an app
 	// without ALLOWED_IPS, and only with TLS.
 	Default string `json:"default_access,omitzero"`
+	// Port 6432 needs both checks and the refusal of the second computer.
+	DefaultClosed string `json:"default_closed,omitzero"`
+	Listed        string `json:"listed_tls_login,omitzero"`
 	// Change is the change of an own certificate in files, without a stop of Postgres.
 	Change string `json:"certificate_change,omitzero"`
 	// Renewal is only for the case production-renewal.
@@ -130,8 +132,8 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	if err := spec.Check(d.Class); err != nil {
 		return s, err
 	}
-	if d.Case != "" && notProvenACME[d.Case] == nil {
-		return s, platform.Plain("the case must be staging, domain, production, no-port-80, renewal, or production-renewal")
+	if d.Case != "" && d.Case != Port6432 && notProvenACME[d.Case] == nil {
+		return s, platform.Plain("the case must be port-6432, staging, domain, production, no-port-80, renewal, or production-renewal")
 	}
 	if d.Case == Production || d.Case == Long {
 		if err := spec.staged(d.Class); err != nil {
@@ -177,7 +179,15 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	}
 	d.spec, d.result = spec, &s
 	file, test := ResultFile, d.test
-	if d.Case != "" {
+	s = Summary{Class: d.Class, Case: d.Case, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
+	switch d.Case {
+	case "":
+		s.Change = "not-proven"
+	case Port6432:
+		test = d.testPort
+		d.state.Mapped = true
+		s.DefaultClosed, s.Listed = "not-proven", "not-proven"
+	default:
 		file, test = ACMEResultFile, d.testACME
 		d.state.ACME = true
 		if d.Case == Long && !found {
@@ -186,15 +196,10 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		if err := d.saveState(); err != nil {
 			return s, err
 		}
-	}
-	s = Summary{Class: d.Class, Case: d.Case, Image: spec.Image, Denial: "not-proven", SourceIP: "not-claimed", Logs: LogCounts{State: "not read"}, NotProven: NotProven}
-	if d.Case != "" {
 		s.Denial, s.NotProven = "not-tested", notProvenACME[d.Case]
 		if d.Case == Production {
 			s.Default = "not-proven"
 		}
-	} else {
-		s.Change = "not-proven"
 	}
 	l := d.state.Long
 	if l != nil {
@@ -214,7 +219,12 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 			s.Cleanup = "incomplete"
 		}
 		s.Result = Partial
-		if s.Denial == "proven" || d.Case != "" && s.Default != "not-proven" {
+		switch {
+		case d.Case == Port6432:
+			if s.DefaultClosed == "proven" && s.Listed == "proven" && s.Denial == "proven" {
+				s.Result = Pass
+			}
+		case s.Denial == "proven" || d.state.ACME && s.Default != "not-proven":
 			s.Result = Pass
 		}
 		if err = errors.Join(err, left); err != nil {
@@ -282,28 +292,9 @@ func (d *Driver) test(ctx context.Context) error {
 			return nil, d.controls(ctx)
 		}},
 		plain, wrong,
-		{"The list refuses the second computer", func() (map[string]string, error) {
-			denied, err := d.witness(ctx, "")
-			if err != nil {
-				return nil, err
-			}
-			if !denied {
-				return nil, errNotProven
-			}
-			d.result.Denial = "proven"
-			return map[string]string{"outcome": string(Denied)}, nil
-		}},
+		d.denial(ctx),
 		{"Still the same app, volume, endpoint, rules, and server", func() (map[string]string, error) {
-			err := d.until(ctx, d.Time.Ready, "same state as before", func() error {
-				if err := d.live(ctx, true); err != nil {
-					return err
-				}
-				id, err := d.canary(ctx)
-				if err == nil && id != system {
-					err = stop("this is a different database")
-				}
-				return err
-			})
+			err := d.sameDatabase(ctx, system)
 			if err != nil {
 				return nil, err
 			}
@@ -333,6 +324,34 @@ func (d *Driver) test(ctx context.Context) error {
 		d.result.SourceIP = "proven for IPv4: the server saw the exact address of the first computer, and refused a second public address"
 	}
 	return nil
+}
+
+// sameDatabase checks the endpoint, the volume, the certificate, the rules and the database identity.
+func (d *Driver) sameDatabase(ctx context.Context, system string) error {
+	return d.until(ctx, d.Time.Ready, "same state as before", func() error {
+		if err := d.live(ctx, true); err != nil {
+			return err
+		}
+		id, err := d.canary(ctx)
+		if err == nil && id != system {
+			return stop("this is a different database")
+		}
+		return err
+	})
+}
+
+func (d *Driver) denial(ctx context.Context) task {
+	return task{"The list refuses the second computer", func() (map[string]string, error) {
+		denied, err := d.witness(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		if !denied {
+			return nil, errNotProven
+		}
+		d.result.Denial = "proven"
+		return map[string]string{"outcome": string(Denied)}, nil
+	}}
 }
 
 var errNotProven = errors.New("not proven")
@@ -375,6 +394,8 @@ func (d *Driver) enter(ctx context.Context, password, system string) (map[string
 		var err error
 		s, o, seen, err = login(ctx, d.peer, d.Dial, password)
 		switch {
+		case o == Denied && seen.String() == d.spec.Allow:
+			return stop("the server refuses the listed client")
 		case o == Denied && witness.PublicIPv4(seen):
 			return stop("the server sees a different public address for this computer. Correct allow, and start a new run")
 		case o == Denied:
@@ -553,11 +574,11 @@ func (d *Driver) exact(ctx context.Context) error {
 	return d.Exact(ctx, d.Book.App, []byte("[]"), d.Book.Config.target, nil)
 }
 
-// deploy creates the private app. The password and the key are only in .env, and never
+// deploy creates the app. The password and the key are only in .env, and never
 // an argument.
 func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 	password = base.RandomHex(24)
-	if d.Case != "" {
+	if d.state.ACME {
 		settings, err := d.spec.file(d.Book.App.Name, d.endpoint(), d.settings())
 		if err != nil {
 			return "", err
@@ -582,7 +603,13 @@ func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 		}
 	}
 	d.state.CA, d.state.Print = p.ca, p.print
-	settings, err := d.spec.settings(d.Book.App.Name, d.spec.Allow)
+	var settings []byte
+	if d.state.Mapped {
+		d.state.Endpoint.State, d.state.Endpoint.Began = base.Creating, time.Now().UTC()
+		settings, err = d.spec.settings(d.Book.App.Name, everybody, d.endpoint())
+	} else {
+		settings, err = d.spec.settings(d.Book.App.Name, d.spec.Allow, []string{})
+	}
 	if err != nil {
 		return "", err
 	}

@@ -17,6 +17,13 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
+// The stand-in selects its evidence by argument. The TLS launcher passes this case in the environment.
+func init() {
+	if c := os.Getenv("MAGIC_POSTGRES_TLS_CASE"); c != "" && os.Getenv("STANDIN") != "" && filepath.Base(os.Args[0]) == "tls" && len(os.Args) > 1 && os.Args[1] == "run" {
+		os.Args = append(os.Args, "-case", c)
+	}
+}
+
 func TestList(t *testing.T) {
 	known := map[string]bool{}
 	for _, r := range must(List()) {
@@ -33,7 +40,7 @@ func TestList(t *testing.T) {
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/10gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/image", "retention/default-days", "soak/24h",
-		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "certificate/renewal", "tls/outside",
+		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "certificate/renewal", "tls/outside", "tls/port-6432",
 		"update/plain", "update/backups", "update/first-update", "update/first-rollback", "long-outage/update-and-crash", "crash-restart/update-and-rollback", "events/all", "moves/all"} {
 		if !known[key] {
 			t.Errorf("%s is not in the list", key)
@@ -69,6 +76,23 @@ func TestList(t *testing.T) {
 	}
 }
 
+// A pass needs all three checks on the mapped port.
+func TestPort6432Evidence(t *testing.T) {
+	runs := must(List())
+	r := runs[slices.IndexFunc(runs, func(r *Run) bool { return r.Key == "tls/port-6432" })]
+	var doc map[string]any
+	must(0, json.Unmarshal(must(os.ReadFile("testdata/tls-port-6432/tls.json")), &doc))
+	doc["image"] = hub(testedTag)
+	for _, field := range []string{"case", "default_closed", "listed_tls_login", "denial_from_second_computer"} {
+		value := doc[field]
+		delete(doc, field)
+		if _, _, problems := r.read(must(json.Marshal(doc)), hub(testedTag), "", ""); len(problems) != 1 || !strings.Contains(problems[0], field) {
+			t.Errorf("without %s, got %v", field, problems)
+		}
+		doc[field] = value
+	}
+}
+
 // TestComplete does the complete list with stand-ins. No run is by hand.
 func TestComplete(t *testing.T) {
 	r := newRig(t)
@@ -93,8 +117,8 @@ func TestComplete(t *testing.T) {
 			t.Errorf("%d runs at the same time", open)
 		}
 	}
-	if n := len(slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return c != "deploy witness" })); n != 2 || witnesses != 0 {
-		t.Errorf("%d second computers for tls/outside and certificate/production, and %d stay", n, witnesses)
+	if n := len(slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return c != "deploy witness" })); n != 3 || witnesses != 0 {
+		t.Errorf("%d second computers for the TLS tests and certificate/production, and %d stay", n, witnesses)
 	}
 	for _, x := range [][2]string{{"end update-persistence", "start update-plain"}, {"end update-persistence-previous", "start update-backups"},
 		{"end restore-size-2gb", "start restore-size-10gb"}, {"end restore-size-2gb", "start restore-size-80gb"},
@@ -134,7 +158,7 @@ func TestComplete(t *testing.T) {
 		}
 	}
 	if spec, _ := filepath.Glob(filepath.Join(r.Root, "*", "*", "spec.json")); slices.ContainsFunc(spec, func(s string) bool {
-		return strings.Contains(s, "/tls-outside/") || strings.Contains(s, "/certificate-")
+		return strings.Contains(s, "/tls-") || strings.Contains(s, "/certificate-")
 	}) {
 		t.Error("the address of this computer is still in a file")
 	}
@@ -461,7 +485,7 @@ func TestChangedReadme(t *testing.T) {
 // TestInterruption stops the command, and then continues.
 func TestInterruption(t *testing.T) {
 	r := newRig(t)
-	r.Only = []string{"basic/sidecar", "basic/guard", "tls", "certificate/staging"}
+	r.Only = []string{"basic/sidecar", "basic/guard", "tls/outside", "certificate/staging"}
 	r.mode("basic-guard", "wait")
 	r.mode("tls-outside", "wait")
 	r.mode("certificate-staging", "wait")

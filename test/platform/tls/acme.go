@@ -27,7 +27,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
-// Case is one flow of the automatic certificate. Each one has its own app.
+// Case selects a TLS test. Each one has its own app.
 type Case string
 
 const (
@@ -550,7 +550,7 @@ func (d *Driver) sendRoots(ctx context.Context) error {
 func (d *Driver) endpoint() []map[string]any {
 	var ports []map[string]int
 	for _, p := range d.ports() {
-		ports = append(ports, map[string]int{"public": p, "container": p})
+		ports = append(ports, map[string]int{"public": p, "container": containerPort(p)})
 	}
 	return []map[string]any{{"type": anycast, "name": "outside", "ssl": false, "ports": ports}}
 }
