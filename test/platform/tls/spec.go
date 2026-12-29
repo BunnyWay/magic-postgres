@@ -1,6 +1,5 @@
 // Package tls tests public TLS and ALLOWED_IPS on Magic Containers with one
-// disposable app. The app starts private. Only after its proofs, and with an explicit
-// choice, port 5432 gets one Anycast address. README.md has the commands, the missing
+// disposable app. The operator must permit the public Anycast endpoint. README.md has the commands, the missing
 // inputs, and what a pass does not prove.
 package tls
 
@@ -58,8 +57,7 @@ type Spec struct {
 	Staging string `json:"staging,omitzero"`
 	// Authority is only for the case renewal.
 	Authority Authority `json:"authority,omitzero"`
-	// Allow is the public IPv4 address of this computer. It is the complete list, and
-	// nothing changes it during the run.
+	// Allow is the public IPv4 address of this computer. Only this address goes on the restricted list.
 	Allow string `json:"allow"`
 	// Publish must be "anycast". It has no default.
 	Publish string `json:"publish"`
@@ -178,7 +176,7 @@ func (s Spec) Check(class string) error {
 		add("allow: give exactly one public IPv4 address, the one of this computer. A range is not permitted")
 	}
 	if s.Publish != anycast {
-		add(`publish: the run opens port 5432 to the internet. Write "anycast" to accept this`)
+		add(`publish: the run opens a database port to the internet. Write "anycast" to accept this`)
 	}
 	if s.Witness < 0 || s.Witness > maxWitness || s.Witness > 0 && s.Witness+spare > s.Minutes {
 		add(fmt.Sprintf("witness_minutes: use 0 to %d, and %d less than minutes", maxWitness, spare))
@@ -277,10 +275,10 @@ func (s Spec) staged(class string) error {
 	return nil
 }
 
-// settings returns bunny.jsonc. The app starts without an endpoint. A secret is only
+// settings returns bunny.jsonc. A secret is only
 // the name of a line in .env.
-func (s Spec) settings(app, allow string) ([]byte, error) {
-	return s.file(app, []string{}, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off", "ALLOWED_IPS": allow,
+func (s Spec) settings(app, allow string, endpoints any) ([]byte, error) {
+	return s.file(app, endpoints, map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off", "ALLOWED_IPS": allow,
 		"TLS_CERTIFICATE": "SECRET_TLS_CERTIFICATE", "TLS_KEY": "SECRET_TLS_KEY"})
 }
 
@@ -299,7 +297,7 @@ func (s Spec) Plan() (string, error) {
 	if err := s.Check(base.ClassPlatform); err != nil {
 		return "", err
 	}
-	text, err := s.settings(base.NewLedger(s.config(), "RUN", base.ClassPlatform).App.Name, "ADDRESS_FROM_ALLOW")
+	text, err := s.settings(base.NewLedger(s.config(), "RUN", base.ClassPlatform).App.Name, "ADDRESS_FROM_ALLOW", []string{})
 	if err != nil {
 		return "", err
 	}

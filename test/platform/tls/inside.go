@@ -21,8 +21,9 @@ const (
 	// factsScript changes nothing. It reads the certificate that Postgres shows, and all
 	// rules for the network. The server of the first setup has the same socket for a
 	// moment, and its folder ends with ".creating".
+	identity    = query + ` -c "select 'system_id=' || system_identifier from pg_control_system() where current_setting('data_directory') not like '%.creating'"`
 	factsScript = `f=$({ openssl s_client -starttls postgres -connect localhost:5432 </dev/null 2>/dev/null || true; } | openssl x509 -noout -fingerprint -sha256); echo "fingerprint=${f#*=}"; ` +
-		query + ` -c "select 'system_id=' || system_identifier from pg_control_system() where current_setting('data_directory') not like '%.creating'"` +
+		identity +
 		` -c "select 'rule_' || row_number() over (order by line_number) || '=' || type || '_' || address || '_' || netmask || '_' || auth_method from pg_hba_file_rules where type <> 'local'"`
 )
 

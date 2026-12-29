@@ -16,19 +16,20 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
-// flows are the good runs: the one with an own certificate, and each case of tls acme.
-var flows = []Case{"", Staging, Domain, Production, NoPort80, Renewal, Long}
+// flows are the good runs: the two public port tests and each case of tls acme.
+var flows = []Case{"", Port6432, Staging, Domain, Production, NoPort80, Renewal, Long}
 
 func (c Case) title() string { return "tls " + string(c) }
 
 // flow is a run without a fault.
 func flow(t *testing.T, c Case) (*fake, *Driver) {
-	if c != "" {
+	if c != "" && c != Port6432 {
 		f, d := newACME(t, c, "")
 		return f.fake, d
 	}
 	f := newFake()
 	d := driver(f)
+	d.Case = c
 	helper(t, f, d, second, nil)
 	d.Time.Ready, d.Time.Gone = 20*time.Second, 20*time.Second // A slow computer must not break a run.
 	return f, d
@@ -91,6 +92,7 @@ var (
 		"secret in an answer": {hidden: true},
 	}
 	special = map[Case]map[string]expected{
+		Port6432:   {"secret in an answer": {want: "not exactly the planned ones", waits: true}},
 		Production: {"new volume": {not: noChange}},
 		NoPort80:   {"new volume": {not: noChange}},
 		Long:       {"new volume": {not: noChange}, "other version": {want: "The run has no app yet", stays: true, only: "--version"}},
@@ -233,7 +235,7 @@ var changes = regexp.MustCompile(`^apps (deploy|undeploy|delete|restart|env push
 // before the command after it. A new process cleans up with only the folder of the dead run.
 // TestRenewalAfterKill and TestLongContinues end the two other cases at selected steps.
 func TestKilled(t *testing.T) {
-	for _, c := range []Case{"", Staging, Domain, Production, NoPort80} {
+	for _, c := range []Case{"", Port6432, Staging, Domain, Production, NoPort80} {
 		t.Run(c.title(), func(t *testing.T) {
 			t.Parallel()
 			f, d := flow(t, c)

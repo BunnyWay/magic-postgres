@@ -117,8 +117,8 @@ func (d *Driver) endpoints(ctx context.Context) ([]jsontext.Value, error) {
 	return list, nil
 }
 
-// inspect wants exactly one endpoint: Anycast without TLS of the platform, only port
-// 5432, and one public IPv4 address. It saves the ID and the address at the first look
+// inspect requires one Anycast endpoint with the planned ports and one public IPv4 address.
+// It saves the ID and the address at the first look
 // that has them, and wants the same ones at each later look. Until then, a different
 // host can be a temporary value: the run does not accept it, and looks again.
 func (d *Driver) inspect(ctx context.Context) error {
@@ -200,7 +200,7 @@ func (d *Driver) publish(ctx context.Context) error {
 }
 
 func (d *Driver) connectTo(address string) (err error) {
-	d.peer, err = witness.NewPeer(netip.AddrPortFrom(netip.MustParseAddr(address), port).String(), d.state.Name, d.state.Print, d.state.CA)
+	d.peer, err = witness.NewPeer(netip.AddrPortFrom(netip.MustParseAddr(address), uint16(d.ports()[0])).String(), d.state.Name, d.state.Print, d.state.CA)
 	return err
 }
 

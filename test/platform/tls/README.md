@@ -2,14 +2,14 @@
 
 One disposable app gets a public Anycast address for a short time. The run proves who can connect, and removes everything.
 
-The package has two commands:
-
-- `tls run` proves the restriction with `ALLOWED_IPS`, with an own certificate and a second computer, and then the [change of this certificate](#change-of-the-own-certificate). **It passed on Magic Containers with earlier images.** A new digest needs its own run.
+- `tls/outside` tests `ALLOWED_IPS` on port 5432 with two computers. It also checks [certificate changes](#change-of-the-own-certificate).
+  Earlier images pass this test on Magic Containers. Each new image needs its own run.
+- `tls/port-6432` checks the [default policy and a restricted list](#public-port-6432). Only stand-ins test this run so far.
 - `tls acme` proves the [automatic certificate](#automatic-certificate) in six cases. Its case `production` also proves the [default access](#default-access), without `ALLOWED_IPS`. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
 
 ## What it proves
 
-The app has its list from the first deploy on, so its port is never open to everybody.
+For `tls/outside`, the app has its list from the first deployment.
 
 | Step | Proof |
 |---|---|
@@ -36,6 +36,18 @@ The last three steps use the same app. `certificate_change` in the result is `pr
 - **The wrong pair** is a new certificate with the key of a different one.
 - **The keys** are made in the container, and never leave it. The run reads only their public parts.
 
+### Public port 6432
+
+`tls/port-6432` uses one Anycast endpoint. It maps public port 6432 to container port 5432.
+
+1. With `ALLOWED_IPS=0.0.0.0/0` (the default), PostgreSQL must listen only on `localhost`.
+   The first computer checks for refusal with and without TLS. A timeout gives no proof.
+2. The run sets `ALLOWED_IPS` to the first computer's address. It checks the same endpoint, volume and database.
+   The first computer must log in with TLS and verify the certificate.
+3. PostgreSQL must refuse the second computer before it asks for a password.
+
+For a pass, `default_closed`, `listed_tls_login` and `denial_from_second_computer` must each show `proven`.
+
 ## Results
 
 | Result | Code | Meaning |
@@ -58,9 +70,9 @@ The last three steps use the same app. `certificate_change` in the result is `pr
 | `type` | `anycast` |
 | `host` | One public IPv4 address with the public port, for example `192.0.2.1:5432` |
 | `ssl` | `null`, from `--no-ssl` |
-| `ports` | The text `5432→5432` |
+| `ports` | `5432→5432` for `tls/outside`, `6432→5432` for `tls/port-6432` |
 
-- All forms are recorded from the platform. The run refuses all else, then cleans up. One error names each unknown value.
+- The platform records cover port 5432. The tool rejects an unexpected mapping and starts cleanup.
 - **The host can be late.** While it is empty or has a different form, the run looks again, for 10 minutes at most. It never connects to such a value. An early preflight saw a text that was no address.
 - If no address comes, the cleanup stays `incomplete`: nobody can test an unknown address.
 - After the first address, a different host ends the run.
@@ -80,11 +92,12 @@ The last three steps use the same app. `certificate_change` in the result is `pr
 
 `region` is necessary, and is one of the [shared setting](../README.md#regions). The setting also has the region of the zone. A run that continues keeps its region.
 
-Both computers need a direct way out to TCP port 5432, without a proxy. A blocked port gives `unreachable`, and that is no proof.
+Both computers need direct TCP access to the public port without a proxy. A blocked port gives `unreachable`, and that is no proof.
 
 ## Run
 
-The [command for all live tests](../README.md#live-tests-of-a-release) also does this test alone:
+**These runs cost money and open public ports.** Use the [live test options](../README.md#live-tests-of-a-release).
+Select `tls/outside` or `tls/port-6432` for one run. This command starts both.
 
 ```sh
 /tmp/live run "${options[@]}" -only tls
@@ -93,15 +106,15 @@ The [command for all live tests](../README.md#live-tests-of-a-release) also does
 [`start.sh`](../live/start.sh) does these steps:
 
 1. It makes a disposable app without an endpoint, for the second computer. The live command selects its region: the next one of the [shared setting](../README.md#regions). This app builds the small program `witness` from the source. The source goes there in about 35 parts, because a command of `apps console` has 1024 bytes at most. The upload and the build take about a minute, before the port opens.
-2. It writes the specification, and starts `tls run`. The port is open for about 2 minutes.
+2. It writes the specification and starts `tls run`. For port 6432, the live list sets `MAGIC_POSTGRES_TLS_CASE=port-6432`.
 3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a readable password, a key, or the address of a client. Only for the [default access](#default-access), the request has the password, sealed for the second computer.
 4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.
 
 The result is `evidence/tls.json` in the folder of the run.
 
-After a dead run, or an incomplete cleanup, use the same command again. It cleans up first. `ROOT/tls-outside/NUMBER/witness/name` has the name of the second computer.
+After a dead run, or an incomplete cleanup, use the same command again. It cleans up first. `ROOT/tls-outside/NUMBER/witness/name` or `ROOT/tls-port-6432/NUMBER/witness/name` has the name of the second computer.
 
-**After SIGKILL the port stays open until you do this.** It still needs the list, TLS, and the password.
+**After SIGKILL the port stays open until you do this.** With the restricted list, only the first computer can connect with TLS and the password.
 
 If the run never read the public address, the cleanup stays incomplete, also without an app. Then look at the endpoints in the dashboard.
 
@@ -223,8 +236,8 @@ All paths are absolute. `FOLDER` is outside of each repository. `SUMMARY_OF_PERS
 
 ## Rules
 
-- The app of `tls run` starts private. The only command that opens its port has a fixed form, and starts one time. The app of `tls acme` has its endpoint from the start, because one command cannot add both ports.
-- The list has exactly one address, and never a different one. Only `production` has no list. A refused correct client ends the run.
+- The app of `tls/outside` starts private. The only command that opens its port has a fixed form, and starts one time. The other runs include the endpoint in the first deployment.
+- The restricted list has exactly one address. Only `production` omits the list. A refused correct client ends the run.
 - The client has no weaker mode. It sends the password only to a server with the exact certificate. Before the one of the authority, this is the self-signed one that the server shows.
 - The certificates of `tls run` are from authorities that exist only in the run, for one name with `.test`.
 - `permitted` in `driver.go` has every command. All others stop the run.
@@ -262,6 +275,7 @@ go test -race -short ./test/platform/tls/...    # about 3 minutes, no Docker, no
 
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
 The stand-in for the list has the recorded form.
+`TestPort6432` checks for an open default, a refusal of the listed client and access for an unlisted client.
 `TestOwnFaults` breaks the change of the certificate, one fact at a time. The scripts for the files really run, with `bash` and `openssl` of this computer.
 `TestACME` does each case, and breaks one fact at a time. For the default access, these are: closed by default, no TLS, a wrong password, and a refusal of the second computer. `TestDefaultPartial` breaks the proof of the second computer. `TestACMEStop` interrupts each case except `production-renewal`.
 `TestLong…` interrupts that one, continues it, and ends it early. `TestLatestRenewal` compares its limit with the code of the image.

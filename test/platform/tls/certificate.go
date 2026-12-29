@@ -233,16 +233,7 @@ func (o *own) use(ctx context.Context, d *Driver, password, system string) (map[
 	if err := o.trust(d, o.chains[0]); err != nil {
 		return nil, err
 	}
-	if err := d.until(ctx, d.Time.Ready, "start with the files", func() error {
-		if err := d.live(ctx, true); err != nil {
-			return err
-		}
-		id, err := d.canary(ctx)
-		if err == nil && id != system {
-			err = stop("this is a different database")
-		}
-		return err
-	}); err != nil {
+	if err := d.sameDatabase(ctx, system); err != nil {
 		return nil, err
 	}
 	if err := d.shows(ctx, o.chains[0], old); err != nil {
