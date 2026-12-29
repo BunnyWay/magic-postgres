@@ -11,11 +11,13 @@ import (
 )
 
 func TestCodes(t *testing.T) {
-	root, commit := filepath.Join(t.TempDir(), "root"), strings.Repeat("1", 40)
+	home := t.TempDir()
+	root, commit := filepath.Join(home, "root"), strings.Repeat("1", 40)
 	image := platform.PublicRepository + ":19.0-v2.rc1@sha256:" + strings.Repeat("ab", 32)
 	with := func(command string, more ...string) []string {
 		return append([]string{command, "-image", image, "-previous", platform.PublicRepository + ":19.0-v1@sha256:" + strings.Repeat("cd", 32),
-			"-commit", commit, "-root", root, "-profile", "test", "-registry", "7", "-public-registry", "7", "-restore-80gb", "no: Same product."}, more...)
+			"-cli", filepath.Join(home, "bunny"), "-home", home, "-commit", commit, "-root", root,
+			"-profile", "test", "-registry", "7", "-public-registry", "7", "-restore-80gb", "no: Same product."}, more...)
 	}
 	for name, x := range map[string]struct {
 		args []string
