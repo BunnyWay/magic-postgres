@@ -53,11 +53,11 @@ The quick start of the README changed after the commit of the image. `quick-star
 | Name in the table | Commit of the text | Where a reader finds it |
 |---|---|---|
 | Text of the image | `b1c836028b6a2a0cd36e58da17b75005df4ba57d` | The page that "Release" writes |
-| Text of `main` | `73733d40fe0e2b628f5d5cb9ac15bf4d0aea88f0` | The README on `main`, and the page after the change by hand |
+| Text of `main` | `73733d40fe0e2b628f5d5cb9ac15bf4d0aea88f0` | The README at this commit. The README on `main` got one sentence after it. |
 
 The live tool compares the complete text of the README, the guide for deploys, and the templates. After a change of one of them, it does not count these two runs. To see the results for the text of the image, use `-repo` with a checkout of its commit.
 
-**The text of `main` has no step for `No route to host`.** In its three standalone runs, the first `psql` command from the own computer gave this error, because the address did not accept connections yet. The tool tried again, and the login worked 11 to 18 s after the first try. The text of the image tells the reader to wait and to run the command again.
+**The text of `main` in this table has no step for `No route to host`.** After its commit, the README on `main` got one sentence with this step. No command changed, and no live run used the new text yet. In the three standalone runs without the step, the first `psql` command from the own computer gave this error, because the address did not accept connections yet. The tool tried again, and the login worked 11 to 18 s after the first try. The text of the image tells the reader to wait and to run the command again.
 
 ### Results
 

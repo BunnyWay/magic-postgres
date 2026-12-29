@@ -177,7 +177,7 @@ All runs used `19.0-v2.rc1`. The [present quick start](../README.md#quick-start)
 | Test tool, run 4 | Earlier | PL | DE | 16 seconds | 23 seconds | 79 seconds |
 | Test tool, run 5 | Earlier | PL | DE | 22 seconds | 40 seconds | 86 seconds |
 
-**If `psql` shows `No route to host`, wait some seconds and run it again.** The present quick start does not say this. In runs 1 to 3, the first `psql` command failed with this error, because the new address did not accept connections yet. The tool tried again, and the login worked 11 to 18 seconds after the first try.
+**If `psql` shows `No route to host`, wait some seconds and run it again.** The present quick start has this step now. Runs 1 to 3 used it before it got the step. No command changed, and no live run used the text with the step yet. In runs 1 to 3, the first `psql` command failed with this error, because the new address did not accept connections yet. The tool tried again, and the login worked 11 to 18 seconds after the first try.
 
 **Not tested with the present quick start:** a run by hand, and the time of a person. The tool used its own values for the image, the name, and the region. Only run 3 did the first query of the README, `SELECT version();`, from the own computer.
 
