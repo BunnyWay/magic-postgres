@@ -4,7 +4,7 @@ package message
 var (
 	OutsideOpen = add(Message{
 		Code: "MP605", Level: Info,
-		What: "Computers outside the app can connect, if ALLOWED_IPS has their address.",
+		What: "Clients outside the app can connect, if ALLOWED_IPS has their address.",
 		Data: "Each connection needs TLS and the password, also inside the app.",
 		Next: "Use the public address of your app, and sslmode=require or a stricter mode.",
 	})
@@ -18,7 +18,7 @@ var (
 		Code: "MP607", Level: Warning,
 		What: "The image cannot use the new certificate. The old one stays in use.",
 		Data: "This has no effect on the data or on the connections.",
-		Next: "Correct the certificate before the old one ends.",
+		Next: "Correct the certificate before the old one expires.",
 	})
 	CertificateNew = add(Message{
 		Code: "MP608", Level: Info,
@@ -40,25 +40,25 @@ var (
 	})
 	CertificateAwaited = add(Message{
 		Code: "MP611", Level: Info,
-		What: "The image gets a certificate from the authority. Until then, Postgres uses a self-signed one.",
-		Data: "Computers in ALLOWED_IPS can connect with sslmode=require.",
+		What: "The image requests a certificate from the certificate authority. Until then, Postgres uses a self-signed one.",
+		Data: "Clients in ALLOWED_IPS can connect with sslmode=require.",
 		Next: "Wait for MP608 before you use sslmode=verify-full. If there is a problem, the log shows it.",
 	})
 	CertificateFailed = add(Message{
 		Code: "MP612", Level: Warning,
-		What: "The authority gave no new certificate that works. The image tries again.",
-		Data: "This has no effect on the data or on the access. Postgres keeps its certificate, also after its end.",
+		What: "The image could not get and load a new automatic certificate. It tries again.",
+		Data: "This has no effect on the data or on the access. Postgres keeps its certificate, also after it expires.",
 		Next: "Correct the problem above. If your web app needs port 80, check your clients before you set TLS_AUTO_CERTIFICATE=off.",
 	})
 	CertificateNotKept = add(Message{
 		Code: "MP613", Level: Warning,
-		What: "The image cannot keep the certificate of the authority on the volume.",
-		Data: "Connections work. After a restart, Postgres can use a self-signed certificate for some time.",
+		What: "The image cannot store the certificate from the certificate authority on the volume.",
+		Data: "Connections work. After a restart, Postgres can use a self-signed certificate until the authority issues a new one.",
 		Next: "Correct the volume before you start the container again.",
 	})
 	CertificateImpossible = add(Message{
 		Code: "MP614", Level: Warning,
-		What: "The image cannot get a certificate from an authority, so it does not ask for one.",
+		What: "The image cannot get a certificate from a certificate authority, so it does not request one.",
 		Data: "This has no effect on the data or on the access. Postgres uses its last certificate, or a self-signed one.",
 		Next: "Correct the problem above, then start the container again. Until then, sslmode=verify-full can fail.",
 	})

@@ -21,7 +21,7 @@ This is also true if the old app still runs, or stopped cleanly. `MP215` says th
 | What | Value |
 |---|---|
 | Server | Debian 13 on `amd64`, with `sudo`. Use a server without other databases. |
-| Free space | The `database size` from step 3, and space for the changes after the backup |
+| Free space | The `database size` from step 3, and space for the WAL segments after the backup |
 | PostgreSQL | 19, the major version of the backup. The minor version is the one of the image, or newer. |
 | pgBackRest | 2.60.2 or newer |
 | Extensions | The packages of `pg_cron`, `pgvector`, and PostGIS 3. PostgreSQL has [all others](extensions.md#list). |
@@ -85,9 +85,9 @@ sudo -u postgres pgbackrest --config=/etc/pgbackrest/restored.conf --stanza=main
 The answer must have `status: ok`. Write down two values:
 
 - **`BACKUP`:** the name of the last backup in the list, for example the text after `full backup:` or `incr backup:`. Do not use a backup with an error.
-- **`LAST_FILE`:** the second value of `wal archive min/max`. It has 24 characters, and is the last change file in S3.
+- **`LAST_FILE`:** the second value of `wal archive min/max`. It has 24 characters, and is the name of the last WAL segment in S3.
 
-For an earlier moment, continue with [Restore a moment](#restore-a-moment).
+To recover to an earlier time, continue with [Restore to a specific time](#restore-to-a-specific-time).
 
 ## 4. Copy the backup
 
@@ -97,8 +97,8 @@ sudo -u postgres pgbackrest --config=/etc/pgbackrest/restored.conf --stanza=main
 ```
 
 - **pgBackRest refuses a folder that has files.** Do not add `--delta` or `--force`: they replace the files in it.
-- `--type=standby` makes the server wait for missing files. **Do not leave it out.** Without it, PostgreSQL opens the database at the first missing file, and reports success.
-- `--archive-mode=off` prevents that the new server writes to a backup.
+- `--type=standby` makes the server wait for missing WAL segments. **Do not leave it out.** Without it, PostgreSQL opens the database at the first missing segment, and reports success.
+- `--archive-mode=off` turns off WAL archiving, so the new server does not write to the backup location.
 
 ## 5. Start the server
 
@@ -110,13 +110,13 @@ sudo pg_ctlcluster 19 restored start
 pg_lsclusters
 ```
 
-The first line removes the old values of `ALTER SYSTEM`, and keeps them in `postgresql.auto.conf.old`. **Do not leave it out:** they are stronger than the settings below.
+The first line removes the old values of `ALTER SYSTEM`, and keeps them in `postgresql.auto.conf.old`. **Do not leave it out:** they override the settings below.
 
 `pg_createcluster` finds the database in the folder, and does not change its data. `pg_lsclusters` shows the port. The new settings keep the network closed. They also stop scheduled jobs and logical subscriptions, because the original can still run them.
 
-The server now repeats the changes. It permits only queries that read, and only the Linux user `postgres` of this server can connect.
+The server now replays the WAL. It permits only read-only queries, and only the Linux user `postgres` of this server can connect.
 
-If the administrator of the old database is not `postgres`, the start needs more time. The log then has `role "postgres" does not exist`, which is no problem. Permit the login first. Replace `ADMIN` with the value of `POSTGRES_USER`, and add `-U ADMIN` to each `psql` command below. Add `-d postgres` if the command has no `-d` option.
+If the administrator of the old database is not `postgres`, the start takes longer. The log then has `role "postgres" does not exist`, which is no problem. Permit the login first. Replace `ADMIN` with the value of `POSTGRES_USER`, and add `-U ADMIN` to each `psql` command below. Add `-d postgres` if the command has no `-d` option.
 
 ```sh
 echo "restored postgres ADMIN" | sudo tee -a /etc/postgresql/19/restored/pg_ident.conf
@@ -141,9 +141,9 @@ sudo -u postgres psql --cluster 19/restored -x -c "
           from '.*waiting for WAL to become available at ([0-9A-F/]+)')::pg_lsn as waits_at) as log"
 ```
 
-`complete` tells if PostgreSQL now waits for a file after `LAST_FILE`. `rest` is the number of bytes of `LAST_FILE` that it did not repeat.
+`complete` tells if PostgreSQL now waits for a WAL segment after `LAST_FILE`. `rest` is the number of bytes of `LAST_FILE` that it did not replay.
 
-Repeat the command until `position` stays the same for one minute. Then look for the last file in the log. This command must show a line:
+Repeat the command until `position` stays the same for one minute. Then find the last WAL segment in the log. This command must show a line:
 
 ```sh
 sudo grep -h "restored log file \"LAST_FILE\"" /var/log/postgresql/postgresql-19-restored.log
@@ -151,18 +151,18 @@ sudo grep -h "restored log file \"LAST_FILE\"" /var/log/postgresql/postgresql-19
 
 | `closed` | `complete` | `rest` | Meaning |
 |---|---|---|---|
-| `t` | `t` | 0 or less | If the log has the line, PostgreSQL repeated all changes up to the end of `LAST_FILE`. `last_transaction` is the time of the last commit or rollback. Continue with step 7. |
-| `t` | `t` | More than 0 | **The last record in S3 is not complete.** Its other part did not arrive in S3, or the file is damaged. No check here tells which. Do not open the database. To accept the loss, [start again](#start-again) at a time before `last_transaction`. |
-| `t` | `f`, or empty | Any | **A change file is missing or damaged, or S3 does not answer.** Do not open the database. See [A change file is missing](#a-change-file-is-missing). |
+| `t` | `t` | 0 or less | If the log has the line, PostgreSQL replayed all WAL up to the end of `LAST_FILE`. `last_transaction` is the time of the last commit or rollback. Continue with step 7. |
+| `t` | `t` | More than 0 | **The last WAL record in S3 is not complete.** Its other part did not arrive in S3, or the segment is damaged. No check here tells which. Do not open the database. To accept the loss, [start again](#start-again) at a time before `last_transaction`. |
+| `t` | `f`, or empty | Any | **A WAL segment is missing or damaged, or S3 does not answer.** Do not open the database. See [A WAL segment is missing](#a-wal-segment-is-missing). |
 | `f` | Any | Any | The database is open already. Somebody did step 8, or step 4 had no `--type=standby`. Do not trust it. Start again with a new folder. |
 
-If the log does not have the line, the server follows a different history of the database. Do not open it.
+If the log does not have the line, the server follows a different timeline of the database. Do not open it.
 
 **No check finds changes that never arrived in S3.** So compare `last_transaction` with the last activity of your app. See [What you can lose](restore.md#what-you-can-lose).
 
 ## 7. Check your data
 
-The database is still closed for changes. Look for rows that you know, and for the newest ones. This is an example with the database `shop` and the table `orders`:
+The database is still read-only. Find rows that you know, and for the newest ones. This is an example with the database `shop` and the table `orders`:
 
 ```sh
 sudo -u postgres psql --cluster 19/restored -d shop -c "select * from orders order by created_at desc limit 5"
@@ -170,7 +170,7 @@ sudo -u postgres psql --cluster 19/restored -d shop -c "select * from orders ord
 
 ## 8. Open the database
 
-**This step is final.** After it, the server cannot repeat more changes.
+**This step is final.** It promotes the server: recovery ends, and the database accepts writes. After it, the server cannot replay more WAL.
 
 ```sh
 sudo -u postgres psql --cluster 19/restored -c "select pg_promote()"
@@ -192,7 +192,7 @@ The first answer must be `t`, and the second one `f`. Now your app can write.
 2. **Set up new backups, in a different place.** The restored server makes none. Do not use the folder of the old app.
 3. Permit your clients in `pg_hba.conf` and `listen_addresses`, with TLS. The users and their passwords are the ones of the old database.
 4. Copy your lines from `POSTGRES_CONFIG` into `/etc/postgresql/19/restored/postgresql.conf`. They are not in the backup. Read `postgresql.auto.conf.old` in the data folder too, and copy only the lines that you need.
-5. To start the database with the computer, write `auto` into `/etc/postgresql/19/restored/start.conf`.
+5. To start the database when the server boots, write `auto` into `/etc/postgresql/19/restored/start.conf`.
 6. If you use logical subscriptions, remove the line `max_logical_replication_workers` only after the original stopped.
 
 ### Scheduled jobs
@@ -207,27 +207,27 @@ sudo -u postgres psql --cluster 19/restored -d POSTGRES_DB -c "select jobid, sch
 
 No job starts yet. Turn off the jobs that you do not want with `update cron.job set active = false where jobid = ID`. Then remove the line `cron.launch_active_jobs = off`, and restart.
 
-## A change file is missing
+## A WAL segment is missing
 
-PostgreSQL asks for the same file again and again. Look at the end of this list:
+PostgreSQL requests the same segment repeatedly. Read the end of this list:
 
 ```sh
 sudo grep -h "restored log file" /var/log/postgresql/postgresql-19-restored.log | tail -n 3
 ```
 
-- **The same file comes again and again:** this file is damaged. PostgreSQL cannot read a record in it.
-- **The list does not change:** the last line is the last good file. The next one is missing, or pgBackRest cannot read it.
+- **The list repeats the same segment:** this segment is damaged. PostgreSQL cannot read a record in it.
+- **The list does not change:** the last line is the last good segment. The next one is missing, or pgBackRest cannot read it.
 
 What to do:
 
 1. Make sure that S3 answers: repeat step 3. If the problem was temporary, the server continues by itself.
 2. Do not delete anything in S3.
-3. If a file is missing and you have the old volume, you can start the old app with it. No test shows that it sends the file. When the file arrives in S3, the server continues by itself. Then stop the old app, and repeat step 3 and step 6.
-4. **To accept the loss,** restore a moment before this file. All later changes are lost.
+3. If a segment is missing and you have the old volume, you can start the old app with it. No test shows that it uploads the segment. When the segment arrives in S3, the server continues by itself. Then stop the old app, and repeat step 3 and step 6.
+4. **To accept the loss,** [restore to a time](#restore-to-a-specific-time) before this segment. All later changes are lost.
 
-## Restore a moment
+## Restore to a specific time
 
-Use this also to stop before a mistake, for example a deleted table. `TIME` is the moment, with its time zone, for example `2025-01-31 10:00:00+00`. It must be after the end of a backup, and S3 must have a change after it.
+This is point-in-time recovery (PITR). Use it also to stop before a mistake, for example a deleted table. `TIME` is the recovery target, with its time zone, for example `2025-01-31 10:00:00+00`. It must be after the end of a backup, and S3 must have a change after it.
 
 Do the steps 1 to 3. Then use these commands for step 4. pgBackRest selects the backup:
 
@@ -243,8 +243,8 @@ sudo -u postgres psql --cluster 19/restored -c "select pg_get_wal_replay_pause_s
 sudo grep -h "recovery stopping" /var/log/postgresql/postgresql-19-restored.log
 ```
 
-- **`paused`, and a line with `recovery stopping before commit` or `recovery stopping before abort`:** PostgreSQL has all changes up to the moment. The line has the first transaction after it, and `abort` is one that the old database rolled back. Continue with step 7.
-- **The server stopped, and its log has `recovery ended before configured recovery target was reached`:** a change file is missing before the moment, or no change is after it. The database did not open. Select an earlier moment.
+- **`paused`, and a line with `recovery stopping before commit` or `recovery stopping before abort`:** PostgreSQL replayed all changes up to the recovery target. The line has the first transaction after it, and `abort` is one that the old database rolled back. Continue with step 7.
+- **The server stopped, and its log has `recovery ended before configured recovery target was reached`:** a WAL segment is missing before the recovery target, or no change is after it. The database did not open. Set an earlier target.
 
 ## Start again
 
@@ -264,7 +264,7 @@ sudo sed -i 's|^pg1-path=/var/lib/postgresql/19/restored$|pg1-path=/var/lib/post
 Check that `pg1-path` now ends in `/restored2`.
 Repeat from step 4 with the cluster name `restored2`, including in paths and log names.
 Keep the name `/etc/pgbackrest/restored.conf`.
-For an earlier time, use the step 4 commands in [Restore a moment](#restore-a-moment).
+For an earlier time, use the step 4 commands in [Restore to a specific time](#restore-to-a-specific-time).
 
 ## Problems
 

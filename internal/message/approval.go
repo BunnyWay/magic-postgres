@@ -16,7 +16,7 @@ var (
 	})
 	ApprovalNoBackup = add(Message{
 		Code: "MP419", Level: Refusal,
-		What: "The settings have an approval for a recovery, but the place in S3 has no backup.",
+		What: "The settings have an approval for a recovery, but the backup location in S3 has no backup.",
 		Next: "Make sure that BACKUP_NAME and the S3 settings are correct. For a new and empty database, remove RESTORE_APPROVAL.",
 	})
 	ApprovalNeeded = add(Message{

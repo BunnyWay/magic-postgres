@@ -32,7 +32,7 @@ select name, default_version, installed_version from pg_available_extensions ord
 
 ## A user for your app
 
-`POSTGRES_USER` is the administrator. It can read files and run programs in the container. Give your app its own user and database.
+`POSTGRES_USER` is the administrator, a PostgreSQL superuser. It can read files and run programs in the container. Give your app its own user and database.
 
 1. Open `psql` as the administrator:
    - on Magic Containers, `bunny apps console --container db`, and then `psql -U postgres -d postgres`;
@@ -61,7 +61,7 @@ For an app in the same Magic Containers app, see [Connect your app](magic-contai
 ## pg_cron
 
 - It works only in the database from `POSTGRES_DB`. In other databases, `create extension pg_cron` fails.
-- Keep `POSTGRES_DB` the same. After a change, pg_cron looks for its jobs in the new database.
+- Keep `POSTGRES_DB` the same. After a change, pg_cron reads its jobs from the new database.
 - To run a job in a different database, use `cron.schedule_in_database`.
 - Times are in GMT. `cron.timezone` in `POSTGRES_CONFIG` changes this.
 - **A copy of the volume has the same jobs.** Both databases then run them, for example to send invoices. Turn them off in the copy: `update cron.job set active = false;`
@@ -80,7 +80,7 @@ shared_preload_libraries = 'auto_explain'
 
 ## Updates
 
-A new image can have new extension versions. The image does not update the extensions inside your database. Do it yourself, after a copy with `pg_dump`:
+A new image can have new extension versions. The image does not update the extensions inside your database. Export the data with `pg_dump` first. Then update them yourself:
 
 ```sql
 alter extension vector update;

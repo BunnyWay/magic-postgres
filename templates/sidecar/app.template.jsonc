@@ -34,7 +34,7 @@
         // Your app must not use port 5432. It must try again until the database is ready.
         "image": "REPLACE_APP_IMAGE:REPLACE_APP_TAG@sha256:REPLACE_APP_DIGEST",
         "registry": "REPLACE_APP_REGISTRY_ID",
-        // Only the text of the connection. This container gets no other secret.
+        // Only the connection string. This container gets no other secret.
         "env": { "DATABASE_URL": "SECRET_DATABASE_URL" }
       }
     }

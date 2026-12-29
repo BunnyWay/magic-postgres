@@ -36,7 +36,7 @@ Each call is a `POST` with JSON:
   "event": "changes_wait",
   "code": "MP311",
   "level": "WARNING",
-  "message": "Some changes wait too long for S3.",
+  "message": "Some WAL segments wait too long for their upload to S3.",
   "facts": {"files": "12", "bytes": "12582912", "oldest": "2025-01-31T17:28:41Z"}
 }
 ```
@@ -55,16 +55,16 @@ Each call is a `POST` with JSON:
 | `start_failed` | `MP211`, `MP214`, `MP310`, `MP602` | The database does not start. |
 | `start_waits` | `MP305` | S3 does not answer, so the database does not start yet. |
 | `database_ready` | `MP201` | The database runs. The webhook gets it only after `start_waits`. |
-| `database_stopped` | `MP212` | Postgres stopped on its own. |
+| `database_stopped` | `MP212` | Postgres stopped unexpectedly. |
 | `restore_started`, `restore_done`, `restore_stopped` | `MP406`, `MP407`, `MP412` | See [Restore](restore.md). |
 | `restore_failed` | `MP408`, `MP409`, `MP415` | The restore gave no open database. |
 | `backup_failed` | `MP309` | See [the message](log-codes.md#backups-and-restore). |
 | `backup_done` | `MP308` | The webhook gets it only after `backup_failed` or `changes_missing`. |
-| `changes_wait`, `changes_arrive` | `MP311`, `MP312` | Changes wait too long for S3, or reach it again. |
-| `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | See [Backups](backups.md#s3-does-not-answer). |
+| `changes_wait`, `changes_arrive` | `MP311`, `MP312` | WAL segments wait for their upload to S3 for more than 1 minute, or reach S3 again. |
+| `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | `MP313`: the image cannot prove that S3 has all WAL segments. `MP314`: the image dropped WAL segments without an upload. `MP315`: a checked full backup closes the gap. See [Backups](backups.md#s3-does-not-answer). |
 | `volume_almost_full` | `MP316` | The volume is almost full. |
 | `backups_kept`, `deletion_wrong` | `MP318`, `MP319` | Old backups stay, or S3 is not as expected after a deletion. See [Old backups](backups.md#old-backups). |
-| `certificate_failed` | `MP607`, `MP612` | Your new certificate is wrong, or the authority gave none. The old one stays in use. |
+| `certificate_failed` | `MP607`, `MP612` | Your new certificate is wrong, or the image could not get and load an automatic one. The old one stays in use. |
 | `outside_closed` | `MP606` | There is no usable certificate, so nobody outside can connect. |
 | `certificate_new` | `MP608` | The webhook gets it only after `certificate_failed` or `outside_closed`. |
 
@@ -83,8 +83,8 @@ The log has all events too. Each message about the backups of a running database
 | `changes_wait` | `files`, `bytes`, `oldest` |
 | `changes_arrive` | None |
 | `changes_missing` | None |
-| `changes_dropped` | `from`, `to`, `since`, `found`. `to` is the last missing file until now. |
-| `gap_closed` | `backup`, `from`, `to`, `since`, `until`. `to` is the last file of the backup. |
+| `changes_dropped` | `from`, `to`, `since`, `found`. `to` is the last missing WAL segment until now. |
+| `gap_closed` | `backup`, `from`, `to`, `since`, `until`. `to` is the last WAL segment of the backup. |
 | `volume_almost_full` | `free`, `total`, `waiting` |
 | `backups_deleted`, only in the log, with `MP317` | `backups`, `base`. `base` is the oldest full backup that stays. |
 | `backups_kept` | `reason` |
@@ -94,7 +94,7 @@ Other messages are events too, without facts.
 
 ## What you must know
 
-- **No call is not a proof that all is good.** If the container or its network is away, nobody sends a call. Watch the database from outside too.
+- **No call is not a proof that the database works.** If the container or its network fails, nobody sends a call. Monitor the database from outside too.
 - **A failure that continues** comes again after 6 hours. A new reason comes immediately.
 - **If your webhook does not answer**, the image tries again for about 13 minutes. Then the event is only in the log, with `MP703`.
 - **A webhook never delays the database.** At a stop, Postgres stops first. Then the last events have 5 seconds.

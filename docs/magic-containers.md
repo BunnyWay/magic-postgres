@@ -255,7 +255,7 @@ git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres ch
 
    Always use `--container db`. If a file has two containers, the CLI otherwise ignores your registry IDs. It then selects a registry by its host name.
 
-6. Wait for `MP201` in the [log](log-codes.md#read-the-log), and for `MP308` after the first backup. Then look at the status:
+6. Wait for `MP201` in the [log](log-codes.md#read-the-log), and for `MP308` after the first backup. Then check the status:
 
    ```sh
    bunny apps console --container db -- magic-postgres status
@@ -300,7 +300,7 @@ Keep both public ports on the same endpoint for [automatic certificate issuance]
    - the same command from an address that is not on the list;
    - `sslmode=disable` from an address on the list.
 
-**If step 5 fails, remove the endpoint immediately** with `bunny apps endpoints remove ENDPOINT_ID`. If an address on the list cannot connect, the platform possibly hides it. Do not make the list wider.
+**If step 5 fails, remove the endpoint immediately** with `bunny apps endpoints remove ENDPOINT_ID`. If an address on the list cannot connect, the platform possibly hides its source address. Do not make the list wider.
 
 For daily work, create [a user for your app](extensions.md#a-user-for-your-app).
 
@@ -342,15 +342,15 @@ For PostgreSQL options such as `work_mem`, see [PostgreSQL settings](postgres-se
 
 ### The image
 
-**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update. The update from `19.0-v1` to the test image `19.0-v2.rc1` and the way back [passed](test-results.md#tested-on-magic-containers) on Magic Containers.
+**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update. The update from `19.0-v1` to the test image `19.0-v2.rc1` and the rollback [passed](test-results.md#tested-on-magic-containers) on Magic Containers.
 
-1. Look at the status. With backups, it must show `Protected`:
+1. Check the status. With backups, it must show `Protected`:
 
    ```sh
    bunny apps console --container db -- magic-postgres status
    ```
 
-2. **Write down the complete old name of the image,** with its tag. You need it for the way back.
+2. **Write down the complete old name of the image,** with its tag. You need it for a rollback.
 3. In `bunny.jsonc`, change only `image` of the container `db`. You do not need `.env`.
 
    **Is the new image in a different registry,** for example Docker Hub and not GHCR? Then also write the ID of the new registry into `.bunny/app.json`, at `containers.db.registry`. For an existing app, the CLI ignores `registry` in `bunny.jsonc`. The deploy then reports success, but the new instance never starts.
@@ -362,16 +362,16 @@ For PostgreSQL options such as `work_mem`, see [PostgreSQL settings](postgres-se
    ```
 
 5. Wait for a new `MP201` in the log. The volume and all backups stay. Your app must connect again.
-6. With backups, prove that they continue. Start a backup, wait for `MP308`, and look at the status again:
+6. With backups, prove that they continue. Start a backup, wait for `MP308`, and check the status again:
 
    ```sh
    bunny apps console --container db -- magic-postgres backup now
    bunny apps console --container db -- magic-postgres status
    ```
 
-**During the change,** the platform starts the new instance before the old one stops. The new containers cannot start until the old instance gives the volume back. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
+**During the update,** the platform starts the new instance before the old one stops. The new containers cannot start until the platform detaches the volume from the old instance. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
 
-**The way back:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6, also with the old registry. It keeps all data, also the rows from the newer image. Two limits:
+**Rollback:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6, also with the old registry. It keeps all data, also the rows from the newer image. Two limits:
 
 - **After a restore, an older image can refuse the volume with `MP409`.** In a local test, an earlier build did this after a restore with `RESTORE_APPROVAL`. Nobody can then connect. The data stays on the volume, and the newer image still opens it.
 - Do not [update an extension](extensions.md#updates) before you are sure. An older image cannot undo it.
@@ -393,7 +393,7 @@ A deploy does not add a volume to an existing app, and does not move one to a di
 
 **With `MP206`, the change deletes the database,** because its data is only in the container. First read [the rules for a copy](#copy-a-database-without-a-volume-mp206).
 
-**Before you change the path of a volume,** look for a setting or a configuration file that names a path in it, for example `POSTGRES_PASSWORD_FILE`. Correct that path too. If not, the database does not start.
+**Before you change the path of a volume,** find each setting or configuration file that names a path in it, for example `POSTGRES_PASSWORD_FILE`. Correct that path too. If not, the database does not start.
 
 **An empty volume for a different purpose also stops a new database,** if no volume is at `/var/lib/postgresql`. This is also true if a setting or a configuration file names a path in it. The image does not read them to find the purpose of a volume. Add a volume at `/var/lib/postgresql`.
 
@@ -436,7 +436,7 @@ Use a file, because the shell keeps each command in its history.
    ```
 
 2. Open it in an editor. Write only the changed settings, with their real names, for example `POSTGRES_PASSWORD=…`. Do not use the `.env` of the template: its names start with `SECRET_`.
-3. Look at the names of the changes, and then send them:
+3. Check the names of the changed settings, and then send them:
 
    ```sh
    bunny apps env push changed.env --container db --dry-run
@@ -527,6 +527,6 @@ The templates have `BACKUPS=on`, so the database does not start without S3. To s
 
 - **Automatic restore:** each restore needs an approval. See [Restore](restore.md#what-an-approval-permits).
 - **More than one instance:** run one instance, and one app for each backup ID. See [What the image cannot prove](restore.md#what-the-image-cannot-prove).
-- **Health checks:** the templates have none. Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database that repairs itself or waits for S3.
+- **Health checks:** the templates have none. Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database during crash recovery, or while it waits for S3.
 
 [Test results](test-results.md) show what passed on Magic Containers, and what has no proof there yet.
