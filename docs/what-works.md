@@ -49,7 +49,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Import from Postgres 18, and export to a normal Postgres 19, with `pg_dump` | IT: the same data, in a small database |
 | Status command | PL, ES, and IT: it shows the state of the database and of the backups. |
 | [Webhook](webhook.md): 21 of the 23 events | IT: they arrived at a public address. The test did not compare the `facts` in the calls. |
-| 24 hours of operation with small writes | [One run](#24-hours-of-operation) of the image `19.0-v1` in DE |
+| 24 hours of operation with small writes | [One run](#24-hours-of-operation), with the app in PL and the storage zone in DE |
 
 ## Tested only locally
 
@@ -160,14 +160,14 @@ These can work. Do not depend on them before your own test.
 | Restore without `POSTGRES_PASSWORD` | The restore tests always set it. Set it for a restore. |
 | Many connections, long transactions, large sorts, and cleanup of large tables | The image has no own tests for them. |
 | Other regions than PL, ES, IT, DE, SE, and AMS | Use the same region for the app and its storage zone. |
-| Weeks of operation | The longest test had 24 hours. No app runs all the time, and no weekly restore test exists. |
+| Weeks of operation | The longest tests had 24 hours: one run of `19.0-v2.rc1` in PL, and one of `19.0-v1` in DE. No app runs all the time, and no weekly restore test exists. |
 
 ## Details of some tests
 
 ### Quick start
 
 These runs used the earlier quick start with `19.0-v2.rc1`. Its setup command wrote the configuration file.
-The [current quick start](../README.md#quick-start) asks you to save that file. Each time below starts with the first command.
+The [current quick start](../README.md#quick-start) asks you to save that file. No run on the platform used it. Each time below starts with the first command.
 
 | Run | App | Storage zone | First query | Login from the own computer | First backup |
 |---|---|---|---|---|---|
@@ -206,15 +206,16 @@ This is about [Connect from outside](firewall-allowed-ips.md).
 
 ### 24 hours of operation
 
-One run of the image `19.0-v1` on Magic Containers in DE with Bunny Storage. One connection wrote small orders all the time. The test closed S3 one time, for about 2 minutes, only in its own container.
+One run of the test image `19.0-v2.rc1` on Magic Containers, with the app in PL and the storage zone in DE. One connection wrote small orders all the time. The test closed S3 one time, for about 2 minutes, only in its own container.
 
 | Subject | Result |
 |---|---|
-| Orders | 415,200 confirmed, and none missing, also after a clean stop and a new start |
+| Orders | 423,000 confirmed, and none missing, also after a clean stop and a new start |
 | Restarts | None before the planned stop |
-| [Webhook](webhook.md) | The 3 expected events arrived: `webhook_test`, and `changes_wait` and `changes_arrive` for the closed S3. |
-| Memory of all programs in the container | It grew from 93 MB to 187 MB in 20 hours, and then stayed there. Two of the 145 samples were higher, with 211 MB at most. The cause is not known. |
-| Console commands of the test | 2 had no normal end. The test does not record which ones, or why. |
+| Age of the oldest change file that waited for S3 | At most 1 second while S3 was open, and 121 seconds while it was closed. The test looked each 2 minutes, and did not time each upload. The app and its storage zone were in different regions. |
+| [Webhook](webhook.md) | The 3 expected events arrived, and no other: `webhook_test`, and `changes_wait` and `changes_arrive` for the closed S3. |
+| Memory of all programs in the container | It grew from 93 MB to 187 MB in 20 hours, and then stayed there. In the last 2 hours, it did not grow. The cause of the growth is not known. |
+| Console commands of the test | 1 had no normal end. The test does not record which one, or why. |
 
 Not tested: the load of a real app, and a growth that needs more than a day to show.
 
