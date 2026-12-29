@@ -16,8 +16,8 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Subject | What the tests showed |
 |---|---|
 | Start without settings, with a generated password | IT: the password from the log works, and a wrong one is refused. |
-| The [quick start](../README.md#quick-start), with the login from your own computer, and [backups turned on later](magic-containers.md#turn-on-backups) | Two runs of a test tool in PL, and [one run by hand](#quick-start) in DE, without the backups |
-| [Your app and the database](magic-containers.md#your-app-and-the-database-sidecar), without a copy of the repository | [One run](#quick-start) of a test tool in PL |
+| The [quick start](../README.md#quick-start), with the login from your own computer, and [backups turned on later](magic-containers.md#turn-on-backups) | [The present quick start](#quick-start): three runs of a test tool in IT. The login needed several tries. The earlier quick start: two runs of the tool in PL, and one by hand in DE, without the backups. |
+| [Your app and the database](magic-containers.md#your-app-and-the-database-sidecar), without a copy of the repository | [Three runs](#quick-start) of a test tool: two in IT with the present guide, and one in PL with an earlier version |
 | First deploy with the [sidecar and the standalone template](magic-containers.md#deploy-with-a-template) | Three starts of `19.0-v1`, with the copied templates. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
 | Refusal of the name of a secret as the password, [`MP105`](log-codes.md#settings) | One new app in DE, without `.env` |
 | Pull of the image from Docker Hub | It passed in PL, ES, IT, and DE. |
@@ -166,23 +166,35 @@ These can work. Do not depend on them before your own test.
 
 ### Quick start
 
-These runs used the earlier quick start with `19.0-v2.rc1`. Its setup command wrote the configuration file.
-The [current quick start](../README.md#quick-start) asks you to save that file. No run on the platform used it. Each time below starts with the first command.
+All runs used `19.0-v2.rc1`. The [present quick start](../README.md#quick-start) asks you to save the configuration file. The setup command of the earlier one wrote this file. A result counts only for the quick start of its row. Each time starts with the first command.
 
-| Run | App | Storage zone | First query | Login from the own computer | First backup |
-|---|---|---|---|---|---|
-| By hand, one time | DE | None | 142 seconds | 191 seconds | Not tested |
-| Test tool | PL | DE | 16 seconds | 23 seconds | 79 seconds |
-| Test tool | PL | DE | 22 seconds | 40 seconds | 86 seconds |
+| Run | Quick start | App | Storage zone | First query in the container | Login from the own computer | First backup |
+|---|---|---|---|---|---|---|
+| Test tool, run 1 | Present | IT | DE | 16 seconds | 37 seconds | 84 seconds |
+| Test tool, run 2 | Present | IT | DE | 22 seconds | 36 seconds | 82 seconds |
+| Test tool, run 3 | Present | IT | DE | 16 seconds | 37 seconds | 87 seconds |
+| By hand, one time | Earlier | DE | None | 142 seconds | 191 seconds | Not tested |
+| Test tool, run 4 | Earlier | PL | DE | 16 seconds | 23 seconds | 79 seconds |
+| Test tool, run 5 | Earlier | PL | DE | 22 seconds | 40 seconds | 86 seconds |
 
-**The run by hand** is one measurement. It was less than five minutes, and needed no manual change of a file.
+**If `psql` shows `No route to host`, wait some seconds and run it again.** The present quick start does not say this. In runs 1 to 3, the first `psql` command failed with this error, because the new address did not accept connections yet. The tool tried again, and the login worked 11 to 18 seconds after the first try.
+
+**Not tested with the present quick start:** a run by hand, and the time of a person. The tool used its own values for the image, the name, and the region. Only run 3 did the first query of the README, `SELECT version();`, from the own computer.
+
+**The run by hand** used the earlier quick start, and is one measurement. It was less than five minutes, and needed no manual change of a file.
 
 - **Included:** paste each command, run the first query again until it works, copy the address and the password, and write the address into the last command.
 - **The longest part:** the first download of the image in the region needed 124 seconds. The query worked with attempt 31.
 - **A fault of the test:** the login includes about 35 seconds from an extra key press of the test terminal.
 - **Not included:** the time to read, because a software agent pasted the commands. Also not the account, the installation of the CLI and its login, and the installation of `psql`. All of these existed before.
 
-**Your app and the database,** with the [steps of the guide](magic-containers.md#your-app-and-the-database-sidecar): one run of the test tool, with the app in PL and the storage zone in DE. First query after 16 seconds, and first backup after 32 seconds. The zone existed before.
+**Your app and the database,** with the [steps of the guide](magic-containers.md#your-app-and-the-database-sidecar) and the test tool. The zone existed before:
+
+| Run | Guide | App | Storage zone | First query | First backup |
+|---|---|---|---|---|---|
+| Run 1 | Present | IT | DE | 19 seconds | 28 seconds |
+| Run 2 | Present | IT | DE | 19 seconds | 44 seconds |
+| Run 3 | Earlier | PL | DE | 16 seconds | 32 seconds |
 
 ### Access from outside
 
