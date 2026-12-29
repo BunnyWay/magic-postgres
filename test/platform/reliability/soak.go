@@ -257,7 +257,7 @@ func (s *soaking) load(ctx context.Context) (facts map[string]string, err error)
 	began := time.Now()
 	end, late := began.Add(time.Duration(s.Book.Config.Load)*s.pace.minute), began.Add(s.pace.event)
 	next, answered := began, began
-	batches, partly, all := 0, 0, 0
+	batches, partly, all, sampled := 0, 0, 0, false
 	for time.Now().Before(end) || s.phase != proven && time.Now().Before(late) {
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Join(platform.Plain("the load did not end before the time limit or a stop"), err)
@@ -270,7 +270,8 @@ func (s *soaking) load(ctx context.Context) (facts map[string]string, err error)
 			confirmed, broken = record.Write(count, func(first, last int64) map[int64]bool { return s.batch(ctx, first, last) })
 		})
 		lost = errors.Join(s.collect(ctx), s.look(ctx))
-		if !time.Now().Before(next) {
+		// After a slow turn, the next sample is due at once. The outage must still get its turn.
+		if sampled = !sampled && !time.Now().Before(next); sampled {
 			for !next.After(time.Now()) { // After a long pause, one sample is enough.
 				next = next.Add(s.pace.sample)
 			}

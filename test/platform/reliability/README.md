@@ -4,7 +4,7 @@ Seven small, isolated tests, and one soak of up to 24 hours. Each run creates it
 
 **State: all tracks passed on Magic Containers.** With the image `19.0-v2.rc1`, `persistence` and `wrong-folder` passed in ES, `s3-outage` and `sidecar` in PL, and `no-volume`, `events`, and `moves` in IT. The track `soak` passed with 24 hours of load in PL. The storage zones of `s3-outage`, `events`, and `soak` were in DE, and the other five tracks had none. A new digest needs its own runs.
 
-**No live run yet:** the state of TLS in `sidecar`, and the three cases of `-case`. Their recorded examples are from the stand-in.
+**With the image `19.0-v2`,** `sidecar` passed in PL with the state of TLS in the app. Its case `public-port` passed in IT. The cases `database` and `files` of `wrong-folder` passed in PL and ES.
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -152,7 +152,7 @@ Values of the 24 hours, with the image `19.0-v2.rc1`, the app in PL, and the sto
 | Subject | State |
 |---|---|
 | Refusal of a second start (`MP208`) | `persistence` sees it, but only in the same container |
-| A volume in a wrong folder that has files or a database | The live cases `database` and `files` have no pass yet. `TestVolumeElsewhere` in `internal/supervisor` has them, with recorded data of the platform. |
+| A volume in a wrong folder that has files or a database | The live cases `database` and `files` passed, each with one small new volume. `TestVolumeElsewhere` in `internal/supervisor` has them too, with recorded data of the platform. |
 | Refusal with an empty volume and a backup (`MP420`) | Not in these tracks. [recoveryguard](../recoveryguard/README.md) has it. |
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
@@ -162,7 +162,7 @@ Values of the 24 hours, with the image `19.0-v2.rc1`, the app in PL, and the sto
 
 ## What the tracks need from the platform
 
-The live runs had the first four. A different answer fails the run, and then the cleanup starts:
+The live runs had all of them. A different answer fails the run, and then the cleanup starts:
 
 1. **Start of a stopped app.** The run deploys again in the same folder. First, the CLI must have saved the ID of the app there. Without it, the run ends with `BLOCKED`. If a second app appears, the cleanup removes both.
 2. **Restart.** The run sends SIGTERM to process 1 of its container. The platform must start the container again.
