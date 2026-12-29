@@ -68,7 +68,13 @@ It pushes nothing, and changes nothing.
 
 **Until the release, this tag does not exist on Docker Hub.** So a deploy from the files of `main` cannot pull its image. The README of `main` sends its reader to [the page](#the-page-on-docker-hub), which has the text of the newest release. This also has an effect on the README of `19.0-v1` on GitHub: its quick start copies the newest files of `main`, and nobody can change its commit. Until `19.0-v2` is on Docker Hub, a deploy from this copy cannot pull its image. No data is lost. The [changelog](../../CHANGELOG.md#190-v1) and the page have the command for the files of `19.0-v1`.
 
-1. Run the full suite on one commit of `main`, or of [the branch of the release](#the-branch-of-a-release).
+1. Run the full suite on one commit of `main`, or of [the branch of the release](#the-branch-of-a-release):
+
+   ```sh
+   bash .github/scripts/test.sh && bash .github/scripts/gates.sh
+   ```
+
+   **Do not use `make test` here.** Go can then show old results from its cache, and write no [package list](#the-packages-of-the-full-suite). `gates.sh` runs each test again, with `-count=1`.
 2. Use an account in `SUITE_AUTHORS` in [the release scripts](../../.github/scripts/lib.sh) on `main`.
    The list pairs each GitHub login with its account ID. Both must match.
    Write the result on the exact commit. For a failure, use `state=failure` and change the description.
@@ -90,10 +96,12 @@ It pushes nothing, and changes nothing.
    Check the test log before you post a new result.
    GitHub shows the newest statuses first. The check refuses if the first 100 contain no `full-suite`.
 
-4. Start the run with the same commit and the next tag, for example `19.0-v1.rc1`:
+4. On the test host, find [the package list](#the-packages-of-the-full-suite) of the full suite: `~/.local/state/magic-postgres-suite/FULL_SHA.txt`.
+5. Start the run there, with the same commit, its list, and the next tag, for example `19.0-v1.rc1`:
 
    ```sh
-   gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true -f tag=TAG
+   gh workflow run candidate.yml --ref main -f commit=FULL_SHA -f publish=true -f tag=TAG \
+     -F package-list=@"$HOME/.local/state/magic-postgres-suite/FULL_SHA.txt"
    ```
 
    Without `publish` and `tag`, the run only builds the image, and pushes nothing. Then a commit of a release branch also needs `-f branch=release/v1`.
@@ -121,8 +129,8 @@ The run starts on `main`, so the workflow and its scripts come from `main`. Only
 | Job | Work |
 |---|---|
 | Authorize | Checks the input, the history of the branch, the full suite, and the tag |
-| Build, only without `publish` | Builds the commit, and reads the release evidence |
-| Publish, only with `publish` | Builds the commit, reads the release evidence, and compares the PostgreSQL version with the tag. Its last step logs in, checks the tag, the history and the full suite again, and pushes this image. |
+| Build, only without `publish` | Builds the commit, reads the release evidence, and [compares the packages](#the-packages-of-the-full-suite) with the full suite |
+| Publish, only with `publish` | Does the work of "Build", and compares the PostgreSQL version with the tag. Its last step logs in, checks the tag, the history and the full suite again, and pushes this image. |
 | Verify | Downloads the digest on a new computer without a login, compares it with the built image, and shows the release evidence |
 
 **Use only the digest from the summary of "Verify".** If this job fails, do not use the image. It is public, so make a new candidate.
@@ -137,7 +145,16 @@ The summary also shows the release evidence from the downloaded image:
 
 A missing value is a failure. The build reads the same values before the push.
 
-**The full suite tests the commit, and not this image file.** The build on GitHub uses the newest base image and Debian packages, so they can be different from the versions in the full suite. Compare the evidence with the image of the full suite.
+### The packages of the full suite
+
+**The full suite tests the commit, and not this image file.** The build on GitHub always uses the newest base image and Debian packages. The test host has a cache, so two rules keep both images close:
+
+- **The full suite starts with no package layer that is older than 24 hours.** If the layer is older, the first test that needs the image gets the newest base image, and builds again without the cache. If this fails, the test fails. All tests of the run then use this one image.
+- **The workflow compares the packages.** The full suite writes the name and the version of each package to `~/.local/state/magic-postgres-suite/FULL_SHA.txt`. The person gives this file to the workflow as `package-list`. The summary of "Build" or "Publish" shows each difference, or says that all packages are the same.
+
+The workflow refuses a missing or unclear list, and a list for a different commit. A difference does not stop the push, because the image must get security updates. Write each difference into the [release gates](release-gates.md), with the result of the full suite.
+
+`TestPackages` in `test/docker` writes the list from the image of the run. If the file is missing, or if `test/docker` ran again on this commit after the suite, run the full suite again, with the command of [step 1](#make-a-candidate). An older release branch does not have this test: first bring `test/docker`, `packages.sh`, and its functions in `lib.sh` to the branch.
 
 **After a push, a new attempt refuses the same tag.** If "Verify" failed, only a new run with the next number can push again. "Candidate" never moves a tag, and never writes a release tag. A digest cannot change.
 

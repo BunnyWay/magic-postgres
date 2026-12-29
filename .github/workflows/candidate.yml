@@ -11,6 +11,10 @@ on:
         description: The full SHA of the commit that passed the full suite. It is on main, or on the branch of the release.
         type: string
         required: true
+      package-list:
+        description: The package list that the full suite wrote for this commit. The summary shows each difference.
+        type: string
+        required: true
       publish:
         description: Push to Docker Hub, for everybody. Without it, the run only builds the image.
         type: boolean
@@ -73,6 +77,7 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           SOURCE: source
+          PACKAGES: ${{ inputs.package-list }}
 
   # The only job that can push. It also builds the image: between two jobs, the image
   # would be an artifact, and in a public repository others can download it.
@@ -105,6 +110,7 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           SOURCE: source
+          PACKAGES: ${{ inputs.package-list }}
           TAG: ${{ inputs.tag }}
       - id: publish
         run: bash .github/scripts/publish.sh

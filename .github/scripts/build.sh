@@ -2,11 +2,15 @@
 # Builds the candidate from the source of COMMIT. It runs no tests: the full
 # suite ran on this commit before. It needs no token, and it never pushes.
 # Input: COMMIT, SOURCE (a checkout of COMMIT). With TAG, the image is for publish.sh
-# in the same job, and the tag must agree with it.
+# in the same job, and the tag must agree with it. With PACKAGES, the package list
+# of the full suite, the summary shows the differences.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_commit
 need_source
+tested=
+# CI ran the tests itself, and has no list. "Candidate" always sets PACKAGES, and an empty one is a refusal.
+if [[ -v PACKAGES ]]; then tested=$(suite_packages) || exit 1; fi
 # A release is its last candidate, so the README must already be the one of the release.
 [[ -z ${TAG:-} ]] || TAG=${TAG%.rc*} bash "$(dirname "${BASH_SOURCE[0]}")/page-text.sh" >/dev/null
 
@@ -32,9 +36,12 @@ labeled=$(build --label "org.opencontainers.image.revision=$COMMIT" \
 # "Verify" needs these values after the push, so a missing one must stop here.
 facts=$(image_facts "$candidate") || exit 1
 echo "$facts"
+if [[ -n $tested ]]; then packages=$(image_packages "$candidate") || exit 1; fi
 
 if [[ -n ${TAG:-} ]]; then
   need_version "$facts"
   id=$(docker image inspect --format '{{.Id}}' "$candidate")
   echo "image-id=$id" >>"$GITHUB_OUTPUT"
 fi
+# A difference stops nothing: the image must get security updates. The summary shows it.
+if [[ -n $tested ]]; then package_differences "$tested" "$packages" | tee -a "$GITHUB_STEP_SUMMARY"; fi

@@ -53,12 +53,6 @@ func must(t *testing.T, stdin io.Reader, args ...string) string {
 	return out
 }
 
-// Build builds an image from a folder and returns its ID.
-func Build(t *testing.T, folder string) string {
-	t.Helper()
-	return must(t, nil, "build", "-q", "--label", label, folder)
-}
-
 // BuildOn builds an image from another one, with more commands.
 func BuildOn(t *testing.T, image, commands string) string {
 	t.Helper()
