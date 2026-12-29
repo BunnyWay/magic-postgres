@@ -215,6 +215,10 @@ func known(v string) string {
 func (c console) backups(s control.Status, line func(name, format string, args ...any)) {
 	line("Storage zone", "%s", known(s.Place.Zone))
 	line("Backup ID", "%s", known(s.Place.BackupID))
+	line("Encryption", "%s", or(s.Encryption, map[control.Encryption]string{
+		control.EncryptionOn: "on", control.EncryptionOff: "off. See MP324 in the log.",
+		control.EncryptionKnownName: "on, but the passphrase is the name of a secret. See MP325 in the log.",
+	}))
 	switch looked := moment(s.Storage.Looked); s.Storage.State {
 	case control.StorageVerified:
 		line("S3", "the image read the backups at %s", looked)

@@ -215,6 +215,19 @@ var (
 		Next: "If you made the zone now, wait. If not, make sure that S3_BUCKET has the name of the zone.",
 	})
 
+	EncryptionOff = add(Message{
+		Code: "MP324", Level: Warning,
+		What: "Backup encryption is off, because the settings have no passphrase.",
+		Data: "Everybody who can read the storage zone can read your data in the backups.",
+		Next: "To encrypt, set a real BACKUP_PASSPHRASE together with a new, random BACKUP_NAME. With only the passphrase, the next start refuses.",
+	})
+	EncryptionKnown = add(Message{
+		Code: "MP325", Level: Warning,
+		What: "The passphrase of the backups is the name of a secret, and not its value.",
+		Data: "The backups continue, and a restore can read them. Everybody can know this name, so it does not protect them.",
+		Next: "Keep BACKUP_PASSPHRASE for these backups. For a real passphrase, set it together with a new, random BACKUP_NAME.",
+	})
+
 	// MP301 said that the image cannot make backups. Do not use it again.
 	BackupsOff = add(Message{
 		Code: "MP302", Level: Warning,

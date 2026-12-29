@@ -176,6 +176,9 @@ func (s *supervisor) ready() {
 	o.lock.Lock()
 	defer o.lock.Unlock()
 	o.known.Postgres = s.version
+	if s.backup != nil {
+		o.known.Encryption = encryptions[s.backup.Encryption()]
+	}
 	o.known.Certificate.State = control.CertificateNone
 	if s.server != nil && s.server.TLS.File != "" {
 		o.certificate = s.outside.manager.State
@@ -217,6 +220,10 @@ func (o *desk) hide(secret string) {
 	if o.hook != nil {
 		o.hook.Hide(secret)
 	}
+}
+
+var encryptions = map[backup.Encryption]control.Encryption{
+	backup.NotEncrypted: control.EncryptionOff, backup.Encrypted: control.EncryptionOn, backup.EncryptedWithName: control.EncryptionKnownName,
 }
 
 var certificates = map[tlsconfig.Trust]control.CertificateState{

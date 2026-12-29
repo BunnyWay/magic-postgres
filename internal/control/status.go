@@ -34,6 +34,7 @@ func (m *Moment) UnmarshalJSON(content []byte) error {
 type (
 	Database         string
 	Backups          string
+	Encryption       string
 	StorageState     string
 	LastState        string
 	JobState         string
@@ -58,6 +59,12 @@ const (
 	BackupsUnknown Backups = unknown
 	BackupsOn      Backups = "on"
 	BackupsOff     Backups = "off"
+
+	EncryptionUnknown Encryption = unknown
+	EncryptionOff     Encryption = "off"
+	EncryptionOn      Encryption = "on"
+	// EncryptionKnownName means that the passphrase is only the name of a secret.
+	EncryptionKnownName Encryption = "known_name"
 
 	// StorageUnverified means that no complete look at S3 ended yet.
 	StorageUnverified StorageState = "unverified"
@@ -150,6 +157,7 @@ type Status struct {
 	// Extensions are names with versions, for example "vector 0.8.1".
 	Extensions  []string    `json:"extensions,omitempty"`
 	Backups     Backups     `json:"backups"`
+	Encryption  Encryption  `json:"encryption"`
 	Place       Place       `json:"place"`
 	Storage     Storage     `json:"storage"`
 	Last        Last        `json:"last"`
@@ -300,6 +308,7 @@ func (s *Status) settle() error {
 	}
 	ok := known(&s.Database, DatabaseUnknown, DatabaseStarting, DatabaseRestoring, DatabaseRunning, DatabaseStopping) &&
 		known(&s.Backups, BackupsUnknown, BackupsOn, BackupsOff) &&
+		known(&s.Encryption, EncryptionUnknown, EncryptionOff, EncryptionOn, EncryptionKnownName) &&
 		known(&s.Storage.State, StorageUnverified, StorageVerified, StorageStale, StorageUnreadable) &&
 		known(&s.Last.State, LastUnknown, LastNone, LastGood) &&
 		known(&s.Job.State, JobUnknown, JobIdle, JobWaiting, JobRunning, JobFailed) &&
@@ -329,7 +338,7 @@ func (s *Status) settle() error {
 	}
 
 	if s.Backups == BackupsOff {
-		s.Place = Place{}
+		s.Place, s.Encryption = Place{}, EncryptionUnknown
 		s.Storage, s.Last, s.Job = Storage{State: StorageUnverified}, Last{State: LastUnknown}, Job{State: JobUnknown}
 		s.Changes, s.Gaps, s.Request = Changes{State: ChangesUnknown}, Gaps{State: GapsUnknown}, Request{State: RequestUnknown}
 	}

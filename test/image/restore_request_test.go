@@ -59,6 +59,9 @@ func TestRestoreToMoment(t *testing.T) {
 	first := approved(t, restorer(t, s, docker.Volume(t), env...))
 	d := Start(t, first)
 	contains(t, d.Logs(), restoring, restored, "The database has the state of "+strings.TrimRight(strings.TrimSuffix(moment, "Z"), "0"))
+	if strings.Contains(d.Logs(), notEncrypted) {
+		t.Error("the log says that the backups are not encrypted")
+	}
 	if strings.Contains(d.Logs(), "MP103") {
 		t.Error("the log says that a setting has no effect")
 	}

@@ -296,6 +296,9 @@ func (s *supervisor) look(ctx context.Context, volume start.Volume, major string
 	reason = "The place is " + s.backup.Place() + "."
 	if found.State == backup.Unknown {
 		reason = "The reason: " + found.Failure.String() + "."
+		if found.Failure == backup.FailurePassphrase && s.backup.PassphraseIsName() {
+			reason += " " + missingSecret(s.values.Get(settings.BackupPassphrase))
+		}
 	}
 	return found.Answer(id.SystemID), reason, nil
 }
@@ -485,9 +488,7 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	if err := s.server.Open(ctx, r, c, s.outside.rules); err != nil {
 		return because(message.StartFailed, err)
 	}
-	if s.backup == nil {
-		s.say(message.BackupsOff)
-	}
+	s.warnBackups()
 	connection := s.connection(c != nil, found)
 	s.say(message.Ready, append(summary, connection)...)
 	if s.outside.open {

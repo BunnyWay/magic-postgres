@@ -69,7 +69,7 @@ func (r *repo) inspect(want Want) Repository {
 func (r *repo) answers() (history, listing Output) {
 	var files []string
 	for name, size := range r.files {
-		files = append(files, fmt.Sprintf(`%q:{"type":"file","size":%d}`, name, size))
+		files = append(files, fmt.Sprintf(`%q:{"type":"file","size":%d,"time":1}`, name, size))
 	}
 	for _, name := range r.folders {
 		files = append(files, fmt.Sprintf(`%q:{"type":"path"}`, name))

@@ -6,7 +6,7 @@ PostgreSQL records changes in its write-ahead log (WAL), except writes to unlogg
 
 [Test results](test-results.md) show what is tested.
 
-**Give `BACKUP_PASSPHRASE` its real value:** with the name of a secret, for example `SECRET_BACKUP_PASSPHRASE`, the image encrypts the backups with this name.
+**Set a real [`BACKUP_PASSPHRASE`](#encryption) before the first start.** Without one, the backups are not encrypted, and the log shows `MP324`.
 
 **In tests, WAL segments reached S3 within seconds.** With the test image `19.0-v2.rc1` in IT and the storage zone in DE, the longest measured delay was 12.1 seconds during a load of about 150 MB. A different test wrote small orders for 24 hours. Every 2 minutes, it checked the age of the oldest WAL segment that waited for upload. While S3 was open, this age was at most 1 second with this image. The app was in PL, and the storage zone in a different region, DE. With `19.0-v1`, and both in DE, it was at most 19 seconds. This test did not time each upload, so it can miss a longer delay in the 2 minutes between checks. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
 
@@ -56,6 +56,37 @@ See [Read the log](log-codes.md#read-the-log).
 | Is there an `MP308`? | A backup is complete, and its files are in S3. |
 
 `MP316` to `MP318` are about space and cost. They do not answer this question.
+
+## Encryption
+
+The image encrypts the backups only with a real `BACKUP_PASSPHRASE`. It never makes one. The line `Encryption` of the status shows the result:
+
+| `BACKUP_PASSPHRASE` | Backups | Log |
+|---|---|---|
+| A real passphrase | Encrypted | No message |
+| Not set | **Not encrypted** | `MP324` at each start |
+| The name of a secret, for example `SECRET_BACKUP_PASSPHRASE` | **Not encrypted** | `MP324` at each start |
+| The same name, with backups that `19.0-v1` or `19.0-v2` encrypted with it | Encrypted, but everybody can know the name | `MP325` at each start |
+
+The CLI sends the name of a secret if `.env` does not have its value.
+
+**The setting must fit the existing backups.** With a wrong or missing passphrase, the image refuses with `MP304`. It also refuses a new passphrase for backups without encryption. It never encrypts existing backups again.
+
+### Encrypt the backups of an existing database
+
+You need this after `MP324` or `MP325`. The database gets a new backup location, with a new full backup.
+
+- **Keep the volume.** From the new backup location, you cannot restore to a time before its first backup.
+- **The old backups stay, and are as readable as before.** The image does not delete them, and they cost money.
+
+1. **Make sure that the database is on a volume.** `bunny apps volumes list` must show one at `/var/lib/postgresql`. Then look at the log of the last start. **With `MP206`, stop:** the database is only in the container, and step 3 deletes it. `MP308` can then come for a new, empty database. First read [the rules for a copy](magic-containers.md#copy-a-database-without-a-volume-mp206).
+2. Write down the old [backup ID](backup-identity.md#write-down-the-backup-id). After `MP325`, also write down the name in `BACKUP_PASSPHRASE`. A restore from the old backups needs them.
+3. Make a file [as for a secret](magic-containers.md#a-secret), with two settings: a new `BACKUP_PASSPHRASE` from `openssl rand -hex 24`, and `BACKUP_NAME` with a [random ID](backup-identity.md#make-a-random-backup-id). **Send both together.** With only one of them, the image refuses, or the new backups are not encrypted.
+4. Keep both in your password manager. Write `BACKUP_NAME` into `bunny.jsonc` too.
+5. Wait for `MP308`. The line `Encryption` of the status must say `on`. Make sure that your data is there.
+6. Delete the old backups only when you do not need to restore from them.
+
+A local test sent both settings, and then restored the database from the new backup location. Nobody tested these steps on Magic Containers.
 
 ## S3 does not answer
 

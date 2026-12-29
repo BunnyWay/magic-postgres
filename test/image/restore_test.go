@@ -82,7 +82,7 @@ func TestRestoreLostVolume(t *testing.T) {
 
 	volume := docker.Volume(t)
 	d = Start(t, approved(t, restorer(t, s, volume, "BACKUP_INTERVAL", "5s")))
-	contains(t, d.Logs(), restoring, restored, "INFO MP201", "restored log file")
+	contains(t, d.Logs(), restoring, restored, "INFO MP201", "restored log file", notEncrypted)
 	if got := d.Query("select system_identifier::text from pg_control_system()"); got != id {
 		t.Errorf("the database is %s, want %s", got, id)
 	}

@@ -75,9 +75,9 @@ func TestFirstBackup(t *testing.T) {
 			t.Errorf("a secret is in: %s", where)
 		}
 	}
-	// A good setup has no warning.
-	if log := d.Logs(); strings.Contains(log, "[magic] WARNING") {
-		t.Error("the log has a warning")
+	// Without a passphrase, a good setup has one warning.
+	if log := d.Logs(); strings.Count(log, "[magic] WARNING") != 1 || !strings.Contains(log, notEncrypted) {
+		t.Errorf("the log has other warnings:\n%s", log)
 	}
 
 	// A start with a good backup does not make a new one.
@@ -336,7 +336,8 @@ func TestCustomerCannotStopTheArchive(t *testing.T) {
 	StandardCheck(t, d, nil)
 }
 
-// TestPassphrase encrypts the backups. A wrong passphrase, or none, refuses.
+// TestPassphrase encrypts the backups. A wrong passphrase, none, or only the name of
+// a secret refuses. A passphrase for a place without encryption refuses too.
 func TestPassphrase(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
@@ -354,11 +355,23 @@ func TestPassphrase(t *testing.T) {
 	if strings.Contains(d.Logs(), passphrase) {
 		t.Error("the passphrase is in the log")
 	}
-	for _, other := range []string{"", "wrong"} {
+	if strings.Contains(d.Logs(), "[magic] WARNING") {
+		t.Error("the log has a warning")
+	}
+	for _, other := range []string{"", "wrong", secretName} {
 		for _, v := range []string{volume, docker.Volume(t)} {
 			refusedEverywhere(t, Options{Volume: v, S3: s, Env: with(normal, "BACKUP_PASSPHRASE", other)},
 				"REFUSED MP304", "the passphrase does not match the backup")
 		}
+	}
+
+	plain, open := S3(t), docker.Volume(t)
+	d = Start(t, Options{Volume: open, S3: plain})
+	waitFor(t, d, fullDone, 1, time.Minute)
+	d.Stop()
+	for _, v := range []string{open, docker.Volume(t)} {
+		refusedEverywhere(t, Options{Volume: v, S3: plain, Env: with(normal, "BACKUP_PASSPHRASE", passphrase)},
+			"REFUSED MP304", "the passphrase does not match the backup")
 	}
 }
 

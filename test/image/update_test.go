@@ -49,9 +49,9 @@ type update struct {
 }
 
 // newUpdate has rows from before and after the first full backup.
-func newUpdate(t *testing.T, s *s3.Server, image string) *update {
+func newUpdate(t *testing.T, s *s3.Server, image string, env ...string) *update {
 	t.Helper()
-	u := &update{t: t, o: restorer(t, s, docker.Volume(t), "BACKUP_INTERVAL", "5s")}
+	u := &update{t: t, o: restorer(t, s, docker.Volume(t), append([]string{"BACKUP_INTERVAL", "5s"}, env...)...)}
 	u.o.Image = image
 	u.Database = Start(t, u.o)
 	u.Query("create table marks (n int primary key)")
