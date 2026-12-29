@@ -16,9 +16,9 @@ The app, the volume, and the storage cost money.
 
 ### The tags of the image
 
-The templates use `bunnyway/magic-postgres:19.0-v2` from Docker Hub. It is public, and needs no login.
+The templates use `bunnyway/magic-postgres:19.0-v3` from Docker Hub. You can pull the image without a login once Docker Hub lists this tag.
 
-- **Fixed release tag.** A tag such as `19.0-v2` always selects the same release. Use it for deployments.
+- **Fixed release tag.** A tag such as `19.0-v3` always selects the same release. Use it for deployments.
 - **Moving tag.** The tag `19` selects the latest release for PostgreSQL 19. `check.sh` rejects it because it changes.
 - **Release candidate.** Tags that end in `.rc` and a number identify test images. Use them only for tests.
 
@@ -66,7 +66,7 @@ Save this as `bunny.jsonc` in the same folder:
     "scaling": { "min": 1, "max": 1 },
     "containers": {
       "db": {
-        "image": "bunnyway/magic-postgres:19.0-v2",
+        "image": "bunnyway/magic-postgres:19.0-v3",
         "registry": "REPLACE_DOCKERHUB_REGISTRY_ID",
         "env": {
           "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD",
