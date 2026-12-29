@@ -169,16 +169,6 @@ docker stop "$demo"
 
 The database needs some seconds to start. Use one terminal for all commands, because `$demo` has the ID of this container. Docker makes a new volume for it, and uses none of yours. A computer with ARM must emulate `linux/amd64`.
 
-## Tags
-
-| Tag | Meaning |
-|---|---|
-| `<postgres version>-v<number>`, for example `19.0-v2` | One release. It never moves. |
-| `19` | The newest release with PostgreSQL 19. It moves. |
-| With `.rc` and a number at the end | Only for tests, and not a release. Do not use it. |
-
-The [changelog](CHANGELOG.md) has the differences between the releases, and what to do before an update.
-
 ## License
 
 [The code of Magic Postgres](https://github.com/BunnyWay/magic-postgres) has the [MIT license](LICENSE). The other software in the image has its own licenses.

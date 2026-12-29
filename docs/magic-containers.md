@@ -18,7 +18,9 @@ The app, the volume, and the storage cost money.
 
 The templates use `bunnyway/magic-postgres:19.0-v2` from Docker Hub. It is public, and needs no login.
 
-[Tags](../README.md#tags) has the meaning of each tag. `check.sh` refuses the tag `19`, because it moves.
+- **Fixed release tag.** A tag such as `19.0-v2` always selects the same release. Use it for deployments.
+- **Moving tag.** The tag `19` selects the latest release for PostgreSQL 19. `check.sh` rejects it because it changes.
+- **Release candidate.** Tags that end in `.rc` and a number identify test images. Use them only for tests.
 
 ### Storage zone
 
