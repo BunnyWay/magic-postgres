@@ -166,7 +166,7 @@ These can work. Do not depend on them before your own test.
 
 ### Quick start
 
-All runs used `19.0-v2.rc1`. The [present quick start](../README.md#quick-start) asks you to save the configuration file. The setup command of the earlier one wrote this file. A result counts only for the quick start of its row. Each time starts with the first command.
+All runs in the table used `19.0-v2.rc1`. The [present quick start](../README.md#quick-start) asks you to save the configuration file. The setup command of the earlier one wrote this file. A result counts only for the quick start of its row. Each time starts with the first command.
 
 | Run | Quick start | App | Storage zone | First query in the container | Login from the own computer | First backup |
 |---|---|---|---|---|---|---|
@@ -177,9 +177,11 @@ All runs used `19.0-v2.rc1`. The [present quick start](../README.md#quick-start)
 | Test tool, run 4 | Earlier | PL | DE | 16 seconds | 23 seconds | 79 seconds |
 | Test tool, run 5 | Earlier | PL | DE | 22 seconds | 40 seconds | 86 seconds |
 
-**If `psql` shows `No route to host`, wait some seconds and run it again.** The present quick start has this step now. Runs 1 to 3 used it before it got the step. No command changed, and no live run used the text with the step yet. In runs 1 to 3, the first `psql` command failed with this error, because the new address did not accept connections yet. The tool tried again, and the login worked 11 to 18 seconds after the first try.
+**If `psql` shows `No route to host`, wait some seconds and run it again.** The present quick start has this step now. Runs 1 to 3 used it before it got the step. No command changed. In runs 1 to 3, the first `psql` command failed with this error, because the new address did not accept connections yet. The tool tried again, and the login worked 11 to 18 seconds after the first try.
 
-**Not tested with the present quick start:** a run by hand, and the time of a person. The tool used its own values for the image, the name, and the region. Only run 3 did the first query of the README, `SELECT version();`, from the own computer.
+**The release `19.0-v2` passed the present quick start too,** with the step, in IT with the storage zone in DE. In two runs of the test tool, the login from the own computer worked after 29 and 43 seconds. The first `psql` command failed there too.
+
+**Not tested with the present quick start:** a run by hand, and the time of a person. The tool used its own values for the image, the name, and the region. Of runs 1 to 3, only run 3 did the first query of the README, `SELECT version();`, from the own computer.
 
 **The run by hand** used the earlier quick start, and is one measurement. It was less than five minutes, and needed no manual change of a file.
 
