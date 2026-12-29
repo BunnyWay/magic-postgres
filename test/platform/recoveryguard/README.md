@@ -69,6 +69,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 - Automatic takeover and fencing: the stopped source only keeps S3 quiet
 - A volume that lost its data
 - A real outage of Bunny Storage: the run closes the name of S3 only in its own container
+- A place in S3 with files, but without a complete backup (`MP307`). **No live run has this case.** A new live case can use cloud resources only in PL, ES, and IT. The CLI creates a zone of the SSD tier with S3 only in DE. The local test `TestUnclearPlace` in `test/image` has four such states, each with an empty volume and with a database. It compares the log, the volume, and all files of a local S3 service. It does not prove the answers of Bunny Storage, or the start by the platform.
 
 ## Tests
 
