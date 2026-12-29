@@ -12,6 +12,8 @@ readonly REMOTE=docker.io/$IMAGE
 readonly LOCAL=magic-postgres-build
 readonly HUB=https://hub.docker.com/v2
 readonly SUITE=full-suite
+# Require both fields. A new owner of the same login has a different account ID.
+readonly SUITE_AUTHORS='[["bogdan-at-bunny",185778277]]'
 
 # The tags of docs/maintainers/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
 readonly RELEASE_TAG='[1-9][0-9]*\.[0-9]+-v[1-9][0-9]*'
@@ -123,16 +125,45 @@ need_full_suite() {
   local answer
   answer=$(gh api --method GET "repos/$REPOSITORY/commits/$COMMIT/statuses?per_page=100") \
     || refuse "GitHub does not show the statuses of the commit."
-  answer=$(jq -ser --arg context "$SUITE" --arg path "/repos/$REPOSITORY/statuses/$COMMIT" '
+  answer=$(jq -ser --arg context "$SUITE" --argjson authors "$SUITE_AUTHORS" --arg url "https://api.github.com/repos/$REPOSITORY/statuses/$COMMIT" '
     if length == 1 and (.[0] | type == "array") then .[0] else error("not clear") end
-    | if all(.[]; (.url | endswith($path)) and (.context | type == "string")) then . else error("not clear") end
+    | if all(.[]; (.url | type == "string") and (.context | type == "string")) then . else error("not clear") end
+    | any(.[]; .url != $url) as $wrong
     | map(select(.context == $context))
     | if all(.[]; (.id | type == "number") and (.state | IN("success", "failure", "error", "pending")))
         and map(.id) == (map(.id) | unique | reverse) then . else error("not clear") end
-    | if length == 0 then "none" else .[0].state end' <<<"$answer" 2>/dev/null) \
+    | if $wrong then "commit"
+      elif length == 0 then "none"
+      elif (.[0].creator | (.login | type != "string") or (.id | type != "number")) then error("author")
+      elif (.[0].creator | [.login,.id] | IN($authors[]) | not) then "untrusted"
+      else .[0].state end' <<<"$answer" 2>/dev/null) \
     || refuse "The answer about the full suite is not clear."
+  [[ $answer != commit ]] || refuse "The status is for a different commit."
+  [[ $answer != untrusted ]] || refuse "The author of the full suite is not trusted."
   [[ $answer != none ]] || refuse "The commit has no proof of the full suite."
   [[ $answer == success ]] || refuse "The full suite is not green for this commit."
+}
+
+# Read the reviewed file again before the tags. The image commit predates the tests.
+need_live_results() {
+  local dir path="docs/maintainers/live-$TAG.tsv" request answer
+  dir=$(dirname "${BASH_SOURCE[0]}")
+  request="repos/$REPOSITORY/contents/$path?ref=refs/heads/main"
+  answer=$(gh api --method GET "$request") || refuse "GitHub does not show the live record."
+  answer=$(jq -ser --slurpfile reply /dev/stdin --arg url "https://api.github.com/$request" \
+    --arg path "$path" --arg commit "$COMMIT" --arg digest "$DIGEST" \
+    -f "$dir/live.jq" "$dir"/../../test/platform/live/tests/*.json <<<"$answer" 2>/dev/null) \
+    || refuse "The live record is not clear."
+  case $answer in
+    pass) ;;
+    source) refuse "The live record is not from main." ;;
+    missing) refuse "A required live run is missing." ;;
+    commit) refuse "A live result is for a different commit." ;;
+    digest) refuse "A live result is for a different digest." ;;
+    failed) refuse "A live run did not pass." ;;
+    cleanup) refuse "A live run has no proof of cleanup." ;;
+    *) refuse "The live record is not clear." ;;
+  esac
 }
 
 # All tags on Docker Hub, as a list of {tag, digest}. It needs no login.
@@ -246,6 +277,7 @@ need_release() {
   fixed=$(registry_digest "$TAG") || exit 1
   [[ -z $fixed || $fixed == "$DIGEST" ]] || refuse "The tag exists already, with a different digest."
   need_history
+  need_live_results
   need_full_suite
 }
 

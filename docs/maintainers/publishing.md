@@ -69,21 +69,26 @@ It pushes nothing, and changes nothing.
 **Until the release, this tag does not exist on Docker Hub.** So a deploy from the files of `main` cannot pull its image. The README of `main` sends its reader to [the page](#the-page-on-docker-hub), which has the text of the newest release. This also has an effect on the README of `19.0-v1` on GitHub: its quick start copies the newest files of `main`, and nobody can change its commit. Until `19.0-v2` is on Docker Hub, a deploy from this copy cannot pull its image. No data is lost. The [changelog](../../CHANGELOG.md#190-v1) and the page have the command for the files of `19.0-v1`.
 
 1. Run the full suite on one commit of `main`, or of [the branch of the release](#the-branch-of-a-release).
-2. Write the result as a commit status. Use `state=failure` if the suite is red.
+2. Use an account in `SUITE_AUTHORS` in [the release scripts](../../.github/scripts/lib.sh) on `main`.
+   The list pairs each GitHub login with its account ID. Both must match.
+   Write the result on the exact commit. For a failure, use `state=failure` and change the description.
 
    ```sh
    gh api --method POST repos/BunnyWay/magic-postgres/statuses/FULL_SHA \
      -f state=success -f context=full-suite -f description="Full suite passed"
    ```
 
-3. Read the statuses. The first line is the newest one, and it must be `success`.
+3. Check the result from a checkout of `main`. Exit code 0 permits the next step.
 
    ```sh
-   gh api "repos/BunnyWay/magic-postgres/commits/FULL_SHA/statuses?per_page=100" \
-     --jq '.[] | select(.context == "full-suite") | [.created_at, .state] | @tsv'
+   COMMIT=FULL_SHA bash -c 'source .github/scripts/lib.sh && need_full_suite'
    ```
 
-   **Only the exact name `full-suite` counts.** The workflows refuse a commit that has only statuses with other names. Then write the status of step 2, but only if the full suite passed on exactly this commit.
+   Only the newest status with the exact name `full-suite` counts.
+   Both workflows require `success` from a listed account.
+   A newer status from another account blocks publication, even after a trusted success.
+   Check the test log before you post a new result.
+   GitHub shows the newest statuses first. The check refuses if the first 100 contain no `full-suite`.
 
 4. Start the run with the same commit and the next tag, for example `19.0-v1.rc1`:
 
@@ -107,7 +112,7 @@ The workflow refuses the tag in these cases:
 The branch can move forward after the full suite. The workflow asks GitHub two times, at the authorization and directly before the push:
 
 - The commit is in the history of `main`, or of the branch of the release. The newest commit is a part of the history.
-- The newest status `full-suite` of the commit is `success`.
+- The newest `full-suite` status of the commit comes from a listed account and says `success`.
 
 The rules are the same for each attempt. An error or an unclear answer is a refusal. A later failed status stops a push that did not start.
 
@@ -159,9 +164,39 @@ gh api --method POST repos/BunnyWay/magic-postgres/git/refs -f ref=refs/heads/re
 
 **Keep the branch, also after the release.** "Release" checks it again, and a reader of the page on Docker Hub gets the commit of the release from a clone.
 
+## Record the live results
+
+Use the candidate commit and digest from "Verify". Follow the [live test guide](../../test/platform/README.md#live-tests-of-a-release).
+Keep each run and its retries in one root folder.
+
+1. Build the live tool from `main`. Use the Bash array `options` from the guide, including the first root.
+   Set `-repo` to the checkout of the candidate commit for the README checks.
+   Replace `TAG` with the release tag without `.rc` and its number.
+   Repeat `-root` for each additional folder. Omit it for a single folder.
+
+   ```bash
+   record=docs/maintainers/live-TAG.tsv
+   /tmp/live evidence "${options[@]}" -root /absolute/path/to/second-root > "$record"
+   ```
+
+2. Check the exit code and compare the rows with the [results in each folder](../../test/platform/README.md#verdict).
+   Each row names the run, candidate commit, candidate digest, result and proof of cleanup.
+   For `update/persistence-previous`, the digest identifies the candidate round. The run checks the previous image.
+   Keep the test logs and account details private.
+3. Submit the record for review and merge it into `main`. Keep the records of earlier releases.
+4. Verify the record on GitHub from a checkout of `main`. Exit code 0 confirms the record.
+
+   ```sh
+   COMMIT=FULL_SHA DIGEST=sha256:DIGEST TAG=TAG bash -c 'source .github/scripts/lib.sh && need_live_results'
+   ```
+
 ## Make a release
 
-The owner decides on a release, after all [release gates](release-gates.md) have evidence for the digest, and after the repository is public. The workflow cannot check the live tests.
+The owner decides on a release after all [release gates](release-gates.md) have evidence for the digest.
+The repository must be public.
+
+"Check" and "Tag" each read the [live record](#record-the-live-results) from `main` and verify the full suite.
+"Tag" repeats these checks directly before it writes the tags.
 
 The commit and the digest come from the summary of "Verify" of the candidate. The tag is the tag of the last candidate, without `.rc` and its number, for example `19.0-v1`:
 
@@ -182,7 +217,10 @@ The conditions:
 - The digest is the last candidate of this release on Docker Hub: `19.0-v1` needs the digest of the newest `19.0-v1.rc…`. The list of Docker Hub and the list of the registry must show the same versions, and the registry must say that the next candidate with the same version of PostgreSQL does not exist. See [the limit](#old-tag-lists).
 - The number of the release is the next one.
 - The release tag does not exist, or has exactly this digest.
-- The commit is in the history of `main`, or of [the branch of the release](#the-branch-of-a-release). For `19.0-v1`, this is `release/v1`. Its newest status `full-suite` is `success`.
+- The commit is in the history of `main`, or of [the branch of the release](#the-branch-of-a-release). For `19.0-v1`, this is `release/v1`.
+- The newest `full-suite` status for this commit says `success` and comes from a listed account.
+- The record contains exactly one `pass` with cleanup proof for each required [live run](../../test/platform/live/tests).
+  Each row must match the input commit and digest. Runs with a usual time over 120 minutes stay separate.
 
 An error or an unclear answer is a refusal. The workflow builds nothing, runs no tests, and never writes `latest`.
 
@@ -242,10 +280,11 @@ The summary of "Page" links the README on GitHub at the commit of the release. A
 - An administrator can change the environment `docker-hub`, or permit a different branch.
 - A person who can merge to `main` can change the workflows.
 - A person who can push to `release/v<number>` can add a commit there. The workflows do not check its review.
-- The branch can lose the commit, or the status can change, during a push. The last check is directly before it.
-- A person with write access to the repository can write the status `full-suite`. The workflow does not check who wrote it.
+- The branch, status or record can change after the last check.
+- The workflows trust the listed accounts and the record on `main`. They cannot verify the test logs or the review.
+- A writer outside the list can block publication with a newer `full-suite` status.
 - Both tag lists can miss the same new tag. See [Old tag lists](#old-tag-lists).
-- A new attempt uses the scripts from the start of the run.
+- A new attempt uses the scripts, account list and test list from the start of the run.
 - If the repository becomes public, its workflow logs and summaries also become public, with the old ones.
 
 ### Old tag lists

@@ -22,6 +22,7 @@ import (
 const usage = `live plan   OPTIONS   Shows the tests, their order, time and cost. Starts nothing.
 live run    OPTIONS   Starts all tests that did not pass yet. This costs money, and opens public ports for a short time.
 live table  OPTIONS   Shows the results. Starts nothing.
+live evidence OPTIONS [-root FOLDER]...  Writes the release record. Starts nothing.
 live record OPTIONS -only TEST/RUN -result pass|fail -evidence FILE -gone FILE [-value NAME=NUMBER]...
                       Saves the result of a test by hand.
 OPTIONS: -image NAME:TAG@sha256:DIGEST -commit COMMIT -root FOLDER
@@ -43,7 +44,7 @@ func main() {
 }
 
 func run(args []string, out, problems io.Writer) int {
-	if len(args) == 0 || !slices.Contains([]string{"plan", "run", "table", "record"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"plan", "run", "table", "evidence", "record"}, args[0]) {
 		fmt.Fprint(problems, usage)
 		return 2
 	}
@@ -54,7 +55,12 @@ func run(args []string, out, problems io.Writer) int {
 	flags.StringVar(&c.Image, "image", "", "")
 	flags.StringVar(&c.Previous, "previous", "", "")
 	flags.StringVar(&c.Commit, "commit", "", "")
-	flags.StringVar(&c.Root, "root", "", "")
+	var roots []string
+	flags.Func("root", "", func(root string) error {
+		c.Root = root
+		roots = append(roots, root)
+		return nil
+	})
 	flags.StringVar(&c.Profile, "profile", "", "")
 	flags.StringVar(&c.Registry, "registry", "", "")
 	flags.StringVar(&c.PublicRegistry, "public-registry", "", "")
@@ -95,12 +101,24 @@ func run(args []string, out, problems io.Writer) int {
 	if err := c.Check(); err != nil {
 		return fail(err)
 	}
+	if args[0] == "evidence" && len(c.Only) != 0 {
+		return fail(errors.New("evidence needs the complete release list"))
+	}
 	runs, err = c.Round(runs)
 	if err != nil {
 		return fail(err)
 	}
 	var report live.Report
 	switch args[0] {
+	case "evidence":
+		text, err := c.Evidence(runs, roots)
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := io.WriteString(out, text); err != nil {
+			return fail(err)
+		}
+		return 0
 	case "plan":
 		text, err := c.Plan(runs)
 		if err != nil {

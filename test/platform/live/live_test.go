@@ -850,3 +850,42 @@ func TestReleaseDuration(t *testing.T) {
 		t.Fatalf("long run: %v, %v", got, err)
 	}
 }
+
+func TestReleaseEvidence(t *testing.T) {
+	r := newRig(t)
+	runs := slices.DeleteFunc(must(List()), func(run *Run) bool {
+		return run.Key != "basic/sidecar" && run.Key != "basic/guard"
+	})
+	roots := []string{r.Root, t.TempDir()}
+	for i, root := range roots {
+		r.Root = root
+		r.want(must(r.Start(t.Context(), runs[i:i+1])), passed, nil)
+	}
+	want := "run\tcommit\tdigest\tresult\tgone\n"
+	for _, run := range runs {
+		want += run.Key + "\t" + r.Commit + "\t" + digest(r.Image) + "\tpass\tevidence\n"
+	}
+	if got := must(r.Evidence(runs, roots)); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	refuse := func(reason string, folders []string) {
+		t.Helper()
+		if got, err := r.Evidence(runs, folders); err == nil || got != "" {
+			t.Errorf("%s: got %q, %v", reason, got, err)
+		}
+	}
+	refuse("missing run", roots[:1])
+	refuse("duplicate run", append(roots, r.Root))
+	a := r.last(runs[1].Key)
+	a.Gone = ""
+	must(0, a.save())
+	refuse("no cleanup", roots)
+	a.Gone, a.Commit = "evidence", strings.Repeat("2", 40)
+	must(0, a.save())
+	refuse("other commit", roots)
+	a.Commit = r.Commit
+	must(0, a.save())
+	text := string(must(os.ReadFile(a.Evidence)))
+	put(a.Evidence, strings.ReplaceAll(text, digest(a.Image), digest(r.Previous)))
+	refuse("other digest in tool evidence", roots)
+}

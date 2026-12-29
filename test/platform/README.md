@@ -143,6 +143,16 @@ inside OLD_IMAGE >"$out/old" && inside IMAGE >"$out/new" && diff "$out/old" "$ou
 
 The code 1 also means that the command refused to start. The table is in `ROOT/table-DIGEST.md`. The log of each attempt is in `ROOT/TEST-RUN/NUMBER/log.txt`.
 
+### Release record
+
+Repeat `-root FOLDER` to combine results from several root folders.
+`live evidence` reads the complete release list and refuses `-only`. It starts nothing.
+It writes tab-separated values only when every required run passes and all attempts have cleanup proof.
+Each run must have results in only one folder. The tool cannot order retries across folders.
+
+The column `gone` names the source of the cleanup proof.
+`evidence` means the tool confirms cleanup in its result. `cleanup` means its separate cleanup command succeeds.
+
 ### Continue
 
 - **After an interruption,** use the same command. A test that passed for this digest does not run again. A run of `restore-size` [continues](#after-a-restart-of-the-computer). For each other run, the command first cleans up, and then starts it again.
