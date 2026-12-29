@@ -6,6 +6,7 @@
  "initial": "PREVIOUS",
  "target": "IMAGE",
  "rollback": "PREVIOUS",
+ "client_tls": {"initial": false, "rollback": false, "update": false},
  "changes": [
   {
    "name": "update",

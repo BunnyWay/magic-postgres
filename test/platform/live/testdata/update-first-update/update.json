@@ -1,0 +1,9 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "case": "first-update",
+ "initial": "PREVIOUS",
+ "target": "IMAGE",
+ "rollback": ""
+}

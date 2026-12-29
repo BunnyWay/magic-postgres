@@ -187,26 +187,42 @@ func TestRealImages(t *testing.T) {
 		p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
 		d := p.driver(t)
 		s, err := d.Run(t.Context(), root(t), c)
-		if err != nil || s.Result != "pass" || len(s.Changes)+len(s.Crashes) < 2 {
+		if err != nil || s.Result != "pass" {
 			t.Fatalf("%s %v", s.Result, err)
 		}
 		clean(t, p.fake, d)
 		want := []LogCount{{"initial", "counted", 1, 1, 0, 0, 0}, {"update", "counted", 2, 2, 1, 0, 0}, {"rollback", "counted", 3, 3, 2, 0, 0}}
 		switch c.Case {
+		case Backups:
+			checkClientTLS(t, s)
+			t.Logf("client TLS: %v", s.ClientTLS)
+		case FirstUpdate:
+			want = want[:2]
 		case Outages:
 			want[2] = LogCount{"crash in the outage", "counted", 3, 3, 1, 1, 0}
 		case Crashes:
 			want = []LogCount{want[0], {"update", "counted", 2, 2, 0, 1, 0}, {"crash of the target", "counted", 3, 3, 0, 2, 0}, {"rollback", "counted", 4, 4, 0, 3, 0}}
 		}
-		if !slices.Equal(s.Logs, want) {
+		if c.interrupt() {
+			checkFirstBackup(t, s)
+		}
+		if len(s.Changes)+len(s.Crashes) < len(want)-1 || !slices.Equal(s.Logs, want) {
 			t.Errorf("log: %+v", s.Logs)
 		}
 		for _, x := range s.Crashes {
 			t.Logf("%s: %d confirmed rows, %d kept", x.Name, x.Confirmed, x.Kept)
 		}
 		for _, x := range s.Changes {
-			if c.backups() != (x.Downtime > 0) || x.Downtime > x.Proven+1 { // The last row can be older than the command.
-				t.Errorf("%s: %.1fs without the app", x.Name, x.Downtime)
+			// A crash can stop writes before the deployment starts. Compare the actual rows.
+			if c.backups() {
+				sql := fmt.Sprintf("select extract(epoch from (min(at) filter (where started = %d) - max(at) filter (where started = %d))) from update_beats",
+					x.After.Started, x.Before.Started)
+				out, err := p.db().Exec("psql", "-XAtqc", sql)
+				if err != nil || x.Downtime <= 0 || strings.TrimSpace(out) != fmt.Sprintf("%.6f", x.Downtime) {
+					t.Errorf("%s: downtime %.6f, rows give %q, %v", x.Name, x.Downtime, out, err)
+				}
+			} else if x.Downtime != 0 {
+				t.Errorf("%s: downtime without a client", x.Name)
 			}
 			t.Logf("%s: %.1fs, downtime %.1fs\n%+v\n%+v", x.Name, x.Proven, x.Downtime, x.Before, x.After)
 		}

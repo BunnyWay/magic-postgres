@@ -56,11 +56,15 @@ const (
 	// Outages has an update during an outage of S3, and then a crash during a long one.
 	Outages = "outage"
 	// Crashes has an update and a rollback of a database that crashed, and a restart after a crash.
-	Crashes = "crash"
+	Crashes       = "crash"
+	FirstUpdate   = "first-update"
+	FirstRollback = "first-rollback"
 )
 
 // Cases has all cases.
-var Cases = []string{Plain, Backups, Outages, Crashes}
+var Cases = []string{Plain, Backups, Outages, Crashes, FirstUpdate, FirstRollback}
+
+func (s Spec) interrupt() bool { return s.Case == FirstUpdate || s.Case == FirstRollback }
 
 func (s Spec) backups() bool { return s.Case != Plain }
 
@@ -226,7 +230,10 @@ func (s Spec) settings(l *base.Ledger[Config], i Image, endpoint string) ([]byte
 		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, secretKey
 		containers[client] = object{"image": s.Initial.Name, "registry": s.Registry, "endpoints": []string{},
 			"command": []string{"tini", "--", "bash", "-c", beatScript},
-			"env":     object{"PGHOST": "localhost", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
+			"env":     object{"PGHOST": "localhost", "PGSSLMODE": "prefer", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
+	}
+	if s.interrupt() {
+		containers[database].(object)["command"] = []string{"tini", "--", "bash", "-c", pauseFirst}
 	}
 	if s.Case == Outages {
 		containers[database].(object)["command"] = outageCommand(endpoint)

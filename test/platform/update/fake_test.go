@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,7 +34,9 @@ type fakeApp struct {
 	lines          []object // The log.
 	crashed        bool     // The main program is frozen, and Postgres is dead.
 	marked, closed bool     // The mark for an outage on the volume, and S3 in this container.
-	waits          bool     // The image waits for S3 before it starts Postgres.
+	paused         bool
+	allowed        bool
+	waits          bool // The image waits for S3 before it starts Postgres.
 }
 
 func (a *fakeApp) image(container string) string { return a.Containers[container].Image }
@@ -66,6 +69,7 @@ func (a *fakeApp) say(text string) { a.lines = append(a.lines, a.line(a.Pods, te
 // start is each start of the container, in a new pod or in the same one.
 func (f *fake) start(a *fakeApp) {
 	a.starts++
+	a.paused = slices.Contains(a.Containers[database].Command, pauseFirst) && !a.allowed
 	if a.crashed {
 		a.say("LOG:  database system was not properly shut down; automatic recovery in progress")
 	}
@@ -84,7 +88,7 @@ func (f *fake) start(a *fakeApp) {
 func (f *fake) deployed(dir string, app, before *standin.App) {
 	a := f.inApp[app.ID]
 	if before == nil {
-		a = &fakeApp{App: app}
+		a = &fakeApp{App: app, wal: 3}
 		f.inApp[app.ID] = a
 		f.start(a)
 		if f.Broken("no link") {
@@ -118,11 +122,18 @@ func (f *fake) console(app *standin.App, container, script string) (string, int)
 	if f.exec != nil {
 		return f.exec(container, script)
 	}
+	if strings.Contains(script, tlsScript) && (container != client || app.Containers[client].Env["PGSSLMODE"] != "prefer") {
+		return hunter, 1
+	}
 	return f.inside(f.inApp[app.ID], script)
 }
 
 // fakeStart is the time of the start number 0. Each next one is a minute later.
 var fakeStart = time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+func fakeStarted(starts int) int64 {
+	return fakeStart.Add(time.Duration(starts) * time.Minute).UnixMicro()
+}
 
 // logs answers with the form of a real answer.
 func (f *fake) logs(app *standin.App, path string) (string, int) {
@@ -159,6 +170,28 @@ var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+
 func (f *fake) backups(a *fakeApp, script string) (string, int) {
 	out, stopped := "", f.Broken("backups stop")
 	switch is := func(s string) bool { return strings.Contains(script, s) }; {
+	case is("touch " + allowBackup):
+		a.allowed = true
+	case is(infoScript):
+		prior := "20261225-100000F"
+		if f.Broken("other base") {
+			prior = "other"
+		}
+		started := fakeStarted(a.starts) / 1e6
+		if f.Broken("stale full") {
+			started--
+		}
+		out = fmt.Sprintf(`[{"backup":[{"label":"20261225-100000F","type":"full","error":false,"timestamp":{"start":%d},"archive":{"start":"000000010000000000000001"}},
+			{"label":"20261225-100000F_20261225-100100I","prior":"%s","type":"incr","error":false}]}]`, started, prior) + "\n"
+		if f.Broken("missing full") {
+			out = `[{"backup":[]}]` + "\n"
+		}
+		if f.Broken("failed full") {
+			out = strings.Replace(out, "false", "true", 1)
+		}
+		if f.Broken("not full") {
+			out = strings.Replace(out, "full", "incr", 1)
+		}
 	case is("test-s3-is-closed"):
 		a.marked = is("touch /")
 	case is("hosts=closed"), is("hosts=normal"):
@@ -174,24 +207,31 @@ func (f *fake) backups(a *fakeApp, script string) (string, int) {
 	case is("repo-ls"):
 		out = "expected=3\nin_s3=" + map[bool]string{true: "2\n", false: "3\n"}[f.Broken("file missing")]
 	case is("pg_current_wal_insert_lsn"):
-		out = fmt.Sprintf("wal=%024X\n", a.wal)
+		out = fmt.Sprintf("wal=00000001%016X\n", a.wal)
 	case is("pg_switch_wal"):
 		a.wal++
-		out = fmt.Sprintf("wal=%024X\nswitched=true\n", a.wal)
+		out = fmt.Sprintf("wal=00000001%016X\nswitched=true\n", a.wal)
 	case is("last_archived_wal"):
 		last := a.wal
 		if stopped {
 			last--
 		}
-		out = fmt.Sprintf("archived=%024X\n", last)
+		out = fmt.Sprintf("archived=00000001%016X\n", last)
 	case is("backup now"):
 		a.asked++
 	case is("magic-postgres status"):
 		pick := func(fault, bad, good string) string {
 			return map[bool]string{true: bad, false: good}[f.Broken(fault)]
 		}
+		label := "20261225-100000F"
+		if a.asked > 0 {
+			label += fmt.Sprintf("_20261225-10%02d00I", a.asked)
+		}
 		out = "Protection    " + pick("at risk", "AT RISK. Read the lines below, and the log.", "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL.") +
-			fmt.Sprintf("\nLast backup   20261225-100000F_20261225-10%02d00I, from 2026-12-25T10:00:00Z\n", a.asked)
+			"\nLast backup   " + label + ", from 2026-12-25T10:00:00Z\n"
+		if a.paused && !f.Broken("already complete") || f.Broken("no new backup") {
+			out = "Last backup   none\n"
+		}
 		if a.asked > 0 {
 			name := a.asked - 1 + map[bool]int{false: 1}[f.Broken("old backup")]
 			out += "Your request  " + pick("backup fails", "failed at 2026-12-25T10:01:00Z. The log has the reason.",
@@ -210,6 +250,16 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 	}
 	out := ""
 	switch m := wrote.FindStringSubmatch(script); {
+	case strings.Contains(script, pausedScript):
+		out = fmt.Sprintf("state=%s\n", map[bool]string{true: "T", false: "S"}[a.paused && !f.Broken("not paused")])
+	case strings.Contains(script, tlsScript):
+		out = fmt.Sprintf("started=%d\n", fakeStarted(a.starts))
+		if f.Broken("wrong start") {
+			out = "started=1\n"
+		}
+		if !f.Broken("no TLS state") {
+			out += fmt.Sprintf("tls=%t\n", f.Broken("unexpected TLS"))
+		}
 	case strings.Contains(script, "kill -STOP"):
 		a.crashed = !f.Broken("no crash")
 		out = "killed=yes\n"
@@ -269,7 +319,7 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 			return map[bool]string{true: bad, false: good}[f.Broken(fault)]
 		}
 		out = fmt.Sprintf("container=%d\nbuild=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", fakeStart.Unix()+int64(60*starts), contentOf(running),
-			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), 1000+starts, a.rows, facts.Sum(a.run, a.rows))
+			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), fakeStarted(starts), a.rows, facts.Sum(a.run, a.rows))
 		for _, name := range facts.Extensions {
 			out += name + "=" + pick("extension version", "2.0", "1.0") + "\n"
 		}

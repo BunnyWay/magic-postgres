@@ -31,8 +31,13 @@ func (s Spec) notProven() []string {
 	}
 	list = append(list, "Load, and public access. The app in the same pod writes only two rows each second.",
 		"The app of a customer. A loop in the initial image stands in for it, and its own image never changes.",
-		"A restore from these backups, and a rollback after a restore.", "An update during a backup.")
+		"A restore from these backups, and a rollback after a restore.")
+	if !s.interrupt() {
+		list = append(list, "An update during a backup.")
+	}
 	switch s.Case {
+	case FirstUpdate:
+		return append(list, "A rollback, an outage of S3, or a crash.")
 	case Outages:
 		return append(list, "A real outage of Bunny Storage. The test closes the name of S3 only in the container of its own database.",
 			"A crash of the computer, or a lost volume. The test ends all processes of Postgres with SIGKILL.", "A volume that becomes full.")
@@ -91,6 +96,7 @@ type Summary struct {
 	Initial   string               `json:"initial"`
 	Target    string               `json:"target"`
 	Rollback  string               `json:"rollback"`
+	ClientTLS map[string]bool      `json:"client_tls,omitempty"`
 	Passed    []base.Step          `json:"passed_steps"`
 	Changes   []Change             `json:"changes"`
 	Crashes   []Crash              `json:"crashes,omitempty"`
@@ -130,7 +136,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	d.open(dir, book)
 	d.spec, d.result, d.unknownCLI = spec, &s, true
 	s = Summary{Case: spec.Case, Class: d.Class, Initial: spec.Initial.Name, Target: spec.Target.Name, Rollback: spec.Rollback, NotProven: spec.notProven()}
-	if spec.Case == Outages {
+	if spec.Case == Outages || spec.Case == FirstUpdate {
 		s.Rollback = "" // It has none.
 	}
 	err = d.Frame(ctx, time.Duration(spec.Minutes)*time.Minute, resultName, func(ctx context.Context) (err error) {
@@ -196,6 +202,11 @@ func (d *Driver) test(ctx context.Context) error {
 			if values, err = d.protected(ctx); err != nil {
 				return err
 			}
+			if d.spec.interrupt() {
+				if err = d.archiveBase(ctx, now, values); err != nil {
+					return err
+				}
+			}
 			after, err := d.lookAgain(ctx, now.Rows)
 			if err == nil && after.Started != now.Started {
 				err = base.Stop("the database started again without a request")
@@ -203,15 +214,22 @@ func (d *Driver) test(ctx context.Context) error {
 			return err
 		}}
 	}
+	started := func(stage string) error {
+		d.started(ctx, stage)
+		if d.spec.Case == Backups {
+			return d.clientTLS(ctx, stage, now.Started)
+		}
+		return nil
+	}
 	change := func(name string, to Image, during func() error) (err error) {
 		build := ""
 		if name == "rollback" {
 			build = first.Build
 		}
-		if now, err = d.change(ctx, name, to, now, build, during); err == nil {
-			d.started(ctx, name)
+		if now, err = d.change(ctx, name, to, now, build, during); err != nil {
+			return err
 		}
-		return err
+		return started(name)
 	}
 	zone := step{"Create one zone without a pull zone", func() (err error) {
 		d.endpoint, d.key, err = d.NewZone(ctx)
@@ -225,11 +243,17 @@ func (d *Driver) test(ctx context.Context) error {
 			return errors.Join(lost, err)
 		}
 		now = first
-		d.started(ctx, "initial")
-		return nil
+		return started("initial")
 	}}
 	update := step{"Update to the target", func() error { return change("update", d.spec.Target, nil) }}
 	rollback := step{"Go back to the initial image", func() error { return change("rollback", d.spec.Initial, nil) }}
+
+	paused := func(last bool) step {
+		return step{"Check the first full backup before the image change", func() (err error) {
+			values, err = d.paused(ctx, last)
+			return err
+		}}
+	}
 
 	var outage *closing
 	var last string // The last change file of the outage.
@@ -259,6 +283,11 @@ func (d *Driver) test(ctx context.Context) error {
 	case Backups:
 		steps = []step{zone, deploy, fill, protected("initial image"), update, more("with the target"), protected("target"),
 			rollback, more("after the rollback"), protected("initial image after the rollback")}
+	case FirstUpdate:
+		steps = []step{zone, deploy, fill, paused(true), update, more("with the target"), protected("target")}
+	case FirstRollback:
+		steps = []step{zone, deploy, fill, paused(false), update, more("with the target"),
+			paused(true), rollback, more("after the rollback"), protected("initial image after the rollback")}
 	case Outages:
 		steps = []step{zone, deploy, fill, protected("initial image"),
 			closeS3("initial image"), more("during the outage"),

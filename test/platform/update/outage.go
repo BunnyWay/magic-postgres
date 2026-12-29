@@ -104,26 +104,36 @@ func (o *closing) arrived(ctx context.Context, last string) (map[string]string, 
 	if _, err := o.Arrives(ctx, last); err != nil {
 		return nil, err
 	}
-	got, err := o.Repeat(ctx, "change files in S3", filesScript(o.first, last))
+	files, err := archiveFiles(ctx, o.Database, o.first, last)
 	if err != nil {
 		return nil, err
 	}
-	if n, err := strconv.Atoi(got["expected"]); err != nil || n < 1 || got["in_s3"] != got["expected"] {
-		return nil, base.Stop("CHANGE FILES OF THE OUTAGE ARE MISSING IN S3: it has " + got["in_s3"] + " of " + got["expected"])
-	}
-	return map[string]string{"first": o.first, "last": last, "files_in_s3": got["in_s3"]},
+	return map[string]string{"first": o.first, "last": last, "files_in_s3": files},
 		o.Status(ctx, "normal status without a gap", func(s string) (bool, error) {
 			return outage.CalmFiles.MatchString(s) && outage.NoGaps.MatchString(s), nil
 		})
 }
 
+func archiveFiles(ctx context.Context, db outage.Database, first, last string) (string, error) {
+	got, err := db.Repeat(ctx, "change files in S3", filesScript(first, last))
+	if err != nil {
+		return "", err
+	}
+	if n, err := strconv.Atoi(got["expected"]); err != nil || n < 1 || got["in_s3"] != got["expected"] {
+		return "", base.Stop("CHANGE FILES ARE MISSING IN S3: it has " + got["in_s3"] + " of " + got["expected"])
+	}
+	return got["in_s3"], nil
+}
+
 const currentScript = query + ` -c "select 'wal=' || pg_walfile_name(pg_current_wal_insert_lsn())"`
+
+const pgBackRest = `cd / && gosu postgres env -i "PATH=$PATH" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} pgbackrest --config=/run/magic-postgres/backup.conf`
 
 // filesScript counts the change files of a range: the numbers from Postgres, and the names
 // in S3 from the backup tool.
 func filesScript(first, last string) string {
 	return query + fmt.Sprintf(` -c "select 'expected=' || (select segment_number from pg_split_walfile_name('%[2]s')) - (select segment_number from pg_split_walfile_name('%[1]s')) + 1"; `+
-		`list=$(cd / && gosu postgres env -i "PATH=$PATH" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} pgbackrest --config=/run/magic-postgres/backup.conf repo-ls --recurse archive/main); `+
+		`list=$(`+pgBackRest+` repo-ls --recurse archive/main); `+
 		`echo "in_s3=$(grep -oE '/[0-9A-F]{24}-' <<<"$list" | tr -d /- | sort -u | awk -v a=%[1]s -v b=%[2]s '$1 "" >= a "" && $1 "" <= b "" { n++ } END { print n + 0 }')"`, first, last)
 }
 
