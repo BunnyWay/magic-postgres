@@ -80,6 +80,8 @@ var (
 type Text struct {
 	// CLI is the necessary version, and Postgres the major version of a good query.
 	CLI, Postgres string
+	// First is the first query of the README, at the prompt of psql.
+	First string
 	// Days is the default of BACKUP_DAYS.
 	Days string
 	// Config is the bunny.jsonc of the sidecar in the guide.
@@ -107,6 +109,7 @@ var (
 	replace     = regexp.MustCompile(`REPLACE_[A-Z0-9_]+`)
 	cliVersion  = regexp.MustCompile("`npm install -g @bunny.net/cli@([0-9]+\\.[0-9]+\\.[0-9]+)`")
 	goodQuery   = regexp.MustCompile(`The result includes PostgreSQL ([0-9]+)`)
+	firstQuery  = regexp.MustCompile("At the `postgres=#` prompt, try `(SELECT version\\(\\);)`")
 	defaultDays = regexp.MustCompile("(?m)^\\| `BACKUP_DAYS` \\| `([0-9]+)` \\|")
 	goodLine    = regexp.MustCompile("(?m)^\\| `([^`]+)` \\| (?:`([^`]+)`|A name and a time) \\|$")
 )
@@ -155,6 +158,7 @@ func Read(repo string) (*Text, error) {
 	}
 	t.CLI = fact(readme, "Quick start", "the install command with the version of the CLI", cliVersion)
 	t.Postgres = fact(queryPart.file, queryPart.section, "the version of a good query", goodQuery)
+	t.First = fact(readme, computerPart.section, "the first query", firstQuery)
 	t.Config = fact(guide, filesPart.section, "bunny.jsonc", configBlock)
 	t.StandaloneConfig = fact(readme, pastePart.section, "bunny.jsonc", configBlock)
 	t.Days = fact(readme, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)

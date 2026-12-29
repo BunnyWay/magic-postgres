@@ -2,7 +2,7 @@
 
 This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
 
-**State: the steps of today passed on Magic Containers in PL,** with the storage zone in DE, the image `19.0-v2.rc1`, and the CLI 0.25.1. The standalone app had two runs, and the sidecar one. A change of a command needs new runs.
+**State: the steps of today passed on Magic Containers in IT,** with the storage zone in DE, the image `19.0-v2.rc1`, and the CLI 0.25.1. The standalone app had three runs, and the sidecar two. Only the last run did the first query at the prompt. A change of a command needs new runs.
 
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
@@ -28,7 +28,7 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 
 1. "Configure the database" and "Deploy". The tool writes the image, the name, and the region into the pasted file.
 2. "Check a standalone database" from the deployment guide, in the console.
-3. "Connect", from the computer of the tool. The name `psql` starts the one of `postgres:19-trixie` with Docker.
+3. "Connect", from the computer of the tool, with the first query at the prompt. The name `psql` starts the one of `postgres:19-trixie` with Docker.
 4. The status must show that backups are off, and the tool writes a row. Guide: "Storage zone", "Turn on backups", and "Check that it works". Then the row must still be there.
 5. Guide: "A setting that is not a secret", without the approval of a restore, and "A secret" for `POSTGRES_PASSWORD`.
 
@@ -41,7 +41,7 @@ No run starts the commands of "Deploy with a template". `TestText` only compares
 
 - **It changes only these parts:** the image, the names, the region, the `REPLACE_` values, and `ADDRESS`. The text itself makes all first passwords.
 - **Files:** the `bunny.jsonc` of the README must be equal to the template with a public endpoint, without the registry, the backups, and the list of addresses. Both files of the sidecar must be equal to their template, without its comments. If not, nothing starts, and `TestText` fails.
-- **Own computer:** `own_computer` is `pass` or `fail`, and `own_computer_s` is the time from the first command to the login, or to the failure. **An image that is closed by default fails here,** after the first query. The error names the step.
+- **Own computer:** `own_computer` is `pass` or `fail`, and `own_computer_s` is the time from the first command to the answer of this query, or to the failure. **An image that is closed by default fails here,** after the first query. The error names the step.
 - **Public address:** the standalone app is open to everybody with the password for some minutes. The password is random, and the data is test data.
 - **Registry:** the README names none, so the CLI selects it. Only the sidecar proves the pull without a login.
 - **Missing secret:** the two checks of the files must show nothing, and the dry run must say `Dry run complete`. If not, the tool does not deploy.

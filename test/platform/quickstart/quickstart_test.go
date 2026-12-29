@@ -82,6 +82,7 @@ func TestChangedText(t *testing.T) {
 		{"no end of .env", guide, "\nEND\n", "\n", "the line END is missing"},
 		{"no first query", guide, "bunny apps console -- psql", "bunny apps console -- echo psql", `"Check a standalone database"`},
 		{"a different first deploy", readme, "\nbunny apps deploy\n", "\nbunny apps up\n", `does not understand "bunny apps up"`},
+		{"no first query at the prompt", readme, "try `SELECT version();`", "try a query", "the first query is missing"},
 		{"no TLS", readme, "sslmode=require", "sslmode=disable", `"Connect"`},
 		{"no version of the query", guide, "The result includes PostgreSQL 19", "Look at the query", "version of a good query is missing"},
 		{"no default of the days", readme, "| `BACKUP_DAYS` | `14` |", "| `BACKUP_DAYS` | None |", "the default of BACKUP_DAYS is missing"},
@@ -270,7 +271,7 @@ func TestPass(t *testing.T) {
 	}{
 		{side, []string{secretCheck, "grep REPLACE_ bunny.jsonc .env", "bunny apps deploy --container db", `\password app`, "bunny apps env push changed.env --container app"}},
 		{alone, []string{"bunny apps deploy", "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'", "bunny apps endpoints list",
-			`psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`, "bunny apps env push changed.env --container db", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
+			`psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"`, "SELECT version();", "bunny apps env push changed.env --container db", "bunny apps env set BACKUP_DAYS 30 --container db", "bunny apps env push changed.env --container db"}},
 	} {
 		for _, line := range c.want {
 			if !slices.Contains(c.app.Commands, line) {
@@ -621,9 +622,9 @@ func TestFailure(t *testing.T) {
 	}
 }
 
-// TestClosedImage has an image that is closed by default. Only the step for the own computer fails.
+// TestClosedImage has an image that is closed by default, or that does not answer a query. Only the step for the own computer fails.
 func TestClosedImage(t *testing.T) {
-	for mode, problem := range map[string]string{"closed": "no login from the own computer", "no address": "no public address with the port 5432"} {
+	for mode, problem := range map[string]string{"closed": "no login and first query from the own computer", "no answer": "no login and first query from the own computer", "no address": "no public address with the port 5432"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newRig(t, mode)
 			r.Templates, r.Time.Ready = []string{Standalone}, 3*time.Second
@@ -636,11 +637,11 @@ func TestClosedImage(t *testing.T) {
 				t.Errorf("got %+v", a)
 			}
 			// Without the address, nobody can prove that it is closed.
-			if want := map[string]string{"closed": "complete", "no address": "incomplete"}[mode]; s.Cleanup != want {
+			if want := map[string]string{"closed": "complete", "no answer": "complete", "no address": "incomplete"}[mode]; s.Cleanup != want {
 				t.Errorf("the cleanup is %s, and not %s", s.Cleanup, want)
 			}
 			// The live runner repeats the cleanup. This must not hide the missing proof.
-			if err := Cleanup(t.Context(), r.Config); (err == nil) != (mode == "closed") {
+			if err := Cleanup(t.Context(), r.Config); (err == nil) != (mode != "no address") {
 				t.Errorf("the second cleanup: got %v", err)
 			}
 			r.clean()
