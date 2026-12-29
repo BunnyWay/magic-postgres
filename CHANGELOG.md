@@ -4,6 +4,8 @@ Each release has the differences that you can see, and what to do before an upda
 
 ## 19.0-v2
 
+See [its README](https://github.com/BunnyWay/magic-postgres/blob/f166a9fb0cebf3ea51814597f38dde7fbf6c2f47/README.md).
+
 ### Before you update from 19.0-v1
 
 Do these steps in this order. A change of the volume, of a setting, or of the image starts a new container.
