@@ -1,10 +1,16 @@
-{"name": "basic", "gate": 3, "about": "Sidecar, outage of S3, guard of an empty volume, warning about a missing volume, volume in a wrong folder", "runs": [
+{"name": "basic", "gate": 3, "about": "Sidecar, outage of S3, guard of an empty volume, warning about a missing volume, volume in a wrong folder, TLS in the app", "runs": [
   {"name": "sidecar", "cases": ["MC-SIDECAR"], "minutes": 2, "usd": 2,
    "region_in": ["ledger.config.region"],
    "command": "{bin}/reliability run -track sidecar {common} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",
-   "expect": {"result": "pass", "class": "platform", "track": "sidecar", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
+   "expect": {"result": "pass", "class": "platform", "track": "sidecar", "tls_in_app.require": "server-has-no-tls", "tls_in_app.disable": "no-tls", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "sidecar-public-port", "cases": ["MC-SIDECAR-PUBLIC-PORT"], "minutes": 3, "usd": 2,
+   "region_in": ["ledger.config.region"],
+   "command": "{bin}/reliability run -case public-port -track sidecar {common} -minutes 45 -root {runs} {program}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "*/evidence/summary.json",
+   "expect": {"result": "pass", "class": "platform", "track": "sidecar", "case": "public-port", "tls_in_app.require": "tls", "tls_in_app.disable": "server-needs-tls", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
   {"name": "s3-outage", "cases": ["MC-S3-OUTAGE"], "minutes": 4, "usd": 2,
    "region_in": ["ledger.config.region"],
    "command": "{bin}/reliability run -track s3-outage {common} -minutes 45 -root {runs} {program}",
@@ -34,5 +40,17 @@
    "command": "{bin}/reliability run -track wrong-folder {common} -minutes 45 -root {runs} {program}",
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/summary.json",
-   "expect": {"result": "pass", "class": "platform", "track": "wrong-folder", "product_refusal": "MP207: a new volume outside the database folder", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"}
+   "expect": {"result": "pass", "class": "platform", "track": "wrong-folder", "product_refusal": "MP207: a new volume outside the database folder", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "wrong-folder-database", "cases": ["MC-VOLUME-WRONG-FOLDER-DATABASE"], "minutes": 4, "usd": 1,
+   "region_in": ["ledger.config.region"],
+   "command": "{bin}/reliability run -case database -track wrong-folder {common} -minutes 45 -root {runs} {program}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "*/evidence/summary.json",
+   "expect": {"result": "pass", "class": "platform", "track": "wrong-folder", "case": "database", "product_refusal": "MP207: a volume with a database outside the database folder", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "wrong-folder-files", "cases": ["MC-VOLUME-WRONG-FOLDER-FILES"], "minutes": 4, "usd": 1,
+   "region_in": ["ledger.config.region"],
+   "command": "{bin}/reliability run -case files -track wrong-folder {common} -minutes 45 -root {runs} {program}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "*/evidence/summary.json",
+   "expect": {"result": "pass", "class": "platform", "track": "wrong-folder", "case": "files", "product_warning": "MP206: a volume with other files outside the database folder", "ledger.config.image": "{image}", "cleanup": "complete"}, "gone": "cleanup"}
 ]}

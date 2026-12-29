@@ -1,16 +1,21 @@
 # Reliability tests on Magic Containers
 
-Seven small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
+Seven small, isolated tests, and one soak of up to 24 hours. Each run creates its own apps, and removes them. Only `sidecar` with `-case public-port` and the receivers of `soak` and `events` have a public address.
 
 **State: all tracks passed on Magic Containers.** With the image `19.0-v2.rc1`, `persistence` and `wrong-folder` passed in ES, `s3-outage` and `sidecar` in PL, and `no-volume`, `events`, and `moves` in IT. The track `soak` passed with 24 hours of load in PL. The storage zones of `s3-outage`, `events`, and `soak` were in DE, and the other five tracks had none. A new digest needs its own runs.
+
+**No live run yet:** the state of TLS in `sidecar`, and the three cases of `-case`. Their recorded examples are from the stand-in.
 
 | Track | What it does | Own resources |
 |---|---|---|
 | `persistence` | Rows stay after a restart, and after a planned stop and start, on the same volume. The image refuses a second start with `MP208`. | App |
 | `s3-outage` | Closes the name of S3 in the container of its own app. Writes continue, the status shows it, and all change files arrive later. | App, zone |
-| `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the instance are refused. No endpoint. | App with two containers |
+| `sidecar` | A second container logs in with the password. A wrong password, no password, and the address of the instance are refused. In the app, `sslmode=require` gets `server-has-no-tls`, and `sslmode=disable` gets `no-tls`. No endpoint. | App with two containers |
+| `sidecar` with `-case public-port` | The same app with the public port 5432 from its creation. In the app, `sslmode=require` gets `tls`, and `sslmode=disable` gets `server-needs-tls`. The run does not connect from outside. | App with two containers, one endpoint |
 | `no-volume` | Starts two apps with `BACKUPS=off`. Both logs show the start, `MP201`. Only the app without a volume warns with `MP206`. The app with a volume shows no `MP223`. | Two apps, one volume |
 | `wrong-folder` | Starts an app with a new volume only at `/data`. The image refuses it with `MP207`, names the folder, and creates no database. The app does not become ready. A second app also has a volume for the database. It starts, and its log has no message about a volume. | Two apps, three volumes |
+| `wrong-folder` with `-case database` | The command of the container creates a database at `/data`, and then starts the image. The image refuses it with `MP207`, and names the folder. | App, one volume |
+| `wrong-folder` with `-case files` | The same with other files. The image warns with `MP206`, names the folder, and starts with `MP201`. | App, one volume |
 | `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. The end judges the log, the samples, and the webhook. | App with 10 GB, zone, receiver with a public address |
 | `events` | Causes 21 events of the webhook, and asks each extension its question: after the installation, a crash, and a restore. Also an almost full volume, refusals, and a start without settings. Refuses a database of `postgres:19-alpine` with `MP220`. | App with two containers, zone, receiver with a public address |
 | `moves` | Changes a volume of `postgres:19-trixie` to our image. Imports from Postgres 18 and exports to 19 with `pg_dump`. Fills the volume without backups. | App with three containers |
@@ -26,6 +31,7 @@ go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 track=persistence    # or s3-outage, sidecar, no-volume, wrong-folder, events. For events and moves, add -public-registry with the ID of DockerHub Public
 
+# For a case, add it to plan and run: -case public-port to sidecar, -case database or -case files to wrong-folder.
 "$up/reliability" plan -track $track -profile default -registry REGISTRY_ID -region REGION -image $image -allowance-usd 2
 
 "$up/reliability" run -track $track -profile default -registry REGISTRY_ID -region REGION -image $image -allowance-usd 2 \
@@ -146,7 +152,7 @@ Values of the 24 hours, with the image `19.0-v2.rc1`, the app in PL, and the sto
 | Subject | State |
 |---|---|
 | Refusal of a second start (`MP208`) | `persistence` sees it, but only in the same container |
-| A volume in a wrong folder that has files or a database | `wrong-folder` has only a new volume. The tests of the image have the other cases, with recorded data of the platform. |
+| A volume in a wrong folder that has files or a database | The live cases `database` and `files` have no pass yet. `TestVolumeElsewhere` in `internal/supervisor` has them, with recorded data of the platform. |
 | Refusal with an empty volume and a backup (`MP420`) | Not in these tracks. [recoveryguard](../recoveryguard/README.md) has it. |
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
@@ -164,6 +170,7 @@ The live runs had the first four. A different answer fails the run, and then the
 4. **Two containers** with `apps deploy --container db`.
 5. **Two volumes** for one container, for `wrong-folder`. The platform permits this. The list of the volumes shows the folder of each one.
 6. **A refused app** keeps the status `progressing`, with its volume, for `wrong-folder`. The run also accepts a different status and no instance, but it fails after `active`.
+7. **A command of the container** can write to a new volume before the image starts. The cases of `wrong-folder` need this, because a deploy cannot attach a used volume.
 
 ## Facts for `soak`
 
@@ -188,4 +195,4 @@ go test -race -short ./test/platform/reliability/...           # 2 minutes, no D
 go test -run RealImage -v ./test/platform/reliability/         # 7 minutes, real image
 ```
 
-Docker never refuses a volume at `/data`. So `RealImage` attaches it below the database folder, and gets the same refusal. Only the live run proves the refusal for `/data`.
+Docker never refuses a volume at `/data`. So `RealImage` attaches it below the database folder, and gets the same refusal. Only the live run proves the refusal for `/data`. `TestRealImageDatabase` starts the command of the case `database` two times, and gets only `MP206`.

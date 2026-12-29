@@ -19,13 +19,14 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 )
 
-const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-minutes 45] [-load-minutes N]
+const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-case C] [-minutes 45] [-load-minutes N]
       Dry run: shows the names and the settings. Starts nothing.
 reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Creates the resources of one test, and removes them.
 reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Removes what a dead run left. It creates nothing.
 T is persistence, s3-outage, sidecar, soak, no-volume, wrong-folder, events, or moves. Only the soak needs -load-minutes, and only events and moves -public-registry.
+C is public-port for sidecar, and database or files for wrong-folder.
 `
 
 func main() {
@@ -47,6 +48,7 @@ func run(args []string, out, problems io.Writer) int {
 	var c reliability.Config
 	config := func() {
 		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, soak, no-volume, wrong-folder, events, or moves")
+		flags.StringVar((*string)(&c.Case), "case", "", "public-port for sidecar, and database or files for wrong-folder")
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")

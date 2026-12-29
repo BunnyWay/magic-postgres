@@ -20,47 +20,107 @@ const (
 
 var otherVolume = object{"name": otherName, "mount": otherFolder, "size": volumeGB}
 
-// volumeAt is the detail of a message that names the folder of a volume.
-var volumeAt = regexp.MustCompile(`^\[magic\] - The volume is at (.+)\.\z`)
+// The details that name the folder of a volume. The second one is for a volume that is perhaps not
+// for a database.
+var (
+	volumeAt  = regexp.MustCompile(`^\[magic\] - The volume is at (.+)\.\z`)
+	volumeCan = regexp.MustCompile(`^\[magic\] - The folder (.+) can be a volume\. The database does not use it\.\z`)
+)
+
+// The marks of a volume that the command of its container filled. The image writes neither of them.
+const (
+	hasDatabase = "VolumeHasDatabase"
+	hasFiles    = "VolumeHasFiles"
+)
+
+// fills has what a container does before the image starts, because the platform cannot attach a
+// used volume to a new app. The platform starts a refused container again, so each one can repeat.
+var fills = map[Case]string{
+	WithDatabase: `set -e; cd ` + otherFolder + `; if [ ! -e 19/docker ]; then rm -rf new; install -d -o postgres -g postgres -m 700 new; ` +
+		`gosu postgres initdb -D ` + otherFolder + `/new >/dev/null 2>&1; mkdir -p 19; mv new 19/docker; fi; ` +
+		`pg_controldata -D 19/docker | grep -q "shut down"; cd /; echo ` + hasDatabase,
+	WithFiles: `set -e; mkdir -p ` + otherFolder + `/conf; echo "key = value" >` + otherFolder + `/conf/site.conf; echo ` + hasFiles,
+}
+
+// deployOther deploys the app with a volume only at otherFolder.
+func (d *Driver) deployOther(ctx context.Context) part {
+	return part{"Deploy one private app with a volume only at " + otherFolder, func() (map[string]string, error) {
+		// The CLI can report an error, because a refused app never becomes ready. Then the app decides.
+		sent := d.deployBare(ctx)
+		if _, ok := errors.AsType[fatal](sent); ok || d.Book.Bare.State == Planned {
+			return nil, sent
+		}
+		if err := d.Until(ctx, d.Time.Ready, "volume at "+otherFolder, func() (bool, error) {
+			_, err := d.planned(ctx)
+			return true, err
+		}); err != nil {
+			return nil, errors.Join(sent, err)
+		}
+		return map[string]string{"app": d.Book.Bare.ID, "volume": d.Book.Bare.Other}, nil
+	}}
+}
+
+// refused proves the planned app, and that it is not ready.
+func (d *Driver) refused(ctx context.Context) error {
+	status, err := d.planned(ctx)
+	if err == nil && status == "active" {
+		err = stop("the app with a volume only at " + otherFolder + " is ready")
+	}
+	return err
+}
+
+// refusal wants MP207 with the folder, and no database. more are other messages of the log.
+func (d *Driver) refusal(ctx context.Context, more ...message) (map[string]string, error) {
+	only := d.onlyOther()
+	facts, err := d.messages(ctx, "refusal with the folder "+otherFolder, func(facts map[string]string) error {
+		if err := d.names(ctx, volumeAt, facts); err != nil {
+			return err
+		}
+		return d.refused(ctx)
+	}, append([]message{only.no(creates), only.no(starts), only.no(volumeMissing), only.no(volumeUnclear), only.has(wrongFolder)}, more...)...)
+	if err == nil {
+		facts["refused"] = wrongFolder
+	}
+	return facts, err
+}
+
+func (d *Driver) onlyOther() message {
+	return message{r: d.Book.Bare, fact: "only_other", app: "with a volume only at " + otherFolder}
+}
+
+// filledFolder has one app. Its volume at otherFolder has a database, or other files.
+func (d *Driver) filledFolder(ctx context.Context) error {
+	if d.Book.Config.Case == WithDatabase {
+		return d.parts(d.deployOther(ctx),
+			part{"The image refuses the volume with a database, and names its folder", func() (map[string]string, error) {
+				return d.refusal(ctx, d.onlyOther().has(hasDatabase))
+			}})
+	}
+	return d.parts(d.deployOther(ctx),
+		part{"The image warns about the volume with other files, names its folder, and starts", func() (map[string]string, error) {
+			only := d.onlyOther()
+			facts, err := d.messages(ctx, "start with a warning about "+otherFolder, func(facts map[string]string) error {
+				if err := d.names(ctx, volumeCan, facts); err != nil {
+					return err
+				}
+				status, err := d.planned(ctx)
+				if err == nil && status != "active" {
+					err = platform.Plain("the app with other files is not ready")
+				}
+				return err
+			}, only.no(wrongFolder), only.no(volumeUnclear), only.has(hasFiles), only.has(volumeMissing), only.has(starts))
+			if err == nil {
+				facts["warned"] = volumeMissing
+			}
+			return facts, err
+		}})
+}
 
 // wrongFolder has two apps with a volume at otherFolder. Only the second one also has a volume
 // for the database. A deploy cannot move or add a volume, so each app gets its volumes at once.
 func (d *Driver) wrongFolder(ctx context.Context) error {
-	refused := func() error {
-		status, err := d.planned(ctx)
-		if err == nil && status == "active" {
-			err = stop("the app with a volume only at " + otherFolder + " is ready")
-		}
-		return err
-	}
-	return d.parts(
-		part{"Deploy one private app with a volume only at " + otherFolder, func() (map[string]string, error) {
-			// The CLI can report an error, because the app never becomes ready. Then the app decides.
-			sent := d.deployBare(ctx)
-			if _, ok := errors.AsType[fatal](sent); ok || d.Book.Bare.State == Planned {
-				return nil, sent
-			}
-			if err := d.Until(ctx, d.Time.Ready, "volume at "+otherFolder, func() (bool, error) {
-				_, err := d.planned(ctx)
-				return true, err
-			}); err != nil {
-				return nil, errors.Join(sent, err)
-			}
-			return map[string]string{"app": d.Book.Bare.ID, "volume": d.Book.Bare.Other}, nil
-		}},
-		part{"The image refuses this volume, and names its folder", func() (map[string]string, error) {
-			only := message{r: d.Book.Bare, fact: "only_other", app: "with a volume only at " + otherFolder}
-			facts, err := d.messages(ctx, "refusal with the folder "+otherFolder, func(facts map[string]string) error {
-				if err := d.names(ctx, facts); err != nil {
-					return err
-				}
-				return refused()
-			}, only.no(creates), only.no(starts), only.no(volumeMissing), only.no(volumeUnclear), only.has(wrongFolder))
-			if err == nil {
-				facts["refused"] = wrongFolder
-			}
-			return facts, err
-		}},
+	return d.parts(d.deployOther(ctx),
+		part{"The image refuses this volume, and names its folder", func() (map[string]string, error) { return d.refusal(ctx) }},
 		part{"Deploy one private app with a volume for the database, and a second one at " + otherFolder, func() (map[string]string, error) {
 			err := d.deploy(ctx, "", nil)
 			os.RemoveAll(filepath.Join(d.dir, appDir))
@@ -79,29 +139,29 @@ func (d *Driver) wrongFolder(ctx context.Context) error {
 				if err := d.live(ctx); err != nil {
 					return false, err
 				}
-				return true, refused()
+				return true, d.refused(ctx)
 			})
 		}},
 	)
 }
 
 // names wants the correct folder in each line about the place of the volume.
-func (d *Driver) names(ctx context.Context, facts map[string]string) error {
+func (d *Driver) names(ctx context.Context, form *regexp.Regexp, facts map[string]string) error {
 	list, err := d.search(ctx, d.Book.Bare, "volume")
 	if err != nil {
 		return err
 	}
 	found := false
 	for _, line := range list {
-		if m := volumeAt.FindStringSubmatch(line.Text); m != nil {
+		if m := form.FindStringSubmatch(line.Text); m != nil {
 			if m[1] != otherFolder {
-				return stop("the refusal names a different folder than " + otherFolder)
+				return stop("the message names a different folder than " + otherFolder)
 			}
 			found = true
 		}
 	}
 	if !found {
-		return platform.Plain("the refusal does not name the folder " + otherFolder)
+		return platform.Plain("the message does not name the folder " + otherFolder)
 	}
 	facts["folder"] = otherFolder
 	return nil

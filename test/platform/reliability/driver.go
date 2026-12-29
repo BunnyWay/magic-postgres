@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,12 +38,17 @@ type Driver struct {
 type Summary struct {
 	Result   string `json:"result"`
 	Track    Track  `json:"track"`
+	Case     Case   `json:"case,omitzero"`
 	Class    string `json:"class"`
 	Takeover string `json:"automatic_takeover"`
 	Fencing  string `json:"fencing"`
 	// Refusal is the only refusal that a run on the platform sees.
 	Refusal string `json:"product_refusal"`
-	Passed  []Step `json:"passed_steps"`
+	// Warning is only for the case WithFiles.
+	Warning string `json:"product_warning,omitzero"`
+	// TLS has the state of a connection in the app for each sslmode. Only Sidecar has it.
+	TLS    map[string]string `json:"tls_in_app,omitzero"`
+	Passed []Step            `json:"passed_steps"`
 	// Failed is the step that ended the test. Its facts can be incomplete.
 	Failed    *Step     `json:"failed_step,omitzero"`
 	NotProven []string  `json:"not_proven"`
@@ -77,14 +83,18 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 	}
 	d.open(dir, book)
 	if err = d.Frame(ctx, time.Duration(c.Minutes)*time.Minute, "summary.json", d.test, func(end base.End) any {
-		s = Summary{Result: end.Result, Track: c.Track, Class: d.Class, Takeover: "not-implemented: a start with an empty volume refuses, and this run does not test it",
-			Fencing: "not-claimed", Refusal: "not-tested", Passed: d.Passed, Failed: d.Failed, NotProven: notProven(c.Track),
+		s = Summary{Result: end.Result, Track: c.Track, Case: c.Case, Class: d.Class, Takeover: "not-implemented: a start with an empty volume refuses, and this run does not test it",
+			Fencing: "not-claimed", Refusal: "not-tested", Passed: d.Passed, Failed: d.Failed, NotProven: notProven(c),
 			Cleanup: end.Cleanup, Problems: end.Problems, Ledger: d.Book, Ended: end.At}
 		for _, step := range d.Passed {
 			if step.Facts["refusal"] != "" {
 				s.Refusal = step.Facts["refusal"] + ": a second start in the same container"
 			} else if step.Facts["refused"] != "" {
-				s.Refusal = step.Facts["refused"] + ": a new volume outside the database folder"
+				s.Refusal = step.Facts["refused"] + map[Case]string{"": ": a new volume", WithDatabase: ": a volume with a database"}[c.Case] + " outside the database folder"
+			} else if step.Facts["warned"] != "" {
+				s.Warning = step.Facts["warned"] + ": a volume with other files outside the database folder"
+			} else if step.Facts["sslmode_require"] != "" {
+				s.TLS = map[string]string{"require": step.Facts["sslmode_require"], "disable": step.Facts["sslmode_disable"]}
 			}
 		}
 		return s
@@ -114,6 +124,9 @@ func (d *Driver) test(ctx context.Context) error {
 	case NoVolume:
 		return d.noVolume(ctx)
 	case WrongFolder:
+		if d.Book.Config.Case != "" {
+			return d.filledFolder(ctx)
+		}
 		return d.wrongFolder(ctx)
 	case Events:
 		return d.allEvents(ctx)
@@ -231,8 +244,44 @@ func (d *Driver) deploy(ctx context.Context, endpoint string, known map[string]s
 // live proves the exact app.
 func (d *Driver) live(ctx context.Context) error {
 	r := d.Book.App
-	return d.Live(ctx, r, func(r Resource) platform.Target { return target(d.Book, r) },
-		func(list []base.Volume, text []byte) ([]byte, error) { return d.elsewhere(r, list, text) })
+	want := func(r Resource) platform.Target { return target(d.Book, r) }
+	rest := func(list []base.Volume, text []byte) ([]byte, error) { return d.elsewhere(r, list, text) }
+	if d.Book.Config.Case != PublicPort {
+		return d.Live(ctx, r, want, rest)
+	}
+	if there, err := d.Find(ctx, r); err != nil || !there {
+		return errors.Join(err, platform.Plain("the app is not in the list"))
+	}
+	if err := d.onlyPort(ctx, r); err != nil {
+		return err
+	}
+	// The plan knows only private apps, so it gets an empty list after our own check.
+	return d.Exact(ctx, r, []byte("[]"), want, rest)
+}
+
+// onlyPort proves that exactly port 5432 of the database is public. The address does not matter:
+// nobody connects from outside.
+func (d *Driver) onlyPort(ctx context.Context, r *Resource) error {
+	reply, err := d.Read(ctx, platform.ListEndpoints, r)
+	if err != nil {
+		return err
+	}
+	type endpoint struct {
+		Container string `json:"container"`
+		Type      string `json:"type"`
+		Ports     string `json:"ports"`
+	}
+	var list []endpoint
+	if json.Unmarshal(reply.Out, &list) != nil || list == nil {
+		return platform.Plain("the list of the endpoints does not have the known form")
+	}
+	if len(list) == 0 {
+		return platform.Plain("the app has no endpoint yet")
+	}
+	if len(list) != 1 || list[0] != (endpoint{database, anycast, fmt.Sprintf("%d\u2192%[1]d", port)}) {
+		return stop("there is no proof that only port 5432 is public")
+	}
+	return nil
 }
 
 func (d *Driver) alive(ctx context.Context) error {

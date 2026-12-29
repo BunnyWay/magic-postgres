@@ -1,0 +1,21 @@
+{
+ "database": {
+  "": "automatic_takeover case class cleanup ended_at fencing ledger.app.kind ledger.app.name ledger.app.state ledger.bare.began ledger.bare.id ledger.bare.kind ledger.bare.name ledger.bare.other_volume ledger.bare.state ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal result track",
+  "passed_steps.Deploy one private app with a volume only at /data": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.The image refuses the volume with a database, and names its folder": "ended_at facts.folder facts.only_other_MP201 facts.only_other_MP202 facts.only_other_MP206 facts.only_other_MP207 facts.only_other_MP223 facts.only_other_VolumeHasDatabase facts.refused name seconds"
+ },
+ "files": {
+  "": "automatic_takeover case class cleanup ended_at fencing ledger.app.kind ledger.app.name ledger.app.state ledger.bare.began ledger.bare.id ledger.bare.kind ledger.bare.name ledger.bare.other_volume ledger.bare.state ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal product_warning result track",
+  "passed_steps.Deploy one private app with a volume only at /data": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.The image warns about the volume with other files, names its folder, and starts": "ended_at facts.folder facts.only_other_MP201 facts.only_other_MP206 facts.only_other_MP207 facts.only_other_MP223 facts.only_other_VolumeHasFiles facts.warned name seconds"
+ },
+ "public-port": {
+  "": "automatic_takeover case class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal result tls_in_app.disable tls_in_app.require track",
+  "passed_steps.A wrong password and no password are refused": "ended_at facts.login name seconds",
+  "passed_steps.Deploy one private app with two containers": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.Still only port 5432 is public": "ended_at facts.checked_at facts.endpoints name seconds",
+  "passed_steps.The second container logs in with the password": "ended_at facts.system_id name seconds",
+  "passed_steps.The state of TLS in the app is the planned one": "ended_at facts.sslmode_disable facts.sslmode_require name seconds",
+  "passed_steps.Write rows": "ended_at facts.rows facts.started facts.sum facts.system_id name seconds"
+ }
+}

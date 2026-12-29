@@ -35,9 +35,25 @@ const (
 // Tracks has all tests.
 var Tracks = []Track{Persistence, S3Outage, Sidecar, Soak, NoVolume, WrongFolder, Events, Moves}
 
+// Case changes one fact of a track. Without it, the track has its normal form.
+type Case string
+
+const (
+	// PublicPort opens port 5432 of Sidecar.
+	PublicPort Case = "public-port"
+	// WithDatabase and WithFiles fill the volume of WrongFolder before the image starts.
+	WithDatabase Case = "database"
+	WithFiles    Case = "files"
+)
+
+var cases = map[Case]Track{PublicPort: Sidecar, WithDatabase: WrongFolder, WithFiles: WrongFolder}
+
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
-	Track    Track  `json:"track"`
+	Track Track `json:"track"`
+	// Case is not in the ledger: other tools read its form, and the cleanup does not need it. The
+	// summary has it.
+	Case     Case   `json:"-"`
 	Profile  string `json:"profile"`
 	Image    string `json:"image"`
 	Registry string `json:"registry"`
@@ -61,6 +77,8 @@ const (
 	database     = "db"
 	client       = "app"
 	receiver     = "hook"
+	port         = 5432
+	anycast      = "anycast"
 	volumeName   = "postgres-data"
 	otherName    = "other-data" // The volume of the track wrong-folder, at otherFolder.
 	otherFolder  = "/data"
@@ -77,6 +95,8 @@ func (c Config) Check() error {
 	switch {
 	case !slices.Contains(Tracks, c.Track):
 		return platform.Plain(fmt.Sprintf("the track must be one of %v", Tracks))
+	case c.Case != "" && cases[c.Case] != c.Track:
+		return platform.Plain("the case public-port is only for the track sidecar, and the cases database and files are only for wrong-folder")
 	case c.Track == Soak && (c.Load < 1 || c.Load > maxLoad || c.Minutes <= c.Load || c.Minutes > maxSoak):
 		return platform.Plain(fmt.Sprintf("the soak needs 1 to %d minutes of load, and a longer limit for the test, up to %d minutes", maxLoad, maxSoak))
 	case c.Track != Soak && c.Load != 0:
@@ -189,7 +209,7 @@ func target(l *Ledger, r Resource) platform.Target {
 type object = map[string]any
 
 // settings returns bunny.jsonc of the database. A secret is only the name of a line in
-// .env. The list of the endpoints is always empty.
+// .env. Only the case PublicPort has an endpoint.
 func settings(l *Ledger, endpoint string) ([]byte, []string, error) {
 	c := l.Config
 	env := map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
@@ -224,6 +244,9 @@ func settings(l *Ledger, endpoint string) ([]byte, []string, error) {
 	if c.Track == WrongFolder {
 		db := containers[database].(object)
 		db["volumes"] = append(db["volumes"].([]object), otherVolume)
+	}
+	if c.Case == PublicPort {
+		containers[database].(object)["endpoints"] = []object{{"type": anycast, "name": "outside", "ssl": false, "ports": []object{{"public": port, "container": port}}}}
 	}
 	if c.Track == Sidecar {
 		// The same image stands in for the app of a customer, because its digest is
@@ -275,6 +298,6 @@ func Plan(c Config) (string, error) {
 		fmt.Fprintf(&b, "- %s %s in %s\n", r.Kind, r.Name, place)
 	}
 	fmt.Fprintf(&b, "\nLimits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
-		c.Minutes, c.Allowance, text, strings.Join(notProven(c.Track), "\n- "))
+		c.Minutes, c.Allowance, text, strings.Join(notProven(c), "\n- "))
 	return b.String(), nil
 }
