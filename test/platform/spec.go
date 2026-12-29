@@ -67,6 +67,12 @@ func (s Spec) Digest() string {
 	return ""
 }
 
+// Elsewhere tells if a complete name of an image is from a different place than PublicRepository. The
+// runs from before Docker Hub have one. For a name without a tag or a digest, it is false.
+func Elsewhere(image string) bool {
+	return pinned.MatchString(image) && !strings.HasPrefix(image, PublicRepository+":")
+}
+
 // Shown is the name that the platform shows for an image: without the host and the tag. An
 // official image of Docker Hub gets the owner library. The registry ID tells the host.
 func Shown(image string) string {

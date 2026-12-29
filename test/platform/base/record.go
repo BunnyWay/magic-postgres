@@ -234,7 +234,7 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 		return nil, damaged(dir)
 	}
 	var l Ledger[C]
-	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || !runName.MatchString(l.Run) || l.App == nil || l.Config.Check() != nil {
+	if json.Unmarshal(text, &l, json.RejectUnknownMembers(true)) != nil || !runName.MatchString(l.Run) || l.App == nil {
 		return nil, damaged(dir)
 	}
 	for _, r := range l.All() {
@@ -248,6 +248,18 @@ func read[C Setup](dir string) (*Ledger[C], error) {
 		if !r.Valid(kind) || !strings.HasPrefix(r.Name, prefix+l.Run+"-") {
 			return nil, damaged(dir)
 		}
+	}
+	if l.Config.Check() != nil {
+		// The base does not know the fields of the tool, but each tool has the image here.
+		var x struct {
+			Config struct {
+				Image string `json:"image"`
+			} `json:"config"`
+		}
+		if json.Unmarshal(text, &x) == nil && platform.Elsewhere(x.Config.Image) {
+			return nil, platform.Plain("the image of the record is not from " + platform.PublicRepository + " on Docker Hub, so this tool refuses it: " + filepath.Base(dir))
+		}
+		return nil, damaged(dir)
 	}
 	return &l, nil
 }

@@ -46,7 +46,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | `Runs` | Reads the ledgers of all runs in one root folder. After a damaged one, the others are still in the result. |
 | `Lock` | Permits one process for a folder |
 | `LockFile` | The same with a different file, for one more rule of a tool |
-| `Load` | Reads a ledger. Runs of an older build must stay readable, so the names and the form never change. |
+| `Load` | Reads a ledger. Runs of an older build must stay readable, so the names and the form never change. The only exception is [a different image](#runs-from-before-docker-hub). |
 | `Frame` | Does the test with a time limit. Then it always does the cleanup, and saves the evidence of the tool. |
 | `Step`, `Until` | One part of the test with its facts, and looks that repeat until a limit |
 | `Several` | Looks that repeat until some in a row pass. A failed one starts the count again. |
@@ -63,6 +63,7 @@ The CLI gets only `HOME`, `NO_COLOR`, and `PATH`, so it sees no API key of the c
 | A fourth open run in one root folder, of all tools together, or a folder without a readable ledger | Error. No run starts. The configuration of a different tool can have any fields. |
 | A second process for the same run | Error |
 | A ledger with an unknown field, or with a name, a kind, or an ID that the run cannot have | Error. Nothing is deleted. |
+| A ledger with [an image from before Docker Hub](#runs-from-before-docker-hub) | Error with this cause. Nothing is deleted. |
 | A secret in the evidence | The run fails, and the evidence is not saved. |
 | A secret for `.env` that not each reader reads as the same text | `Fatal`. Nothing starts. |
 | A panic, or a cleanup without a proof | The run fails. |
@@ -114,6 +115,14 @@ The drill has its own cleanup. It stops each app before the deletion, reads the 
 **A deletion without an answer is no failure** if the looks prove the end.
 
 A resource without this proof keeps the run open, and the error has its name. A run of the stand-in never uses the real CLI.
+
+### Runs from before Docker Hub
+
+The cleanup reads only a ledger with an image of `bunnyway/magic-postgres` on Docker Hub. It refuses an older run with an image from a different place, and the error names this cause. It sends no command, and changes no record.
+
+**No resource can be open there.** Each of these ledgers has `"closed": true`: an earlier cleanup proved that nothing is left. No new run can start with such an image. So the folder needs no cleanup. Keep it as evidence.
+
+A tool with its own form of the ledger does not use this check. See `Own`.
 
 ## Test account
 
