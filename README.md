@@ -31,6 +31,11 @@ The image is tested, and you can use it.
 
 See [test results and deployment limits](docs/test-results.md).
 
+## Roadmap
+
+We plan to add **read replicas** first, then **manual failover**.
+We also plan **automatic failover**. Before a replica takes over, the system must prevent the old primary from accepting writes.
+
 ## Quick start
 
 Deploy one database in Italy with a 1 GB volume and a public Anycast address. Backups are off.
