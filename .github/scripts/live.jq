@@ -5,7 +5,7 @@ def required:
     elif .minutes <= 120 then $test + "/" + .name else empty end];
 
 def check($keys):
-  split("\n") | map(split("\t")) |
+  . as $record | split("\n") | map(split("\t")) |
   if .[0] != ["run","commit","digest","result","gone"] then error("header") else .[1:] end |
   map(.[0]) as $names |
   if ($keys | length == 0 or length != (unique | length)) or
@@ -16,6 +16,7 @@ def check($keys):
   elif any(.[]; .[2] != $digest) then "digest"
   elif any(.[]; .[3] != "pass") then "failed"
   elif any(.[]; .[4] | IN("evidence","cleanup") | not) then "cleanup"
+  elif $pinned != "" and $record != $pinned then "changed"
   else "pass" end;
 
 required as $keys |

@@ -1,5 +1,5 @@
 # Gives a tested digest on Docker Hub its fixed release tag, and then the moving tag of
-# the major version. After that, it writes the page on Docker Hub. It builds nothing.
+# the major version. Then it publishes the Docker Hub page and the GitHub Release.
 # Only a person can start it, only from main, and only after the repository is public.
 # Read docs/maintainers/publishing.md first.
 name: Release
@@ -35,17 +35,20 @@ jobs:
     permissions:
       contents: read
       statuses: read # To read the result of the full suite.
+    outputs:
+      notes: ${{ steps.check.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Only the README and the short text come from the commit of the image.
+      # Only the changelog, README and short text come from the commit of the image.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
           path: source
           persist-credentials: false
-      - run: bash .github/scripts/release-check.sh
+      - id: check
+        run: bash .github/scripts/release-check.sh
         env:
           COMMIT: ${{ inputs.commit }}
           DIGEST: ${{ inputs.digest }}
@@ -53,7 +56,7 @@ jobs:
           SOURCE: source
           GH_TOKEN: ${{ github.token }}
 
-  # The only job that can write. It does not run the image.
+  # Only this job can write image tags. It does not run the image.
   tag:
     name: Tag
     needs: check
@@ -123,3 +126,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  github-release:
+    name: GitHub Release
+    needs: [check, verify]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/release-github.sh
+        env:
+          COMMIT: ${{ inputs.commit }}
+          DIGEST: ${{ inputs.digest }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ needs.check.outputs.notes }}
+          GH_TOKEN: ${{ github.token }}

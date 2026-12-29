@@ -16,6 +16,9 @@ The tag of an image is `<postgres version>-v<number>`.
 
 The examples show the form. They are not a list of releases.
 
+From v3, each [GitHub Release](publishing.md#github-release) uses the fixed image tag as its Git tag.
+The Git tag identifies the source commit. The release notes give the digest and link to Docker Hub.
+
 - **The number of a release increases by one for each release.** It does not depend on the version of PostgreSQL.
 - **The number of a candidate starts at 1 for each release.** It continues if the version of PostgreSQL changes before the release.
 - **A release is its last candidate, after all tests passed.** The same digest gets the tag without `.rc`. Nothing is built again.
