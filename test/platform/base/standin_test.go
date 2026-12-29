@@ -1,6 +1,9 @@
 package base_test
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +70,32 @@ func TestExact(t *testing.T) {
 		if err == nil && (app.Volume != "v" || app.Pod != account.Apps[1].Pod()) {
 			t.Errorf("%s: %+v", what, app)
 		}
+	}
+}
+
+// TestNewPod gives new settings a new pod. A new endpoint keeps the pod, as in a live run.
+func TestNewPod(t *testing.T) {
+	account := standin.New()
+	account.Deployed = func(string, *standin.App, *standin.App) {}
+	app := &standin.App{ID: "SIM1", Name: "app", Pods: 1, Containers: map[string]standin.Container{"db": {Env: map[string]string{"OLD": "stays"}}}}
+	account.Apps = append(account.Apps, app)
+	file := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(file, []byte("PLAIN=a=b\nKEY=\"one\ntwo\n\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		command         string
+		pods, endpoints int
+	}{
+		{"apps endpoints add --id SIM1 --container db --type anycast --public-port 5432 --container-port 5432", 1, 1},
+		{"apps env push " + file + " --id SIM1 --container db", 2, 1},
+		{"apps endpoints remove endpoint-1 --id SIM1", 2, 0},
+	} {
+		if reply, err := account.Run(t.Context(), "", strings.Fields(x.command)); err != nil || reply.Code != 0 || app.Pods != x.pods || len(app.Endpoints) != x.endpoints {
+			t.Errorf("%s: %v, code %d, pod %d, endpoints %v", x.command, err, reply.Code, app.Pods, app.Endpoints)
+		}
+	}
+	if env := app.Containers["db"].Env; !maps.Equal(env, map[string]string{"OLD": "stays", "PLAIN": "a=b", "KEY": "one\ntwo\n"}) {
+		t.Errorf("%q", env)
 	}
 }

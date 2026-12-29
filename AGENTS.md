@@ -40,9 +40,18 @@ Magic Postgres is a container image with one PostgreSQL database for bunny.net M
 | `test/scale` | Backup and restore of a large database | `test/scale/README.md` |
 | `test/tuning` | Compares limits for the change files. It measures only. | `test/tuning/README.md` |
 | `test/manualrestore` | A restore by hand with a script, and the commands of `docs/restore-backup-to-your-own-server.md`. Its folder `host` has the live tool `drill`, also for the big restore by the image. | `test/manualrestore/host/README.md` |
-| `test/platform` | All live tests on Magic Containers | `test/platform/README.md` |
+| `test/platform` | All live tests on Magic Containers. The next rows have its tools. | `test/platform/README.md` |
+| `test/platform/live` | The list of the live tests, and the command that starts the tools | `test/platform/live/list.go` |
+| `test/platform/quickstart` | Quick start from the text of the README, also from the own computer, the sidecar from the guide, and the default days of the backups | `test/platform/quickstart/README.md` |
+| `test/platform/reliability` | Restart, sidecar, outage of S3, missing volume, volume in a wrong folder, events, extensions, data moves, and soak | `test/platform/reliability/README.md` |
+| `test/platform/recoveryguard` | Guard of an empty volume. Its command `nativestart`: the same guard at the start by the platform, the restore by the image, the write load, and the deletion of old backups | `test/platform/recoveryguard/README.md`, and `test/platform/recoveryguard/NATIVE.md` for `nativestart` |
+| `test/platform/update` | Update and rollback, also after a crash and during an outage of S3 | `test/platform/update/README.md` |
+| `test/platform/rpo` | Crash, and the rows that it loses | `test/platform/rpo/README.md` |
+| `test/platform/tls` | Access from outside, and the automatic certificate | `test/platform/tls/README.md` |
+| `test/platform/retention` | Deletion of old backups | `test/platform/retention/README.md` |
+| `test/platform/base`, `test/platform/checks` | No test of its own on the platform: the common base of the tools, and the checks that they share. The next table has the parts. | `test/platform/base/README.md` |
 
-**A new live test:** read [Add a test](test/platform/README.md#add-a-test) first. Each test is one file in `test/platform/live/tests`, and starts an existing tool. The README of each tool has its rules and its local tests. A restore on Magic Containers is in `test/platform/recoveryguard/NATIVE.md`.
+**A new live test:** read [Add a test](test/platform/README.md#add-a-test) first. Each test is one file in `test/platform/live/tests`, and starts the tool of its subject in the table above. The README of each tool has its rules and its local tests. A restore on Magic Containers is in `test/platform/recoveryguard/NATIVE.md`.
 
 The live tools share these parts. Use them, and do not write a copy:
 

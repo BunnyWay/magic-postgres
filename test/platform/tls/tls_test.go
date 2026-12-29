@@ -21,6 +21,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -152,7 +153,7 @@ func helper(t *testing.T, f *fake, d *Driver, source string, change func(*witnes
 // and that no command changed a foreign app.
 func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	all := strings.Join(f.calls, "\n")
+	all := strings.Join(f.Calls, "\n")
 	filepath.WalkDir(d.Dir, func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
 			text, _ := os.ReadFile(path)
@@ -172,14 +173,14 @@ func safe(t *testing.T, f *fake, d *Driver) {
 
 func clean(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
-	if len(f.apps) != 1 || f.apps[0].id != "foreign1" || len(f.apps[0].endpoints) != 1 {
-		t.Errorf("left: %d apps", len(f.apps))
+	if own, foreign := f.Left(); len(own)+len(foreign) > 0 {
+		t.Errorf("still there: %q, and gone: %q", own, foreign)
 	}
 	if l, err := base.Load[Config](d.Dir); err != nil || !l.Closed {
 		t.Errorf("the ledger is open: %v", err)
 	}
-	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
-		t.Errorf("an app was deployed in %s", f.regions[i])
+	if i := slices.IndexFunc(f.Regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
+		t.Errorf("an app was deployed in %s", f.Regions[i])
 	}
 	safe(t, f, d)
 }
@@ -193,8 +194,8 @@ func TestSetting(t *testing.T) {
 	for _, region := range []base.Place{"", "DE", s.Region} {
 		s.Region = region
 		_, err := driver(f).Run(t.Context(), dir, s)
-		if made, _ := os.ReadDir(dir); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") || len(made)+len(f.calls) > 0 {
-			t.Errorf("%q: %v, made %v, commands %q", region, err, made, f.calls)
+		if made, _ := os.ReadDir(dir); err == nil || !strings.Contains(err.Error(), "must be one of [XA]") || len(made)+len(f.Calls) > 0 {
+			t.Errorf("%q: %v, made %v, commands %q", region, err, made, f.Calls)
 		}
 	}
 	s.Region = "XA"
@@ -230,13 +231,13 @@ func TestPass(t *testing.T) {
 
 	// The order: private proofs, one endpoint, then its removal before the app.
 	place := func(part string) int {
-		return slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, part) })
+		return slices.IndexFunc(f.Calls, func(c string) bool { return strings.HasPrefix(c, part) })
 	}
 	order := []int{place("apps deploy"), place("apps console"), place("apps endpoints add"), place("apps endpoints remove"), place("apps undeploy"), place("apps delete")}
 	if !slices.IsSorted(order) || order[0] < 0 {
 		t.Errorf("order %v", order)
 	}
-	if n := strings.Count(strings.Join(f.calls, "\n"), "endpoints add"); n != 1 {
+	if n := strings.Count(strings.Join(f.Calls, "\n"), "endpoints add"); n != 1 {
 		t.Errorf("%d endpoints", n)
 	}
 	var back Summary
@@ -339,14 +340,14 @@ func TestFaults(t *testing.T) {
 	} {
 		t.Run(x.fault, func(t *testing.T) {
 			f := newFake()
-			f.fault = x.fault
+			f.Fault = x.fault
 			d := driver(f)
 			helper(t, f, d, second, nil)
 			s, err := d.Run(t.Context(), root(t), spec(t))
 			if err == nil || !strings.Contains(err.Error(), x.want) || s.Result != Fail || s.Endpoint != x.end || s.Denial == "proven" {
 				t.Fatalf("%s %q %v", s.Result, s.Endpoint, err)
 			}
-			if opened := strings.Contains(strings.Join(f.calls, "\n"), "endpoints add"); opened == x.private {
+			if opened := strings.Contains(strings.Join(f.Calls, "\n"), "endpoints add"); opened == x.private {
 				t.Errorf("the run opened the port: %v", opened)
 			}
 			// Without the correct server, the password must stay here.
@@ -372,7 +373,7 @@ func TestOwnFaults(t *testing.T) {
 	} {
 		t.Run(fault, func(t *testing.T) {
 			f := newFake()
-			f.fault = fault
+			f.Fault = fault
 			d := driver(f)
 			helper(t, f, d, second, nil)
 			s, err := d.Run(t.Context(), root(t), spec(t))
@@ -387,7 +388,7 @@ func TestOwnFaults(t *testing.T) {
 func TestCleanupFaults(t *testing.T) {
 	t.Run("endpoint goes with the app", func(t *testing.T) {
 		f := newFake()
-		f.fault = "endpoint stays"
+		f.Fault = "endpoint stays"
 		d := driver(f)
 		helper(t, f, d, second, nil)
 		s, err := d.Run(t.Context(), root(t), spec(t))
@@ -398,7 +399,7 @@ func TestCleanupFaults(t *testing.T) {
 	})
 	t.Run("app vanishes", func(t *testing.T) {
 		f := newFake()
-		f.fault = "app vanishes"
+		f.Fault = "app vanishes"
 		d := driver(f)
 		helper(t, f, d, second, nil)
 		s, err := d.Run(t.Context(), root(t), spec(t))
@@ -406,7 +407,7 @@ func TestCleanupFaults(t *testing.T) {
 			t.Fatalf("%+v %v", s, err)
 		}
 		// The 404 ends the wait after one failed list.
-		after := f.calls[slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "apps endpoints remove") }):]
+		after := f.Calls[slices.IndexFunc(f.Calls, func(c string) bool { return strings.HasPrefix(c, "apps endpoints remove") }):]
 		if n := strings.Count(strings.Join(after, "\n"), "endpoints list"); n != 1 {
 			t.Errorf("%d lists", n)
 		}
@@ -414,7 +415,7 @@ func TestCleanupFaults(t *testing.T) {
 	})
 	t.Run("app vanishes, other 404", func(t *testing.T) {
 		f := newFake()
-		f.fault = "app vanishes, other 404"
+		f.Fault = "app vanishes, other 404"
 		d := driver(f)
 		helper(t, f, d, second, nil)
 		s, err := d.Run(t.Context(), root(t), spec(t))
@@ -425,25 +426,25 @@ func TestCleanupFaults(t *testing.T) {
 	})
 	t.Run("old simulated form", func(t *testing.T) {
 		f := newFake()
-		f.fault = "old simulated form"
+		f.Fault = "old simulated form"
 		d := driver(f)
 		s, err := d.Run(t.Context(), root(t), spec(t))
 		// Without an ID nobody removes the endpoint, so it goes with the app.
 		if err == nil || !strings.Contains(err.Error(), "form of the CLI") || s.Result != Fail || s.Cleanup != "incomplete" ||
-			strings.Contains(strings.Join(f.calls, "\n"), "endpoints remove") {
+			strings.Contains(strings.Join(f.Calls, "\n"), "endpoints remove") {
 			t.Fatalf("%+v %v", s, err)
 		}
 		clean(t, f, d)
 	})
 	t.Run("other volume", func(t *testing.T) {
 		f := newFake()
-		f.fault = "other volume"
+		f.Fault = "other volume"
 		d := driver(f)
 		helper(t, f, d, second, nil)
 		s, err := d.Run(t.Context(), root(t), spec(t))
 		// The endpoint goes, but nobody deletes a volume that the run does not know.
 		if err == nil || !strings.Contains(err.Error(), "not planned, so nothing is changed") || s.Cleanup != "incomplete" ||
-			s.Endpoint != endRemoved || len(f.apps[1].endpoints) > 0 {
+			s.Endpoint != endRemoved || len(f.find(database).Endpoints) > 0 {
 			t.Fatalf("%+v %v", s, err)
 		}
 		safe(t, f, d)
@@ -451,7 +452,7 @@ func TestCleanupFaults(t *testing.T) {
 	for fault, want := range map[string]string{"address stays": "public address is closed", "network is down": "public address is closed", "app stays": "NOT REMOVED"} {
 		t.Run(fault, func(t *testing.T) {
 			f := newFake()
-			f.fault = fault
+			f.Fault = fault
 			d := driver(f)
 			helper(t, f, d, second, nil)
 			s, err := d.Run(t.Context(), root(t), spec(t))
@@ -459,7 +460,7 @@ func TestCleanupFaults(t *testing.T) {
 				t.Fatalf("%+v %v", s, err)
 			}
 			// A new process ends it after the problem is gone.
-			f.fault = ""
+			f.Fault = ""
 			again := driver(f)
 			if err := again.Cleanup(t.Context(), d.Dir); err != nil {
 				t.Fatal(err)
@@ -478,14 +479,14 @@ func TestLostAnswers(t *testing.T) {
 		creates := lose == "apps deploy" || lose == "endpoints add"
 		t.Run(lose, func(t *testing.T) {
 			f := newFake()
-			f.lose = lose
+			f.Lose = lose
 			d := driver(f)
 			helper(t, f, d, second, nil)
 			_, err := d.Run(t.Context(), root(t), spec(t))
 			if (err == nil) == creates {
 				t.Fatal(err)
 			}
-			if creates && strings.Count(strings.Join(f.calls, "\n"), lose) != 1 {
+			if creates && strings.Count(strings.Join(f.Calls, "\n"), lose) != 1 {
 				t.Error("the command was sent again")
 			}
 			clean(t, f, d)
@@ -499,7 +500,7 @@ func TestStop(t *testing.T) {
 		t.Run(at, func(t *testing.T) {
 			f := newFake()
 			ctx, cancel := context.WithCancel(t.Context())
-			f.hook = func(call string) {
+			f.Hook = func(call string) {
 				if strings.Contains(call, at) {
 					cancel()
 				}
@@ -518,7 +519,7 @@ func TestStop(t *testing.T) {
 func TestLogsNeverDecide(t *testing.T) {
 	for fault, want := range map[string]string{"log form": "unknown form", "log error": "no answer", "log silent": "unclear"} {
 		f := newFake()
-		f.fault = fault
+		f.Fault = fault
 		d := driver(f)
 		helper(t, f, d, second, nil)
 		s, err := d.Run(t.Context(), root(t), spec(t))
@@ -568,7 +569,7 @@ func TestCheck(t *testing.T) {
 		s := good
 		x.change(&s)
 		f := newFake()
-		if _, err := driver(f).Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), x.want) || len(f.calls) > 0 {
+		if _, err := driver(f).Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), x.want) || len(f.Calls) > 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -684,8 +685,8 @@ func TestWitnessAnswer(t *testing.T) {
 	} {
 		t.Run(what, func(t *testing.T) {
 			f := newFake()
-			f.apps = append(f.apps, &fakeApp{id: "SIM1", allow: first, endpoints: []string{"endpoint-1"},
-				secrets: map[string]string{"SECRET_TLS_CERTIFICATE": p.certificate, "SECRET_TLS_KEY": p.key}})
+			f.add(&fakeApp{App: &standin.App{ID: "SIM1", Containers: map[string]standin.Container{database: {}}, Endpoints: []object{{"id": "endpoint-1"}}},
+				allow: first, certificate: p.certificate, key: p.key})
 			a, err := witness.Try(t.Context(), f.dial(x.source), witness.Request{Run: "00000001", Address: public + ":5432", Name: name, CA: p.ca, Print: x.print, Ends: time.Now().Add(time.Minute)}, "")
 			if err != nil || a.Encrypted != x.encrypted || a.Plain != NeedsTLS || a.Seen != x.seen {
 				t.Errorf("%+v %v", a, err)

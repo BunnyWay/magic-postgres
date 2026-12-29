@@ -121,13 +121,13 @@ A resource without this proof keeps the run open, and the error has its name. A 
 
 | The account has | The tool adds |
 |---|---|
-| Version, lists, creation, deletion, the 404 answers, volumes, the stop, the restart, a new setting, and the file with the ID of the app | `Deployed`: what starts in the containers after a deployment, a restart, or a new setting. `Ended`: what stops before it, or at a stop. |
+| Version, lists, creation, deletion, the 404 answers, volumes, the stop, the restart, new settings, a new endpoint and its removal, and the file with the ID of the app | `Deployed`: what starts in the containers after a deployment, a restart, or a new setting. It also gives a new endpoint its address. `Ended`: what stops before it, or at a stop. |
 | One foreign app and one foreign zone. `Left` finds them if they are gone. | `Console` and `Logs`: the answers of the containers |
 | `Faults`: the list of the common faults | Its own faults, with `Fault`, `At`, and `Broken` |
 | Fields in `App` for an app that is not usual: its status, no instance, other regions, and endpoints | Their values, in `Deployed` |
 | `Calls`: all commands. `Hook` gets each one before its effect. `Lose` drops one answer. | The expected results |
 
-**Each tool with this account gives the complete list to its good run, with `Each`.** A table of the tool has the expected result of each row, or the reason why the row does not apply. A missing row fails the test, so a new row reaches all tools. A passed run must also show the fault, for example with one more command. `TestCommonFaults` of [`update`](../update) is an example. The ones of [`recoveryguard`](../recoveryguard) and [`reliability`](../reliability) have several kinds of runs.
+**Each tool with this account gives the complete list to its good run, with `Each`.** A table of the tool has the expected result of each row, or the reason why the row does not apply. A missing row fails the test, so a new row reaches all tools. A passed run must also show the fault, for example with one more command. `TestCommonFaults` of [`update`](../update) is an example. The ones of [`recoveryguard`](../recoveryguard), [`reliability`](../reliability), and [`tls`](../tls) have several kinds of runs.
 
 A test of the tool plants the rows with `Own`: the stop at each command, the end like SIGKILL, and too many open runs.
 
@@ -147,11 +147,11 @@ done
 | `quickstart` | 8,304 | 8,304 | 2,325 | 2,341 | 4,042 | 4,062 | 4,194 | 4,176 | 4,228 | 4,287 | 4,323 |
 | `rpo` | 11,586 | 11,680 | 9,113 | 10,212 | 11,014 | 11,037 | 11,188 | 11,155 | 11,207 | 10,926 | 10,960 |
 | `manualrestore/host` | 12,767 | 12,861 | 10,294 | 11,405 | 12,236 | 12,259 | 12,409 | 12,381 | 12,433 | 12,152 | 12,197 |
-| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 | 5,520 | 5,579 | 5,594 |
+| `retention` | 14,571 | 14,665 | 12,098 | 13,197 | 13,999 | 5,371 | 5,495 | 5,468 | 5,520 | 5,579 | 5,596 |
 | `reliability` | 16,911 | 17,005 | 14,438 | 10,336 | 10,402 | 10,422 | 10,507 | 10,454 | 10,488 | 10,547 | 10,559 |
 | `update` | 18,655 | 18,749 | 16,173 | 16,623 | 17,425 | 17,448 | 4,406 | 4,335 | 4,387 | 4,446 | 4,461 |
 | `tls` | 21,689 | 21,783 | 19,216 | 19,666 | 20,468 | 20,695 | 20,813 | 20,790 | 20,824 | 20,542 | 7,278 |
-| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 | 11,481 | 11,540 | 11,576 |
+| `recoveryguard` | 24,638 | 24,732 | 22,156 | 22,606 | 23,408 | 23,490 | 23,600 | 11,440 | 11,481 | 11,540 | 11,578 |
 
 The base is now larger, so a tool with its own copy of these parts loads more. The numbers get smaller when a tool drops its copy, or stops the import of a different tool. `quickstart` never used a different tool, so for it the base only adds lines. Its own code is smaller. `retention` no longer loads the drill. `update` no longer loads the drill, `reliability`, and `rpo`. `recoveryguard` no longer loads the drill, `reliability`, `retention`, and `update`. `tls` no longer loads the drill and `reliability`.
 

@@ -206,17 +206,7 @@ No other file needs a change. To remove or rename a run, change `TestList` too. 
 
 ## Tools
 
-| Folder | Runs of the list |
-|---|---|
-| [reliability](reliability/README.md) | Restart, sidecar, outage of S3, missing volume, volume in a wrong folder, events, extensions, data moves, and soak |
-| [recoveryguard](recoveryguard/README.md) | Guard of an empty volume |
-| [nativestart](recoveryguard/NATIVE.md) | The same guard at the start by the platform, the restore by the image, the write load, and the deletion of old backups |
-| [update](update/README.md) | Update and rollback, also after a crash and during an outage of S3 |
-| [rpo](rpo/README.md) | Crash |
-| [tls](tls/README.md) | Access from outside, and the automatic certificate |
-| [retention](retention/README.md) | Deletion of old backups |
-| [quickstart](quickstart/README.md) | Quick start from the text of the README, also from the own computer, the sidecar from the guide, and the default days of the backups |
-| [drill](../manualrestore/host/README.md) | Backup and restore with the test helper |
+The [map of the test tools](../../AGENTS.md#test-tools) shows what each tool tests, and its first file to read.
 
 All use the image rule of this package. Each has a small limit for its own run, and a limit for the time. The time limits stop a run that hangs, so its resources do not stay. Their READMEs show what passed live. A pass counts only for its own image.
 

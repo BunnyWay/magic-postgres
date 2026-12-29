@@ -19,6 +19,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -120,6 +121,7 @@ func (l *local) deploy(dir string) {
 	if err := json.Unmarshal(settings, &file); err != nil {
 		l.Error(err)
 	}
+	values := standin.ReadEnv(string(secrets))
 	for name, c := range file.App.Containers {
 		a := &localApp{id: fmt.Sprintf("local%d", len(l.apps)+1), name: file.App.Name, region: file.App.Regions[0], container: name, image: c.Image, registry: c.Registry, args: c.Command,
 			address: fmt.Sprintf("%s.%d", strings.TrimPrefix(l.subnet, "magic-test-"), len(l.apps)+10), env: map[string]string{}}
@@ -127,11 +129,9 @@ func (l *local) deploy(dir string) {
 		for _, p := range c.Endpoints[0].Ports {
 			a.ports = append(a.ports, p.Public)
 		}
-		for _, m := range secretLine.FindAllStringSubmatch(string(secrets), -1) {
-			for k, v := range a.env {
-				if v == m[1] {
-					a.env[k] = m[2] + m[3]
-				}
+		for k, v := range a.env {
+			if secret, ok := values[v]; ok {
+				a.env[k] = secret
 			}
 		}
 		if name == database {

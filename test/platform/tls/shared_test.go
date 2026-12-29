@@ -79,7 +79,7 @@ func TestSharedChecks(t *testing.T) {
 			d := driver(f)
 			looks := 0
 			d.CLI = altered{f, func(call, out string) string {
-				deployed := strings.Contains(strings.Join(f.calls, "\n"), "apps deploy")
+				deployed := strings.Contains(strings.Join(f.Calls, "\n"), "apps deploy")
 				if x.what == "the ID has a different name" && deployed && strings.HasPrefix(call, "apps list") {
 					if looks++; looks == 1 { // The run must learn the ID first.
 						return out
@@ -92,11 +92,11 @@ func TestSharedChecks(t *testing.T) {
 				t.Fatalf("%+v %v", s, err)
 			}
 			for _, never := range strings.Split(x.never, ", ") {
-				if strings.Contains(strings.Join(f.calls, "\n"), never) {
+				if strings.Contains(strings.Join(f.Calls, "\n"), never) {
 					t.Errorf("the run sent %q", never)
 				}
 			}
-			if stays := len(f.apps) > 1; stays != x.stays || x.stays && s.Cleanup != "incomplete" {
+			if stays := len(f.inApp) > 0 && f.find(database) != nil; stays != x.stays || x.stays && s.Cleanup != "incomplete" {
 				t.Errorf("the app stays: %v, cleanup %q", stays, s.Cleanup)
 			}
 			safe(t, f, d)
@@ -120,8 +120,8 @@ func TestSharedRoot(t *testing.T) {
 	}
 	for dir, want := range map[string]string{full: "3 runs are open in this folder", unknown: "missing or damaged: 00000001", open: "needs the mode 700"} {
 		f := newFake()
-		if _, err := driver(f).Run(t.Context(), dir, s); err == nil || !strings.Contains(err.Error(), want) || len(f.calls) > 0 {
-			t.Errorf("%v, commands %q", err, f.calls)
+		if _, err := driver(f).Run(t.Context(), dir, s); err == nil || !strings.Contains(err.Error(), want) || len(f.Calls) > 0 {
+			t.Errorf("%v, commands %q", err, f.Calls)
 		}
 	}
 }
@@ -142,7 +142,7 @@ func TestSharedCleanup(t *testing.T) {
 		if err := os.CopyFS(dead, os.DirFS(parent)); err != nil {
 			t.Error(err)
 		}
-		dir, sent := filepath.Join(dead, d.Book.Run), len(f.calls)
+		dir, sent := filepath.Join(dead, d.Book.Run), len(f.Calls)
 		other := driver(f)
 		other.Class = "other"
 		if err := other.Cleanup(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "must stay apart") {
@@ -151,7 +151,7 @@ func TestSharedCleanup(t *testing.T) {
 		if err := driver(f).Cleanup(t.Context(), d.Book.Run); err == nil || !strings.Contains(err.Error(), "absolute path") {
 			t.Errorf("no absolute path: %v", err)
 		}
-		if n := len(f.calls) - sent; n > 0 {
+		if n := len(f.Calls) - sent; n > 0 {
 			t.Errorf("%d commands after a refusal", n)
 		}
 		next := driver(f)
@@ -206,12 +206,12 @@ func TestChangedLedger(t *testing.T) {
 			}
 			f, s := newFake(), spec(t)
 			d := driver(f)
-			if err := d.Cleanup(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "missing or damaged: "+run) || len(f.calls) > 0 {
-				t.Errorf("cleanup: %v, commands %q", err, f.calls)
+			if err := d.Cleanup(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "missing or damaged: "+run) || len(f.Calls) > 0 {
+				t.Errorf("cleanup: %v, commands %q", err, f.Calls)
 			}
 			d.Case = Long
-			if _, err := d.Run(t.Context(), parent, s); err == nil || !strings.Contains(err.Error(), "missing or damaged: "+run) || len(f.calls) > 0 {
-				t.Errorf("production-renewal: %v, commands %q", err, f.calls)
+			if _, err := d.Run(t.Context(), parent, s); err == nil || !strings.Contains(err.Error(), "missing or damaged: "+run) || len(f.Calls) > 0 {
+				t.Errorf("production-renewal: %v, commands %q", err, f.Calls)
 			}
 		})
 	}
@@ -260,7 +260,7 @@ func TestDamagedAtCleanup(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "missing or damaged") || got.Result != Fail || got.Cleanup != "incomplete" || got.Ledger == nil || got.Ledger.App.ID == "" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if strings.Contains(strings.Join(f.calls, "\n"), "apps delete") {
+	if strings.Contains(strings.Join(f.Calls, "\n"), "apps delete") {
 		t.Error("the cleanup deleted an app without a record")
 	}
 	safe(t, f, d)

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -99,11 +100,13 @@ type acmeFake struct {
 	door   bool
 	// more has other lines of the log.
 	more []string
-	// unlisted permits an app without ALLOWED_IPS.
-	unlisted bool
+	// production permits an app that asks the production directory of Let's Encrypt, and unlisted one
+	// without ALLOWED_IPS.
+	production, unlisted bool
 }
 
-func (f *acmeFake) app() *fakeApp { return f.apps[len(f.apps)-1] }
+// app is the app with the database, or nil.
+func (f *acmeFake) app() *fakeApp { return f.find(database) }
 
 // at is the text of a time in the container.
 func at(n int) string {
@@ -117,37 +120,37 @@ func at(n int) string {
 func (f *acmeFake) begin(n int) { f.started, f.app().started = n, at(n) }
 
 func (f *acmeFake) use(certificate, key string) {
-	f.app().secrets["SECRET_TLS_CERTIFICATE"], f.app().secrets["SECRET_TLS_KEY"] = certificate, key
+	f.app().certificate, f.app().key = certificate, key
 }
 
 // start is a new start of the container with the settings of the app.
 func (f *acmeFake) start() {
 	a := f.app()
-	if directory := a.env["ACME_DIRECTORY"]; !f.production && strings.Contains(a.ports, "80\u219280") && (directory == "" || strings.HasPrefix(directory, "https://acme-v02.")) {
+	if directory := a.env()["ACME_DIRECTORY"]; !f.production && strings.Contains(a.ports, "80\u219280") && (directory == "" || strings.HasPrefix(directory, "https://acme-v02.")) {
 		f.t.Error("the app starts with the production directory")
 	}
 	f.clock++
 	f.begin(f.clock)
-	f.asks = f.issued == 0 && strings.Contains(a.ports, "80\u219280") && a.env["ACME_DIRECTORY"] != noDirectory
-	list, listed := a.env["ALLOWED_IPS"]
+	f.asks = f.issued == 0 && strings.Contains(a.ports, "80\u219280") && a.env()["ACME_DIRECTORY"] != noDirectory
+	list, listed := a.env()["ALLOWED_IPS"]
 	if !listed && !f.unlisted {
 		f.t.Error("the app starts without a list, so it is open to everybody")
 	}
-	if list == "" && f.fault != "closed by default" {
+	if list == "" && f.Fault != "closed by default" {
 		list = everybody
 	}
-	if a.allow = list; f.fault == "closed before" && f.asks {
+	if a.allow = list; f.Fault == "closed before" && f.asks {
 		a.allow = ""
 	}
 	if f.issued == 0 {
 		name := "localhost" // As the image without port 80.
 		if f.asks {
-			name = cmp.Or(a.env["TLS_DOMAIN"], public)
+			name = cmp.Or(a.env()["TLS_DOMAIN"], public)
 		}
 		_, certificate, key := issue(f.t, false, name)
 		f.use(certificate, key)
 	}
-	if f.fault == "asks without port 80" && !strings.Contains(a.ports, "80\u219280") {
+	if f.Fault == "asks without port 80" && !strings.Contains(a.ports, "80\u219280") {
 		f.asked = f.clock
 	}
 }
@@ -157,10 +160,10 @@ func (f *acmeFake) arrive() {
 	f.use(f.ready[0], f.ready[1])
 	f.clock += 2
 	f.asked, f.issued, f.asks = f.clock, f.clock, false
-	if f.fault == "closed before" {
-		f.app().allow = f.app().env["ALLOWED_IPS"]
+	if f.Fault == "closed before" {
+		f.app().allow = f.app().env()["ALLOWED_IPS"]
 	}
-	switch f.fault {
+	switch f.Fault {
 	case "Postgres stops":
 		f.clock++
 		f.begin(f.clock)
@@ -186,106 +189,82 @@ func logged(address string, lines []string) []object {
 	return list[offset:min(offset+limit, len(list))]
 }
 
-func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
-	call := strings.Join(args, " ")
-	reply := func(s string) (base.Reply, error) {
-		f.calls = append(f.calls, call)
-		return base.Reply{Out: []byte(s)}, nil
-	}
-	is := func(words string) bool { return strings.HasPrefix(call, words) }
-	f.mu.Lock()
-	defer f.mu.Unlock()
+// deployed starts the container of the database after each change.
+func (f *acmeFake) deployed(dir string, app, before *standin.App) {
+	f.fake.deployed(dir, app, before)
+	a, env := f.inApp[app.ID], app.Containers[database].Env
 	switch {
-	case is("apps deploy"):
-		f.mu.Unlock()
-		got, err := f.fake.Run(ctx, dir, args)
-		f.mu.Lock()
-		if err == nil && got.Code == 0 {
-			f.start()
+	case before == nil:
+		if directory := env["ACME_DIRECTORY"]; strings.Contains(a.ports, "80\u219280") && directory != noDirectory && !f.production {
+			f.t.Errorf("the app starts at once with the directory %q", directory)
 		}
-		return got, err
-	case is("apps endpoints list"):
-		list := []object{}
-		for _, id := range f.app().endpoints {
-			e := f.endpoint(id)
-			if e["ports"] = f.app().ports; f.fault == "other address" && f.app().pod > 0 {
-				e["host"] = second + ":5432"
-			}
-			list = append(list, e)
-		}
-		out, _ := text(list)
-		return reply(out)
-	case is("apps env push"):
-		// The address leads to the old container for some time. Two looks and two logins come there.
-		before := *f.app()
-		before.secrets, before.old = maps.Clone(before.secrets), true
-		f.before, f.late = &before, 6
-		file, _ := os.ReadFile(args[3])
-		for line := range strings.Lines(string(file)) {
-			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-			f.app().env[name] = value
-		}
-		f.app().pod++
-		f.start()
-		return reply(hunter)
-	case is("apps restart"):
-		f.app().pod++
-		f.start()
-		if f.fault == "new request" {
+	case maps.Equal(env, before.Containers[database].Env): // A restart.
+		if f.start(); f.Fault == "new request" {
 			f.asked++
 		}
-		return reply(hunter)
-	case is("api GET") && strings.Contains(call, "/logs?"):
-		lines := append([]string{"[magic] - The reason: SIMULATED."}, f.more...)
-		if !strings.Contains(f.app().ports, "80\u219280") && f.fault != "silent log" {
-			lines = append(lines, "[magic] WARNING MP614: SIMULATED", "[magic] - Add port 80 to the Anycast endpoint. SIMULATED")
+		return
+	default:
+		if f.Fault == "other address" {
+			a.Endpoints = []object{maps.Clone(a.Endpoints[0])}
+			a.Endpoints[0]["host"] = second + ":5432"
 		}
-		if f.fault == "no renewal" { // Postgres has the last line of the second page.
-			lines = append(append(lines, slices.Repeat([]string{"LOG:  SIMULATED"}, 1500)...), "LOG:  could not load the certificate of "+first)
-		}
-		out, _ := text(object{"items": logged(args[2], lines)})
-		return reply(out)
-	case is("apps console"):
-		script, out := args[len(args)-1], ""
-		if m := regexp.MustCompile(`GET /([0-9a-f]+) .*\\r\\n\\r\\n([0-9a-f]+)\\n`).FindStringSubmatch(script); m != nil {
-			f.listens = m[2]
-			if f.fault == "port 80 of a different app" {
-				f.listens = "different"
-			}
-			f.mu.Unlock()
-			time.Sleep(20 * time.Millisecond)
-			f.mu.Lock()
-			f.listens, out = "", "served=3\n"
-		} else if _, n, ok := strings.Cut(script, "echo written="); ok {
-			out = "written=" + n[:1] + "\n"
-		} else {
-			door := "closed"
-			if f.fault == "port 80 stays open in the container" && f.issued > 0 || f.door {
-				door = "open"
-			}
-			out = "system_id=" + system + "\nfingerprint=" + f.app().print() + "\nstarted=" + at(f.started) + "\nport80=" + door +
-				"\nasked=" + at(f.asked) + "\nissued=" + at(f.issued) + "\n"
-			list := rules(f.app().allow)
-			if f.app().allow == "" { // Only the containers of the app, as access.Pod.
-				list = map[string]string{"rule_1": "host_127.0.0.1_255.255.255.255_scram-sha-256"}
-			}
-			for k, v := range list {
-				out += k + "=" + v + "\n"
-			}
-		}
-		return reply(begin + "\n" + out + "@tls exit=0\n")
+		// The address leads to the old container for some time. Two looks and two logins come there.
+		now := *a
+		now.App, now.started, now.old = before, at(f.started), true
+		f.before, f.late = &now, 6
 	}
-	f.mu.Unlock()
-	defer f.mu.Lock()
-	return f.fake.Run(ctx, dir, args)
+	f.start()
+}
+
+// logs has the lines of the image, and those of a test.
+func (f *acmeFake) logs(_ *standin.App, path string) (string, int) {
+	lines := append([]string{"[magic] - The reason: SIMULATED."}, f.more...)
+	if !strings.Contains(f.app().ports, "80\u219280") && f.Fault != "silent log" {
+		lines = append(lines, "[magic] WARNING MP614: SIMULATED", "[magic] - Add port 80 to the Anycast endpoint. SIMULATED")
+	}
+	if f.Fault == "no renewal" { // Postgres has the last line of the second page.
+		lines = append(append(lines, slices.Repeat([]string{"LOG:  SIMULATED"}, 1500)...), "LOG:  could not load the certificate of "+first)
+	}
+	return standin.Text(object{"items": logged(path, lines)})
+}
+
+func (f *acmeFake) console(app *standin.App, _, script string) (string, int) {
+	a, out := f.inApp[app.ID], ""
+	if m := regexp.MustCompile(`GET /([0-9a-f]+) .*\\r\\n\\r\\n([0-9a-f]+)\\n`).FindStringSubmatch(script); m != nil {
+		f.listens = m[2]
+		if f.Fault == "port 80 of a different app" {
+			f.listens = "different"
+		}
+		f.Mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		f.Mu.Lock()
+		f.listens, out = "", "served=3\n"
+	} else if _, n, ok := strings.Cut(script, "echo written="); ok {
+		out = "written=" + n[:1] + "\n"
+	} else {
+		door := "closed"
+		if f.Fault == "port 80 stays open in the container" && f.issued > 0 || f.door {
+			door = "open"
+		}
+		out = "system_id=" + system + "\nfingerprint=" + a.print() + "\nstarted=" + at(f.started) + "\nport80=" + door +
+			"\nasked=" + at(f.asked) + "\nissued=" + at(f.issued) + "\n"
+		list := rules(a.allow)
+		if a.allow == "" { // Only the containers of the app, as access.Pod.
+			list = map[string]string{"rule_1": "host_127.0.0.1_255.255.255.255_scram-sha-256"}
+		}
+		for k, v := range list {
+			out += k + "=" + v + "\n"
+		}
+	}
+	return begin + "\n" + out + "@tls exit=0\n", 0
 }
 
 func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	f.mu.Lock()
+	f.Mu.Lock()
 	refused := &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
 	if address == public+":80" {
-		defer f.mu.Unlock()
-		if f.listens == "" || len(f.apps) == 1 {
+		defer f.Mu.Unlock()
+		if f.listens == "" || f.app() == nil {
 			return nil, refused
 		}
 		client, server := net.Pipe()
@@ -296,20 +275,20 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 		}(f.listens)
 		return client, nil
 	}
-	if len(f.apps) == 1 { // The app is gone.
-		f.mu.Unlock()
+	if f.app() == nil { // The app is gone.
+		f.Mu.Unlock()
 		return f.fake.dial(first)(ctx, network, address)
 	}
 	if f.late == 0 && (f.asks || f.app().ports == onlyPorts) {
 		if f.looks++; f.looks == 1 && f.atLook != nil {
 			f.atLook()
 		}
-		if f.asks && f.looks == 12 && f.fault != "no certificate" {
+		if f.asks && f.looks == 12 && f.Fault != "no certificate" {
 			f.arrive()
 		}
 	}
 	open, source := f.app().allow != "" || f.late > 0, f.source
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	if !open {
 		return nil, refused
 	}
@@ -319,7 +298,8 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 // newACME has the certificate that arrives later, because its authority must be known.
 func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 	f := &acmeFake{fake: newFake(), t: t, source: first}
-	f.fault, f.production, f.unlisted = fault, c == Production || c == Long, c == Production
+	f.Deployed, f.Console, f.Logs = f.deployed, f.console, f.logs
+	f.Fault, f.production, f.unlisted = fault, c == Production || c == Long, c == Production
 	name := public
 	if c == Domain {
 		name = publicName
@@ -330,7 +310,7 @@ func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 	authority, certificate, key := issue(t, true, name)
 	f.ready = [2]string{certificate, key}
 	d := driver(f.fake)
-	d.CLI, d.Dial, d.Case, d.roots = f, f.dial, c, []byte(authority)
+	d.Dial, d.Case, d.roots = f.dial, c, []byte(authority)
 	if c == Production {
 		helper(t, f.fake, d, second, nil)
 	}
@@ -460,16 +440,18 @@ func TestACME(t *testing.T) {
 					t.Errorf("the default access is %q", s.Default)
 				}
 				if x.is == Renewal {
-					if f.open.env["WEBHOOK_URL"] != "https://"+issuerIP+":14001/"+hookSecret {
-						t.Errorf("the webhook is %q", f.open.env["WEBHOOK_URL"])
+					if hook := f.open.env()["WEBHOOK_URL"]; hook != "https://"+issuerIP+":14001/"+hookSecret {
+						t.Errorf("the webhook is %q", hook)
 					}
-					if strings.Contains(strings.Join(f.calls, "\n"), hookSecret) {
+					if strings.Contains(strings.Join(f.Calls, "\n"), hookSecret) {
 						t.Error("a command has the path of the webhook")
 					}
-					delete(f.open.env, "WEBHOOK_URL")
+					delete(f.open.env(), "WEBHOOK_URL")
 				}
-				if !maps.Equal(f.open.env, x.env) || f.open.ports != x.ports {
-					t.Errorf("the app has %v and %s", f.open.env, f.open.ports)
+				want := maps.Clone(x.env) // The account gives the value of the secret to the container.
+				want["POSTGRES_PASSWORD"] = f.open.Secrets["SECRET_POSTGRES_PASSWORD"]
+				if !maps.Equal(f.open.env(), want) || want["POSTGRES_PASSWORD"] == "" || f.open.ports != x.ports {
+					t.Errorf("the app has %v and %s", slices.Sorted(maps.Keys(f.open.env())), f.open.ports)
 				}
 				times := 0
 				for _, p := range s.Passed {
@@ -582,8 +564,8 @@ func TestStagingFirst(t *testing.T) {
 		"image, registry":  staged(t, good, func(c *Summary) { c.Ledger.Config.Registry = "1" }),
 	} {
 		f, d := newACME(t, Production, "")
-		if _, err := d.Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), want) || len(f.calls) > 0 {
-			t.Errorf("%s: %v and %q", want, err, f.calls)
+		if _, err := d.Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), want) || len(f.Calls) > 0 {
+			t.Errorf("%s: %v and %q", want, err, f.Calls)
 		}
 	}
 }
@@ -594,15 +576,15 @@ func TestWitnessKey(t *testing.T) {
 		f, d := newACME(t, Production, "")
 		s := spec(t)
 		s.WitnessKey = key
-		if _, err := d.Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), "witness_key") || len(f.calls) > 0 {
-			t.Errorf("%q: %v and %q", key, err, f.calls)
+		if _, err := d.Run(t.Context(), root(t), s); err == nil || !strings.Contains(err.Error(), "witness_key") || len(f.Calls) > 0 {
+			t.Errorf("%q: %v and %q", key, err, f.Calls)
 		}
 	}
 }
 
 func TestUnknownCase(t *testing.T) {
 	f, d := newACME(t, "other", "")
-	if _, err := d.Run(t.Context(), root(t), spec(t)); err == nil || len(f.calls) > 0 {
-		t.Errorf("got %v and %q", err, f.calls)
+	if _, err := d.Run(t.Context(), root(t), spec(t)); err == nil || len(f.Calls) > 0 {
+		t.Errorf("got %v and %q", err, f.Calls)
 	}
 }
