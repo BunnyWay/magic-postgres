@@ -24,7 +24,7 @@ func TestCodes(t *testing.T) {
 
 // TestOldClaims finds texts from before the check of the sort order.
 func TestOldClaims(t *testing.T) {
-	for _, name := range []string{"README.md", "docs/official-image.md"} {
+	for _, name := range []string{"README.md", "docs/magic-containers-optimizations.md"} {
 		text, err := os.ReadFile("../../" + name)
 		if err != nil {
 			t.Fatal(err)

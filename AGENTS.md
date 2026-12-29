@@ -39,7 +39,7 @@ Magic Postgres is a container image with one PostgreSQL database for bunny.net M
 | `test/imports` | Which parts of the product can import each other, and which live tools | `test/imports/imports_test.go`, `test/imports/tools_test.go` |
 | `test/scale` | Backup and restore of a large database | `test/scale/README.md` |
 | `test/tuning` | Compares limits for the change files. It measures only. | `test/tuning/README.md` |
-| `test/manualrestore` | A restore by hand with a script, and the commands of `docs/own-server.md`. Its folder `host` has the live tool `drill`, also for the big restore by the image. | `test/manualrestore/host/README.md` |
+| `test/manualrestore` | A restore by hand with a script, and the commands of `docs/restore-backup-to-your-own-server.md`. Its folder `host` has the live tool `drill`, also for the big restore by the image. | `test/manualrestore/host/README.md` |
 | `test/platform` | All live tests on Magic Containers | `test/platform/README.md` |
 
 **A new live test:** read [Add a test](test/platform/README.md#add-a-test) first. Each test is one file in `test/platform/live/tests`, and starts an existing tool. The README of each tool has its rules and its local tests. A restore on Magic Containers is in `test/platform/recoveryguard/NATIVE.md`.
@@ -79,7 +79,7 @@ Run the tests of the package that you change, and these:
 | `internal/collation` | `go test ./test/collation` | Docker |
 | `Dockerfile` | `make test-image` | Docker, slow |
 | A live tool | `go test -short ./test/platform/... ./test/imports`, and the test with Docker from its README | Go, then Docker |
-| `docs/own-server.md` | `go test -run TestOwnServer ./test/manualrestore` | Docker, some minutes |
+| `docs/restore-backup-to-your-own-server.md` | `go test -run TestOwnServer ./test/manualrestore` | Docker, some minutes |
 | `test/manualrestore/host`, or a package that it imports | Only the test functions that the change can affect: `DRILL_TESTS=1 go test -short -run 'TestGate' ./test/manualrestore/host`. All of them need 3 minutes and much CPU. Without the variable, `-short` skips its slow tests. `TestJobIgnores` runs only without `-short`. | Go |
 | A text, a template, or a workflow | `go test ./test/docs`, and `.github/scripts/test.sh` for a workflow | Go |
 
@@ -88,7 +88,7 @@ Run the tests of the package that you change, and these:
 ## Rules that the code does not show
 
 - **Language:** Simplified Technical English in all texts, also in comments and commit messages. Short sentences, active voice, present tense, no praise. A test permits 20 words in a sentence of a message.
-- **README and guides.** Start with what the reader can do. Use short feature names in bold, then explain each benefit. Keep the quick start to deployment and connection. Put operational details and troubleshooting in the guides.
+- **README and guides.** Use the `magic-postgres-docs` writing skill when available. Link each README feature to its guide.
 - **Public texts** are all Markdown files, the templates, and the texts in the code of the product. They have no commits, digests, dates of test runs, costs, or IDs of resources, and promise no support. Only `docs/maintainers` can have such facts. `test/docs/public_test.go` finds the common forms.
 - **The README, the guides, and the templates are for the release at the top of `CHANGELOG.md`.** Write each difference that a user sees there, in the same change. Docker Hub shows the README of a release.
 - **A text claims only what a test proved.** A local test is no proof for Magic Containers, and a live result counts only for its own image.

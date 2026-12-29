@@ -13,10 +13,10 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/docker"
 )
 
-// block returns one block of code from a section of docs/own-server.md.
+// block returns one block of code from a section of docs/restore-backup-to-your-own-server.md.
 func block(t *testing.T, section, language string, number int) string {
 	t.Helper()
-	_, text, _ := strings.Cut(string(file(t, "../../docs/own-server.md")), "\n## "+section+"\n")
+	_, text, _ := strings.Cut(string(file(t, "../../docs/restore-backup-to-your-own-server.md")), "\n## "+section+"\n")
 	text, _, _ = strings.Cut(text, "\n## ")
 	found := regexp.MustCompile("(?ms)^ *```"+language+"\n(.*?)^ *```").FindAllStringSubmatch(text, -1)
 	if len(found) <= number {
@@ -35,7 +35,7 @@ func lastFile[V any](objects map[string]V) (name, key string) {
 	return name, key
 }
 
-// TestOwnServer runs the commands of docs/own-server.md on a Debian that has no
+// TestOwnServer runs the commands of docs/restore-backup-to-your-own-server.md on a Debian that has no
 // part of the image.
 func TestOwnServer(t *testing.T) {
 	docker.Need(t)

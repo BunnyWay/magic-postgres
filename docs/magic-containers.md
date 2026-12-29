@@ -259,13 +259,13 @@ git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres ch
 
 ## Open the database (standalone)
 
-Use `external.template.jsonc`. Read [Connect from outside](outside.md) first.
+Use `external.template.jsonc`. Read [Connect from outside](firewall-allowed-ips.md) first.
 
-The image gets a [certificate](outside.md#certificate) from Let's Encrypt, and accepts the terms for you. Keep both public ports: see [What the certificate needs](outside.md#what-the-certificate-needs).
+Keep both public ports on the same endpoint for [automatic certificate issuance](lets-encrypt-certificates.md#endpoint-and-volume).
 
-**Without `ALLOWED_IPS`, everybody with the password can connect.** See [Who can connect](outside.md#who-can-connect).
+**Without `ALLOWED_IPS`, everybody with the password can connect.** See [Who can connect](firewall-allowed-ips.md#who-can-connect).
 
-1. In `bunny.jsonc`, set `ALLOWED_IPS` to the IPv4 addresses or ranges of your clients, see [Restrict the access](outside.md#restrict-the-access). `check.sh` needs a list, and refuses `/0`.
+1. In `bunny.jsonc`, set `ALLOWED_IPS` to the IPv4 addresses or ranges of your clients, see [Restrict the access](firewall-allowed-ips.md#restrict-the-access). `check.sh` needs a list, and refuses `/0`.
 2. Deploy the new app. Then find the address:
 
    ```sh
@@ -287,7 +287,7 @@ The image gets a [certificate](outside.md#certificate) from Let's Encrypt, and a
    psql "host=HOST user=postgres dbname=postgres sslmode=verify-full sslrootcert=system"
    ```
 
-5. Prove that the door is closed for all others. Both must fail:
+5. Check that PostgreSQL rejects both connections:
    - the same command from an address that is not on the list;
    - `sslmode=disable` from an address on the list.
 

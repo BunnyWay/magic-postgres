@@ -10,17 +10,17 @@ Do these steps in this order. A change of the volume, of a setting, or of the im
 
 1. **Look at the volume before you change anything.** With `MP206` in the log, the database is only in the container, and each new container deletes it. You need a complete copy first: read [the rules](docs/magic-containers.md#copy-a-database-without-a-volume-mp206). The path of [the volume](docs/magic-containers.md#the-volume) must be `/var/lib/postgresql`. With a volume in a different folder, `19.0-v1` can start without it, and `MP206` does not name the folder.
 2. **An app with the public port 5432 and without `ALLOWED_IPS` opens.** In `19.0-v1`, it was closed. After the update, everybody with the password can connect. Before the update, do one of these:
-   - **Set [your list](docs/outside.md#restrict-the-access).** The containers of the app then need TLS: add `sslmode=require` to their connection text. Only the new image shows the text about the list with `MP605`, so look for it after the update.
-   - **Remove the port.** The database then has no TLS after the next new container. Change [each client that requires it](docs/outside.md#clients-without-tls). The log of `19.0-v1` can show `sslmode=require` also for a closed app.
+   - **Set [your list](docs/firewall-allowed-ips.md#restrict-the-access).** The containers of the app then need TLS: add `sslmode=require` to their connection text. Only the new image shows the text about the list with `MP605`, so look for it after the update.
+   - **Remove the port.** The database then has no TLS after the next new container. Change [each client that requires it](docs/firewall-allowed-ips.md#clients-without-tls). The log of `19.0-v1` can show `sslmode=require` also for a closed app.
 
    If you want the open app, its containers need `sslmode=require` too.
-3. **An app with `ALLOWED_IPS=0.0.0.0/0` and without the public port 5432 closes.** In `19.0-v1`, everybody with TLS and the password could connect, for example at a different public port. To keep this, set `0.0.0.0/1, 128.0.0.0/1` before the update. If the app can close, its database has no TLS after the update. Then change [each client that requires it](docs/outside.md#clients-without-tls).
+3. **An app with `ALLOWED_IPS=0.0.0.0/0` and without the public port 5432 closes.** In `19.0-v1`, everybody with TLS and the password could connect, for example at a different public port. To keep this, set `0.0.0.0/1, 128.0.0.0/1` before the update. If the app can close, its database has no TLS after the update. Then change [each client that requires it](docs/firewall-allowed-ips.md#clients-without-tls).
 4. **A password such as `SECRET_POSTGRES_PASSWORD` stops the start,** with [`MP105`](docs/messages.md#settings). It is the name of a secret, and not its value. `19.0-v1` uses this name as the password, so everybody can know it. Send a real one.
 
 ### Changes
 
-- **Access:** `ALLOWED_IPS` has the default `0.0.0.0/0`. With the public port 5432, everybody can connect with TLS and the password. Your list still restricts it. See [Who can connect](docs/outside.md#who-can-connect).
-- **`0.0.0.0/0` without the public port 5432 opens nothing,** also if you write it. Before, it permitted everybody. See [Limits](docs/outside.md#limits).
+- **Access:** `ALLOWED_IPS` has the default `0.0.0.0/0`. With the public port 5432, everybody can connect with TLS and the password. Your list still restricts it. See [Who can connect](docs/firewall-allowed-ips.md#who-can-connect).
+- **`0.0.0.0/0` without the public port 5432 opens nothing,** also if you write it. Before, it permitted everybody. See [Limits](docs/firewall-allowed-ips.md#limits).
 - **Your own certificate** works without `ALLOWED_IPS` if the app has the public port 5432. Before, it had no effect without `ALLOWED_IPS`, with `MP609`.
 - **Volume in a wrong folder:** on Magic Containers, the image refuses a new database with `MP207`, and names the folder. If it is not sure, it starts with `MP206`, and names the folder too.
 - **Password:** the image refuses the name of a secret as `POSTGRES_PASSWORD`.

@@ -351,7 +351,7 @@ func TestForbiddenTexts(t *testing.T) {
 		"bunny.net does not support it.",
 		"We provide no support for this template.",
 		"The commit message has the decision.",
-		"See [Official Postgres image](official-image.md).",
+		"See [Official Postgres image](magic-containers-optimizations.md).",
 		"Start the old volume with its old image.",
 		"Use `-registry REGISTRY_ID -allowance-usd 2`, or the field \"budget\".",
 		"start.sh acme canary=FILE",

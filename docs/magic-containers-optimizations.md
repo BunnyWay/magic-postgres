@@ -1,14 +1,30 @@
-# Official Postgres image
+# PostgreSQL optimizations for Magic Containers
 
-This image starts from `postgres:19-trixie`, but it is not a full replacement. It has its own start program.
+Magic Postgres builds on `postgres:19-trixie`. Its startup program configures PostgreSQL for a single instance with a persistent volume.
 
-## Same
+## Write-ahead log and checkpoints
+
+PostgreSQL records changes in its write-ahead log (WAL). The backup process sends completed WAL segments to S3.
+Magic Postgres creates new databases with 1 MB segments. Smaller segments reduce the amount of data per upload.
+An existing cluster keeps its original segment size.
+
+For a new database, the image selects checkpoint settings from the size of the mounted file system.
+From 4 GB through 100 GB, it sets `max_wal_size` to 128 MB and `min_wal_size` to 32 MB.
+Other sizes use 64 MB and 5 MB respectively. Resizing the volume later keeps the original settings.
+
+In tests on 10 GB Magic Containers volumes, the 128 MB setting reduced median bulk-load time compared with 64 MB.
+The 256 MB setting loaded data faster, but increased latency for the slowest updates.
+See the [platform measurements](../test/tuning/README.md#result-on-magic-containers) and [PostgreSQL setting overrides](postgres-settings.md#the-size-of-the-volume).
+
+## Compatibility with the official PostgreSQL image
+
+The following settings work with both images.
 
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB`, also with `_FILE`.
 - The volume at `/var/lib/postgresql`.
 - Postgres options in the command, for example `postgres -c work_mem=9MB`.
 
-## Ignored
+## Ignored startup options
 
 The image shows warning `MP104` for these, and starts without them:
 
@@ -20,13 +36,13 @@ The image shows warning `MP104` for these, and starts without them:
 | `POSTGRES_HOST_AUTH_METHOD` | Nothing. A password is always necessary. |
 | `config_file` override | See [Change a setting](postgres-settings.md#change-a-setting). |
 
-## Different
+## Startup and access differences
 
 | Subject | This image |
 |---|---|
 | No password | Generates one. The official image refuses to start. |
 | `POSTGRES_PASSWORD` on an existing database | Changes the password at each start. |
-| Access from outside | A published port of Docker is not sufficient. See [Who can connect](outside.md#who-can-connect). |
+| Access from outside | A published port of Docker is not sufficient. See [Who can connect](firewall-allowed-ips.md#who-can-connect). |
 | `pg_hba.conf` on the volume | Not used. |
 | `PGDATA` | Must be a folder inside `/var/lib/postgresql`. |
 | Other commands, for example `bash` | Refused with `MP712`. Use `docker exec`. |

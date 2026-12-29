@@ -38,10 +38,10 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Update and rollback after a crash, and an update while S3 is closed | App in ES, storage zone in DE: one run each, from `19.0-v1` to `19.0-v2.rc1`. Only the run with the crash went back. All confirmed rows stay. The database was away for about 1 minute after a crash, and for 1.5 minutes in the update while S3 is closed. |
 | All extensions in [the list](extensions.md#list) | IT: each one gives a correct answer to one question, also after a crash and a restore. ES: `amcheck`, `hstore`, `pg_trgm`, `postgis`, and `vector` also work after an update and a rollback. |
 | Scheduled jobs are on after a restore, and stay off in a copy | PL. The copy had one run. |
-| [Access from outside](outside.md#who-can-connect) without a list: everybody with TLS and the password | [One run](#access-from-outside): the app in ES, and a second computer in IT |
-| [Access from outside](outside.md) with TLS, a password, and a list of IPv4 addresses | [One run](#access-from-outside): the app in ES, and the refused computer in IT |
-| [Your own certificate](outside.md#change-your-certificate) from files, with a chain of 2 certificates | [The same run](#access-from-outside) as for the list, in ES |
-| [Automatic certificate](outside.md#certificate) from Let's Encrypt for the public address, without a setting | [One run](#access-from-outside), and two with the test directory of Let's Encrypt, all in ES |
+| [Access from outside](firewall-allowed-ips.md#who-can-connect) without a list: everybody with TLS and the password | [One run](#access-from-outside): the app in ES, and a second computer in IT |
+| [Access from outside](firewall-allowed-ips.md) with TLS, a password, and a list of IPv4 addresses | [One run](#access-from-outside): the app in ES, and the refused computer in IT |
+| [Your own certificate](lets-encrypt-certificates.md#use-your-own-certificate) from files, with a chain of 2 certificates | [The same run](#access-from-outside) as for the list, in ES |
+| [Automatic certificate](lets-encrypt-certificates.md) from Let's Encrypt for the public address, without a setting | [One run](#access-from-outside), and two with the test directory of Let's Encrypt, all in ES |
 | Renewal of the automatic certificate, **only with a test authority** | [One run](#access-from-outside) in ES |
 | Deletion of [old backups](backups.md#old-backups) | [One run](#deletion-of-old-backups) in IT, with backups of an invented age |
 | Warning about an almost full volume, `MP316`, also with `BACKUPS=off` | IT: it came with 172 MB of 920 MB free. |
@@ -56,12 +56,12 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Subject | What is open |
 |---|---|
 | Deletion of old backups after a restore, and after an interruption by a crash | The same by the image on the platform. See [the runs](#deletion-of-old-backups). |
-| [`ALLOWED_IPS`](outside.md#limits) with a different public port than 5432 | The same on the platform |
-| [TLS in the app](outside.md#who-can-connect): not necessary for your containers without the public port 5432, and necessary with it | The same on the platform. Containers connected there, but the tests did not record if they used TLS. |
+| [`ALLOWED_IPS`](firewall-allowed-ips.md#limits) with a different public port than 5432 | The same on the platform |
+| [TLS in the app](firewall-allowed-ips.md#who-can-connect): not necessary for your containers without the public port 5432, and necessary with it | The same on the platform. Containers connected there, but the tests did not record if they used TLS. |
 | [Unclear place in S3](backups.md#the-place-in-s3-is-not-clear-mp307), `MP307` | The same on Bunny Storage |
 | Update and rollback during the first full backup | The same on the platform |
 | The events `backups_kept` and `deletion_wrong` of the [webhook](webhook.md) | The same on the platform |
-| [Restore on your own PostgreSQL server](own-server.md), on Debian 13 | The same with Bunny Storage, and with a large database |
+| [Restore on your own PostgreSQL server](restore-backup-to-your-own-server.md), on Debian 13 | The same with Bunny Storage, and with a large database |
 | Refusal of a volume in a folder outside `/var/lib/postgresql` that has a database, and the [warning](magic-containers.md#the-volume) for one with other files | The same on the platform. The test used recorded data of the platform. |
 | The list of [changed PostgreSQL settings](postgres-settings.md) | The same on the platform. The test compares each row with all settings of this image and of `postgres:19-trixie`. It also tries to change each setting, except `wal_segment_size` and the settings that a restore leaves. A different test does this for the jobs of a copy. |
 
@@ -95,7 +95,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Import without downtime | Stop the writes, then use `pg_dump`. |
 | Automatic update of an extension in your database, or a message about it | Follow [Extensions](extensions.md). |
 | Extensions that are not in the list | Nothing. The image has no tool to add one. |
-| Files in `/docker-entrypoint-initdb.d`, `POSTGRES_INITDB_ARGS`, and `--user` | See [Official Postgres image](official-image.md#ignored). |
+| Files in `/docker-entrypoint-initdb.d`, `POSTGRES_INITDB_ARGS`, and `--user` | See [Official Postgres image](magic-containers-optimizations.md#ignored-startup-options). |
 
 ### Operation
 
@@ -146,10 +146,10 @@ These can work. Do not depend on them before your own test.
 | Copy of a database that works at the same time | The test on the platform stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
-| Renewal with Let's Encrypt, and a domain with its production directory | No test ran for the about 6 days of a [certificate](outside.md#certificate). |
+| Renewal with Let's Encrypt, and a domain with its production directory | No test ran for the about 6 days of a [certificate](lets-encrypt-certificates.md). |
 | A chain of several certificates directly in the setting `TLS_CERTIFICATE` | No test, also no local one. The chain from files passed. |
 | The template with a public endpoint | The tests on the platform had their own configuration. |
-| The suggestions of the dashboard for this image | Nobody looked at the dashboard. In a dry run of a deploy, the answer of the platform had all settings and their defaults, but no [descriptions](../README.md#settings). It had the public port 5433, and the database [opens only with 5432](outside.md#who-can-connect). |
+| The suggestions of the dashboard for this image | Nobody looked at the dashboard. In a dry run of a deploy, the answer of the platform had all settings and their defaults, but no [descriptions](../README.md#settings). It had the public port 5433, and the database [opens only with 5432](firewall-allowed-ips.md#who-can-connect). |
 | The command that adds a [public endpoint for your app](magic-containers.md#a-public-endpoint-for-your-app) | No test |
 | The steps in the dashboard to [move or add a volume](magic-containers.md#the-volume) | They come from the documentation of bunny.net. |
 | Update or rollback under load, during a backup, or during a restore | Stop the writes. Wait until `magic-postgres status` shows no waiting changes and no running backup. |
@@ -186,7 +186,7 @@ The [current quick start](../README.md#quick-start) asks you to save that file. 
 
 ### Access from outside
 
-This is about [Connect from outside](outside.md).
+This is about [Connect from outside](firewall-allowed-ips.md).
 
 **Without a list:** one run in ES with an Anycast address and without `ALLOWED_IPS`. Two computers with different IPv4 addresses, one of them in IT, logged in with TLS and the password. The server refused a connection without TLS, and a wrong password.
 
@@ -251,7 +251,7 @@ Not tested: a deletion after a restore on Bunny Storage, an interruption of the 
 
 ### Own PostgreSQL server
 
-This is about [Restore on your own PostgreSQL server](own-server.md). A test runs its commands in a new container of Debian 13 on `amd64`, without a part of the image. The backup is from the image, with a passphrase. The old app stopped cleanly. The storage is a local S3 stand-in. The versions are PostgreSQL 19.0, pgBackRest 2.60.2, pg_cron 1.6.8, pgvector 1.0.0, and PostGIS 3.7.1.
+This is about [Restore on your own PostgreSQL server](restore-backup-to-your-own-server.md). A test runs its commands in a new container of Debian 13 on `amd64`, without a part of the image. The backup is from the image, with a passphrase. The old app stopped cleanly. The storage is a local S3 stand-in. The versions are PostgreSQL 19.0, pgBackRest 2.60.2, pg_cron 1.6.8, pgvector 1.0.0, and PostGIS 3.7.1.
 
 | Case | Result |
 |---|---|
@@ -265,7 +265,7 @@ This is about [Restore on your own PostgreSQL server](own-server.md). A test run
 
 **Only by hand, one time each, and not in the test:**
 
-- A backup without a passphrase, a different administrator, a larger `max_connections`, scheduled jobs, and [Start again](own-server.md#start-again).
+- A backup without a passphrase, a different administrator, a larger `max_connections`, scheduled jobs, and [Start again](restore-backup-to-your-own-server.md#start-again).
 - S3 with only the first part of the last record. `complete` was `t`, and `rest` was more than 0.
 
 **Not tested:** an old app that still runs, a sudden stop of the old app, Bunny Storage with these steps, a database that was restored before, logical subscriptions, other Linux distributions, ARM, a database with tablespaces, a volume of the official Docker image, and a large database.

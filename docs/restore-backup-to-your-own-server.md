@@ -1,10 +1,12 @@
-# Restore on your own PostgreSQL server
+# Restore an S3 backup to your own PostgreSQL server
 
-These steps restore a backup from S3 on a Linux server of your own. They need the storage zone, and not the old app, the image, or Magic Containers.
+Use pgBackRest to recover a Magic Postgres backup on a separate Debian server.
+You need access to the storage zone. Recovery works without the original app or container image.
 
-To restore a lost volume on Magic Containers, use [Restore](restore.md) instead.
+The procedure keeps PostgreSQL in recovery while you check the last archived write-ahead log (WAL) segment.
+Open the database only after you verify that it has replayed the expected changes.
 
-**The server waits for each missing change file, and does not open the database without it.** You compare the last file, and then open the database yourself.
+For recovery on Magic Containers, see [Restore a database from S3](restore.md).
 
 ## What is not in the result
 

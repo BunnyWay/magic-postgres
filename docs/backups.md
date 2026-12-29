@@ -1,6 +1,7 @@
-# Backups
+# Automatic S3 backups
 
-The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
+Magic Postgres uses pgBackRest to back up PostgreSQL and archive completed WAL segments to S3.
+[Enable backups](magic-containers.md#turn-on-backups), then check the archive status below. Recovery requires [one-time approval](restore.md).
 
 [What works](what-works.md) shows what is tested.
 
