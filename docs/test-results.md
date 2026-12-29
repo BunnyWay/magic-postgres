@@ -85,7 +85,7 @@ Use the last column to see which cases still need a test on Magic Containers or 
 
 ### Database and recovery
 
-- **One instance per database.** The image has no replicas, automatic failover, sharding, or multi-master replication. Give each database its own [backup ID](backup-identity.md).
+- **One writable primary.** Magic Postgres does not support sharding or multi-master replication. Give each database its own [backup ID](backup-identity.md).
 - **Manual approval.** Stop the old instance before you [approve a restore](restore.md). The image cannot [check that the old instance stopped](restore.md#what-the-image-cannot-prove).
 - **One restore at a time.** Wait for it to finish or replace the request with a new approval.
 - **Separate copies.** A copy cannot take over as the original. Its [scheduled jobs stay off](restore.md#the-jobs-of-a-copy-stay-off).
@@ -125,6 +125,7 @@ Use the last column to see which cases still need a test on Magic Containers or 
 
 | Condition | Action |
 |---|---|
+| Read replicas and failover | This release does not manage replicas or provide manual or automatic failover. [Run one instance per app](standalone-or-sidecar.md). |
 | Volume from another PostgreSQL major version ([`MP203`](log-codes.md)) | The image refuses to start and leaves the volume unchanged. Use the original image. To change major versions, stop writes, export with `pg_dump`, and import into a new database. |
 | Rollback after an approved restore | Check [which images can open the volume](magic-containers.md#the-image). |
 | Indexes need repair after an operating system change (`MP220`) | [Move the data](sort-order.md#move-the-data-mp220) with `pg_dump`. |

@@ -22,7 +22,7 @@ The image is tested, and you can use it.
 
 ## Non-goals and limits
 
-- **Single instance.** Magic Postgres does not support replicas, automatic failover, sharding, or multi-master replication.
+- **No sharding or multi-master replication.** All writes go to one PostgreSQL primary.
 - **Crash recovery.** If PostgreSQL crashes, Magic Containers restarts the container even without health checks. Configure your app to reconnect.
 - **Node outages.** The volume stays on its node. If the node goes offline, Magic Containers restarts the app when the node returns.
 - **Database size.** Data, indexes, and write-ahead logs must fit on one volume. Magic Containers allows up to 100 GB per volume on standard accounts and 30 GB on trial accounts.
