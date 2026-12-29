@@ -257,15 +257,16 @@ A renewal with Let's Encrypt, except for `production-renewal`, a domain of a cus
 ## Tests
 
 ```sh
-go test -race -short ./test/platform/tls/...    # about 2 minutes, no Docker, no network
+go test -race -short ./test/platform/tls/...    # about 3 minutes, no Docker, no network
 ```
 
 The stand-in for Postgres has real TLS and a real login, but its rules and its log are invented.
 The stand-in for the list has the recorded form.
 `TestOwnFaults` breaks the change of the certificate, one fact at a time. The scripts for the files really run, with `bash` and `openssl` of this computer.
 `TestACME` does each case, and breaks one fact at a time. For the default access, these are: closed by default, no TLS, a wrong password, and a refusal of the second computer. `TestDefaultPartial` breaks the proof of the second computer. `TestACMEStop` interrupts each case except `production-renewal`.
-`TestLong…` interrupts that one at each step, continues it, and ends it early. `TestLatestRenewal` compares its limit with the code of the image.
+`TestLong…` interrupts that one, continues it, and ends it early. `TestLatestRenewal` compares its limit with the code of the image.
 In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production` and `production-renewal`. It also refuses an app without `ALLOWED_IPS`, except for `production`.
+`TestCommonFaults` gives the [common faults](../base/README.md#test-account) of all tools to the run with an own certificate, and to each case. `TestKilled` ends a run directly before and after each command that changes something, and a new process cleans up. It does not have the cases `renewal` and `production-renewal`. `TestRenewalAfterKill` ends `renewal` at two selected steps, and a new process cleans up. `TestLongContinues` ends `production-renewal` at selected steps, and a new process continues it. `TestOpenRuns` refuses a run next to three open ones.
 `TestShared…`, `TestChangedLedger`, and `TestLostAnswers` break the facts that the [base](../base/README.md) checks, and look at the end of the tool.
 
 `TestRealRenewal` does the case `renewal` with real containers of one computer: complete, with a failed first request, and without a renewal. Only the CLI is a stand-in. It takes about 45 minutes, so it runs only with this variable:

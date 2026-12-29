@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
 // TestOldRuns reads folders that an earlier form of the tool wrote. A run for the renewal needs
@@ -46,7 +47,8 @@ func TestOldRuns(t *testing.T) {
 				if unlock(); d.kept != kept || d.state.Long.Over != "" {
 					t.Errorf("not the same run: %+v", d.state.Long)
 				}
-				f.apps = append(f.apps, &fakeApp{id: d.Book.App.ID, name: d.Book.App.Name, volume: d.Book.App.Volume, endpoints: []string{d.state.Endpoint.ID}})
+				f.add(&fakeApp{App: &standin.App{ID: d.Book.App.ID, Name: d.Book.App.Name, Volumes: []standin.Volume{{ID: d.Book.App.Volume, Name: volumeName}},
+					Containers: map[string]standin.Container{database: {}}, Endpoints: []object{{"id": d.state.Endpoint.ID}}}})
 			}
 			end := driver(f)
 			if err := end.Cleanup(t.Context(), dir); err != nil {

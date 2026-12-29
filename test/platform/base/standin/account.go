@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,9 +115,9 @@ type Account struct {
 
 	// Deployed comes after each deployment. before is the app before a change, or nil for a new
 	// app. The tool can change the app, and the files in dir.
-	// After a restart or a new setting, dir is empty.
+	// After a restart, a new setting, or a new endpoint, dir is empty. A new endpoint keeps the pod.
 	Deployed func(dir string, a, before *App)
-	// Ended comes when the pod of an app ends: at a stop, a restart, or a new setting. It can be nil.
+	// Ended comes when the pod of an app ends: at a stop, or before a new pod. It can be nil.
 	Ended func(a *App)
 	// Console answers a script in a container, and Logs a request for the log.
 	Console func(a *App, container, script string) (string, int)
@@ -297,15 +298,19 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 		a.Stopped = true
 		c.ended(a)
 		return Hunter, 0
-	case is("apps env set"), is("apps env remove"), is("apps restart"):
+	case is("apps env set"), is("apps env remove"), is("apps env push"), is("apps restart"):
 		c.ended(a)
 		before := *a
 		if !is("apps restart") {
 			name := args[slices.Index(args, "--container")+1]
 			x := a.Containers[name]
-			if x.Env = maps.Clone(x.Env); is("apps env set") {
+			switch x.Env = maps.Clone(x.Env); {
+			case is("apps env set"):
 				x.Env[args[3]] = args[4]
-			} else {
+			case is("apps env push"): // The other settings stay.
+				text, _ := os.ReadFile(args[3])
+				maps.Copy(x.Env, ReadEnv(string(text)))
+			default:
 				delete(x.Env, args[3])
 			}
 			a.Containers = maps.Clone(a.Containers)
@@ -313,6 +318,21 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 		}
 		a.Pods++
 		c.Deployed("", a, &before)
+		return Hunter, 0
+	case is("apps endpoints add"):
+		option := func(name string) string { return args[slices.Index(args, name)+1] }
+		before := *a
+		c.number++
+		// Without the address: the tool can add it in Deployed.
+		a.Endpoints = append(slices.Clone(a.Endpoints), Object{"id": fmt.Sprintf("endpoint-%d", c.number), "container": option("--container"), "name": option("--type"),
+			"type": option("--type"), "host": "", "ssl": nil, "ports": option("--public-port") + "\u2192" + option("--container-port")})
+		c.Deployed("", a, &before)
+		// The recorded answer. It has no ID and no address.
+		in, _ := strconv.Atoi(option("--container-port"))
+		out, _ := strconv.Atoi(option("--public-port"))
+		return Text(Object{"type": option("--type"), "containerPort": in, "publicPort": out})
+	case is("apps endpoints remove"):
+		a.Endpoints = slices.DeleteFunc(slices.Clone(a.Endpoints), func(e Object) bool { return e["id"] == args[3] })
 		return Hunter, 0
 	case is("apps delete"):
 		if !c.Broken("app stays") {
@@ -333,6 +353,18 @@ func (c *Account) answer(dir string, args []string, call string) (string, int) {
 		return strings.ReplaceAll(strings.ReplaceAll(out, "\r", ""), "\n", "\r\n"), code
 	}
 	return Hunter, 1
+}
+
+// envLine is a line of a file .env. A value between quotes can have several lines.
+var envLine = regexp.MustCompile(`(?m)^([A-Za-z0-9_]+)=(?:"([^"\\]+)"|(.*))$`)
+
+// ReadEnv returns the values of a file .env.
+func ReadEnv(text string) map[string]string {
+	values := map[string]string{}
+	for _, m := range envLine.FindAllStringSubmatch(text, -1) {
+		values[m[1]] = m[2] + strings.TrimSpace(m[3])
+	}
+	return values
 }
 
 func (c *Account) ended(a *App) {
@@ -433,10 +465,7 @@ func (c *Account) deploy(dir string) (string, int) {
 		}
 	}
 	secrets, _ := os.ReadFile(filepath.Join(dir, ".env"))
-	for line := range strings.Lines(string(secrets)) {
-		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-		a.Secrets[name] = value
-	}
+	maps.Copy(a.Secrets, ReadEnv(string(secrets)))
 	for _, x := range a.Containers {
 		for name, value := range x.Env {
 			if secret, ok := a.Secrets[value]; ok {

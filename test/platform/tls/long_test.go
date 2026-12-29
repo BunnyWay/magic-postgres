@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
 // longFake adds the renewal by the image to acmeFake. It comes after some looks, and not after
@@ -43,20 +44,20 @@ func (f *longFake) look() {
 	if f.atWait != nil {
 		f.atWait(f.waited)
 	}
-	switch f.fault {
+	switch f.Fault {
 	case "new address":
 		f.source, f.more = moved, []string{`FATAL:  no pg_hba.conf entry for host "` + moved + `", user "postgres"`}
 	case "new start in the wait":
 		f.clock++
 		f.begin(f.clock)
 	}
-	if f.waited != 4 || f.fault == "never renews" {
+	if f.waited != 4 || f.Fault == "never renews" {
 		return
 	}
 	f.renewed = true
 	f.clock++
 	f.asked, f.issued = f.clock, f.clock
-	switch f.fault {
+	switch f.Fault {
 	case "same certificate":
 		return
 	case "earlier certificate":
@@ -69,44 +70,45 @@ func (f *longFake) look() {
 	case "port 80 inside":
 		f.door = true
 	}
-	next, key := f.sign(f.fault != "refused", public, 30*time.Minute)
+	next, key := f.sign(f.Fault != "refused", public, 30*time.Minute)
 	f.next = next
 	f.use(next, key)
 }
 
 func (f *longFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call, script := strings.Join(args, " "), args[len(args)-1]
-	f.mu.Lock()
+	f.Mu.Lock()
 	console := strings.HasPrefix(call, "apps console")
-	if console && strings.Contains(script, stateScript) && f.issued > 0 && f.logins > f.before && !f.renewed && len(f.apps) > 1 {
+	if console && strings.Contains(script, stateScript) && f.issued > 0 && f.logins > f.before && !f.renewed && f.app() != nil {
 		f.look()
-	} else if console && f.renewed && f.fault == "new start" && f.started < f.issued { // Only after the look that ends the wait.
+	} else if console && f.renewed && f.Fault == "new start" && f.started < f.issued { // Only after the look that ends the wait.
 		f.clock++
 		f.begin(f.clock)
 	}
 	if console && f.renewed && strings.Contains(script, stateScript) {
 		f.late++
 	}
-	// acmeFake answers only for an app that exists.
-	broken, gone := f.broken, f.issued > 0 && len(f.apps) == 1
-	f.mu.Unlock()
-	switch {
-	case broken:
+	broken := f.broken
+	f.Mu.Unlock()
+	if broken {
 		return base.Reply{}, errors.New("SIMULATED problem of the network")
-	case gone:
-		return f.fake.Run(ctx, dir, args)
-	case console && strings.Contains(script, "plan-*.json"):
-		return base.Reply{Out: []byte(begin + "\npart_1=" + hex.EncodeToString([]byte(`{"failures": 1}`)) + "\n@tls exit=0\n")}, ctx.Err()
 	}
-	return f.acmeFake.Run(ctx, dir, args)
+	return f.fake.Run(ctx, dir, args)
+}
+
+func (f *longFake) console(app *standin.App, container, script string) (string, int) {
+	if strings.Contains(script, "plan-*.json") {
+		return begin + "\npart_1=" + hex.EncodeToString([]byte(`{"failures": 1}`)) + "\n@tls exit=0\n", 0
+	}
+	return f.acmeFake.console(app, container, script)
 }
 
 func (f *longFake) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	f.mu.Lock()
+	f.Mu.Lock()
 	if f.issued == 0 {
 		f.before = f.logins
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	return f.acmeFake.dial(ctx, network, address)
 }
 
@@ -117,9 +119,10 @@ func withWait(t *testing.T, f *acmeFake, d *Driver) {
 	root, l.sign = newAuthority(t)
 	l.earlier[0], l.earlier[1] = l.sign(true, public, 159*time.Hour)
 	f.ready[0], f.ready[1] = l.sign(true, public, 159*time.Hour)
+	l.Console = l.console
 	d.CLI, d.Dial, d.roots, d.pause = l, l.dial, []byte(root), 20*time.Millisecond
 	wait := 30 * time.Second
-	if f.fault != "" {
+	if f.Fault != "" {
 		d.Time.Ready, wait = 3*time.Second, 5*time.Second
 	}
 	d.latest = func(lifetime) time.Time { return time.Now().Add(wait) }
@@ -138,9 +141,9 @@ func again(d *Driver) *Driver {
 }
 
 func deploys(f *longFake) (n int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, c := range f.calls {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	for _, c := range f.Calls {
 		if strings.HasPrefix(c, "apps deploy") {
 			n++
 		}
@@ -167,8 +170,8 @@ func TestLongResult(t *testing.T) {
 	once := false
 	d.Log = func(line string) {
 		log = append(log, line)
-		f.mu.Lock()
-		defer f.mu.Unlock()
+		f.Mu.Lock()
+		defer f.Mu.Unlock()
 		// The look after the second one has no answer from the CLI at all.
 		if strings.HasPrefix(line, "# This look failed") {
 			f.broken = false
@@ -214,9 +217,9 @@ func TestLongContinues(t *testing.T) {
 			var s Summary
 			var bad error
 			d.Log = func(line string) {
-				f.mu.Lock()
+				f.Mu.Lock()
 				looks := f.waited
-				f.mu.Unlock()
+				f.Mu.Unlock()
 				if next != nil || !strings.HasPrefix(line, at) && (at != "look" || looks < 2) {
 					return
 				}
@@ -260,7 +263,7 @@ func waiting(t *testing.T) (f *longFake, d *Driver, dir string, s Spec) {
 			t.Errorf("a second process next to the first one: %v", err)
 		}
 	}
-	if got, err := d.Run(ctx, dir, s); err == nil || !strings.Contains(err.Error(), "tls cleanup -dir "+d.Dir) || got.Result != Fail || len(f.apps) != 2 {
+	if got, err := d.Run(ctx, dir, s); err == nil || !strings.Contains(err.Error(), "tls cleanup -dir "+d.Dir) || got.Result != Fail || f.app() == nil {
 		t.Fatalf("%+v %v", got, err)
 	}
 	f.atWait = nil
@@ -310,7 +313,7 @@ func TestLongVersion(t *testing.T) {
 	t.Parallel()
 	f, d, dir, s := waiting(t)
 	f.broken = true
-	if _, err := again(d).Run(t.Context(), dir, s); err == nil || !strings.Contains(err.Error(), "ITS APP STAYS") || len(f.apps) != 2 {
+	if _, err := again(d).Run(t.Context(), dir, s); err == nil || !strings.Contains(err.Error(), "ITS APP STAYS") || f.app() == nil {
 		t.Errorf("got %v", err)
 	}
 	f.broken = false
@@ -351,7 +354,7 @@ func TestLongAppGone(t *testing.T) {
 	f, d := newLong(t)
 	f.atWait = func(look int) {
 		if look == 2 {
-			f.apps = f.apps[:1]
+			f.Apps = f.Apps[:1]
 		}
 	}
 	d.Time.Gone = time.Second

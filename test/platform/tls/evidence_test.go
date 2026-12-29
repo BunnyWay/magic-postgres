@@ -82,10 +82,10 @@ func sameLooks(f *acmeFake, d *Driver) {
 	case Staging, Domain, Renewal: // The new container does not answer at the first look.
 		dial, refused := d.Dial, false
 		d.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-			f.mu.Lock()
+			f.Mu.Lock()
 			now := f.asks && !refused && address == public+":5432"
 			refused = refused || now
-			f.mu.Unlock()
+			f.Mu.Unlock()
 			if now {
 				return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
 			}
