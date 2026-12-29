@@ -11,13 +11,13 @@ import (
 
 // TestCodes finds each code in the lists of the guide, with its level.
 func TestCodes(t *testing.T) {
-	guide, err := os.ReadFile("../../docs/messages.md")
+	guide, err := os.ReadFile("../../docs/log-codes.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range message.All {
 		if !strings.Contains(string(guide), "\n| `"+m.Code+"` | "+string(m.Level)+" | ") {
-			t.Errorf("docs/messages.md does not have %s with the level %s", m.Code, m.Level)
+			t.Errorf("docs/log-codes.md does not have %s with the level %s", m.Code, m.Level)
 		}
 	}
 }

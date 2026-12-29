@@ -96,7 +96,7 @@ By default, any IPv4 client with valid credentials can connect.
 
 ## Limits
 
-- **One instance.** Magic Postgres runs on `linux/amd64` and has no automatic failover. Give each instance its own volume and [backup ID](docs/backup-identity.md).
+- **One instance.** Magic Postgres runs one database instance per volume and has no automatic failover. Give each instance its own [backup ID](docs/backup-identity.md).
 - **Persistent storage.** Mount a volume at `/var/lib/postgresql`. Replacing a container without that volume can erase the database. [Volume setup](docs/magic-containers.md#the-volume)
 - **Recovery.** Without S3 backups, losing the volume loses the database. With backups, the newest writes can still be lost. [Recovery limits](docs/restore.md#what-you-can-lose) · [Restore approval](docs/restore.md#a-lost-volume-restore_approval)
 - **Backup retention.** Above 100 GB, automatic deletion stops and storage costs can grow. [Retention limits](docs/backups.md#when-old-backups-stay-mp318)
@@ -160,7 +160,7 @@ These are settings of the image. For an option of PostgreSQL itself, for example
 - [Backup identity](docs/backup-identity.md) explains how to select the correct backup when you replace or copy a database.
 - [PostgreSQL settings](docs/postgres-settings.md) lists the image defaults and the settings you can change.
 - [Sort order](docs/sort-order.md) covers new databases and compatibility checks for existing volumes.
-- [Log messages](docs/messages.md) lists each `MP` code and the action to take.
+- [Log codes](docs/log-codes.md) explains each `MP` code and what to do when it appears.
 - [Test results and known limits](docs/what-works.md) identifies the configurations that passed local and platform tests.
 - [Contributing](CONTRIBUTING.md) explains how to build and test the image.
 

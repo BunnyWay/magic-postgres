@@ -1,6 +1,7 @@
-# The database does not start
+# Log codes
 
-**Do not delete anything yet.** Read the log first.
+Look up the `MP` code in the application log to find its severity, meaning, and next action.
+If the database fails to start, read the log before deleting any files.
 
 If the log contains no `[magic]` entry, open the **System** tab. If the image pull fails, check `image` and `registry` in [the app configuration](magic-containers.md#the-values).
 

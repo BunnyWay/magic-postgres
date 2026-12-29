@@ -15,7 +15,7 @@ Do these steps in this order. A change of the volume, of a setting, or of the im
 
    If you want the open app, its containers need `sslmode=require` too.
 3. **An app with `ALLOWED_IPS=0.0.0.0/0` and without the public port 5432 closes.** In `19.0-v1`, everybody with TLS and the password could connect, for example at a different public port. To keep this, set `0.0.0.0/1, 128.0.0.0/1` before the update. If the app can close, its database has no TLS after the update. Then change [each client that requires it](docs/firewall-allowed-ips.md#clients-without-tls).
-4. **A password such as `SECRET_POSTGRES_PASSWORD` stops the start,** with [`MP105`](docs/messages.md#settings). It is the name of a secret, and not its value. `19.0-v1` uses this name as the password, so everybody can know it. Send a real one.
+4. **A password such as `SECRET_POSTGRES_PASSWORD` stops the start,** with [`MP105`](docs/log-codes.md#settings). It is the name of a secret, and not its value. `19.0-v1` uses this name as the password, so everybody can know it. Send a real one.
 
 ### Changes
 

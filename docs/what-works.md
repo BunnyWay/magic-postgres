@@ -19,7 +19,7 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | The [quick start](../README.md#quick-start), with the login from your own computer, and [backups turned on later](magic-containers.md#turn-on-backups) | Two runs of a test tool in PL, and [one run by hand](#quick-start) in DE, without the backups |
 | [Your app and the database](magic-containers.md#your-app-and-the-database-sidecar), without a copy of the repository | [One run](#quick-start) of a test tool in PL |
 | First deploy with the [sidecar and the standalone template](magic-containers.md#deploy-with-a-template) | Three starts of `19.0-v1`, with the copied templates. First query after 19 to 25 seconds, and first backup visible after 23 to 32 seconds. |
-| Refusal of the name of a secret as the password, [`MP105`](messages.md#settings) | One new app in DE, without `.env` |
+| Refusal of the name of a secret as the password, [`MP105`](log-codes.md#settings) | One new app in DE, without `.env` |
 | Pull of the image from Docker Hub | It passed in PL, ES, IT, and DE. |
 | Restart, and stop and start, on the same volume | ES: all rows stay. |
 | [Changed settings](magic-containers.md#change-something-later) with `env set` and `env push` | Both passed in PL. |

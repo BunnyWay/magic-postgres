@@ -246,7 +246,7 @@ git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres ch
 
    Always use `--container db`. If a file has two containers, the CLI otherwise ignores your registry IDs. It then selects a registry by its host name.
 
-6. Wait for `MP201` in the [log](messages.md#read-the-log), and for `MP308` after the first backup. Then look at the status:
+6. Wait for `MP201` in the [log](log-codes.md#read-the-log), and for `MP308` after the first backup. Then look at the status:
 
    ```sh
    bunny apps console --container db -- magic-postgres status

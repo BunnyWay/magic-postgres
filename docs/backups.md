@@ -42,7 +42,7 @@ A request uses the normal schedule, so two backups never run at the same time. A
 
 ### The same in the log
 
-See [Read the log](messages.md#read-the-log).
+See [Read the log](log-codes.md#read-the-log).
 
 **The newest line alone is not the answer.** For example, `MP308` can come after `MP314` while the gap is still open. Answer these questions in this order:
 

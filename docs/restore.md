@@ -219,4 +219,4 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 | `the volume is too small` | Attach a larger one. The log has the size. |
 | `the record of earlier restores is not clear` | Make sure that the S3 key can read and write. Do not delete the record. |
 
-[All messages](messages.md#backups-and-restore) are in one table.
+[All messages](log-codes.md#backups-and-restore) are in one table.
