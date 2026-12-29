@@ -7,7 +7,7 @@ Magic Postgres uses pgBackRest to back up PostgreSQL and archive completed WAL s
 
 **Give `BACKUP_PASSPHRASE` its real value:** with the name of a secret, for example `SECRET_BACKUP_PASSPHRASE`, the image encrypts the backups with this name.
 
-**Changes reach S3 in some seconds.** With the test image `19.0-v2.rc1` in IT and the storage zone in DE, the longest measured delay was 12.1 seconds during a load of about 150 MB. With `19.0-v1` and its storage zone in DE, it was 19 seconds in 24 hours of small writes, while S3 was open, with a look each 2 minutes. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
+**Changes reach S3 in some seconds.** With the test image `19.0-v2.rc1` in IT and the storage zone in DE, the longest measured delay was 12.1 seconds during a load of about 150 MB. A different test wrote small orders for 24 hours, and looked each 2 minutes at the oldest change file that waited. While S3 was open, its age was at most 1 second with this image. The app was in PL, and the storage zone in a different region, DE. With `19.0-v1`, and both in DE, it was at most 19 seconds. This test did not time each upload, so a delay between two looks can be longer. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
 
 ## Is my data safe now?
 

@@ -2,7 +2,7 @@
 
 Seven small, isolated tests, and one soak of up to 24 hours. Each run creates its own private apps, and removes them.
 
-**State: all tracks passed on Magic Containers.** With the image `19.0-v2.rc1`, `persistence` and `wrong-folder` passed in ES, `s3-outage` and `sidecar` in PL, and `no-volume`, `events`, and `moves` in IT. The storage zones of `s3-outage` and `events` were in DE, and the other five tracks had none. The track `soak` has its 24 hours of load only with `19.0-v1` and an earlier build, in DE. A new digest needs its own runs.
+**State: all tracks passed on Magic Containers.** With the image `19.0-v2.rc1`, `persistence` and `wrong-folder` passed in ES, `s3-outage` and `sidecar` in PL, and `no-volume`, `events`, and `moves` in IT. The track `soak` passed with 24 hours of load in PL. The storage zones of `s3-outage`, `events`, and `soak` were in DE, and the other five tracks had none. A new digest needs its own runs.
 
 | Track | What it does | Own resources |
 |---|---|---|
@@ -121,14 +121,18 @@ The look at the archive comes each 2 minutes, and each sample counts too. Betwee
 
 Values of the rehearsal with 60 minutes of load, for a comparison: 17400 confirmed orders, 7 samples without a problem, 92 to 97 MB in `memory_programs_bytes`, 143 to 150 MB in `memory_bytes`, no waiting change file, and 5 MB more in the database. The log had 1 start, 1 clean stop, 0 errors, 2 warnings, and 2 hints about `max_wal_size`. That run used an older build than the 24 hours.
 
-Values of the 24 hours, with an earlier build of the image:
+Values of the 24 hours, with the image `19.0-v2.rc1`, the app in PL, and the storage zone in DE:
 
-- 414600 confirmed orders, none missing, and an `orders.jsonl` of 56 MB. Of 145 samples, 2 had no answer to `status`.
-- `memory_programs_bytes` grew from 92 to 187 MB in 20 hours, and then stayed there for 4 hours. It grew at the speed of the database, so the cause is probably the cache of Postgres (`shared_buffers`).
-- The database grew from 58 to 170 MB, and the used space of the volume from 101 to 206 MB.
-- Outside of the planned outage, the oldest waiting change file was 1 second old.
-- The log had 1 start before the planned stop, 1 clean stop, 0 errors, 2 warnings from the planned outage, and 0 hints. The stop wrote 1 `FATAL` line, and the start after it wrote 2.
-- That run did not have the check at its end. `TestJudge` uses its samples.
+- 423000 confirmed orders, none missing, and an `orders.jsonl` of 58 MB. All 145 samples were complete.
+- `memory_programs_bytes` grew from 93 to 187 MB in 20 hours, and then stayed there for 4 hours. The judge measured -0.07 MB for the last 2 hours. It grew at the speed of the database, so the cause is probably the cache of Postgres (`shared_buffers`).
+- Five single samples were 10 to 25 MB above the ones around them, but none was above 187 MB.
+- The database grew from 58 to 172 MB, and the used space of the volume from 101 to 208 MB. The number of files on the volume did not grow in the last 20 hours.
+- Outside of the planned outage, the oldest waiting change file was 1 second old. In the outage, it was 121 seconds old. The app and its storage zone were in different regions.
+- The webhook had its 3 expected events one time each, and no other event.
+- The log had 1 start before the planned stop, 1 clean stop, 1 start after it, 0 errors, 1 warning from the planned outage, and 0 hints. The two starts wrote 3 `FATAL` lines, and the stop wrote 1.
+- `commands_not_normal` was 1. The run does not record which command, or why.
+
+`TestJudge` uses the samples of an earlier run of 24 hours, with an earlier build.
 
 ## Rules
 
