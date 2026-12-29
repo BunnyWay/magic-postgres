@@ -19,14 +19,16 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
-const simulated = "simulated"
+const (
+	simulated = "simulated"
+	// begin is the mark of this tool before the output of each script.
+	begin = "@tls begin"
+)
 
 func TestMain(m *testing.M) {
 	ownFolders, _ = os.MkdirTemp("", "")
@@ -58,12 +60,12 @@ const (
 	removeHelp = "bunny apps endpoints remove <id>\n\nOptions:\n --id\n -f, --force\n"
 )
 
-func canary(s Spec, class string) reliability.Summary {
+func canary(s Spec, class string) persistenceRun {
 	c := s.config()
-	return reliability.Summary{Result: "pass", Track: reliability.Persistence, Class: class, Cleanup: "complete",
-		Passed: []reliability.Step{{Name: "Write rows"}},
-		Ledger: &reliability.Ledger{Run: "00000001", Class: class, Closed: true, Config: c,
-			App: &reliability.Resource{Kind: platform.App, State: reliability.Gone, ID: "SIM", Volume: "volume"}}}
+	return persistenceRun{Result: "pass", Track: persistence, Class: class, Cleanup: "complete",
+		Passed: []base.Step{{Name: "Write rows"}},
+		Ledger: &base.Ledger[Config]{Run: "00000001", Class: class, Closed: true, Config: c,
+			App: &base.Resource{Kind: platform.App, State: base.Gone, ID: "SIM", Volume: "volume"}}}
 }
 
 func spec(t *testing.T) Spec {
@@ -88,7 +90,7 @@ func staged(t *testing.T, s Spec, change func(*Summary)) Spec {
 	return s
 }
 
-func proven(t *testing.T, s Spec, c reliability.Summary) Spec {
+func proven(t *testing.T, s Spec, c persistenceRun) Spec {
 	t.Helper()
 	text, err := json.Marshal(c)
 	if err != nil {
@@ -108,7 +110,7 @@ func root(t *testing.T) string {
 }
 
 func driver(f *fake) *Driver {
-	fast := host.Normal
+	fast := base.Normal
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 400*time.Millisecond, 400*time.Millisecond
 	return &Driver{CLI: f, Class: simulated, Time: fast, Dial: f.dial(first), Log: func(string) {}, oneMinute: 50 * time.Millisecond}
 }
@@ -121,7 +123,7 @@ func helper(t *testing.T, f *fake, d *Driver, source string, change func(*witnes
 		if !strings.Contains(s, "WAITING") {
 			return
 		}
-		r, err := witness.Load(filepath.Join(d.dir, witnessDir, "request.json"))
+		r, err := witness.Load(filepath.Join(d.Dir, witnessDir, "request.json"))
 		if err != nil {
 			t.Error(err)
 		}
@@ -140,7 +142,7 @@ func helper(t *testing.T, f *fake, d *Driver, source string, change func(*witnes
 		if change != nil {
 			change(&a)
 		}
-		if err := a.Save(filepath.Join(d.dir, witnessDir, "answer.json")); err != nil {
+		if err := a.Save(filepath.Join(d.Dir, witnessDir, "answer.json")); err != nil {
 			t.Error(err)
 		}
 	}
@@ -151,7 +153,7 @@ func helper(t *testing.T, f *fake, d *Driver, source string, change func(*witnes
 func safe(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
 	all := strings.Join(f.calls, "\n")
-	filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
+	filepath.WalkDir(d.Dir, func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
 			text, _ := os.ReadFile(path)
 			all += string(text)
@@ -173,7 +175,7 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	if len(f.apps) != 1 || f.apps[0].id != "foreign1" || len(f.apps[0].endpoints) != 1 {
 		t.Errorf("left: %d apps", len(f.apps))
 	}
-	if l, err := loadLedger(d.dir); err != nil || !l.Closed {
+	if l, err := base.Load[Config](d.Dir); err != nil || !l.Closed {
 		t.Errorf("the ledger is open: %v", err)
 	}
 	if i := slices.IndexFunc(f.regions, func(r string) bool { return r != d.spec.Region.Code() }); i >= 0 {
@@ -238,7 +240,7 @@ func TestPass(t *testing.T) {
 		t.Errorf("%d endpoints", n)
 	}
 	var back Summary
-	text, _ := os.ReadFile(filepath.Join(d.dir, ResultFile))
+	text, _ := os.ReadFile(filepath.Join(d.Dir, ResultFile))
 	if json.Unmarshal(text, &back) != nil || back.Result != Pass {
 		t.Errorf("%s", text)
 	}
@@ -459,7 +461,7 @@ func TestCleanupFaults(t *testing.T) {
 			// A new process ends it after the problem is gone.
 			f.fault = ""
 			again := driver(f)
-			if err := again.Cleanup(t.Context(), d.dir); err != nil {
+			if err := again.Cleanup(t.Context(), d.Dir); err != nil {
 				t.Fatal(err)
 			}
 			if again.state.Endpoint.End == "" {
@@ -472,17 +474,18 @@ func TestCleanupFaults(t *testing.T) {
 
 // TestLostAnswers shows that no command to create something is sent again.
 func TestLostAnswers(t *testing.T) {
-	for _, lose := range []string{"apps deploy", "endpoints add", "endpoints remove"} {
+	for _, lose := range []string{"apps deploy", "endpoints add", "endpoints remove", "apps undeploy", "apps delete"} {
+		creates := lose == "apps deploy" || lose == "endpoints add"
 		t.Run(lose, func(t *testing.T) {
 			f := newFake()
 			f.lose = lose
 			d := driver(f)
 			helper(t, f, d, second, nil)
 			_, err := d.Run(t.Context(), root(t), spec(t))
-			if (err == nil) != (lose == "endpoints remove") {
+			if (err == nil) == creates {
 				t.Fatal(err)
 			}
-			if lose != "endpoints remove" && strings.Count(strings.Join(f.calls, "\n"), lose) != 1 {
+			if creates && strings.Count(strings.Join(f.calls, "\n"), lose) != 1 {
 				t.Error("the command was sent again")
 			}
 			clean(t, f, d)
@@ -532,7 +535,7 @@ func TestCheck(t *testing.T) {
 	if err := good.Check(simulated); err != nil {
 		t.Fatal(err)
 	}
-	other := func(change func(*reliability.Summary)) func(*Spec) {
+	other := func(change func(*persistenceRun)) func(*Spec) {
 		return func(s *Spec) {
 			c := canary(*s, simulated)
 			change(&c)
@@ -556,9 +559,9 @@ func TestCheck(t *testing.T) {
 		"other help":         {func(s *Spec) { s.Help.Add = write(t, strings.ReplaceAll(addHelp, "--public-port", "--port")) }, "--public-port"},
 		"long wait":          {func(s *Spec) { s.Witness = 20 }, "witness_minutes"},
 		"no canary":          {func(s *Spec) { s.Canary = "" }, "canary"},
-		"canary class":       {other(func(c *reliability.Summary) { c.Class = reliability.ClassPlatform }), "stay apart"},
-		"failed canary":      {other(func(c *reliability.Summary) { c.Result = "fail" }), "did not pass"},
-		"open canary":        {other(func(c *reliability.Summary) { c.Ledger.Closed = false }), "complete cleanup"},
+		"canary class":       {other(func(c *persistenceRun) { c.Class = base.ClassPlatform }), "stay apart"},
+		"failed canary":      {other(func(c *persistenceRun) { c.Result = "fail" }), "did not pass"},
+		"open canary":        {other(func(c *persistenceRun) { c.Ledger.Closed = false }), "complete cleanup"},
 		"canary of an image": {func(s *Spec) { s.Image = strings.ReplaceAll(s.Image, "ab", "cd") }, "different image"},
 		"no digest":          {func(s *Spec) { s.Image = platform.PublicRepository + ":latest" }, "image"},
 	} {
@@ -572,7 +575,7 @@ func TestCheck(t *testing.T) {
 	if _, err := good.Plan(); err == nil {
 		t.Error("a simulation is a proof for a real run")
 	}
-	real := proven(t, good, canary(good, reliability.ClassPlatform))
+	real := proven(t, good, canary(good, base.ClassPlatform))
 	plan, err := real.Plan()
 	if err != nil || strings.Contains(plan, first) || !strings.Contains(plan, `"endpoints": []`) || !strings.Contains(plan, "endpoints add --id APP_ID") || !strings.Contains(plan, "--no-ssl") {
 		t.Errorf("%s %v", plan, err)
@@ -582,7 +585,10 @@ func TestCheck(t *testing.T) {
 // TestPermitted tries commands at the wrong moment, and for a foreign app.
 func TestPermitted(t *testing.T) {
 	c := spec(t)
-	d := &Driver{spec: c, book: &reliability.Ledger{Config: c.config(), App: &reliability.Resource{ID: "SIM1", Pod: "pod", State: reliability.Owned}}}
+	d := &Driver{spec: c, Session: &base.Session[Config]{Book: &base.Ledger[Config]{Config: c.config(), App: &base.Resource{ID: "SIM1", Pod: "pod", State: base.Owned}}}}
+	of := func(app string, words ...string) []string {
+		return append(append(words, "--id", app), "--force", "--profile", c.Profile, "--output", "json")
+	}
 	add := addArgs("SIM1", c.Profile)
 	for _, x := range []struct {
 		what   string
@@ -590,25 +596,39 @@ func TestPermitted(t *testing.T) {
 		args   []string
 		want   bool
 	}{
-		{"add before the private proof", func() { d.state.Endpoint.State = reliability.Planned }, add, false},
-		{"add", func() { d.state.Endpoint.State = reliability.Creating }, add, true},
+		{"add before the private proof", func() { d.state.Endpoint.State = base.Planned }, add, false},
+		{"add", func() { d.state.Endpoint.State = base.Creating }, add, true},
 		{"add to a foreign app", func() {}, addArgs("foreign1", c.Profile), false},
 		{"add with a different port", func() {}, append(slices.Clone(add[:10]), append([]string{"22"}, add[11:]...)...), false},
 		{"add without a choice", func() { d.spec.Publish = "" }, add, false},
 		{"add a second time", func() { d.spec.Publish, d.state.Endpoint.Seen = anycast, true }, add, false},
 		{"remove before the cleanup", func() { d.removable = "e1" }, d.removeArgs("e1"), false},
-		{"remove", func() { d.ending = true }, d.removeArgs("e1"), true},
+		{"remove", func() { d.Closing = true }, d.removeArgs("e1"), true},
 		{"remove a different endpoint", func() {}, d.removeArgs("e2"), false},
 		{"add during the cleanup", func() { d.state.Endpoint.Seen = false }, add, false},
 		{"read the app during the cleanup", func() {}, []string{"api", "GET", "/mc/apps/SIM1", "--profile", c.Profile, "--output", "json"}, true},
 		{"read a foreign app during the cleanup", func() {}, []string{"api", "GET", "/mc/apps/foreign1", "--profile", c.Profile, "--output", "json"}, false},
-		{"a different script", func() { d.ending = false }, d.execArgs("id"), false},
+		{"stop the app during the cleanup", func() {}, of("SIM1", "apps", "undeploy"), true},
+		{"delete the app during the cleanup", func() {}, of("SIM1", "apps", "delete"), true},
+		{"delete a foreign app during the cleanup", func() {}, of("foreign1", "apps", "delete"), false},
+		{"delete the app before the cleanup", func() { d.Closing = false }, of("SIM1", "apps", "delete"), false},
+		{"stop the app before the cleanup", func() {}, of("SIM1", "apps", "undeploy"), false},
+		{"a different script", func() {}, d.execArgs("id"), false},
 		{"the environment", func() {}, []string{"apps", "env", "list", "--id", "SIM1", "--profile", c.Profile, "--output", "json"}, false},
 	} {
 		x.change()
-		if got := d.permitted(emptyDir, x.args); got != x.want {
+		if got := d.permitted(base.EmptyDir, x.args); got != x.want {
 			t.Errorf("%s: %v", x.what, got)
 		}
+	}
+	list := []string{"apps", "list", "--profile", c.Profile, "--output", "json"}
+	if err := d.permit(base.EmptyDir, list); err != nil {
+		t.Error(err)
+	}
+	c.Profile = first // The tool knows this command, but it has the address of this computer.
+	d.spec, d.Book.Config, list[3] = c, c.config(), first
+	if err := d.permit(base.EmptyDir, list); err == nil || !strings.Contains(err.Error(), "a secret must not be in a command") {
+		t.Errorf("the address of this computer in a command: %v", err)
 	}
 }
 
@@ -743,7 +763,11 @@ func TestNoWeakClient(t *testing.T) {
 	if err != nil || len(second) < 2 {
 		t.Fatal(second, err)
 	}
-	for _, name := range append(append(files, second...), "cmd/tls/main.go", "cmd/witness/main.go") {
+	shared, err := filepath.Glob("../base/*.go") // It has the session, the runner, and the record.
+	if err != nil || len(shared) < 8 {
+		t.Fatal(shared, err)
+	}
+	for _, name := range slices.Concat(files, second, shared, []string{"cmd/tls/main.go", "cmd/witness/main.go"}) {
 		text, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

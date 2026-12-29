@@ -53,6 +53,16 @@ func fieldsOf(t *testing.T, path string) map[string][]string {
 	return all
 }
 
+// savedFields returns the fields of the only file with this name in the folders of root.
+func savedFields(t *testing.T, root, file string) map[string][]string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(root, "*", file))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("%d files %s, %v", len(found), file, err)
+	}
+	return fieldsOf(t, found[0])
+}
+
 // absent reports each field of want that got does not have.
 func absent(t *testing.T, problem string, want, got map[string][]string) {
 	t.Helper()
@@ -115,10 +125,11 @@ func TestEvidence(t *testing.T) {
 				f, d = newACME(t, is, "")
 				sameLooks(f, d)
 			}
-			if _, err := d.Run(t.Context(), root(t), spec(t)); err != nil {
+			dir := root(t)
+			if _, err := d.Run(t.Context(), dir, spec(t)); err != nil {
 				t.Fatal(err)
 			}
-			got, want := fieldsOf(t, filepath.Join(d.dir, file)), map[string][]string{}
+			got, want := savedFields(t, dir, file), map[string][]string{}
 			var steps []string
 			for entry, names := range got {
 				if strings.HasPrefix(entry, "passed_steps.") {
@@ -139,4 +150,52 @@ func TestEvidence(t *testing.T) {
 			absent(t, "missing for the live list", fieldsOf(t, filepath.Join("../live/testdata", folder, filepath.Base(file))), got)
 		})
 	}
+}
+
+// longFields has the names of the evidence of the case production-renewal. No live run gave them:
+// they come from Summary, long, and the steps of this tool. A good run of 4 days must save exactly
+// these names.
+var longFields = map[string]string{
+	"": "case class cleanup denial_from_second_computer ended_at endpoint_end image missing_inputs not_proven passed_steps result source_ip_preserved " +
+		"ledger.run ledger.class ledger.began ledger.started ledger.closed ledger.app.kind ledger.app.name ledger.app.state ledger.app.id ledger.app.volume ledger.app.pod ledger.app.began " +
+		"ledger.config.track ledger.config.profile ledger.config.image ledger.config.registry ledger.config.region ledger.config.minutes ledger.config.allowance_usd " +
+		"log_counts.state log_counts.access_open_mp605 log_counts.access_closed_mp606 log_counts.refused_by_list_or_without_tls log_counts.wrong_password " +
+		"renewal.first_certificate_at renewal.renewed_at renewal.limit renewal.failed_requests renewal.looks renewal.failed_looks renewal.address_of_client_changed_at",
+	"renewal.failed_requests.0":                     "at reason",
+	"passed_steps.Deploy the app with its endpoint": "",
+	"passed_steps.The certificate arrives without a TLS setting": "facts.issuer facts.fingerprint facts.valid_hours facts.renewal_not_before facts.first_certificate_seconds facts.failed_requests " +
+		"facts.port_80_answered facts.login_with_self_signed facts.postgres_start_at_first_login facts.looks_asks-password_with_self_signed facts.looks_asks-password_with_authority",
+	"passed_steps.Postgres did not stop for the certificate, and port 80 is closed again":    "facts.system_id facts.port_80_outside facts.port_80_inside",
+	"passed_steps.Log in with verify-full and the password":                                  "facts.system_id facts.tls facts.address_seen_by_server facts.postgres_start",
+	"passed_steps.The client refuses a different authority and a different name":             "",
+	"passed_steps.Wait until the image renews the certificate by itself":                     "facts.looks facts.failed_looks",
+	"passed_steps.A client with verify-full gets a different certificate with a later start": "facts.issuer facts.fingerprint facts.valid_hours facts.renewal_not_before",
+	"passed_steps.Postgres did not stop for the renewal, and port 80 is closed again":        "facts.port_80_inside facts.port_80_outside facts.postgres_start",
+	"passed_steps.Log in with verify-full and the password after the renewal":                "facts.system_id facts.tls facts.address_seen_by_server facts.postgres_start",
+}
+
+// TestLongEvidence compares the saved fields of the case production-renewal with longFields. The
+// authority of the test signs both certificates. The address of the client changes for one look,
+// because its field is only then in the result.
+func TestLongEvidence(t *testing.T) {
+	t.Parallel()
+	f, d := newLong(t)
+	f.atWait = func(look int) {
+		f.source = first
+		if look == 2 {
+			f.source = moved
+		}
+	}
+	dir := root(t)
+	if _, err := d.Run(t.Context(), dir, spec(t)); err != nil {
+		t.Fatal(err)
+	}
+	got, want := savedFields(t, dir, ACMEResultFile), map[string][]string{}
+	for entry, names := range longFields {
+		if want[entry] = strings.Fields(names); strings.HasPrefix(entry, "passed_steps.") {
+			want[entry] = append(want[entry], "name", "ended_at", "seconds")
+		}
+	}
+	absent(t, "missing", want, got)
+	absent(t, "extra", got, want)
 }

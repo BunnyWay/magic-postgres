@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // longFake adds the renewal by the image to acmeFake. It comes after some looks, and not after
@@ -74,7 +74,7 @@ func (f *longFake) look() {
 	f.use(next, key)
 }
 
-func (f *longFake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *longFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call, script := strings.Join(args, " "), args[len(args)-1]
 	f.mu.Lock()
 	console := strings.HasPrefix(call, "apps console")
@@ -92,11 +92,11 @@ func (f *longFake) Run(ctx context.Context, dir string, args []string) (host.Rep
 	f.mu.Unlock()
 	switch {
 	case broken:
-		return host.Reply{}, errors.New("SIMULATED problem of the network")
+		return base.Reply{}, errors.New("SIMULATED problem of the network")
 	case gone:
 		return f.fake.Run(ctx, dir, args)
 	case console && strings.Contains(script, "plan-*.json"):
-		return host.Reply{Out: []byte(begin + "\npart_1=" + hex.EncodeToString([]byte(`{"failures": 1}`)) + "\n@tls exit=0\n")}, ctx.Err()
+		return base.Reply{Out: []byte(begin + "\npart_1=" + hex.EncodeToString([]byte(`{"failures": 1}`)) + "\n@tls exit=0\n")}, ctx.Err()
 	}
 	return f.acmeFake.Run(ctx, dir, args)
 }
@@ -190,8 +190,8 @@ func TestLongResult(t *testing.T) {
 			t.Errorf("%d lines with %q", n, want)
 		}
 	}
-	one, _ := os.ReadFile(filepath.Join(d.dir, firstChain))
-	two, _ := os.ReadFile(filepath.Join(d.dir, "evidence/chain.pem"))
+	one, _ := os.ReadFile(filepath.Join(d.Dir, firstChain))
+	two, _ := os.ReadFile(filepath.Join(d.Dir, "evidence/chain.pem"))
 	if strings.TrimSpace(string(one)) != f.ready[0] || strings.TrimSpace(string(two)) != f.next {
 		t.Error("the public certificates are not complete")
 	}
@@ -260,7 +260,7 @@ func waiting(t *testing.T) (f *longFake, d *Driver, dir string, s Spec) {
 			t.Errorf("a second process next to the first one: %v", err)
 		}
 	}
-	if got, err := d.Run(ctx, dir, s); err == nil || !strings.Contains(err.Error(), "tls cleanup -dir "+d.dir) || got.Result != Fail || len(f.apps) != 2 {
+	if got, err := d.Run(ctx, dir, s); err == nil || !strings.Contains(err.Error(), "tls cleanup -dir "+d.Dir) || got.Result != Fail || len(f.apps) != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	f.atWait = nil
@@ -282,7 +282,7 @@ func TestLongEnds(t *testing.T) {
 	if _, _, err := again(d).resume(dir, &other); err == nil || !strings.Contains(err.Error(), "or region. End it first") {
 		t.Errorf("a different region: %v", err)
 	}
-	if err := next.Cleanup(t.Context(), d.dir); err != nil {
+	if err := next.Cleanup(t.Context(), d.Dir); err != nil {
 		t.Fatal(err)
 	}
 	clean(t, f.fake, d)
@@ -295,7 +295,7 @@ func TestLongEnds(t *testing.T) {
 func TestLongHalfEnd(t *testing.T) {
 	t.Parallel()
 	f, d, dir, s := waiting(t)
-	if err := os.RemoveAll(filepath.Join(d.dir, privateDir)); err != nil {
+	if err := os.RemoveAll(filepath.Join(d.Dir, base.PrivateDir)); err != nil {
 		t.Fatal(err)
 	}
 	next := again(d)

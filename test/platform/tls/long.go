@@ -18,7 +18,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -30,16 +30,16 @@ const (
 	// lookMinutes is the time between two looks.
 	lookMinutes = 10
 	// firstChain is the certificate from before the renewal. chain.pem has the new one.
-	firstChain = "evidence/chain-first.pem"
-	keptFile   = privateDir + "/run.json"
+	firstChain = base.EvidenceDir + "/chain-first.pem"
+	keptFile   = base.PrivateDir + "/run.json"
 	passedAll  = "passed"
 )
 
 // long is what a new process needs to continue a run. It has no secret.
 type long struct {
-	Passed []reliability.Step `json:"passed,omitempty"`
-	First  lifetime           `json:"first,omitzero"`
-	Next   lifetime           `json:"next,omitzero"` // The renewed certificate.
+	Passed []base.Step `json:"passed,omitempty"`
+	First  lifetime    `json:"first,omitzero"`
+	Next   lifetime    `json:"next,omitzero"` // The renewed certificate.
 	// Before is the state in the container before the wait, without the list.
 	Before  map[string]string `json:"before,omitempty"`
 	Renewal waited            `json:"renewal"`
@@ -112,7 +112,7 @@ func (d *Driver) resume(root string, s *Spec) (unlock func(), found bool, err er
 			continue
 		}
 		// A living tool has the lock, so nobody starts a second run next to it.
-		if unlock, err = lock(filepath.Join(dir, "lock")); err != nil {
+		if unlock, err = base.Lock(dir, busy); err != nil {
 			return nil, false, err
 		}
 		if found, err = d.load(dir, s); found && err == nil {
@@ -128,7 +128,7 @@ func (d *Driver) resume(root string, s *Spec) (unlock func(), found bool, err er
 // load reads the run. The answer is false if it is complete.
 func (d *Driver) load(dir string, s *Spec) (open bool, err error) {
 	st, one := loadState(dir)
-	book, two := loadLedger(dir)
+	book, two := base.Load[Config](dir)
 	if err := errors.Join(one, two); err != nil {
 		return false, err
 	}
@@ -142,20 +142,20 @@ func (d *Driver) load(dir string, s *Spec) (open bool, err error) {
 	if want := s.config(); book.Class != d.Class || book.Config.Image != want.Image || book.Config.Registry != want.Registry || book.Config.Profile != want.Profile || book.Config.Region.Code() != want.Region.Code() {
 		return false, platform.Plain("the open run has a different class, image, registry, profile, or region. End it first: tls cleanup -dir " + dir)
 	}
-	d.dir, d.book, d.state = dir, book, st
-	if st.Long.Over != "" || book.App.State == reliability.Planned {
+	d.open(dir, book, st)
+	if st.Long.Over != "" || book.App.State == base.Planned {
 		return true, nil
 	}
-	os.RemoveAll(filepath.Join(dir, appDir)) // The deploy needed it.
+	os.RemoveAll(filepath.Join(dir, base.AppDir)) // The deploy needed it.
 	text, err := readFile(filepath.Join(dir, keptFile))
 	if err != nil || json.Unmarshal(text, &d.kept) != nil || d.kept.Password == "" || d.kept.Allow == "" {
 		// Only a cleanup deletes this file, so the end of the run began already.
 		d.state.Long.Over = "somebody ended the run before the renewal"
 		return true, nil
 	}
-	d.secrets = append(d.secrets, d.kept.Password)
+	d.hide(d.kept.Password)
 	if s.Allow != d.kept.Allow {
-		d.secrets = append(d.secrets, s.Allow)
+		d.hide(s.Allow)
 		s.Allow = d.kept.Allow
 		d.move()
 	}
@@ -193,7 +193,7 @@ func (d *Driver) allowed(ctx context.Context, p peer) error {
 
 // accepted reads the last certificate that accept saved.
 func (d *Driver) accepted() (text []byte, c lifetime, err error) {
-	if text, err = os.ReadFile(filepath.Join(d.dir, chainFile)); err != nil {
+	if text, err = os.ReadFile(filepath.Join(d.Dir, chainFile)); err != nil {
 		return nil, c, err
 	}
 	b, _ := pem.Decode(text)
@@ -214,7 +214,7 @@ func (d *Driver) first() error {
 		return err
 	}
 	d.state.Long.First = c
-	return os.WriteFile(filepath.Join(d.dir, firstChain), text, 0o600)
+	return os.WriteFile(filepath.Join(d.Dir, firstChain), text, 0o600)
 }
 
 // restored is the client for the certificate of a run from before.
@@ -264,7 +264,7 @@ func (d *Driver) lookNow(ctx context.Context) (renewed bool, err error) {
 func (d *Driver) awaits(ctx context.Context, end time.Time) (map[string]string, error) {
 	r, missing := &d.state.Long.Renewal, 0
 	r.Limit = end.UTC()
-	d.Log("# The wait ends at " + r.Limit.Format(time.RFC3339) + " at the latest. To end the run early, stop this tool, and use: tls cleanup -dir " + d.dir)
+	d.Log("# The wait ends at " + r.Limit.Format(time.RFC3339) + " at the latest. To end the run early, stop this tool, and use: tls cleanup -dir " + d.Dir)
 	for {
 		last := time.Now().After(end)
 		renewed, err := d.lookNow(ctx)
@@ -416,16 +416,14 @@ func moment(text string) (time.Time, error) {
 // so each look reads it.
 func (d *Driver) failures(ctx context.Context) error {
 	const mark = "[magic] - The reason: "
-	args := d.logArgs("reason")
-	d.planned = [][]string{args}
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+	out, err := d.readLog(ctx, search("reason"))
 	var page struct {
 		Items *[]struct {
 			At      string `json:"timestamp"`
 			Message any    `json:"message"`
 		} `json:"items"`
 	}
-	if err != nil || reply.Code != 0 || json.Unmarshal(reply.Out, &page) != nil || page.Items == nil {
+	if err != nil || json.Unmarshal(out, &page) != nil || page.Items == nil {
 		return errors.Join(err, platform.Plain("the log has no answer in the known form"))
 	}
 	r := &d.state.Long.Renewal
@@ -455,7 +453,7 @@ func (d *Driver) runLong(ctx context.Context, test func(context.Context) error) 
 		return platform.Plain(over)
 	}
 	// A CLI that does not work now is no reason to remove the app.
-	if err := d.version(ctx); err != nil {
+	if err := d.Version(ctx); err != nil {
 		return err
 	}
 	err := test(ctx)
@@ -481,8 +479,8 @@ func (d *Driver) over(err error) {
 
 // stays tells the two ways out of a run that stays.
 func (d *Driver) stays() error {
-	if d.book.App.State == reliability.Planned {
+	if d.Book.App.State == base.Planned {
 		return platform.Plain("The run has no app yet. The same command continues it")
 	}
-	return platform.Plain(fmt.Sprintf("THE RUN IS NOT OVER, AND ITS APP STAYS. The same command continues it. To end it: tls cleanup -dir %s", d.dir))
+	return platform.Plain(fmt.Sprintf("THE RUN IS NOT OVER, AND ITS APP STAYS. The same command continues it. To end it: tls cleanup -dir %s", d.Dir))
 }

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // TestOldRuns reads folders that an earlier form of the tool wrote. A run for the renewal needs
@@ -17,17 +19,17 @@ func TestOldRuns(t *testing.T) {
 			if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "old", name))); err != nil {
 				t.Fatal(err)
 			}
-			for _, part := range []string{privateDir, "evidence"} {
+			for _, part := range []string{base.PrivateDir, "evidence"} {
 				if err := os.Mkdir(filepath.Join(dir, part), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			kept := kept{Password: "SIMULATED-password", Allow: first}
-			if err := save(filepath.Join(dir, keptFile), kept); err != nil {
+			if err := base.WriteJSON(filepath.Join(dir, keptFile), kept); err != nil {
 				t.Fatal(err)
 			}
 			if name == "closed" { // Without its evidence, a run is not complete.
-				if err := save(filepath.Join(dir, ACMEResultFile), Summary{}); err != nil {
+				if err := base.WriteJSON(filepath.Join(dir, ACMEResultFile), Summary{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -44,7 +46,7 @@ func TestOldRuns(t *testing.T) {
 				if unlock(); d.kept != kept || d.state.Long.Over != "" {
 					t.Errorf("not the same run: %+v", d.state.Long)
 				}
-				f.apps = append(f.apps, &fakeApp{id: d.book.App.ID, name: d.book.App.Name, volume: d.book.App.Volume, endpoints: []string{d.state.Endpoint.ID}})
+				f.apps = append(f.apps, &fakeApp{id: d.Book.App.ID, name: d.Book.App.Name, volume: d.Book.App.Volume, endpoints: []string{d.state.Endpoint.ID}})
 			}
 			end := driver(f)
 			if err := end.Cleanup(t.Context(), dir); err != nil {

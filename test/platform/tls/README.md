@@ -92,7 +92,7 @@ The [command for all live tests](../README.md#live-tests-of-a-release) also does
 
 [`start.sh`](../live/start.sh) does these steps:
 
-1. It makes a disposable app in UK without an endpoint, for the second computer. This app builds the small program `witness` from the source. The source goes there in about 30 parts, because a command of `apps console` has 1024 bytes at most. The upload and the build take about a minute, before the port opens.
+1. It makes a disposable app without an endpoint, for the second computer. The live command selects its region: the next one of the [shared setting](../README.md#regions). This app builds the small program `witness` from the source. The source goes there in about 35 parts, because a command of `apps console` has 1024 bytes at most. The upload and the build take about a minute, before the port opens.
 2. It writes the specification, and starts `tls run`. The port is open for about 2 minutes.
 3. It brings the request to the second computer, and the answer back, in about 10 seconds. Neither file has a readable password, a key, or the address of a client. Only for the [default access](#default-access), the request has the password, sealed for the second computer.
 4. It removes the second computer, and proves this with the list and a 404. It deletes the specification, because this has the address of the first computer.
@@ -266,6 +266,7 @@ The stand-in for the list has the recorded form.
 `TestACME` does each case, and breaks one fact at a time. For the default access, these are: closed by default, no TLS, a wrong password, and a refusal of the second computer. `TestDefaultPartial` breaks the proof of the second computer. `TestACMEStop` interrupts each case except `production-renewal`.
 `TestLong…` interrupts that one at each step, continues it, and ends it early. `TestLatestRenewal` compares its limit with the code of the image.
 In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production` and `production-renewal`. It also refuses an app without `ALLOWED_IPS`, except for `production`.
+`TestShared…`, `TestChangedLedger`, and `TestLostAnswers` break the facts that the [base](../base/README.md) checks, and look at the end of the tool.
 
 `TestRealRenewal` does the case `renewal` with real containers of one computer: complete, with a failed first request, and without a renewal. Only the CLI is a stand-in. It takes about 45 minutes, so it runs only with this variable:
 

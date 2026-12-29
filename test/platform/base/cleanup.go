@@ -144,7 +144,7 @@ func (s *Session[C]) remove(ctx context.Context, r *Resource) error {
 // gone needs several looks that find nothing.
 func (s *Session[C]) gone(ctx context.Context, r *Resource) error {
 	var looks []Look
-	if err := s.in(ctx, s.Time.Gone, "proof that it is gone", func() error {
+	if err := s.Several(ctx, s.Time.Gone, "proof that it is gone", func() error {
 		there, err := s.Find(ctx, r)
 		look := s.look
 		if err == nil && there {

@@ -117,11 +117,17 @@ func (s *Session[C]) Live(ctx context.Context, r *Resource, want func(Resource) 
 	if there, err := s.Find(ctx, r); err != nil || !there {
 		return errors.Join(err, platform.Plain("the app is not in the list"))
 	}
-	var a platform.Answers
-	var err error
-	if a.Endpoints, err = s.NoEndpoint(ctx, r); err != nil {
+	endpoints, err := s.NoEndpoint(ctx, r)
+	if err != nil {
 		return err
 	}
+	return s.Exact(ctx, r, endpoints, want, rest)
+}
+
+// Exact is Live without the list of the apps and without the endpoints, for a tool with its own check
+// of them. endpoints is the answer that the plan is compared with.
+func (s *Session[C]) Exact(ctx context.Context, r *Resource, endpoints []byte, want func(Resource) platform.Target, rest func([]Volume, []byte) ([]byte, error)) error {
+	a := platform.Answers{Endpoints: endpoints}
 	for _, x := range []struct {
 		op   platform.Op
 		into *[]byte
@@ -229,7 +235,7 @@ func (s *Session[C]) StopApp(ctx context.Context) error {
 
 // Stopped is the proof of StopApp, for a tool that sends the stop itself.
 func (s *Session[C]) Stopped(ctx context.Context) error {
-	return s.in(ctx, s.Time.Ready, "complete stop", func() error { return s.stopped(ctx, s.Book.App) })
+	return s.Several(ctx, s.Time.Ready, "complete stop", func() error { return s.stopped(ctx, s.Book.App) })
 }
 
 func (s *Session[C]) stopped(ctx context.Context, r *Resource) error {

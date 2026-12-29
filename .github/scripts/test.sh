@@ -740,13 +740,12 @@ $look $remote:19" ]] || fail "the release does more than two tags, or in a diffe
     # Only the links to files change, and each of them does.
     [[ ${page//"]($files/"/"]("} == "$(<"$work/source/README.md")" ]] || fail "page: more than the links is different"
     if grep -oE '\]\([^)]*\)' <<<"$page" | grep -vE '^\]\((https://[^ ]+|#[a-z0-9-]+)\)$'; then fail "page: a link does not work on Docker Hub"; fi
-    [[ $page == *"]($files/docs/restore.md#a-lost-volume-restore_approval)"* && $page == *"](#quick-start)"* ]] || fail "page: wrong links"
-    # Each form of a link, and a code block.
+    # Each form of a link, and a code block. These lines are our own, so the README can change its links.
     source_files "$work/forms"
-    printf '%s\n' '![a](docs/a.png) [![b](b.png)](docs/b.md#c-d) [e](https://example.com/e)' '```sh' 'echo [f](docs/f.md)' '```' '- a copy: `git clone https://github.com/BunnyWay/magic-postgres`;' >>"$work/forms/README.md"
+    printf '%s\n' '![a](docs/a.png) [![b](b.png)](docs/b.md#c-d) [e](https://example.com/e) [g](#g-h)' '```sh' 'echo [f](docs/f.md)' '```' '- a copy: `git clone https://github.com/BunnyWay/magic-postgres`;' >>"$work/forms/README.md"
     accepts "page: forms of links" release-page "SOURCE=$work/forms"
     images=https://raw.githubusercontent.com/BunnyWay/magic-postgres/$sha
-    [[ $(jq -r .full_description "$work/calls.page" | tail -6) == "![a]($images/docs/a.png) [![b]($images/b.png)]($files/docs/b.md#c-d) [e](https://example.com/e)
+    [[ $(jq -r .full_description "$work/calls.page" | tail -6) == "![a]($images/docs/a.png) [![b]($images/b.png)]($files/docs/b.md#c-d) [e](https://example.com/e) [g](#g-h)
 \`\`\`sh
 echo [f](docs/f.md)
 \`\`\`

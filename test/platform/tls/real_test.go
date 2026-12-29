@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -143,14 +143,14 @@ func (l *local) deploy(dir string) {
 	}
 }
 
-func (l *local) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (l *local) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	call := strings.Join(args, " ")
 	is := func(words string) bool { return strings.HasPrefix(call, words) }
-	reply := func(v any) (host.Reply, error) {
+	reply := func(v any) (base.Reply, error) {
 		b, err := json.Marshal(v)
-		return host.Reply{Out: b}, err
+		return base.Reply{Out: b}, err
 	}
 	i := slices.IndexFunc(l.apps, func(a *localApp) bool {
 		return slices.Contains(args, a.id) || is("api GET /mc/apps/"+a.id)
@@ -220,10 +220,10 @@ func (l *local) Run(ctx context.Context, dir string, args []string) (host.Reply,
 		l.apps = slices.Delete(l.apps, i, i+1)
 	case is("apps console"):
 		if !slices.Contains(args, a.podName()) || len(args[len(args)-1]) > 1<<17 {
-			return host.Reply{Code: 1}, nil
+			return base.Reply{Code: 1}, nil
 		}
 		out, code := l.docker("exec", "-t", a.podName(), "bash", "-c", args[len(args)-1])
-		return host.Reply{Out: []byte(out), Code: code}, nil
+		return base.Reply{Out: []byte(out), Code: code}, nil
 	case is("api GET") && strings.Contains(call, "/logs?"):
 		if l.renewal { // The tool reads the log after the first certificate.
 			l.directory("-USR1")
@@ -236,7 +236,7 @@ func (l *local) Run(ctx context.Context, dir string, args []string) (host.Reply,
 	case is("api GET"):
 		return reply(object{"id": a.id, "name": a.name})
 	}
-	return host.Reply{}, nil
+	return base.Reply{}, nil
 }
 
 // TestRealRenewal does the case renewal with real containers: the image, and the authority in
@@ -272,15 +272,15 @@ func (l *local) test(missing bool) {
 	s := spec(t)
 	s.Allow, s.Minutes, s.Authority = three+".1", 60, Authority{Image: startImage(t), Registry: "7", Source: source}
 	s = proven(t, s, canary(s, "local-image"))
-	d := &Driver{CLI: l, Class: "local-image", Case: Renewal, Time: host.Normal, Dial: witness.Direct, Log: func(s string) { t.Log(time.Now().UTC().Format(time.TimeOnly), s) }}
+	d := &Driver{CLI: l, Class: "local-image", Case: Renewal, Time: base.Normal, Dial: witness.Direct, Log: func(s string) { t.Log(time.Now().UTC().Format(time.TimeOnly), s) }}
 	d.Time.Poll, d.Time.Gone = 2*time.Second, time.Minute
 	got, err := d.Run(t.Context(), root(t), s)
 	for _, step := range got.Passed {
 		t.Logf("%6.1fs %s %v", step.Seconds, step.Name, step.Facts)
 	}
 	if missing {
-		plans, bad := os.ReadFile(filepath.Join(d.dir, "evidence/plans.txt"))
-		log, bad2 := os.ReadFile(filepath.Join(d.dir, "evidence/image-log.json"))
+		plans, bad := os.ReadFile(filepath.Join(d.Dir, "evidence/plans.txt"))
+		log, bad2 := os.ReadFile(filepath.Join(d.Dir, "evidence/image-log.json"))
 		t.Logf("%v\n%s\n%s", err, plans, log)
 		if err == nil || !strings.Contains(err.Error(), "no new certificate") || strings.Contains(err.Error(), "is not complete") || got.Cleanup != "complete" ||
 			bad != nil || bad2 != nil || !strings.Contains(string(plans), `"failures":1`) || !strings.Contains(string(log), "MP612") || !strings.Contains(string(log), "received SIGHUP") || d.leaks(string(plans)+string(log)) {

@@ -171,12 +171,6 @@ var tools = map[string][]string{
 // noTools has all other folders below test/platform.
 var noTools = []string{liveList, base, checks}
 
-// oldImports has the imports of a tool that must go away. The list only gets shorter:
-// move what two tools need to the base or to the shared checks.
-var oldImports = map[string][]string{
-	tree + "/tls": {drill, tree + "/reliability"},
-}
-
 // in returns the one of these folders that has the package or file, or an empty text.
 func in(name string, folders ...string) string {
 	for _, f := range folders {
@@ -222,8 +216,8 @@ func brings(files map[string][]string, from string, folders ...string) string {
 
 // toolProblems keeps each tool alone, so a change of one tool cannot break a different one.
 // The files are with their tests.
-func toolProblems(files, old map[string][]string) (problems []string) {
-	used, unknown := map[string]bool{}, map[string]bool{}
+func toolProblems(files map[string][]string) (problems []string) {
+	unknown := map[string]bool{}
 	notForChecks := []string{liveList}
 	for _, folders := range tools {
 		notForChecks = append(notForChecks, folders...)
@@ -244,10 +238,8 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 			if !ours {
 				continue
 			}
-			other, folder := toolOf(to)
+			other, _ := toolOf(to)
 			switch {
-			case other != "" && other != tool && (tool != "" || from == liveList) && slices.Contains(old[from], folder):
-				used[from+" "+folder] = true
 			case tool != "" && other != "" && other != tool:
 				problems = append(problems, file+" imports the tool "+other)
 			case from == liveList && other != "":
@@ -269,18 +261,11 @@ func toolProblems(files, old map[string][]string) (problems []string) {
 			}
 		}
 	}
-	for _, from := range slices.Sorted(maps.Keys(old)) {
-		for _, folder := range old[from] {
-			if !used[from+" "+folder] {
-				problems = append(problems, from+" does not import "+folder+" any more: remove the exception")
-			}
-		}
-	}
 	return problems
 }
 
 func TestToolsAreSeparate(t *testing.T) {
-	for _, p := range toolProblems(sources(t, true), oldImports) {
+	for _, p := range toolProblems(sources(t, true)) {
 		t.Error(p)
 	}
 }
@@ -293,6 +278,8 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 		{tree + "/quickstart/driver.go", drill, "imports the tool drill"},
 		{tree + "/quickstart/new_test.go", tree + "/rpo", "imports the tool drill"},
 		{tree + "/tls/cmd/tls/main.go", tree + "/update", "imports the tool update"},
+		{tree + "/tls/driver.go", drill, "imports the tool drill"},
+		{tree + "/tls/fake_test.go", tree + "/reliability", "imports the tool reliability"},
 		{tree + "/rpo/check.go", tree + "/tls/authority", "imports the tool tls"},
 		{drill + "/gate.go", tree + "/retention", "imports the tool retention"},
 		{base + "/runner.go", drill, "the base must not need " + drill},
@@ -316,7 +303,7 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 	} {
 		files := maps.Clone(real)
 		files[c.file] = append(slices.Clone(files[c.file]), project+c.name)
-		if got := toolProblems(files, oldImports); len(got) != 1 || !strings.Contains(got[0], c.want) {
+		if got := toolProblems(files); len(got) != 1 || !strings.Contains(got[0], c.want) {
 			t.Errorf("%s with %s: want one problem with %q, got %q", c.file, c.name, c.want, got)
 		}
 	}
@@ -328,13 +315,8 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 	} {
 		files := maps.Clone(real)
 		files[file] = append(slices.Clone(files[file]), project+name)
-		if got := toolProblems(files, oldImports); len(got) > 0 {
+		if got := toolProblems(files); len(got) > 0 {
 			t.Errorf("%s with %s is permitted, got %q", file, name, got)
 		}
-	}
-	old := maps.Clone(oldImports)
-	old[tree+"/quickstart"] = []string{drill}
-	if got := toolProblems(real, old); len(got) != 1 || !strings.Contains(got[0], "remove the exception") {
-		t.Errorf("an exception that nothing uses: %q", got)
 	}
 }

@@ -377,7 +377,12 @@ func Above(folder string, names ...string) string {
 // Lock permits only one process for a folder. The system removes it with the process, also
 // after SIGKILL. busy is the error for a second process.
 func Lock(dir, busy string) (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	return LockFile(filepath.Join(dir, lockFile), busy)
+}
+
+// LockFile is Lock with a different file, for one more rule of a tool.
+func LockFile(path, busy string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, platform.Plain("a folder is not usable")
 	}

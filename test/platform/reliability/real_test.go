@@ -92,7 +92,7 @@ func TestRealImage(t *testing.T) {
 			var bare *docker.Container // the app without a volume for the database
 			containers := map[string]*docker.Container{}
 			volume := docker.Volume(t)
-			if track == Events || track == Moves { // The volume of the platform has 1 GB.
+			if track == Events || track == Moves || track == Soak { // The volume of the platform has 1 GB.
 				volume = docker.SmallVolume(t, image, 1024)
 			}
 			docker1 := func(args ...string) string {
