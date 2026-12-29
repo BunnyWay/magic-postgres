@@ -108,8 +108,15 @@ func TestEvidence(t *testing.T) {
 			t.Errorf("%s is not the ledger of the result", ledgerFile)
 		}
 		got, want := fieldsOf(result), map[string][]string{}
+		absent(t, "missing for the live list", fieldsOf(recorded[c.Case]), got)
+		if c.interrupt() && live[c.Case] == nil {
+			return // No recorded platform runs yet.
+		}
+		if c.Case == Backups {
+			want[""] = []string{"client_tls.initial", "client_tls.update", "client_tls.rollback"}
+		}
 		for entry, names := range live[c.Case] {
-			want[entry] = strings.Fields(names)
+			want[entry] = append(want[entry], strings.Fields(names)...)
 		}
 		want[""] = append(want[""], "ledger.config.region") // The recorded runs did not select a region.
 		if c.backups() {
@@ -117,6 +124,5 @@ func TestEvidence(t *testing.T) {
 		}
 		absent(t, "missing", want, got)
 		absent(t, "extra", got, want)
-		absent(t, "missing for the live list", fieldsOf(recorded[c.Case]), got)
 	})
 }

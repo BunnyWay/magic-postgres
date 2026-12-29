@@ -1,15 +1,17 @@
 # Update and rollback on Magic Containers
 
-One private app with a 1 GB volume gets a new image, and then the first image again. The major version of Postgres stays the same.
+One private app with a 1 GB volume gets a new image. Most cases then deploy the first image again. The major version of PostgreSQL stays the same.
 
 | Case | Setup |
 |---|---|
 | `plain` | Only the database, without backups |
 | `backups` | The normal setup: encrypted backups in an own zone, and a second container in the app |
+| `first-update` | The update interrupts the first full backup. No rollback. |
+| `first-rollback` | The rollback interrupts the first full backup on the target. |
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-**State: all cases passed on Magic Containers**, with two earlier builds of the image. This is evidence for this pair only. A new digest needs its own runs.
+Earlier builds passed `plain`, `backups`, `outage`, and `crash` on Magic Containers. Those runs did not check client TLS or interrupt a backup.
 
 ## What it proves
 
@@ -21,7 +23,9 @@ One private app with a 1 GB volume gets a new image, and then the first image ag
 | Each time | All rows, also those from the target. Five extensions with their versions, and known answers from four of them. All B-tree indexes. |
 | End | The app, the volume, and the zone are gone, with the cleanup of the [base](../base/README.md) |
 
-All cases except `plain` also prove this with the first image, after the update, and after the rollback:
+The `backups` case records `client_tls` at three stages in `update.json`. The client uses `sslmode=prefer` and reads its own TCP connection from `pg_stat_ssl`. Without public port 5432, `initial`, `update`, and `rollback` must each show `false`.
+
+Each case with backups checks these conditions after each start, except during an interrupted backup:
 
 - The second container of the app writes rows with the password.
 - A new change file is in S3: Postgres names it as archived.
@@ -29,6 +33,15 @@ All cases except `plain` also prove this with the first image, after the update,
 - The status shows `Protected`, no late change files, and no gap.
 
 It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It records each downtime, and has no limit for it. It never restores: after a restore, an older image can refuse the volume with `MP409`.
+
+### During the first full backup
+
+Each case starts with an empty storage zone. When pgBackRest starts a worker, the test pauses the parent process. It checks that the full backup is paused and no backup is complete. Then it updates the image.
+
+- `first-update` lets the target finish a new full backup.
+- `first-rollback` pauses the full backup again on the target. The original image must finish a new full backup after rollback.
+
+The test checks all rows after each image change. It checks that the next backup uses the new full backup as its base. It counts the write-ahead log (WAL) files in S3 from that base through a new WAL segment.
 
 ### After a crash
 
@@ -58,7 +71,7 @@ To start the tool yourself, **first do a `persistence` run of [reliability](../r
 
 ```sh
 up=$HOME/.local/state/magic-postgres-update    # not in a repository, and not below a .env
-mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/outage" "$up/crash"
+mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/first-update" "$up/first-rollback" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 
@@ -83,7 +96,7 @@ Write the specification `$up/spec.json`. The function `image_of` and the part `u
 
 # These create resources that cost money. They can run at the same time.
 "$up/update" run -spec "$up/spec.json" -root "$up/plain" -cli "$(command -v bunny)" -home "$HOME"
-for case in backups outage crash; do
+for case in backups first-update first-rollback outage crash; do
   "$up/update" run -case "$case" -spec "$up/spec.json" -root "$up/$case" -cli "$(command -v bunny)" -home "$HOME"
 done
 
@@ -119,7 +132,6 @@ The plan and the result have the complete list for the case. The most important 
 
 - A restore from these backups, and a rollback after a restore
 - Load, and the real app of a customer. A loop in the first image stands in for it.
-- An update during a backup. Only [local tests](../../image/update_test.go) have it.
 - A real outage of Bunny Storage, or a crash of the computer.
 
 ## Facts of the platform

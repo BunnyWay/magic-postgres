@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,8 +173,18 @@ func updateAndRollback(t *testing.T, c Spec) {
 	if c.backups() {
 		steps, downtime = 10, 29
 	}
-	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.Case || s.Cleanup != "complete" || s.Class != simulated || len(s.Changes) != 2 || len(s.Passed) != steps {
+	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.Case || s.Cleanup != "complete" || s.Class != simulated {
 		t.Fatalf("%s", text)
+	}
+	if c.interrupt() {
+		checkFirstBackup(t, s)
+		return
+	}
+	if len(s.Changes) != 2 || len(s.Passed) != steps {
+		t.Fatalf("%s", text)
+	}
+	if c.Case == Backups {
+		checkClientTLS(t, s)
 	}
 	update, rollback := s.Changes[0], s.Changes[1]
 	if update.Before.Digest != c.Initial.digest() || update.After.Digest != c.Target.digest() || rollback.After.Digest != c.Initial.digest() ||
@@ -196,6 +207,38 @@ func updateAndRollback(t *testing.T, c Spec) {
 	}
 	if c.backups() != (len(backups) == 3) {
 		t.Errorf("new backups: %v", backups)
+	}
+}
+
+func checkClientTLS(t *testing.T, s Summary) {
+	t.Helper()
+	if !maps.Equal(s.ClientTLS, map[string]bool{"initial": false, "update": false, "rollback": false}) {
+		t.Errorf("client TLS: %v", s.ClientTLS)
+	}
+}
+
+func checkFirstBackup(t *testing.T, s Summary) {
+	t.Helper()
+	changes, want := 1, s.Target
+	if s.Case == FirstRollback {
+		changes, want = 2, s.Initial
+	}
+	if len(s.Changes) != changes {
+		t.Fatalf("%d changes", len(s.Changes))
+	}
+	var paused int
+	for _, step := range s.Passed {
+		if step.Facts["first_full"] == "paused" {
+			paused++
+		}
+	}
+	last := s.Changes[changes-1]
+	if paused != changes || last.After.Digest != (Image{Name: want}).digest() || last.After.Rows != rowsEach*changes {
+		t.Errorf("%d paused backups, last change %+v", paused, last)
+	}
+	got := s.Passed[len(s.Passed)-1].Facts
+	if got["archive_base"] == "" || got["archive_base"] != got["backup_before"] || got["files_in_s3"] == "" {
+		t.Errorf("archive after the change: %v", got)
 	}
 }
 
@@ -249,6 +292,18 @@ func faults(t *testing.T, c Spec) {
 		at    int
 		want  string
 	}{
+		{"no TLS state", 1, "no TLS state"},
+		{"wrong start", 2, "no TLS state"},
+		{"unexpected TLS", 2, "private client uses TLS"},
+		{"unexpected TLS", 3, "private client uses TLS"},
+		{"not paused", 1, "not paused"},
+		{"already complete", 1, "empty backup list"},
+		{"no new backup", 2, "first backup"},
+		{"missing full", 2, "two completed backups"},
+		{"failed full", 2, "no new full backup"},
+		{"stale full", 2, "no new full backup"},
+		{"not full", 2, "no new full backup"},
+		{"other base", 2, "does not use the new full backup"},
 		{"no effect", 2, "with this digest"},
 		{"no effect", 3, "with this digest"},
 		{"same content", 2, "same program"},
@@ -284,7 +339,7 @@ func faults(t *testing.T, c Spec) {
 		{"file missing", 2, "MISSING IN S3"},
 	} {
 		only, ok := onlyIn[x.fault]
-		if ok && !slices.Contains(only, c.Case) || x.at == 3 && c.Case == Outages {
+		if ok && !slices.Contains(only, c.Case) || x.at == 3 && (c.Case == Outages || c.Case == FirstUpdate) {
 			continue
 		}
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
@@ -416,7 +471,11 @@ func commonFaults(t *testing.T, c Spec) {
 // onlyIn has the faults that only some cases can see.
 var onlyIn = func() map[string][]string {
 	m := map[string][]string{"same content": {Plain, Backups, Crashes}, "no new start": {Crashes}, "lost in the crash": {Outages, Crashes}, "lost confirmed row": {Outages, Crashes}, "other row for a lost one": {Outages, Crashes}, "no crash": {Outages, Crashes},
-		"no wait": {Outages}, "open again": {Outages}, "file missing": {Outages}}
+		"no wait": {Outages}, "open again": {Outages}, "file missing": {Outages, FirstUpdate, FirstRollback},
+		"wrong start": {Backups}, "no TLS state": {Backups}, "unexpected TLS": {Backups}}
+	for _, name := range []string{"not paused", "already complete", "no new backup", "missing full", "failed full", "stale full", "not full", "other base"} {
+		m[name] = []string{FirstUpdate, FirstRollback}
+	}
 	for _, name := range []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change"} {
 		m[name] = []string{Backups, Outages, Crashes}
 	}

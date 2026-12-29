@@ -187,3 +187,25 @@ func (d *Driver) look(ctx context.Context, rows int) (Revision, error) {
 	}
 	return r, nil
 }
+
+// Ask the client about its own TCP connection to this start of Postgres.
+const tlsScript = query + ` -c "select 'tls=' || ssl from pg_stat_ssl where pid = pg_backend_pid() and inet_client_addr() is not null"` +
+	` -c "select 'started=' || (extract(epoch from pg_postmaster_start_time()) * 1000000)::bigint"`
+
+func (d *Driver) clientTLS(ctx context.Context, stage string, started int64) error {
+	got, err := d.askIn(ctx, client, "client TLS", tlsScript)
+	if err != nil {
+		return err
+	}
+	if got["started"] != strconv.FormatInt(started, 10) || got["tls"] != "true" && got["tls"] != "false" {
+		return base.Stop("the client has no TLS state for this database start")
+	}
+	if d.result.ClientTLS == nil {
+		d.result.ClientTLS = map[string]bool{}
+	}
+	d.result.ClientTLS[stage] = got["tls"] == "true"
+	if d.result.ClientTLS[stage] {
+		return base.Stop("the private client uses TLS")
+	}
+	return nil
+}
