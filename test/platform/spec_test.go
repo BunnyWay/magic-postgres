@@ -18,6 +18,25 @@ func TestRoundLimit(t *testing.T) {
 	}
 }
 
+func TestElsewhere(t *testing.T) {
+	const digest = "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for image, want := range map[string]bool{
+		"registry.example/team/app:v1" + digest:    true,
+		"strange/magic-postgres:v1" + digest:       true,
+		PublicRepository + "-other:v1" + digest:    true,
+		PublicRepository + ":19.0-v1.rc1" + digest: false,
+		PublicRepository + ":-not-a-tag" + digest:  false,
+		"registry.example/team/app:v1":             false,
+		"registry.example/team/app" + digest:       false,
+		"registry.example/team/app:v1@sha256:0123": false,
+		"": false,
+	} {
+		if got := Elsewhere(image); got != want {
+			t.Errorf("%q: got %t", image, got)
+		}
+	}
+}
+
 // TestShown has names that Magic Containers showed after a deploy with the name before them.
 func TestShown(t *testing.T) {
 	const digest = "@sha256:0123"
