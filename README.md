@@ -33,8 +33,11 @@ See [test results and deployment limits](docs/test-results.md).
 
 ## Roadmap
 
-We plan to add **read replicas** first, then **manual failover**.
-We also plan **automatic failover**. Before a replica takes over, the system must prevent the old primary from accepting writes.
+We plan to add these features in this order.
+
+- **Read replicas.** Run read-only queries on a copy that receives changes from the primary.
+- **Manual failover.** Promote a replica after you confirm that the old primary has stopped and cannot resume writes.
+- **Automatic failover.** The system promotes a replica only after it blocks writes on the old primary.
 
 ## Quick start
 
