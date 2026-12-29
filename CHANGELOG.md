@@ -2,6 +2,12 @@
 
 Each release has the differences that you can see, and what to do before an update. See [Change something later](docs/magic-containers.md#change-something-later) for the steps of an update.
 
+## 19.0-v3
+
+### Before you update from 19.0-v2
+
+### Changes
+
 ## 19.0-v2
 
 See [its README](https://github.com/BunnyWay/magic-postgres/blob/f166a9fb0cebf3ea51814597f38dde7fbf6c2f47/README.md).
