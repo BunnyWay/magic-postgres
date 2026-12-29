@@ -78,14 +78,16 @@ var rules = []rule{
 	{name: "name of a storage zone", found: regexp.MustCompile(`S3_BUCKET["'\x60]?\s*[:=]\s*["'\x60]?[\w.-]+|(?i:\bzones\s+(?:create|credentials|delete)\s+|\bzone\s+(?:name\s+)?["'\x60])[\w.-]+`),
 		allowed: regexp.MustCompile(`[:=\s"'\x60][A-Z][A-Z0-9_]*$|\smy-db-backups$|\x60mpg-`)},
 	{name: "promise of support", negated: true, found: regexp.MustCompile(
-		`(?i)\b(?:supported|maintained|guaranteed?|production[- ]ready|support\s+(?:period|team)|response\s+time|SLA|LTS)\b` +
+		// The first form is the approved status, and only it is correct.
+		`(?i)\bWe maintain Magic Postgres\. It is tested and ready to use\.|\b(?:supported|maintained|guaranteed?|production[- ]ready|support\s+(?:period|team)|response\s+time|SLA|LTS)\b` +
 			// "We fully support", "bunny.net will provide free support"
 			`|\b(?:we|bunny\.net|BunnyWay|(?:the|our)\s+(?:team|maintainers))(?:['’]ll)?\s+(?:(?:will|can|do|also|always|[a-z]+ly)\s+)*` +
 			`(?:supports?|maintains?|fix(?:es)?|answers?|(?:provides?|offers?|gives?|includes?|promises?|commits?\s+to)\s+(?:[a-z0-9/-]+\s+){0,3}(?:support|maintenance|help|fixes|updates|answers?))\b` +
 			// "Support is available", "with free support", "support for this template"
 			`|\bsupport\s+(?:is|will\s+be)\s+(?:[a-z]+ly\s+)?(?:available|included|provided|offered|free)\b` +
 			`|\b(?:with|includes?|get|contact|free|full|commercial|paid|24/7)\s+(?:our\s+|free\s+|full\s+|bunny\.net\s+)*support\b` +
-			`|\bsupport\s+for\s+(?:this|the|our)\s+(?:template|image|project|repository|database)\b`)},
+			`|\bsupport\s+for\s+(?:this|the|our)\s+(?:template|image|project|repository|database)\b`),
+		allowed: regexp.MustCompile(`^We maintain Magic Postgres\. It is tested and ready to use\.$`)},
 	{name: "old status", found: regexp.MustCompile(`(?i)\balpha\b|\bexperiment(?:s|al)?\b|\bnot\s+(?:use\s+it\s+)?for\s+production\b|\bcannot\s+lose\b|\bwithout\s+a\s+migration\s+path\b|\bnobody\s+promises\s+an\s+answer\b`)},
 	// People deploy an app. The README explains the word one time. The others are from the
 	// CLI and the log of the platform.
@@ -314,6 +316,8 @@ func TestForbiddenTexts(t *testing.T) {
 		{"README.md", "promise of support", "bunny.net will offer free technical support."},
 		{"README.md", "promise of support", "We'll fully support it."},
 		{"README.md", "promise of support", "The team actively maintains it."},
+		{"README.md", "promise of support", "We maintain each release for two years."},
+		{"README.md", "promise of support", "We maintain Magic Postgres for two years after each release."},
 		{"README.md", "promise of support", "Support is available."},
 		{"README.md", "promise of support", "You get support for this image."},
 		{"README.md", "promise of support", "It comes with support."},
@@ -349,6 +353,9 @@ func TestForbiddenTexts(t *testing.T) {
 		"The file 000000010000000000000012 is faded, with 12582912 bytes.",
 		"It is not supported or maintained by bunny.net, and nobody promises a response time.",
 		"bunny.net does not support it.",
+		"We maintain Magic Postgres. It is tested and ready to use. It is currently an unofficial bunny.net project.",
+		"The project has no official bunny.net support.",
+		"Our maintenance is not official bunny.net support, and we promise no response time.",
 		"We provide no support for this template.",
 		"The commit message has the decision.",
 		"See [Official Postgres image](magic-containers-optimizations.md).",

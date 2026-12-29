@@ -1,6 +1,6 @@
 # Test results and deployment limits
 
-Magic Postgres is not an official bunny.net project at the moment. Use these results to check your configuration before you [deploy](../README.md#quick-start).
+Magic Postgres is currently an unofficial bunny.net project. Use these results to check your configuration before you [deploy](../README.md#quick-start).
 
 | Test results | What the tests check |
 |---|---|
@@ -151,7 +151,7 @@ Load data outside of busy hours. In your app, set a timeout of 30 seconds or mor
 
 ### Security reports
 
-The project lists no private address for security reports. Keep sensitive information out of public issues.
+Report a vulnerability through the private form in the [security policy](../SECURITY.md), and not in a public issue. The project promises no response time.
 
 ## Not tested
 

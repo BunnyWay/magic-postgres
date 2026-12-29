@@ -1,6 +1,6 @@
 # Deploy on Magic Containers
 
-Magic Postgres is not an official bunny.net project at the moment. It is tested, and you can use it: see the [README](../README.md).
+Magic Postgres is currently an unofficial bunny.net project. It is tested and ready to use: see the [README](../README.md).
 
 **For your first deploy, use the [quick start](../README.md#quick-start).** It gives you a database alone. This guide has the steps for your app and the database together, the backups, the templates, and later changes.
 

@@ -1,6 +1,8 @@
 # Contributing
 
-Magic Postgres is not an official bunny.net project at the moment. It is tested, and you can use it. Issues, questions, and pull requests are welcome, but nobody commits to support, maintenance, or a response time.
+We maintain Magic Postgres. It is tested and ready to use. It is currently an unofficial bunny.net project. Our maintenance is not official bunny.net support, and we promise no response time. Issues, questions, and pull requests are welcome.
+
+**Report a vulnerability in private,** and not in an issue or a pull request: see the [security policy](SECURITY.md).
 
 **You need no bunny.net account.** All tests of the commands below run on your computer, with stand-ins for the storage and the webhook.
 
