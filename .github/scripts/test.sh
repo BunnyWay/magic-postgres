@@ -91,7 +91,11 @@ case "$1" in
       [[ $REGISTRY_ANSWER == free ]] || { echo "${REGISTRY_ANSWER/TAG/$6}"; exit "$REGISTRY_FAILS"; } >&2
       cat "$CALLS.registry/${6##*:}" 2>/dev/null || { echo "ERROR: $6: not found" >&2; exit 1; }
     fi ;;
-  run) printf "%s" "$VERSION_ROWS"; [[ $RUN_FAILS == no ]] ;;
+  run)
+    case "$*" in
+      *"--entrypoint dpkg-query"*) printf "%s\n" "$INSTALLED"; [[ $LIST_FAILS == no ]] ;;
+      *) printf "%s" "$VERSION_ROWS"; [[ $RUN_FAILS == no ]] ;;
+    esac ;;
   image)
     case "$*" in
       *.Id*) echo "$LOCAL_ID" ;;
@@ -126,6 +130,18 @@ rows='| PostgreSQL | postgres (PostgreSQL) 19.0 (Debian 19.0-2.pgdg13+1) |
 | Debian | Debian GNU/Linux 13 (trixie), 13.8 |
 | Extension packages | postgresql-19-cron 1.6.8-2.pgdg13+1, postgresql-19-pgvector 1.0.0-1.pgdg13+1 |
 | pgBackRest | pgBackRest 2.60.2 |'
+
+# The answer of dpkg-query in the image, in its own order, and the list of the full suite.
+installed='installed libgdal39 3.13.4+dfsg-1
+installed gdal-data 3.13.4+dfsg-1
+config-files old-package 1.0-1
+installed libc6 2.41-12+deb13u3
+installed ncurses 6.4'
+packages="commit $sha
+gdal-data 3.13.4+dfsg-1
+libc6 2.41-12+deb13u3
+libgdal39 3.13.4+dfsg-1
+ncurses 6.4"
 
 metadata() { # digest of the base image
   printf '{"buildx.build.provenance":{"materials":[{"uri":"pkg:docker/golang@1","digest":{"sha256":"%s"}},{"uri":"pkg:docker/postgres@19-trixie?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' "$(repeat f 64)" "$1"
@@ -180,6 +196,7 @@ good=(
   "RELEASE_COMPARE=$(compare diverged 3 1 "$(repeat d 40)" "$release_next")"
   "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" "SOURCE=$work/source"
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
+  "INSTALLED=$installed" LIST_FAILS=no "PACKAGES=$packages"$'\n' # The file ends with a new line.
   "LABELS={\"org.opencontainers.image.revision\":\"$sha\",\"org.opencontainers.image.base.digest\":\"$base\"}"
   "METADATA=$(metadata "${base#*:}")"
   HUB_FAILS=no REGISTRY_LIST=all REGISTRY_ANSWER=free REGISTRY_FAILS=1 GO_FAILS= SECOND_METADATA= BUILD_FAILS=no
@@ -642,6 +659,31 @@ digest=$digest" ]] || fail "wrong result"
     if grep -qE '^docker (push|login)|^gh|^go|^curl' "$work/calls"; then fail "build: used the registry, or ran tests"; fi
     [[ $(grep -c '^docker build .*/source$' "$work/calls") == 2 && $(grep -c '^docker build' "$work/calls") == 2 ]] || fail "build: not from the source"
     grep -q "^docker build .*image.revision=$sha .*image.base.digest=$base -t magic-postgres-build:$sha $work/source$" "$work/calls" || fail "build: wrong labels or tag"
+    grep -qxF "All 4 packages are the same as in the full suite." "$work/summary" || fail "build: equal packages are not in the summary"
+    # A new version, a package only in the image, and a package only in the suite.
+    changed=${packages/gdal-data 3.13.4/gdal-data 3.13.3}
+    changed=${changed/libc6 *deb13u3/libc-old 1:2.0-1}
+    changed=${changed/ncurses 6.4/ncurses 6.40}
+    accepts "build with other packages" build "PACKAGES=$changed"
+    [[ $(sed -n '/^|---/,$p' "$work/summary") == "|---|---|---|
+| gdal-data | 3.13.3+dfsg-1 | 3.13.4+dfsg-1 |
+| libc-old | 1:2.0-1 | none |
+| libc6 | none | 2.41-12+deb13u3 |
+| ncurses | 6.40 | 6.4 |" ]] || { fail "build: wrong package differences"; cat "$work/summary"; }
+    grep -qxF "Packages that are different from the full suite: 4" "$work/summary" || fail "build: wrong number of package differences"
+    for answer in "" "${packages#*$'\n'}" "${packages/$sha/$scripts_sha}" "commit $sha"; do
+      refuses "build: package list '$answer'" "full suite is not for this commit" build "PACKAGES=$answer"
+    done
+    for answer in "commit $sha"$'\n' "$packages"$'\nzlib1g' "$packages"$'\nzlib1g <b>' "$packages"$'\nabc 1.0' "$packages"$'\nlibgdal39 3.13.3+dfsg-1'; do
+      refuses "build: package list '$answer'" "package list of the full suite is not clear" build "PACKAGES=$answer"
+    done
+    refuses "the image does not show its packages" "does not show its packages" build LIST_FAILS=yes
+    refuses "the image has no packages" "package list of the image is not clear" build INSTALLED=
+    with_list=("${good[@]}")
+    good=("${good[@]/#PACKAGES=*/OTHER=}")
+    accepts "build in CI, without a package list" build TAG=
+    [[ ! -s $work/summary ]] || fail "build: a comparison without a package list"
+    good=("${with_list[@]}")
     accepts "build without a tag" build TAG=
     accepts "build without a tag, from the work for a later release" build TAG= "$(source_for 19.0-v2)"
     bad_texts build
@@ -894,6 +936,7 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
     [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
     [[ $(grep -c '^          TAG: ${{ inputs.tag }}$' candidate.yml) == 3 ]] || fail "a candidate script does not get the tag"
+    [[ $(grep -c '^          PACKAGES: ${{ inputs.package-list }}$' candidate.yml) == 2 ]] || fail "a build does not get the package list of the full suite"
     # The branch input counts only in the first job. All other checks take the branch from the tag.
     [[ $(grep -h 'inputs\.branch' ./*.yml) == '          BRANCH: ${{ inputs.branch }}' ]] || fail "the branch input has a different place"
     [[ $(grep -lx '  group: image-tags' ./*.yml | xargs) == "./candidate.yml ./release.yml" ]] || fail "a candidate and a release can run together"

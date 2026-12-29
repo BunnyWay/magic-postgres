@@ -365,6 +365,51 @@ image_facts() { # image
   echo "$rows"
 }
 
+# One line "NAME VERSION" for each package, sorted, and each name one time.
+need_packages() { # list, name in a message
+  if grep -qvE '^[a-z0-9][a-z0-9+.-]+ [0-9][-0-9A-Za-z.+:~]*$' <<<"$1" || [[ -n $(cut -d' ' -f1 <<<"$1" | uniq -d) ]] \
+    || ! LC_ALL=C sort -c -k1,1 <<<"$1" 2>/dev/null; then
+    refuse "$2 is not clear."
+  fi
+}
+
+image_packages() { # image
+  local list
+  list=$(docker run --rm --network none --read-only --cap-drop ALL --entrypoint dpkg-query "$1" \
+    -W -f '${db:Status-Status} ${Package} ${Version}\n' | sed -n 's/^installed //p' | LC_ALL=C sort -k1,1) \
+    || refuse "The image does not show its packages."
+  need_packages "$list" "The package list of the image"
+  echo "$list"
+}
+
+# The packages of the full suite for this commit, from the input. The first line has the commit.
+# Input: COMMIT, PACKAGES.
+suite_packages() {
+  [[ ${PACKAGES:-} == "commit $COMMIT"$'\n'* ]] || refuse "The package list of the full suite is not for this commit."
+  local list=${PACKAGES#*$'\n'}
+  list=${list%$'\n'} # The file ends with a new line.
+  need_packages "$list" "The package list of the full suite"
+  echo "$list"
+}
+
+# Each package that is not the same in both lists, as a part of the summary.
+package_differences() { # list of the full suite, list of the image
+  local rows
+  # The empty texts stop awk from comparing 6.4 and 6.40 as numbers.
+  rows=$(LC_ALL=C join -a 1 -a 2 -e none -o 0,1.2,2.2 <(echo "$1") <(echo "$2") | awk '$2 "" != $3 "" {print "| " $1 " | " $2 " | " $3 " |"}')
+  echo "### Packages"
+  echo
+  if [[ -z $rows ]]; then
+    echo "All $(wc -l <<<"$2") packages are the same as in the full suite."
+  else
+    echo "Packages that are different from the full suite: $(wc -l <<<"$rows")"
+    echo
+    echo "| Package | Full suite | This image |"
+    echo "|---|---|---|"
+    echo "$rows"
+  fi
+}
+
 # A beta or a release candidate of PostgreSQL has no point in its version.
 need_version() { # facts of the image
   local version
