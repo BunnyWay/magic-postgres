@@ -23,14 +23,18 @@ Scheduled checks must never publish an image or leave resources running indefini
 
 **State: `19.0-v2.rc1` is released, as `19.0-v2` and `19`. Each gate has evidence for this image,** with the limits and gaps below.
 
-**Decision of the owner: `19.0-v2` gets no new candidate for its final texts.** The commit of the image has the README from before its last revision. Its guides have no results of the soak and of the restores by size for this image. So the texts come after the tags:
+The owner sets the [Docker Hub overview](https://hub.docker.com/r/bunnyway/magic-postgres) and short description by hand after the release.
+The overview uses the README at `a7c7d827e57323f0de62a8643cadb90e7b3226b9`.
+The short description lists features. The overview gives the project status.
 
-1. "Release" wrote [the page on Docker Hub](publishing.md#the-page-on-docker-hub) from the commit of the image, as for each release. **The page has this README now,** until step 3. A later change records the new page.
-2. `page-text.sh` makes the text of the page from one fixed commit of `main`.
-3. The owner puts this text on Docker Hub by hand.
-4. The [changelog](../../CHANGELOG.md) links the README of the release at this commit.
+Reads without a login confirm that both fields match the prepared text.
+All 31 links to repository files open at the overview commit.
+Both settings tables appear. `ALLOWED_IPS` has the default `0.0.0.0/0`.
 
-Then the page and its links show the final README, and the guides with the results of the long tests. **Limit:** a new run of the job "Page" writes the earlier text again.
+The [changelog](../../CHANGELOG.md#190-v2) keeps the earlier release README at `f166a9fb0cebf3ea51814597f38dde7fbf6c2f47`.
+The page check in the results table records the initial publication from the image commit.
+
+**Do not repeat the job "Page" for `19.0-v2`.** It writes the README from the image commit again.
 
 This table is the only place that names the candidate. Each candidate needs its own results for the required checks.
 
