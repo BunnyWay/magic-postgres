@@ -1,6 +1,6 @@
-# Webhook
+# Webhook alerts
 
-The image sends its alerts to your address. **The events `backups_kept` and `deletion_wrong` passed only local tests.** See [What works](what-works.md).
+Configure an HTTPS endpoint to receive backup, recovery, and TLS certificate events. **The events `backups_kept` and `deletion_wrong` passed only local tests.** See [What works](what-works.md).
 
 ## Set it up
 
@@ -57,7 +57,7 @@ Each call is a `POST` with JSON:
 | `database_stopped` | `MP212` | Postgres stopped on its own. |
 | `restore_started`, `restore_done`, `restore_stopped` | `MP406`, `MP407`, `MP412` | See [Restore](restore.md). |
 | `restore_failed` | `MP408`, `MP409`, `MP415` | The restore gave no open database. |
-| `backup_failed` | `MP309` | See [the message](messages.md#backups-and-restore). |
+| `backup_failed` | `MP309` | See [the message](log-codes.md#backups-and-restore). |
 | `backup_done` | `MP308` | The webhook gets it only after `backup_failed` or `changes_missing`. |
 | `changes_wait`, `changes_arrive` | `MP311`, `MP312` | Changes wait too long for S3, or reach it again. |
 | `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | See [Backups](backups.md#s3-does-not-answer). |
@@ -99,4 +99,4 @@ Other messages are events too, without facts.
 - **A webhook never delays the database.** At a stop, Postgres stops first. Then the last events have 5 seconds.
 - **The image forgets everything at a restart.** Each start that fails sends a new call.
 
-The codes are in [The database does not start](messages.md#console-and-webhook).
+See [console and webhook log codes](log-codes.md#console-and-webhook).

@@ -1,10 +1,11 @@
-# Restore
+# Restore a database from S3
 
-The image restores a lost volume from the backups in S3, after a one-time approval.
+Magic Postgres restores a backup to an empty volume after you approve the operation.
+Recover the latest archived changes or set `RESTORE_TO` to a specific time.
 
 **The largest tested restore had 81 GB of data, with the image `19.0-v1`.** With the test image `19.0-v2.rc1`, it had 10 GB. Nobody tested a larger one, or a sudden loss of the old volume. See [How long it takes](#how-long-it-takes) and [What works](what-works.md).
 
-To restore to a PostgreSQL server outside Magic Containers, see [Restore on your own PostgreSQL server](own-server.md).
+To restore to a PostgreSQL server outside Magic Containers, see [Restore on your own PostgreSQL server](restore-backup-to-your-own-server.md).
 
 ## A lost volume (RESTORE_APPROVAL)
 
@@ -20,7 +21,7 @@ To restore to a PostgreSQL server outside Magic Containers, see [Restore on your
 
 **With the approval, you say that the old instance stopped, and that only this volume restores.** Without it, the image changes nothing in S3. It writes only the ID of the approval to the volume.
 
-**Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you. On a server of your own, follow [these steps](own-server.md): they prevent this.
+**Do not run `pgbackrest restore` yourself.** If a change file is missing, Postgres stops there, opens the database, and reports success. You then lose changes, and no message tells you. On a server of your own, follow [these steps](restore-backup-to-your-own-server.md): they prevent this.
 
 ### Set or remove the approval
 
@@ -218,4 +219,4 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 | `the volume is too small` | Attach a larger one. The log has the size. |
 | `the record of earlier restores is not clear` | Make sure that the S3 key can read and write. Do not delete the record. |
 
-[All messages](messages.md#backups-and-restore) are in one table.
+[All messages](log-codes.md#backups-and-restore) are in one table.

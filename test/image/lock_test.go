@@ -14,7 +14,7 @@ const lockFile = Root + "/19/docker/postmaster.pid"
 // unlock follows the guide for MP222 on a volume.
 func unlock(t *testing.T, volume string) {
 	t.Helper()
-	guide, err := os.ReadFile("../../docs/messages.md")
+	guide, err := os.ReadFile("../../docs/log-codes.md")
 	if err != nil {
 		t.Fatal(err)
 	}

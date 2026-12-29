@@ -1,0 +1,80 @@
+# Automatic TLS certificates from Let's Encrypt
+
+Magic Postgres requests a short-lived certificate for the public Anycast IPv4 address. A domain name is optional.
+The image renews the certificate and loads it into PostgreSQL without a database restart.
+
+## Endpoint and volume
+
+- Publish ports 5432 and 80 on the same Anycast endpoint. Map them to container ports 5432 and 80 respectively.
+- Add both ports before deployment. The [standalone template](magic-containers.md#open-the-database-standalone) includes both mappings.
+- Mount a persistent volume at `/var/lib/postgresql`. It stores the certificate, ACME account key, and retry schedule.
+- For a domain certificate, point its public DNS A record to the Anycast address and set `TLS_DOMAIN`.
+
+The image identifies the database endpoint by public port 5432.
+Let's Encrypt checks control of the address or domain through an HTTP-01 challenge on port 80.
+The image listens on port 80 only during issuance or renewal.
+All containers in the app share that port. If a web server occupies it, the challenge fails with `MP612`.
+Give the web app a [separate endpoint and port](magic-containers.md#a-public-endpoint-for-your-app) or supply your own certificate.
+
+When the image registers its ACME account, it accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/) without an email address.
+To skip automatic issuance, omit public port 80 or [supply your own certificate](#use-your-own-certificate).
+
+## Verify the server
+
+Wait for `MP608` after the first issuance. On restart, `MP605` reports the certificate already on the volume.
+Use the Anycast address as the client host, or the domain name if you set `TLS_DOMAIN`.
+With psql 16 or later, use `sslmode=verify-full sslrootcert=system` to verify the identity against system roots.
+See the [standalone connection example](magic-containers.md#open-the-database-standalone).
+
+Before issuance, PostgreSQL serves a self-signed certificate. `sslmode=require` encrypts the connection without requiring server identity verification.
+To trust that certificate explicitly, follow the `sslmode=verify-ca` instructions in `MP605`.
+Switch clients to the system roots when Let's Encrypt replaces it. [Client address restrictions](firewall-allowed-ips.md) apply throughout.
+
+## Renewal and failed requests
+
+IP certificates last about six days. The image schedules renewal about halfway through the certificate lifetime.
+Platform tests cover production IP issuance and staging domain issuance. A test authority covers renewal and expiry.
+See [certificate test results](what-works.md#access-from-outside).
+
+| Condition | Server behavior | Client effect |
+|---|---|---|
+| First request pending | Serves the self-signed certificate | System trust rejects it |
+| Issuance succeeds | Loads the new certificate | Full verification succeeds for its address or domain |
+| Renewal fails | Keeps serving the last certificate, including after restart | Full verification fails after expiry |
+
+A failed request logs `MP612` and can trigger a [webhook alert](webhook.md).
+If routing to port 80 takes time, the image retries after about two minutes, then waits at least 30 minutes.
+Other failures start with a 15-minute delay, increasing to six hours. Some authority or certificate errors require up to 60 hours.
+Restarting preserves the retry schedule. Each address, domain, and authority has its own schedule.
+
+If an issuance requirement is missing, `MP614` gives the reason.
+Without port 80 or with a private domain, PostgreSQL uses its self-signed certificate at startup.
+Correct the configuration to use the stored certificate again.
+For volume or account directory errors, PostgreSQL keeps its last certificate or uses the self-signed one.
+After an address change, restart with the new endpoint configuration to request its certificate.
+
+The image stores ACME account keys in `.acme` beside the database directory. Backups and logs exclude the private keys.
+The database administrator can read the server key. Mounting the volume directly at `PGDATA` disables automatic issuance.
+In that configuration, each replacement container creates a new self-signed certificate when it needs TLS.
+
+For staging, set `ACME_DIRECTORY` to `https://acme-staging-v02.api.letsencrypt.org/directory`.
+Install the staging root certificates on the volume and set `SSL_CERT_DIR` to that directory.
+Without those roots, the image rejects the staging certificate and waits at least 34 hours.
+
+## Use your own certificate
+
+Set `TLS_CERTIFICATE` to the PEM certificate followed by its issuer chain. Set `TLS_KEY` to the matching unencrypted private key.
+For an existing app, [send secrets in a file](magic-containers.md#a-secret). You manage renewal for this certificate.
+
+For file-based rotation, set `TLS_CERTIFICATE_FILE` and `TLS_KEY_FILE`. Replace both files.
+The image checks them every ten seconds. `MP608` confirms that PostgreSQL served the replacement.
+To check its fingerprint, replace `HOST` with the database address:
+
+```sh
+openssl s_client -starttls postgres -connect HOST:5432 </dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+If a replacement pair is invalid, `MP607` reports the error and the previous pair stays active.
+With an unusable certificate at startup, `MP606` restricts PostgreSQL to local clients. Local TLS uses a self-signed certificate.
+If the active certificate expires during operation, PostgreSQL refuses new external connections. Existing connections continue, and local clients still require TLS.
+Valid replacement files reopen external access without a restart only if external access was open at startup.

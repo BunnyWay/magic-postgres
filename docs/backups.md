@@ -1,6 +1,7 @@
-# Backups
+# Automatic S3 backups
 
-The image makes the backups with pgBackRest. It restores them only [with your approval](restore.md).
+Magic Postgres uses pgBackRest to back up PostgreSQL and archive completed WAL segments to S3.
+[Enable backups](magic-containers.md#turn-on-backups), then check the archive status below. Recovery requires [one-time approval](restore.md).
 
 [What works](what-works.md) shows what is tested.
 
@@ -41,7 +42,7 @@ A request uses the normal schedule, so two backups never run at the same time. A
 
 ### The same in the log
 
-See [Read the log](messages.md#read-the-log).
+See [Read the log](log-codes.md#read-the-log).
 
 **The newest line alone is not the answer.** For example, `MP308` can come after `MP314` while the gap is still open. Answer these questions in this order:
 

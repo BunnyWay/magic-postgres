@@ -76,12 +76,12 @@ The page leaves out values that PostgreSQL only calculates and nobody can set, f
 
 ## When a row applies
 
-- **With access from outside:** the app has an Anycast endpoint with the public port 5432, or your own list in `ALLOWED_IPS`. See [Who can connect](outside.md#who-can-connect). If not, your own values for `ssl` and its files apply.
+- **With access from outside:** the app has an Anycast endpoint with the public port 5432, or your own list in `ALLOWED_IPS`. See [Who can connect](firewall-allowed-ips.md#who-can-connect). If not, your own values for `ssl` and its files apply.
 - **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
 - **In a copy:** in a database that came from `RESTORE_FROM`.
 - **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.
 - **On a newer timeline:** each restore starts a new timeline in the change files. If the next restore uses a backup from before it, `recovery_target_timeline` has the number of the newer timeline.
-- **New database:** this image created it. A restore keeps these values of the original. A volume of the official Docker image keeps its values too: see [Use a volume of the official image](official-image.md#use-a-volume-of-the-official-image).
+- **New database:** this image created it. A restore keeps these values of the original. A volume of the official Docker image keeps its values too: see [Use a volume of the official image](magic-containers-optimizations.md#use-a-volume-of-the-official-image).
 
 During a start or a restore, the image runs PostgreSQL for a short time with other values. No client can connect then, and this page does not list them.
 

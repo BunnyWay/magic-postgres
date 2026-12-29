@@ -1,6 +1,6 @@
-# Extensions
+# PostgreSQL extensions
 
-Install an extension one time in each database that needs it, as the administrator:
+Enable each extension in the database that uses it. For example, connect as the database administrator and enable pgvector:
 
 ```sql
 create extension vector;

@@ -1,6 +1,7 @@
-# The database does not start
+# Log codes
 
-**Do not delete anything yet.** Read the log first.
+Look up the `MP` code in the application log to find its severity, meaning, and next action.
+If the database fails to start, read the log before deleting any files.
 
 If the log contains no `[magic]` entry, open the **System** tab. If the image pull fails, check `image` and `registry` in [the app configuration](magic-containers.md#the-values).
 
@@ -35,8 +36,8 @@ docker logs db 2>&1 | grep -F '[magic]'
 |---|---|---|---|
 | `MP101` | REFUSED | Some settings are wrong. The log lists all of them, without the values. | Correct them. |
 | `MP102` | WARNING | A name is unknown, probably a typing error. | Correct or remove it. |
-| `MP103` | WARNING | `TLS_DOMAIN` or `ACME_DIRECTORY` has no effect, because the app has no Anycast address for Postgres. | Add the [endpoint](outside.md#what-the-certificate-needs), or remove the setting. |
-| `MP104` | WARNING | The image ignores options of the official image. | See [Official Postgres image](official-image.md). |
+| `MP103` | WARNING | `TLS_DOMAIN` or `ACME_DIRECTORY` has no effect, because the app has no Anycast address for Postgres. | Add the [endpoint](lets-encrypt-certificates.md#endpoint-and-volume), or remove the setting. |
+| `MP104` | WARNING | The image ignores options of the official image. | See [Official Postgres image](magic-containers-optimizations.md). |
 | `MP105` | REFUSED | `POSTGRES_PASSWORD` is the name of a secret, for example `SECRET_POSTGRES_PASSWORD`, and not its value. The file `.env` did not have this secret at the deploy. If other settings are wrong too, the log lists them. | Send the real password [with a file](magic-containers.md#a-secret). A correction of `.env` alone has no effect. If an existing database really has such a password, remove `POSTGRES_PASSWORD` or `POSTGRES_PASSWORD_FILE`. The database keeps its password. |
 
 ## Start and stop
@@ -144,7 +145,7 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP606` | WARNING | No usable certificate. New connections from outside are not possible. | Correct the problem in the log. Start the container again. |
 | `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one ends. |
 | `MP608` | INFO | Postgres uses a new certificate. | Replace copies of the old one. |
-| `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](outside.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
+| `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](firewall-allowed-ips.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
 | `MP610` | WARNING | The self-signed certificate on the volume has a problem. | Correct it. Compare the fingerprint after the next start. |
 | `MP611` | INFO | The image gets a certificate from the authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
 | `MP612` | WARNING | The authority gave no new certificate that works. Postgres keeps its certificate, also after its end. | Correct the problem in the log. The image tries again. |
@@ -175,6 +176,6 @@ The first three are in the log. The others are answers of a command in the conso
 
 **The log contains the generated password.** Remove the `MP601` lines before you share a log.
 
-**With the public port 5432, everybody who has the password can connect,** if you set no list. See [Who can connect](outside.md#who-can-connect).
+**With the public port 5432, everybody who has the password can connect,** if you set no list. See [Who can connect](firewall-allowed-ips.md#who-can-connect).
 
 **You lost the password:** set `POSTGRES_PASSWORD`, and start the container again.

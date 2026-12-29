@@ -78,7 +78,7 @@ A problem or a log line never contains the value of a setting.
 1. Add one entry in `internal/message`. It says what happened, what it means for the data, and what to do next.
 2. Use a new code. Never change a code, and never use it again.
 3. Use `Refusal` only if the volume did not change.
-4. Add the code to [docs/messages.md](docs/messages.md).
+4. Add the code to [docs/log-codes.md](docs/log-codes.md).
 
 5. If a program must know it, add an event to `signals` in `internal/supervisor/operations.go`, and to [docs/webhook.md](docs/webhook.md). A refusal is always an event.
 
