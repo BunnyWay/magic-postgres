@@ -14,7 +14,7 @@ For recovery on Magic Containers, see [Restore a database from S3](restore.md).
 
 This is also true if the old app still runs, or stopped cleanly. `MP215` says that the data is on the volume. It does not say that S3 has it. If the old app still runs, changes that arrive in S3 after step 3 can be missing too.
 
-**This guide has no procedure to move a database that still runs.** For this, stop the writes and export with `pg_dump`. [What works](what-works.md#tested-on-magic-containers) lists this export as tested, with a small database.
+**This guide has no procedure to move a database that still runs.** For this, stop the writes and export with `pg_dump`. [Test results](test-results.md#tested-on-magic-containers) list this export as tested, with a small database.
 
 ## What you need
 
@@ -266,4 +266,4 @@ Each try needs an empty folder. This keeps the first try, and uses the new name 
 
 ## What is tested
 
-The commands of this guide have only local tests. **Nobody tested them with Bunny Storage, with a large database, or after a sudden stop of the old app.** See [the cases and all limits](what-works.md#own-postgresql-server).
+The commands of this guide have only local tests. **Nobody tested them with Bunny Storage, with a large database, or after a sudden stop of the old app.** See [the cases and all limits](test-results.md#own-postgresql-server).

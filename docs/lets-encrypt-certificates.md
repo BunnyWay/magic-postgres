@@ -34,7 +34,7 @@ Switch clients to the system roots when Let's Encrypt replaces it. [Client addre
 
 IP certificates last about six days. The image schedules renewal about halfway through the certificate lifetime.
 Platform tests cover production IP issuance and staging domain issuance. A test authority covers renewal and expiry.
-See [certificate test results](what-works.md#access-from-outside).
+See [certificate test results](test-results.md#access-from-outside).
 
 | Condition | Server behavior | Client effect |
 |---|---|---|

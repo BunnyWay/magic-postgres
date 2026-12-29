@@ -3,7 +3,7 @@
 Magic Postgres restores a backup to an empty volume after you approve the operation.
 Recover the latest archived changes or set `RESTORE_TO` to a specific time.
 
-**The largest tested restore had 81 GB of data, with the image `19.0-v1`.** With the test image `19.0-v2.rc1`, it had 10 GB. Nobody tested a larger one, or a sudden loss of the old volume. See [How long it takes](#how-long-it-takes) and [What works](what-works.md).
+**The largest tested restore had 81 GB of data, with the image `19.0-v1`.** With the test image `19.0-v2.rc1`, it had 10 GB. Nobody tested a larger one, or a sudden loss of the old volume. See [How long it takes](#how-long-it-takes) and [Test results](test-results.md).
 
 To restore to a PostgreSQL server outside Magic Containers, see [Restore on your own PostgreSQL server](restore-backup-to-your-own-server.md).
 

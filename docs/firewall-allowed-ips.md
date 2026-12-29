@@ -48,4 +48,4 @@ This also applies to a published Docker port or a different public port.
 To permit all IPv4 addresses on such a port, set `0.0.0.0/1,128.0.0.0/1`.
 
 Platform tests cover port 5432 with the default policy and a restricted list.
-Only local tests cover other public ports. See [access test results](what-works.md#access-from-outside).
+Only local tests cover other public ports. See [access test results](test-results.md#access-from-outside).

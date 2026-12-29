@@ -193,7 +193,7 @@ bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 -
 
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
 
-The first two templates passed on Magic Containers with the image `19.0-v1`. **Nobody deployed `external.template.jsonc` yet.** See [What works](what-works.md#not-tested).
+The first two templates passed on Magic Containers with the image `19.0-v1`. **Nobody deployed `external.template.jsonc` yet.** See [Test results](test-results.md#not-tested).
 
 | Template | Use it for | Public endpoint |
 |---|---|---|
@@ -313,13 +313,26 @@ The result includes PostgreSQL 19. If the container is still starting, try again
 
 **A deploy of an existing app changes only the image.** It ignores each other change in `bunny.jsonc`, for example in `env` or `volumes`, and still reports success.
 
-Each change below starts a new container, and the database is not available during this time. **Without backups, nobody measured the downtime for clients.** See [the results](what-works.md#tested-on-magic-containers) of an update. Do not run `bunny apps restart` too: it can interrupt a restore.
+Each change below starts a new container, and the database is not available during this time. **Without backups, nobody measured the downtime for clients.** See [the results](test-results.md#tested-on-magic-containers) of an update. Do not run `bunny apps restart` too: it can interrupt a restore.
 
 For about 30 seconds, the old and the new instance exist. `apps console` then ends with `Pass --pod: there's more than one to choose from`, or asks which one. Wait, and try again.
 
+### When settings take effect
+
+Check the [environment variables](../README.md#settings) for the image before you change them.
+
+| When | What the image does |
+|---|---|
+| At each start | Applies `POSTGRES_CONFIG` and sets the administrator password from `POSTGRES_PASSWORD`. If you omit the password, the current password stays. |
+| When it creates a database on an empty volume | Uses `POSTGRES_USER`, `POSTGRES_DB`, and [`SORT_ORDER`](sort-order.md#a-new-database). Create a [separate user for your app](extensions.md#a-user-for-your-app). |
+| When it restores to an empty volume | Checks `AUTO_RESTORE`, `RESTORE_FROM`, and `RESTORE_TO`. You must [approve the restore](restore.md#a-lost-volume-restore_approval). With backups off, `RESTORE_FROM` or `RESTORE_TO` prevents startup. |
+| When it requests an [automatic certificate](lets-encrypt-certificates.md) | Uses the Anycast IPv4 address unless you set `TLS_DOMAIN`. Both options need an Anycast endpoint with public ports 5432 and 80. |
+
+For PostgreSQL options such as `work_mem`, see [PostgreSQL settings](postgres-settings.md).
+
 ### The image
 
-**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update. The update from `19.0-v1` to the test image `19.0-v2.rc1` and the way back [passed](what-works.md#tested-on-magic-containers) on Magic Containers.
+**Read the [changelog](../CHANGELOG.md) of the new release first.** It says what to do before the update. The update from `19.0-v1` to the test image `19.0-v2.rc1` and the way back [passed](test-results.md#tested-on-magic-containers) on Magic Containers.
 
 1. Look at the status. With backups, it must show `Protected`:
 
@@ -376,7 +389,7 @@ A deploy does not add a volume to an existing app, and does not move one to a di
 
 With a volume at `/var/lib/postgresql`, a second volume in a different folder gives no message.
 
-The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. **Nobody tested them with this image.** The refusal of a new volume outside `/var/lib/postgresql` is tested on Magic Containers. See [What works](what-works.md#tested-on-magic-containers). Correct `bunny.jsonc` too, for a new app.
+The [documentation of bunny.net](https://bunny.net/docs/magic-containers/persistent-volumes#manage-volumes) describes these steps. **Nobody tested them with this image.** The refusal of a new volume outside `/var/lib/postgresql` is tested on Magic Containers. See [Test results](test-results.md#tested-on-magic-containers). Correct `bunny.jsonc` too, for a new app.
 
 ### Copy a database without a volume (MP206)
 
@@ -506,4 +519,4 @@ The templates have `BACKUPS=on`, so the database does not start without S3. To s
 - **More than one instance:** run one instance, and one app for each backup ID. See [What the image cannot prove](restore.md#what-the-image-cannot-prove).
 - **Health checks:** the templates have none. Postgres listens only on `localhost`, so a check from the platform can fail. A check can also stop a database that repairs itself or waits for S3.
 
-[What works](what-works.md) shows what passed on Magic Containers, and what has no proof there yet.
+[Test results](test-results.md) show what passed on Magic Containers, and what has no proof there yet.

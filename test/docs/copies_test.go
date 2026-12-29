@@ -14,9 +14,9 @@ import (
 // names the two pages, and all that the two parts have in common. So it does not cover one more
 // equal line. A row of a table has only its first cell here, if the other cells are different.
 var sharedParts = map[[3]string]string{
-	{"docs/backups.md", "docs/magic-containers.md", "bunny apps console --container db -- magic-postgres status"}:           "One command, and each page reads different lines of the answer.",
-	{"docs/extensions.md", "docs/magic-containers.md", "create role app login;\n\\password app"}:                            "The sidecar steps are for a first deploy, with the password from its files. The other page is for each database, also with local Docker.",
-	{"docs/magic-containers.md", "docs/what-works.md", "magic postgres is not an official bunny.net project at the moment"}: "The two pages that a new reader opens first have the short status.",
+	{"docs/backups.md", "docs/magic-containers.md", "bunny apps console --container db -- magic-postgres status"}:             "One command, and each page reads different lines of the answer.",
+	{"docs/extensions.md", "docs/magic-containers.md", "create role app login;\n\\password app"}:                              "The sidecar steps are for a first deploy, with the password from its files. The other page is for each database, also with local Docker.",
+	{"docs/magic-containers.md", "docs/test-results.md", "magic postgres is not an official bunny.net project at the moment"}: "The two pages that a new reader opens first have the short status.",
 }
 
 var tableLine = regexp.MustCompile(`(?m)^[ \t]*\|(.*)\|[ \t]*$`)
