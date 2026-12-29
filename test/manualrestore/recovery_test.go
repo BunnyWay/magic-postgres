@@ -85,24 +85,27 @@ func ok(t *testing.T) func(out string, err error) string {
 
 // makeSource follows the guide on the source, and stops it. More can add changes
 // before the stop. It returns the manifest and the content of the zone.
-func makeSource(t *testing.T, image string, more ...func(*docker.Container)) (manifest string, objects map[string][]byte) {
+func makeSource(t *testing.T, image string, settings map[string]string, more ...func(*docker.Container)) (manifest string, objects map[string][]byte) {
 	t.Helper()
 	s := zoneOf(t, nil)
+	env := map[string]string{"POSTGRES_USER": "postgres", "POSTGRES_DB": "postgres", "POSTGRES_PASSWORD": password,
+		"BACKUPS": "on", "BACKUP_NAME": "drill", "BACKUP_PASSPHRASE": passphrase,
+		"S3_ENDPOINT": fmt.Sprintf("%s:%d", host, s.Port), "S3_BUCKET": zone, "S3_SECRET_KEY": writeKey, "SSL_CERT_FILE": caFile}
+	maps.Copy(env, settings)
 	c := docker.Start(t, docker.Options{Image: image, Ports: []string{}, Hosts: []string{host},
 		Volumes: map[string]string{docker.Volume(t): root},
 		Files:   map[string][]byte{caFile: s.CA, "/drill/seed.sql": file(t, "seed.sql"), "/drill/after-backup.sql": file(t, "after-backup.sql")},
-		Env: map[string]string{"POSTGRES_PASSWORD": password, "BACKUPS": "on", "BACKUP_NAME": "drill", "BACKUP_PASSPHRASE": passphrase,
-			"S3_ENDPOINT": fmt.Sprintf("%s:%d", host, s.Port), "S3_BUCKET": zone, "S3_SECRET_KEY": writeKey, "SSL_CERT_FILE": caFile}})
+		Env:     env})
 	until(t, 2*time.Minute, "first backup", func() bool { return strings.Contains(c.Logs(), "INFO MP308") })
 	sql := func(name string) (string, error) {
-		return c.Exec("psql", "-X", "-U", "postgres", "-f", "/drill/"+name)
+		return c.Exec("psql", "-X", "-U", env["POSTGRES_USER"], "-d", "postgres", "-f", "/drill/"+name)
 	}
 	ok(t)(sql("seed.sql"))
 	if _, err := sql("seed.sql"); err == nil {
 		t.Error("seed.sql works two times")
 	}
 	// The backup has these values. The image and the drill do not use them.
-	ok(t)(c.Exec("psql", "-X", "-U", "postgres", "-c", "alter system set max_logical_replication_workers = 8", "-c", "alter system set listen_addresses = '*'"))
+	ok(t)(c.Exec("psql", "-X", "-U", env["POSTGRES_USER"], "-d", "postgres", "-c", "alter system set max_logical_replication_workers = 8", "-c", "alter system set listen_addresses = '*'"))
 	ok(t)(c.ExecRoot("magic-postgres", "backup", "now"))
 	until(t, time.Minute, "requested backup", func() bool {
 		out, _ := c.ExecRoot("magic-postgres", "status")
@@ -242,7 +245,7 @@ func (d *destination) nothing(outputs ...string) {
 func TestRecovery(t *testing.T) {
 	docker.Need(t)
 	image := docker.Build(t, "../..")
-	manifest, objects := makeSource(t, image)
+	manifest, objects := makeSource(t, image, nil)
 	run, target := field(manifest, "run"), field(manifest, "target")
 	for _, secret := range []string{writeKey, passphrase, password} {
 		if strings.Contains(manifest, secret) {

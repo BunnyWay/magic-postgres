@@ -290,23 +290,23 @@ Not tested: a deletion after a restore on Bunny Storage, an interruption of the 
 
 ### Own PostgreSQL server
 
-The test runs the [restore commands](restore-backup-to-your-own-server.md) in a fresh Debian 13 container on `amd64`.
-The original app stopped cleanly. The test reads the encrypted backup from a local S3 service.
+The automated test runs the [restore commands](restore-backup-to-your-own-server.md) in a fresh Debian 13 container on `amd64`.
+The source stops cleanly. The test reads backups and write-ahead log (WAL) segments from a local S3 service.
 The destination runs PostgreSQL 19.0, pgBackRest 2.60.2, pg_cron 1.6.8, pgvector 1.0.0, and PostGIS 3.7.1.
 
 | Case | Result |
 |---|---|
-| The newest data | All rows from after the backup are there, with the correct sum. The checksums of the files are good. |
-| A moment | The rows from before the moment are there, and the later ones are not. The next transaction was a commit in one case, and a rollback in the other. |
-| A change file is missing, newest data | The database stays closed, and `complete` is `f`. After the file arrives, the server continues to the last file. |
-| A record in the last file is damaged | The database stays closed, and `complete` is `f`. |
-| Old values of `ALTER SYSTEM` for the network and the subscriptions | They have no effect. |
-| A change file is missing before a moment | The server stops, and the database does not open. |
-| Source and other data | The read-only password was sufficient, and no file in S3 changed. A different database on the server stayed. A second restore to the same folder was refused. |
+| Latest data, with and without a backup passphrase | Row counts, row hashes and file checksums match. |
+| A different administrator | The Linux user `postgres` connects as the original database administrator through a user name map. |
+| The source uses `max_connections = 150` | PostgreSQL refuses to start with a lower limit. Recovery succeeds with 150. |
+| A scheduled job that runs every second on the source | The job stays active in `cron.job` but writes no rows after promotion or a restart with `pg_cron`. |
+| Recovery to a specific time | Only the expected rows remain. The next transaction ends in a commit in one case and a rollback in the other. |
+| A missing WAL segment during recovery to the latest data | PostgreSQL stays in recovery with `complete=f`. Replay continues when the segment arrives. |
+| A damaged record in the last WAL segment | PostgreSQL stays in recovery with `complete=f`. Recovery to an earlier time succeeds. |
+| S3 has only the first part of the last WAL record | PostgreSQL reports `closed=t`, `complete=t` and `rest>0`. It refuses writes. |
+| [Start again](restore-backup-to-your-own-server.md#start-again) after the incomplete record | Recovery to an earlier time in a new folder gives the expected rows. The first cluster keeps its data and configuration files unchanged. |
+| Old `ALTER SYSTEM` settings for the network and subscriptions | They have no effect. |
+| A missing WAL segment before the target time | The server stops without opening the database. |
+| Source and other data | The read-only password works. No file in S3 changes. Another database on the server remains available. pgBackRest refuses a second restore to the same folder. |
 
-**Only by hand, one time each, and not in the test:**
-
-- A backup without a passphrase, a different administrator, a larger `max_connections`, scheduled jobs, and [Start again](restore-backup-to-your-own-server.md#start-again).
-- S3 with only the first part of the last record. `complete` was `t`, and `rest` was more than 0.
-
-**Not tested:** an old app that still runs, a sudden stop of the old app, Bunny Storage with these steps, a database that was restored before, logical subscriptions, other Linux distributions, ARM, a database with tablespaces, a volume of the official Docker image, and a large database.
+**Not tested:** a running source, a source restart with the original volume, a source crash, Bunny Storage with these steps, a database that was restored before, logical subscriptions, other Linux distributions, ARM, a database with tablespaces, a volume of the official Docker image, and a large database.
