@@ -14,7 +14,7 @@ All images go to the public repository [`bunnyway/magic-postgres`](https://hub.d
 | Docker Hub check | A person, from `main` | Nothing. It shows [the rights of the token](#check-the-token). |
 | Candidate | A person, from `main` | With `publish`, one [candidate](#make-a-candidate). Without it, nothing. |
 | Release | A person, from `main` | No new image. It gives [two tags](#make-a-release) to the digest of a candidate, and then writes [the page](#the-page-on-docker-hub). |
-| Weekly check | Each Tuesday, but [off by default](#weekly-check) | Nothing |
+| [Weekly check](#weekly-check) | Each Tuesday on `main`, or a person | Nothing |
 
 CI and the weekly check run the gates: the workflow tests, `go vet`, all tests of the repository, and the build of a candidate. "Candidate" runs no gates: the full suite runs before it, on the test host. Only the fast Go tests in the Dockerfile run again.
 
@@ -42,7 +42,7 @@ A fork can change each file in its pull request, also the workflows. So the limi
 |---|---|---|---|
 | CI, with the gates | Yes, with a pull request | Read the code | No secret, environment, artifact, or cache. It runs on a computer of GitHub. |
 | Candidate, Release, Docker Hub check | No | All read code. Candidate and Release also read statuses. Only GitHub Release can write contents. | A person with write access starts them from `main` of this repository. The Docker Hub environment refuses each other branch. |
-| Weekly check | No | Read the code | Only the schedule of `main` starts it. |
+| Weekly check, with the gates | No | Read the code | Only the schedule of `main`, or a person with write access, starts it. It has no secret or environment. |
 
 `.github/scripts/test.sh` has the list of the starts and rights of each workflow, and of the steps with a secret. A new one fails it.
 
@@ -395,27 +395,36 @@ A repository administrator does these steps.
 
 ## Weekly check
 
-It builds the image with the newest base image and packages, and runs the gates. So it finds a bad update before a release.
+It runs the [gates](#workflows) on the newest commit of `main`, each Tuesday at 04:23 UTC. So it finds a bad update of the base image or of a package before a release.
 
-It is off until a person sets a variable. A skipped run uses no minutes.
+Each run starts on a new computer of GitHub, without a Docker cache or a PostgreSQL image. So the first build downloads the current base image and package lists. Later builds of the same run can use its layers. The versions of Go, its modules and pgBackRest are fixed in the repository, so the check does not look for newer ones.
+
+To start it without the schedule:
 
 ```sh
-gh variable set WEEKLY_CHECK --body enabled
-gh variable delete WEEKLY_CHECK
+gh workflow run weekly.yml --ref main
 ```
 
 | Limit | Value |
 |---|---|
-| Runs | One each week, never two together, no automatic repeat |
-| Time | 60 minutes for each run, so 300 minutes a month at most |
-| Rights | Read the code. It has no right to push, and it keeps no image. |
-| Failure | GitHub shows a failed run. Nothing else happens. |
+| Runs | One each week, and those that a person starts. Never two together, no automatic repeat. |
+| Schedule | GitHub can start a run late, or drop it. In a public repository, it [stops the schedule](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) after 60 days without activity. |
+| Time | 60 minutes for each run |
+| Rights | Read the code. It has no secret and no right to push, and it keeps no image. |
+| Tests | No test on Magic Containers, and no real storage zone |
 
-Before you turn it on, look at the time of some CI runs, and set the budget in step 5. After a good check, a person decides if a candidate is necessary.
+**A failure** is a red run in the [list of the weekly runs](https://github.com/BunnyWay/magic-postgres/actions/workflows/weekly.yml). GitHub sends a notification only to the person who last changed the schedule. It opens no issue, and stops no merge or release. To read the failed step:
+
+```sh
+gh run list --workflow weekly.yml
+gh run view RUN_ID --log-failed
+```
+
+If all tests pass, the step "Build as a candidate does" shows the base image and the versions in its log. After a good check, a person decides if a candidate is necessary.
 
 ## Costs
 
-- CI has no switch. It uses up to 60 minutes for each change, and a newer change stops the older run. In a public repository, GitHub does not charge for these minutes.
+- CI and the weekly check have no switch. Each run uses up to 60 minutes. A newer change stops the older CI run. In a public repository, GitHub does not charge for these minutes.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 25 for "Publish", and 10 for "Verify". Without `publish`, it is 20.
 - A release uses up to 30 minutes. "Check" has 10 minutes. "Tag", "Verify", "Page" and "GitHub Release" each have 5. The check of the token uses up to 5.
 - Candidates stay on Docker Hub. Never delete the candidates of a release before this release: they decide the next number. Never delete a release tag.

@@ -1,11 +1,12 @@
 # Builds with the newest base image and packages, and runs all tests.
-# It is off until a person sets the variable. It cannot publish.
+# It has no secrets, and cannot publish. A person can also start it.
 # See docs/maintainers/publishing.md for the limits.
 name: Weekly check
 
 on:
   schedule:
     - cron: "23 4 * * 2"
+  workflow_dispatch:
 
 permissions: {}
 
@@ -16,8 +17,6 @@ concurrency:
 jobs:
   gates:
     name: Gates
-    # A skipped job uses no runner.
-    if: vars.WEEKLY_CHECK == 'enabled'
     permissions:
       contents: read
     uses: ./.github/workflows/gates.yml

@@ -1009,7 +1009,7 @@ ci.yml: pull_request push: contents:read
 docker-hub-check.yml: workflow_dispatch: contents:read
 gates.yml: workflow_call: contents:read
 release.yml: workflow_dispatch: contents:read contents:write statuses:read
-weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different start, or different rights"
+weekly.yml: schedule workflow_dispatch: contents:read" ]] || fail "a workflow has a different start, or different rights"
     if grep -nHE 'github\.token|GITHUB_TOKEN|GH_TOKEN|environment:' ci.yml gates.yml weekly.yml; then
       fail "a workflow for a pull request has a token or an environment"
     fi
@@ -1054,8 +1054,7 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
       [[ $(grep -c 'runs-on:' "$file") == $(grep -c 'timeout-minutes:' "$file") ]] || fail "$file: a job has no time limit"
     done
     [[ $(grep -lE '^  schedule:' ./*.yml) == ./weekly.yml ]] || fail "a different workflow has a schedule"
-    grep -qx "    if: vars.WEEKLY_CHECK == 'enabled'" weekly.yml || fail "the weekly check is on by default"
-    if grep -nE '^ *(- )?if:|vars\.' ci.yml gates.yml; then fail "CI has a condition, so a change can miss its result"; fi
+    if grep -nE '^ *(- )?if:|vars\.' ci.yml gates.yml weekly.yml; then fail "CI or the weekly check has a condition, so a result can be missing"; fi
     if grep -nE '^ *(export|environment):' weekly.yml ci.yml; then fail "a check can export or publish"; fi
     ;;
 
