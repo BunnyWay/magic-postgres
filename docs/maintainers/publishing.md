@@ -10,7 +10,7 @@ All images go to the public repository [`bunnyway/magic-postgres`](https://hub.d
 
 | Workflow | Starts | What it writes to Docker Hub |
 |---|---|---|
-| CI | Each pull request and push to `main`, once `CI_CHECK=enabled` | Nothing |
+| CI | Each pull request, each update of it, and each push to `main` | Nothing |
 | Docker Hub check | A person, from `main` | Nothing. It shows [the rights of the token](#check-the-token). |
 | Candidate | A person, from `main` | With `publish`, one [candidate](#make-a-candidate). Without it, nothing. |
 | Release | A person, from `main` | No new image. It gives [two tags](#make-a-release) to the digest of a candidate, and then writes [the page](#the-page-on-docker-hub). |
@@ -415,7 +415,7 @@ Before you turn it on, look at the time of some CI runs, and set the budget in s
 
 ## Costs
 
-- CI uses up to 60 minutes for each change. A newer change stops the older run.
+- CI has no switch. It uses up to 60 minutes for each change, and a newer change stops the older run. In a public repository, GitHub does not charge for these minutes.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 25 for "Publish", and 10 for "Verify". Without `publish`, it is 20.
 - A release uses up to 30 minutes. "Check" has 10 minutes. "Tag", "Verify", "Page" and "GitHub Release" each have 5. The check of the token uses up to 5.
 - Candidates stay on Docker Hub. Never delete the candidates of a release before this release: they decide the next number. Never delete a release tag.
