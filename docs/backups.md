@@ -3,7 +3,7 @@
 Magic Postgres uses pgBackRest to back up PostgreSQL and archive completed WAL segments to S3.
 [Enable backups](magic-containers.md#turn-on-backups), then check the archive status below. Recovery requires [one-time approval](restore.md).
 
-[What works](what-works.md) shows what is tested.
+[Test results](test-results.md) show what is tested.
 
 **Give `BACKUP_PASSPHRASE` its real value:** with the name of a secret, for example `SECRET_BACKUP_PASSPHRASE`, the image encrypts the backups with this name.
 
@@ -58,7 +58,7 @@ See [Read the log](log-codes.md#read-the-log).
 
 ## S3 does not answer
 
-The database continues to work, and the changes wait on the volume. **Nobody tested a real outage of Bunny Storage, or an outage of hours.** See [What works](what-works.md#not-tested).
+The database continues to work, and the changes wait on the volume. **Nobody tested a real outage of Bunny Storage, or an outage of hours.** See [Test results](test-results.md#not-tested).
 
 A full volume stops Postgres. So the image gives up changes before that, but only if all of this is true:
 
@@ -133,7 +133,7 @@ After a restore from these backups, the database has a new timeline. **All backu
 
 ### What is tested
 
-**Nobody tested the deletion after 14 real days.** See [the runs](what-works.md#deletion-of-old-backups).
+**Nobody tested the deletion after 14 real days.** See [the runs](test-results.md#deletion-of-old-backups).
 
 ## The place in S3 is not clear (MP307)
 

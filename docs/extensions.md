@@ -28,7 +28,7 @@ select name, default_version, installed_version from pg_available_extensions ord
 | Diagnosis and speed | `amcheck`, `pageinspect`, `pg_buffercache`, `pg_freespacemap`, `pg_logicalinspect`, `pg_prewarm`, `pg_stash_advice`, `pg_stat_statements`, `pg_visibility`, `pg_walinspect`, `pgrowlocks`, `pgstattuple` |
 | Repair | `pg_surgery` |
 
-[What works](what-works.md#tested-on-magic-containers) shows what is tested.
+[Test results](test-results.md#tested-on-magic-containers) show what is tested.
 
 ## A user for your app
 

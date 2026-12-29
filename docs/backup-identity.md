@@ -99,4 +99,4 @@ A copy reads the place of the original, and writes to its own one. In a new app,
 
 ## What is tested
 
-**Nobody tested two databases in one app, or two copies with the same `BACKUP_NAME`.** See [the cases](what-works.md#backup-id).
+**Nobody tested two databases in one app, or two copies with the same `BACKUP_NAME`.** See [the cases](test-results.md#backup-id).

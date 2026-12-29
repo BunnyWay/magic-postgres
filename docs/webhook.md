@@ -1,6 +1,6 @@
 # Webhook alerts
 
-Configure an HTTPS endpoint to receive backup, recovery, and TLS certificate events. **The events `backups_kept` and `deletion_wrong` passed only local tests.** See [What works](what-works.md).
+Configure an HTTPS endpoint to receive backup, recovery, and TLS certificate events. **The events `backups_kept` and `deletion_wrong` passed only local tests.** See [Test results](test-results.md).
 
 ## Set it up
 

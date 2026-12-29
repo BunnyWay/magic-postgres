@@ -1,12 +1,13 @@
-# What works
+# Test results and deployment limits
 
-Magic Postgres is not an official bunny.net project at the moment. It is tested, and you can use it: see the [README](../README.md). This page shows what the tests proved, and no more.
+Magic Postgres is not an official bunny.net project at the moment. Use these results to check your configuration before you [deploy](../README.md#quick-start).
 
 | Group | Meaning |
 |---|---|
 | [Tested on Magic Containers](#tested-on-magic-containers) | It passed there with test data, and most of it also in local tests. The region is DE, if the row names no other one. For `19.0-v2.rc1` and `19.0-v1`, each storage zone was in DE. Tests without backups had no zone. The image is `19.0-v2.rc1`, if the row names no other one: a test image for the release `19.0-v2`. An "earlier build" is an image from before `19.0-v1`. |
 | [Tested only locally](#tested-only-locally) | It passed with the real image on a local computer, with a stand-in for the storage. |
-| [Does not work](#does-not-work) | The image cannot do it, or refuses it. |
+| [Design choices](#design-choices) | How the image handles recovery, upgrades, and connections |
+| [Operating limits](#operating-limits) | Constraints on storage, recovery, and performance |
 | [Not tested](#not-tested) | It can work, but nobody proved it. |
 
 Most cases ran one to four times. The numbers are measurements, and no guarantee.
@@ -65,54 +66,56 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | Refusal of a volume in a folder outside `/var/lib/postgresql` that has a database, and the [warning](magic-containers.md#the-volume) for one with other files | The same on the platform. The test used recorded data of the platform. |
 | The list of [changed PostgreSQL settings](postgres-settings.md) | The same on the platform. The test compares each row with all settings of this image and of `postgres:19-trixie`. It also tries to change each setting, except `wal_segment_size` and the settings that a restore leaves. A different test does this for the jobs of a copy. |
 
-## Does not work
+## Design choices
 
-### Safety and recovery
+### Database and recovery
 
-| Subject | What to do instead |
+- **One instance per database.** The image has no replicas or automatic failover. Give each database its own [backup ID](backup-identity.md).
+- **Manual approval.** Stop the old instance before you [approve a restore](restore.md). The image cannot [check that the old instance stopped](restore.md#what-the-image-cannot-prove).
+- **One restore at a time.** Wait for it to finish or replace the request with a new approval.
+- **Separate copies.** A copy cannot take over as the original. Its [scheduled jobs stay off](restore.md#the-jobs-of-a-copy-stay-off).
+- **Bunny Storage for backups.** To use another provider, set `BACKUPS=off` and manage your own exports with `pg_dump`.
+
+### Installation and updates
+
+- **One PostgreSQL major version.** The image refuses a volume from another major version with `MP203`. Stop writes, export with `pg_dump`, then import into a new database.
+- **Fixed [extension list](extensions.md).** The image has no installer for other extensions. Check for updates yourself and update each extension in your database.
+- **Built-in [sort order](sort-order.md#a-new-database).** Other values of `SORT_ORDER` cause `MP209`. Select a different order in a query or column.
+- **Bunny CLI templates.** Deploy the [templates](magic-containers.md#deploy-with-a-template) with the CLI. The dashboard cannot use them.
+- **Startup options.** See [which options the image ignores](magic-containers-optimizations.md#ignored-startup-options) for `/docker-entrypoint-initdb.d`, `POSTGRES_INITDB_ARGS`, and `--user`.
+
+### Connections and monitoring
+
+- **Connection pooling.** Use the pool in your app.
+- **Resource settings.** Adjust `POSTGRES_CONFIG` yourself when you change the memory or CPU allocation.
+- **Alerts.** The [webhook](webhook.md) needs a public HTTPS address.
+- **Public address.** Copy the address from Magic Containers. The image uses it for the certificate and omits it from the connection string in the log.
+
+## Operating limits
+
+### Storage and recovery
+
+| Condition | Action |
 |---|---|
-| Automatic restore, failover, and replicas | Stop the old instance. Then approve the [restore](restore.md). |
-| Two instances of one database | Run one instance. See [What the image cannot prove](restore.md#what-the-image-cannot-prove). |
-| Data without a volume. The image starts, and only warns with `MP206`. **A new container loses all data.** | Look at [the volume](magic-containers.md#the-volume) before you write data. |
-| Restore without a volume | Attach an empty volume first. |
-| Restore past a missing change file | Restore to a moment before the gap. |
-| Cancel of a restore | Let it end, or give it up with a new approval. |
-| Adoption of a copy. Its scheduled jobs stay off. | See [The jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). |
-| Copy with a read-only key, or from a different storage zone. **The key of the copy can delete the backups of the original.** | See [A copy](restore.md#a-copy-restore_from). |
-| Restore with tablespaces, or a copy with logical subscriptions | Do not use tablespaces. Remove the subscriptions before the backup, or use `pg_dump`. |
-| Deletion of old backups above 100 GB of backups | See [When old backups stay](backups.md#when-old-backups-stay-mp318). |
-| Protection of the backups from a person with the S3 key. This key can delete all of them. | Keep the key secret. Keep a copy from `pg_dump` in a different place. |
-| S3 from a different provider | Use Bunny Storage, or set `BACKUPS=off` and make copies with `pg_dump`. |
+| No volume (`MP206`) | **A new container loses all data.** [Attach a volume](magic-containers.md#the-volume) before writing data. A restore needs an empty volume. |
+| Volume at `PGDATA` | Mount it at `/var/lib/postgresql`. A new database refuses to start with `MP207`. An existing database makes a full backup with each new container. |
+| Volume size | Magic Containers permits up to 100 GB. Leave space for changes. |
+| Missing change file | Restore to a time before the gap. |
+| [Copy](restore.md#a-copy-restore_from) | Use the same zone and a key with write access. **This key can delete the original backups.** |
+| Tablespaces or logical subscriptions | Avoid tablespaces for restores. Remove subscriptions before you back up a database for a copy, or use `pg_dump`. |
+| More than 100 GB of backups | [Automatic deletion stops](backups.md#when-old-backups-stay-mp318). Check storage costs. |
+| Access to the S3 key | Keep the key secret. Anyone with it can delete all backups. Keep a separate export from `pg_dump`. |
 
-### Versions and data from other systems
+### Updates and availability
 
-| Subject | What to do instead |
+| Condition | Action |
 |---|---|
-| Update to a new major version of Postgres. The image refuses with `MP203`. | Export with `pg_dump` from the old image. Import into a new database. |
-| The way back to an older image after a restore with an approval. | See [The way back](magic-containers.md#the-image). |
-| Repair of indexes after a change of the operating system. The image refuses with `MP220`. | [Move the data](sort-order.md#move-the-data-mp220) with `pg_dump`. |
-| Other values of `SORT_ORDER`. The image refuses with `MP209`. | Set the order in a query or a column. See [Sort order](sort-order.md#a-new-database). |
-| Import without downtime | Stop the writes, then use `pg_dump`. |
-| Automatic update of an extension in your database, or a message about it | Follow [Extensions](extensions.md). |
-| Extensions that are not in the list | Nothing. The image has no tool to add one. |
-| Files in `/docker-entrypoint-initdb.d`, `POSTGRES_INITDB_ARGS`, and `--user` | See [Official Postgres image](magic-containers-optimizations.md#ignored-startup-options). |
-
-### Operation
-
-| Subject | What to do instead |
-|---|---|
-| Volumes above 100 GB. This is a limit of the platform. | Keep the database smaller, with free space for the changes. |
-| Templates in the dashboard | Use the [templates](magic-containers.md) for the Bunny CLI. |
-| Short write times at each moment. See [Write times](#write-times). | Follow the advice there. |
-| Fast return after a crash. The platform started the container again after 12 to 62 seconds, in 12 tests of an earlier build in SE. Postgres then needed 2 to 9 seconds. | Your app must connect again itself. |
-| Settings that follow the memory and the CPU | Set the values in `POSTGRES_CONFIG`. |
-| Health checks of the platform. They can stop a long restore. | Use no health check. Use the webhook, and a query from your app. |
-| Connection pool in the image | Use the pool of your app. |
-| Webhook to a private address or with plain HTTP | Use a public address with HTTPS. |
-| The public address in the connection text of the log | Copy it from the platform. The image uses it only for the certificate. |
-| Protection of a public address from DDoS attacks. Anycast has none. | Use the sidecar, without a public endpoint. |
-| A volume directly at `PGDATA`. A new database refuses with `MP207`. An existing one starts, but each new container makes a new full backup. | Attach it at `/var/lib/postgresql`. |
-| Release notes, and a private address for security reports | Nothing. There is none yet. |
+| Rollback after an approved restore | Check [which images can open the volume](magic-containers.md#the-image). |
+| Indexes need repair after an operating system change (`MP220`) | [Move the data](sort-order.md#move-the-data-mp220) with `pg_dump`. |
+| Variable write times | See [write times](#write-times) before you set timeouts. |
+| Restart after a crash | Configure your app to reconnect. In 12 tests of an earlier build in SE, the platform took 12 to 62 seconds to restart the container. PostgreSQL then needed 2 to 9 seconds. |
+| Platform health checks | Disable them because they can interrupt a long restore. Use the webhook and a query from your app. |
+| DDoS attacks | Anycast provides no DDoS protection. Use a [sidecar](standalone-or-sidecar.md) without a public endpoint. |
 
 ### Write times
 

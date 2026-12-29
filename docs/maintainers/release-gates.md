@@ -118,7 +118,7 @@ The live tool compares the complete text of the README, the guide for deploys, a
 | 5 | The same | `retention/default-days` | IT / DE | pass, text of `main` | Only the status, with the same gap. The run also did the standalone quick start: 21.7 s, 35.6 s, and 81.9 s. The login needed 3 more tries, in 11 s. |
 | 6 | Soak of 24 hours | `soak/24h` | PL / DE | pass | 423,000 confirmed orders, none missing, also after a clean stop and a start. No restart before the stop. The 3 expected webhooks arrived, and no other. Oldest waiting change file in the looks, one each 2 minutes: 1 s outside of the planned outage, and 121 s in it. Memory of the programs: 93 MB to 187 MB in 20 hours, then stable, with -0.07 MB in the last 2 hours. 1 console command had no normal end, and the run does not record which one. Small writes from one connection. The run cannot show a growth that needs more than a day. |
 
-[What works](../what-works.md) shows each gap to the customer, and the [README](../../README.md#limits) links to the full list under Limits.
+The [README](../../README.md#deployment-scope) links to [test results and deployment limits](../test-results.md).
 
 ## History of older images
 
