@@ -19,60 +19,22 @@ Jump to the [quick start](#quick-start), [settings](#settings), or [guides](#gui
 
 ## Quick start
 
-Deploy one database in Italy with a 1 GB volume and a public Anycast address. Backups are off.
+> **Preview.** This example uses the flags proposed in [Bunny CLI issue #375](https://github.com/BunnyWay/cli/issues/375).
+
+Deploy one database in Italy with a 1 GB volume and a public Anycast IP. Backups are off.
 The app, volume, and address incur charges. Deployment accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/).
-
-Use Bunny CLI 0.25.1 (`npm install -g @bunny.net/cli@0.25.1`), `openssl`, and [psql](https://www.postgresql.org/download/).
-Sign in with `bunny login`. Use the same terminal for setup and deployment.
-
-These instructions use `bunnyway/magic-postgres:19.0-v2`. Until that tag appears, follow the [published release instructions on Docker Hub](https://hub.docker.com/r/bunnyway/magic-postgres).
 
 ### Configure the database
 
-**Create the app folder and password.** Paste these commands into a macOS or Linux terminal.
-They create a new folder at `~/my-db` and save the database password in `.env`.
-If setup reports an error, stop before deployment.
+Sign in with `bunny login`. Start in an empty folder outside any existing Bunny app.
+Export your database password as `POSTGRES_PASSWORD` in this terminal. Keep a copy in your password manager.
 
 ```sh
-mkdir -m 700 ~/my-db && cd ~/my-db &&
-mkdir .bunny && echo '{}' > .bunny/app.json &&
-password=$(openssl rand -hex 24) &&
-(umask 077 && echo "SECRET_POSTGRES_PASSWORD=$password" > .env)
-```
-
-**Save the app configuration.** Copy this block into a new file named `bunny.jsonc` in the app folder.
-
-```jsonc
-{
-  "version": "2026-05-11",
-  "app": {
-    "name": "my-db",
-    "regions": ["IT"],
-    "scaling": { "min": 1, "max": 1 },
-    "containers": {
-      "db": {
-        "image": "bunnyway/magic-postgres:19.0-v2",
-        "env": { "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD" },
-        "endpoints": [
-          {
-            "type": "anycast",
-            "ports": [
-              { "public": 5432, "container": 5432 },
-              { "public": 80, "container": 80 }
-            ]
-          }
-        ],
-        "volumes": [{ "name": "postgres-data", "mount": "/var/lib/postgresql", "size": 1 }]
-      }
-    }
-  }
-}
-```
-
-### Deploy
-
-```sh
-bunny apps deploy
+bunny apps deploy bunnyway/magic-postgres:19.0-v2 \
+  --name my-db --region IT \
+  --volume postgres-data:/var/lib/postgresql:1GB \
+  --endpoint anycast:5432:5432,80:80 \
+  --env POSTGRES_PASSWORD
 ```
 
 ### Connect
@@ -84,7 +46,7 @@ psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"
 
 Replace `ADDRESS` with the IPv4 address before `:5432` in the `Host` column.
 If the address is empty, wait for the app to start and list the endpoints again.
-At the password prompt, open `.env` in your app folder and enter the value after `=`.
+At the [psql](https://www.postgresql.org/download/) password prompt, enter the database password from your password manager.
 At the `postgres=#` prompt, try `SELECT version();`.
 
 Anyone with the password can connect. See [access restrictions and certificate verification](docs/outside.md).
