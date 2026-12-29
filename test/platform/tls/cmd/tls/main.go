@@ -13,8 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
@@ -54,7 +53,7 @@ func run(args []string, out, problems io.Writer) int {
 		fmt.Fprintln(problems, "tls:", err)
 		return 1
 	}
-	var cli host.Process
+	var cli base.Process
 	program := func() {
 		flags.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
 		flags.StringVar(&cli.Home, "home", "", "absolute path of the home folder with the login of the CLI")
@@ -67,7 +66,7 @@ func run(args []string, out, problems io.Writer) int {
 		return nil
 	}
 	driver := func() *tls.Driver {
-		return &tls.Driver{CLI: cli, Class: reliability.ClassPlatform, Time: host.Normal, Dial: witness.Direct,
+		return &tls.Driver{CLI: cli, Class: base.ClassPlatform, Time: base.Normal, Dial: witness.Direct,
 			Log: func(s string) { fmt.Fprintln(out, time.Now().UTC().Format(time.TimeOnly), s) }}
 	}
 	// The signals stay caught during the cleanup.

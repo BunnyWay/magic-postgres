@@ -185,8 +185,8 @@ func (s *Session[C]) Until(ctx context.Context, limit time.Duration, what string
 	}
 }
 
-// in needs several good looks one after the other. A failed look never counts.
-func (s *Session[C]) in(ctx context.Context, limit time.Duration, what string, look func() error) error {
+// Several needs some good looks one after the other: Timing.Looks. A failed look never counts.
+func (s *Session[C]) Several(ctx context.Context, limit time.Duration, what string, look func() error) error {
 	looks := 0
 	return s.Until(ctx, limit, what, func() (bool, error) {
 		looks++

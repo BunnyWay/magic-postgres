@@ -20,7 +20,6 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -96,23 +95,24 @@ func mapped(ports []int) string {
 // authority must know the address of the database first.
 func (d *Driver) startAuthority(ctx context.Context) error {
 	a := &Driver{CLI: d.CLI, Class: d.Class, Time: d.Time, Dial: d.Dial, Case: d.Case, Log: d.Log, spec: d.spec, oneMinute: d.oneMinute}
-	var err error
-	if a.dir, a.book, a.state, err = reserve(filepath.Dir(d.dir), d.spec, d.Class); err != nil {
+	dir, book, st, err := reserve(filepath.Dir(d.Dir), d.spec, d.Class)
+	if err != nil {
 		return err
 	}
-	if a.unlock, err = lock(filepath.Join(a.dir, "lock")); err != nil {
+	a.open(dir, book, st)
+	if a.unlock, err = base.Lock(dir, busy); err != nil {
 		return err
 	}
 	d.authority = a // From here on, the cleanup knows it.
-	d.Log("# Folder of the authority: " + a.dir)
+	d.Log("# Folder of the authority: " + a.Dir)
 	a.state.ACME, a.state.Ports = true, issuerPorts
-	a.state.Endpoint.State, a.state.Endpoint.Began = reliability.Creating, time.Now().UTC()
+	a.state.Endpoint.State, a.state.Endpoint.Began = base.Creating, time.Now().UTC()
 	type object = map[string]any
 	var ports []object
 	for _, p := range issuerPorts {
 		ports = append(ports, object{"public": p, "container": p})
 	}
-	settings, err := reliability.File(a.book.App.Name, d.spec.Region, object{issuer: object{"image": d.spec.Authority.Image, "registry": d.spec.Authority.Registry,
+	settings, err := base.Settings(a.Book.App.Name, d.spec.Region, object{issuer: object{"image": d.spec.Authority.Image, "registry": d.spec.Authority.Registry,
 		"command": []string{"sleep", "infinity"}, "endpoints": []object{{"type": anycast, "name": issuer, "ssl": false, "ports": ports}}}})
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (d *Driver) startAuthority(ctx context.Context) error {
 
 // bare proves the exact app of the authority, and reads its pod.
 func (d *Driver) bare(ctx context.Context) error {
-	out, err := d.read(ctx, platform.ShowApp)
+	reply, err := d.Read(ctx, platform.ShowApp, d.Book.App)
 	if err != nil {
 		return err
 	}
@@ -141,20 +141,20 @@ func (d *Driver) bare(ctx context.Context) error {
 			ID string `json:"podId"`
 		} `json:"containerInstances"`
 	}
-	a := d.book.App
-	if json.Unmarshal(out, &app) != nil || app.ID != a.ID || app.Name != a.Name {
+	a := d.Book.App
+	if json.Unmarshal(reply.Out, &app) != nil || app.ID != a.ID || app.Name != a.Name {
 		return platform.Plain("the platform does not show the app of the authority")
 	}
 	_, digest, _ := strings.Cut(d.spec.Authority.Image, "@")
 	if len(app.Containers) != 1 || app.Containers[0].Name != issuer || app.Containers[0].Digest != digest || app.Containers[0].Registry != d.spec.Authority.Registry ||
-		len(app.Pods) != 1 || !identity.MatchString(app.Pods[0].ID) {
+		len(app.Pods) != 1 || !platform.IsWord(app.Pods[0].ID) {
 		return platform.Plain("the app of the authority does not run as planned")
 	}
-	if err := base.Proves(d.spec.Region, out, app.Pods[0].ID); err != nil {
+	if err := base.Proves(d.spec.Region, reply.Out, app.Pods[0].ID); err != nil {
 		return err
 	}
 	a.Pod = app.Pods[0].ID
-	return d.save()
+	return d.Save()
 }
 
 // ask repeats a script in the app until the check accepts its answer. A second start of
@@ -207,7 +207,7 @@ func (d *Driver) openAuthority(ctx context.Context) (hook string, trust []byte, 
 	if err != nil {
 		return "", nil, err
 	}
-	d.secrets = append(d.secrets, string(path))
+	d.hide(string(path))
 	if !x509.NewCertPool().AppendCertsFromPEM(trust) || !hookPath.Match(path) {
 		return "", nil, platform.Plain("the certificates of the authority, or the path of the webhook, are not readable")
 	}
@@ -236,14 +236,14 @@ const planScript = `date -u; ls -la --time-style=full-iso "$PGDATA.acme" "$PGDAT
 
 // keep saves what explains a certificate that did not arrive. It saves what it can get. It must run before the cleanup.
 func (d *Driver) keep(ctx context.Context) error {
-	if d.book.App.State != reliability.Owned {
+	if d.Book.App.State != base.Owned {
 		return nil // Nothing asked for a certificate.
 	}
 	d.Log("# Save the log and the plan files of the image")
 	limit := 2 * d.minute()
 	write := func(name string, text []byte, err error) error {
 		if len(text) > 0 {
-			err = errors.Join(err, os.WriteFile(filepath.Join(d.dir, "evidence", name), []byte(d.clean(string(text))), 0o600))
+			err = errors.Join(err, os.WriteFile(filepath.Join(d.Dir, base.EvidenceDir, name), []byte(d.clean(string(text))), 0o600))
 		}
 		if err != nil {
 			return fmt.Errorf("%s is not complete: %w", name, err)
@@ -254,7 +254,7 @@ func (d *Driver) keep(ctx context.Context) error {
 	problems := []error{write("plans.txt", plans, err)}
 	log, err := d.wholeLog(ctx, limit)
 	problems = append(problems, write("image-log.json", log, err))
-	if d.authority != nil && d.authority.book.App.State == reliability.Owned {
+	if d.authority != nil && d.authority.Book.App.State == base.Owned {
 		text, err := d.authority.fetch(ctx, limit, "log of the authority", "cd /root/run; tail -c 60000 log; if [ -e events ]; then echo '== events'; cat events; fi")
 		problems = append(problems, write("authority-log.txt", text, err))
 	}
@@ -276,15 +276,13 @@ func (d *Driver) wholeLog(ctx context.Context, limit time.Duration) ([]byte, err
 	end := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	var all, before []jsontext.Value
 	for full := true; full; full = len(before) == logPage {
-		args := d.logArgs("")
-		args[2] = fmt.Sprintf("/mc/apps/%s/logs?limit=%d&offset=%d&to=%s", d.book.App.ID, logPage, len(all), end)
+		query := fmt.Sprintf("limit=%d&offset=%d&to=%s", logPage, len(all), end)
 		if err := d.until(ctx, limit, "log of the app", func() error {
-			d.planned = [][]string{args}
-			reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+			out, err := d.readLog(ctx, query)
 			var page struct {
 				Items *[]jsontext.Value `json:"items"`
 			}
-			if err != nil || reply.Code != 0 || json.Unmarshal(reply.Out, &page) != nil || page.Items == nil {
+			if err != nil || json.Unmarshal(out, &page) != nil || page.Items == nil {
 				return errors.Join(err, platform.Plain("the log has no answer in the known form"))
 			}
 			if len(before) > 0 && len(*page.Items) > 0 && string(before[0]) == string((*page.Items)[0]) {
@@ -467,7 +465,7 @@ func (d *Driver) endAuthority(ctx context.Context) error {
 		return nil
 	}
 	err := d.authority.cleanup(ctx, d.authority.unlock)
-	d.result.Authority = d.authority.book
+	d.result.Authority = d.authority.Book
 	if err != nil {
 		return fmt.Errorf("the app of the authority: %w", err)
 	}
@@ -476,8 +474,7 @@ func (d *Driver) endAuthority(ctx context.Context) error {
 
 // shutPorts proves that nobody answers on the ports of the authority.
 func (d *Driver) shutPorts(ctx context.Context) error {
-	looks := 0
-	return d.until(ctx, d.Time.Gone, "proof that the ports of the authority are closed", func() error {
+	return d.Several(ctx, d.Time.Gone, "proof that the ports of the authority are closed", func() error {
 		for _, p := range d.state.Ports {
 			short, cancel := context.WithTimeout(ctx, connectTime)
 			conn, err := d.Dial(short, "tcp4", d.at(p))
@@ -486,12 +483,8 @@ func (d *Driver) shutPorts(ctx context.Context) error {
 				conn.Close()
 			}
 			if !closed(Unreachable, err) {
-				looks = 0
 				return platform.Plain(fmt.Sprintf("port %d is open, or this computer has a problem", p))
 			}
-		}
-		if looks++; looks < d.Time.Looks {
-			return platform.Plain("too few looks")
 		}
 		return nil
 	})

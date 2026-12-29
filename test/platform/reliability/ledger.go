@@ -131,10 +131,8 @@ func (c Config) target(r Resource, ours bool) platform.Target {
 	return t
 }
 
-// The record, the resources, and the cleanup are in the package base. The tool tls still uses the
-// names with a capital letter.
+// The record, the resources, and the cleanup are in the package base.
 type (
-	State    = base.State
 	Resource = base.Resource
 	Ledger   = base.Ledger[Config]
 	Step     = base.Step
@@ -147,7 +145,6 @@ const (
 	Planned  = base.Planned
 	Creating = base.Creating
 	Owned    = base.Owned
-	Gone     = base.Gone
 
 	ledgerFile  = base.LedgerFile
 	emptyDir    = base.EmptyDir

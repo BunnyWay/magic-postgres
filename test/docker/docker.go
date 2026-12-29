@@ -68,7 +68,9 @@ func BuildOn(t *testing.T, image, commands string) string {
 	return must(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "build", "-q", "--label", label, "-")
 }
 
-// Volume creates an empty volume. It lives as long as the test.
+// Volume creates an empty volume. It lives as long as the test. It has the size and the free
+// space of the disk of this computer, so the image gives MP316 if this disk is almost full. A
+// test that refuses each warning needs SmallVolume.
 func Volume(t *testing.T) string {
 	t.Helper()
 	name := "magic-test-" + strings.ToLower(rand.Text()[:12])

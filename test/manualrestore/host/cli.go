@@ -6,7 +6,8 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
-// These parts are in the package base. The tool tls still uses the names with a capital letter.
+// These parts are in the package base. The command and the tests of the drill use the names with a
+// capital letter.
 type (
 	Reply   = base.Reply
 	CLI     = base.CLI

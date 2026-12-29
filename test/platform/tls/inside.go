@@ -3,17 +3,19 @@ package tls
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"maps"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const (
-	begin = "@tls begin"
+	// marks is the word of this tool around the output of each script.
+	marks = base.Marks("tls")
+
 	query = "psql -XAtqw -P pager=off -v ON_ERROR_STOP=1 -U postgres -d postgres"
 
 	// factsScript changes nothing. It reads the certificate that Postgres shows, and all
@@ -42,37 +44,23 @@ func rules(allow string) map[string]string {
 }
 
 var (
-	ended  = regexp.MustCompile(`^@tls exit=([0-9]{1,3})\z`)
 	field  = regexp.MustCompile(`^([a-z_0-9]+)=([0-9A-Za-z_.:-]{1,100})\z`)
 	digits = regexp.MustCompile(`^[0-9]{1,20}\z`)
 )
 
-func framed(script string) string {
-	return fmt.Sprintf(`echo "%s"; (set -euo pipefail; %s); echo "@tls exit=$?"`, begin, script)
-}
-
 func (d *Driver) execArgs(script string) []string {
-	return []string{"apps", "console", "--id", d.book.App.ID, "--pod", d.book.App.Pod, "--container", d.container(),
-		"--profile", d.book.Config.Profile, "--", "bash", "-c", framed(script)}
+	return append(d.Console(d.Book.App, d.container()), marks.Frame(script))
 }
 
 // facts reads the private proofs in the container. It wants only NAME=VALUE lines, and
 // the marks that prove a complete output. No error has the output.
 func (d *Driver) facts(ctx context.Context, script string) (map[string]string, error) {
-	args := d.execArgs(script)
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args[:len(args)-1], " ")+" <facts>")
+	out, _, err := d.Inside(ctx, d.Book.App, d.container(), marks, d.Time.Call, "facts", script)
 	if err != nil {
 		return nil, err
 	}
-	_, text, ok := strings.Cut(strings.ReplaceAll(string(reply.Out), "\r", ""), begin+"\n")
-	text = strings.TrimRight(text, "\n")
-	last := strings.LastIndex(text, "\n") + 1
-	code := ended.FindStringSubmatch(text[last:])
-	if !ok || code == nil || code[1] != "0" || reply.Code != 0 {
-		return nil, platform.Plain("facts: the command did not end normally")
-	}
 	values := map[string]string{}
-	for line := range strings.Lines(text[:last]) {
+	for line := range strings.Lines(out) {
 		m := field.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
 		if m == nil || values[m[1]] != "" {
 			return nil, platform.Plain("facts: the output has an unknown line")
@@ -128,10 +116,8 @@ type LogCounts struct {
 	WrongPassword int    `json:"wrong_password"`
 }
 
-func (d *Driver) logArgs(word string) []string {
-	return []string{"api", "GET", "/mc/apps/" + d.book.App.ID + "/logs?search=" + word + "&limit=" + logLimit,
-		"--profile", d.book.Config.Profile, "--output", "json"}
-}
+// search is the question to the log for the newest lines with a word.
+func search(word string) string { return "search=" + word + "&limit=" + logLimit }
 
 // logs counts in the log of exactly this app. A line can be late, so it looks more
 // than one time.
@@ -146,13 +132,12 @@ func (d *Driver) logs(ctx context.Context) (c LogCounts) {
 		}
 		c = LogCounts{State: "unclear"}
 		for i, into := range []*int{&c.Open, &c.Closed, &c.NoRule, &c.WrongPassword} {
-			args := d.logArgs(needles[i][0])
-			reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+			out, err := d.ReadLog(ctx, d.Book.App, search(needles[i][0]))
 			var v any
-			if err != nil || reply.Code != 0 {
+			if err != nil {
 				return LogCounts{State: "no answer"}
 			}
-			if json.Unmarshal(reply.Out, &v) != nil || v == nil {
+			if json.Unmarshal(out, &v) != nil || v == nil {
 				return LogCounts{State: "unknown form"}
 			}
 			*into = lines(v, needles[i][1])

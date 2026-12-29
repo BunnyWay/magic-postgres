@@ -23,8 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -187,11 +186,11 @@ func logged(address string, lines []string) []object {
 	return list[offset:min(offset+limit, len(list))]
 }
 
-func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *acmeFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
-	reply := func(s string) (host.Reply, error) {
+	reply := func(s string) (base.Reply, error) {
 		f.calls = append(f.calls, call)
-		return host.Reply{Out: []byte(s)}, nil
+		return base.Reply{Out: []byte(s)}, nil
 	}
 	is := func(words string) bool { return strings.HasPrefix(call, words) }
 	f.mu.Lock()
@@ -447,7 +446,7 @@ func TestACME(t *testing.T) {
 				if fault != "" {
 					if x.is == Long {
 						for _, name := range []string{"plans.txt", "image-log.json"} {
-							if _, err := os.Stat(filepath.Join(d.dir, "evidence", name)); err != nil {
+							if _, err := os.Stat(filepath.Join(d.Dir, "evidence", name)); err != nil {
 								t.Error(err)
 							}
 						}
@@ -567,7 +566,7 @@ func TestStagingFirst(t *testing.T) {
 	if _, err := d.Run(t.Context(), root(t), good); err != nil {
 		t.Fatal(err)
 	}
-	good.Staging = filepath.Join(d.dir, ACMEResultFile)
+	good.Staging = filepath.Join(d.Dir, ACMEResultFile)
 	if err := good.staged(simulated); err != nil {
 		t.Error(err)
 	}
@@ -575,7 +574,7 @@ func TestStagingFirst(t *testing.T) {
 	none.Staging = ""
 	for want, s := range map[string]Spec{
 		"needs the result": none,
-		"stay apart":       staged(t, good, func(c *Summary) { c.Class = reliability.ClassPlatform }),
+		"stay apart":       staged(t, good, func(c *Summary) { c.Class = base.ClassPlatform }),
 		"did not pass":     staged(t, good, func(c *Summary) { c.Result = Fail }),
 		"staging did not":  staged(t, good, func(c *Summary) { c.Case = Domain }),
 		"complete cleanup": staged(t, good, func(c *Summary) { c.Ledger.Closed = false }),

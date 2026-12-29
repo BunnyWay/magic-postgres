@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -66,11 +67,11 @@ func (d *Driver) witness(ctx context.Context, password string) (bool, error) {
 	}
 	asked := time.Now().UTC()
 	limit := time.Duration(d.spec.Witness) * d.minute()
-	r := witness.Request{Run: d.book.Run, Nonce: randomHex(16), Address: d.peer.Address, Name: d.peer.Name, Print: d.peer.Print, CA: d.state.CA, Ends: asked.Add(limit)}
+	r := witness.Request{Run: d.Book.Run, Nonce: base.RandomHex(16), Address: d.peer.Address, Name: d.peer.Name, Print: d.peer.Print, CA: d.state.CA, Ends: asked.Add(limit)}
 	proof, key := judge, ""
 	if password != "" {
 		// The client trusts exactly the certificate that accept saved.
-		chain, err := os.ReadFile(filepath.Join(d.dir, chainFile))
+		chain, err := os.ReadFile(filepath.Join(d.Dir, chainFile))
 		if err != nil {
 			return false, err
 		}
@@ -80,8 +81,8 @@ func (d *Driver) witness(ctx context.Context, password string) (bool, error) {
 		}
 		key = "-key key "
 	}
-	file, answer := filepath.Join(d.dir, witnessDir, "request.json"), filepath.Join(d.dir, witnessDir, "answer.json")
-	if err := save(file, r); err != nil {
+	file, answer := filepath.Join(d.Dir, witnessDir, "request.json"), filepath.Join(d.Dir, witnessDir, "answer.json")
+	if err := base.WriteJSON(file, r); err != nil {
 		return false, err
 	}
 	d.Log(fmt.Sprintf("# WAITING until %s for the second computer:\n#   1. Copy %s to it.\n#   2. There: ./witness %s-request request.json -out answer.json\n#   3. Copy the answer to %s",

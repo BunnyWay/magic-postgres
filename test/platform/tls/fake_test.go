@@ -23,8 +23,8 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/xdg-go/scram"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -90,13 +90,13 @@ func newFake() *fake {
 	return &fake{apps: []*fakeApp{{id: "foreign1", name: "production-app", endpoints: []string{"foreign-endpoint"}}}}
 }
 
-func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *fake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call := strings.Join(args, " ")
 	if f.hook != nil {
 		f.hook(call)
 	}
 	if ctx.Err() != nil {
-		return host.Reply{}, ctx.Err()
+		return base.Reply{}, ctx.Err()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -104,9 +104,9 @@ func (f *fake) Run(ctx context.Context, dir string, args []string) (host.Reply, 
 	out, code := f.answer(dir, args, call)
 	if f.lose != "" && strings.Contains(call, f.lose) {
 		f.lose = ""
-		return host.Reply{}, errors.New("no answer")
+		return base.Reply{}, errors.New("no answer")
 	}
-	return host.Reply{Out: []byte(out), Code: code}, nil
+	return base.Reply{Out: []byte(out), Code: code}, nil
 }
 
 func text(v any) (string, int) {

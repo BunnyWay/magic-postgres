@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -24,7 +24,7 @@ func addArgs(app, profile string) []string {
 }
 
 func (d *Driver) removeArgs(id string) []string {
-	return []string{"apps", "endpoints", "remove", id, "--id", d.book.App.ID, "--force", "--profile", d.book.Config.Profile, "--output", "json"}
+	return []string{"apps", "endpoints", "remove", id, "--id", d.Book.App.ID, "--force", "--profile", d.Book.Config.Profile, "--output", "json"}
 }
 
 // onlyPorts is how the CLI writes one mapping: PUBLIC→CONTAINER. It writes several ones
@@ -98,7 +98,7 @@ func endpointID(entry jsontext.Value) string {
 	var x struct {
 		ID string `json:"id"`
 	}
-	if json.Unmarshal(entry, &x) != nil || !identity.MatchString(x.ID) {
+	if json.Unmarshal(entry, &x) != nil || !platform.IsWord(x.ID) {
 		return ""
 	}
 	return x.ID
@@ -106,12 +106,12 @@ func endpointID(entry jsontext.Value) string {
 
 // endpoints returns the endpoints of the app of this run. Null is no empty list.
 func (d *Driver) endpoints(ctx context.Context) ([]jsontext.Value, error) {
-	out, err := d.read(ctx, platform.ListEndpoints)
+	reply, err := d.Read(ctx, platform.ListEndpoints, d.Book.App)
 	if err != nil {
 		return nil, err
 	}
 	var list []jsontext.Value
-	if json.Unmarshal(out, &list) != nil || list == nil {
+	if json.Unmarshal(reply.Out, &list) != nil || list == nil {
 		return nil, platform.Plain("the list of the endpoints does not have the known form")
 	}
 	return list, nil
@@ -143,7 +143,7 @@ func (d *Driver) inspect(ctx context.Context) error {
 	if json.Unmarshal(list[0], &x, json.RejectUnknownMembers(true)) != nil {
 		return stop("the endpoint does not have the form of the CLI " + platform.HelpVersion)
 	}
-	if !identity.MatchString(x.ID) || e.ID != "" && e.ID != x.ID {
+	if !platform.IsWord(x.ID) || e.ID != "" && e.ID != x.ID {
 		return stop("the endpoint does not have a usable ID, or a different one")
 	}
 	problems := x.problems(d.container(), mapped(d.ports()))
@@ -153,7 +153,7 @@ func (d *Driver) inspect(ctx context.Context) error {
 	}
 	// The cleanup needs the address also for an endpoint that the run refuses.
 	if e.ID == "" || e.Address == "" && address != "" {
-		if e.ID, e.State = x.ID, reliability.Owned; e.Address == "" {
+		if e.ID, e.State = x.ID, base.Owned; e.Address == "" {
 			e.Address = address
 		}
 		if err := d.saveState(); err != nil {
@@ -172,19 +172,12 @@ func (d *Driver) inspect(ctx context.Context) error {
 // appMissing is true only for the documented 404 of the API for exactly this app. A
 // failed list of the endpoints alone proves nothing.
 func (d *Driver) appMissing(ctx context.Context) bool {
-	id := d.book.App.ID
-	args := []string{"api", "GET", "/mc/apps/" + id, "--profile", d.book.Config.Profile, "--output", "json"}
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
-	var no struct {
-		Status int `json:"status"`
-		Error  struct {
-			Title    string `json:"title"`
-			Status   int    `json:"status"`
-			Instance string `json:"instance"`
-		} `json:"error"`
+	reply, err := d.Read(ctx, platform.GetApp, d.Book.App)
+	if err != nil {
+		return false
 	}
-	return err == nil && reply.Code == platform.NotFoundCode && json.Unmarshal(reply.Out, &no) == nil && no.Status == 404 &&
-		no.Error.Status == 404 && no.Error.Title == "Not Found" && no.Error.Instance == "/v3/apps/"+id
+	_, missing := base.Missing(reply, d.Book.App.ID)
+	return missing
 }
 
 // publish opens the port. It directly follows the proof that the app is private. After
@@ -193,11 +186,11 @@ func (d *Driver) publish(ctx context.Context) error {
 	if err := d.live(ctx, false); err != nil {
 		return err
 	}
-	d.state.Endpoint.State, d.state.Endpoint.Began = reliability.Creating, time.Now().UTC()
+	d.state.Endpoint.State, d.state.Endpoint.Began = base.Creating, time.Now().UTC()
 	if err := d.saveState(); err != nil {
 		return err
 	}
-	if err := d.change(ctx, emptyDir, addArgs(d.book.App.ID, d.book.Config.Profile)); err != nil {
+	if err := d.Change(ctx, base.EmptyDir, d.Time.Change, addArgs(d.Book.App.ID, d.Book.Config.Profile)); err != nil {
 		return err
 	}
 	if err := d.until(ctx, d.Time.Ready, "complete endpoint", func() error { return d.inspect(ctx) }); err != nil {
@@ -219,22 +212,19 @@ func (d *Driver) unpublish(ctx context.Context) error {
 		// problem here is not important: the list below decides.
 		d.until(ctx, d.Time.Poll, "address", func() error { return d.inspect(ctx) })
 	}
-	looks, tries := 0, 0
-	return d.until(ctx, min(d.Time.Gone, 2*time.Minute), "empty list of the endpoints", func() error {
+	tries := 0
+	return d.Several(ctx, min(d.Time.Gone, 2*time.Minute), "empty list of the endpoints", func() error {
 		list, err := d.endpoints(ctx)
 		if err != nil {
-			if looks = 0; d.appMissing(ctx) {
+			if d.appMissing(ctx) {
 				return stop("the app does not exist any more")
 			}
 			return err
 		}
 		if len(list) == 0 {
-			if looks++; looks < d.Time.Looks {
-				return platform.Plain("too few looks")
-			}
 			return nil
 		}
-		looks, d.state.Endpoint.Seen = 0, true
+		d.state.Endpoint.Seen = true
 		if tries++; tries > 3 {
 			return stop("three commands did not remove the endpoint")
 		}
@@ -245,7 +235,7 @@ func (d *Driver) unpublish(ctx context.Context) error {
 				return stop("an endpoint has no usable ID")
 			}
 			d.removable = id
-			problems = append(problems, d.change(ctx, emptyDir, d.removeArgs(id)))
+			problems = append(problems, d.Change(ctx, base.EmptyDir, d.Time.Change, d.removeArgs(id)))
 			d.removable = ""
 		}
 		return errors.Join(append(problems, platform.Plain("the endpoint was still in the list"))...)
@@ -265,14 +255,9 @@ func (d *Driver) silent(ctx context.Context) error {
 	if err := d.connectTo(d.state.Endpoint.Address); err != nil {
 		return err
 	}
-	looks := 0
-	return d.until(ctx, d.Time.Gone, "proof that the public address is closed", func() error {
+	return d.Several(ctx, d.Time.Gone, "proof that the public address is closed", func() error {
 		if o, _, err := d.peer.Knock(ctx, d.Dial, true); !closed(o, err) {
-			looks = 0
 			return platform.Plain("the last answer of the address: " + string(o))
-		}
-		if looks++; looks < d.Time.Looks {
-			return platform.Plain("too few looks")
 		}
 		return nil
 	})

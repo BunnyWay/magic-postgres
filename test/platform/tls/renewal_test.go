@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 const (
@@ -80,19 +79,19 @@ func (f *renewalFake) tick() {
 	}
 }
 
-func (f *renewalFake) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+func (f *renewalFake) Run(ctx context.Context, dir string, args []string) (base.Reply, error) {
 	call, script := strings.Join(args, " "), args[len(args)-1]
 	is := func(words string) bool { return strings.HasPrefix(call, words) }
 	f.mu.Lock()
 	f.tick()
 	mine := slices.Contains(args, issuerID)
-	answer := func(out string, code int) (host.Reply, error) {
+	answer := func(out string, code int) (base.Reply, error) {
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, call)
-		return host.Reply{Out: []byte(out), Code: code}, ctx.Err()
+		return base.Reply{Out: []byte(out), Code: code}, ctx.Err()
 	}
-	framed := func(out string) (host.Reply, error) { return answer(begin+"\n"+out+"\n@tls exit=0\n", 0) }
-	file := func(text string) (host.Reply, error) {
+	framed := func(out string) (base.Reply, error) { return answer(begin+"\n"+out+"\n@tls exit=0\n", 0) }
+	file := func(text string) (base.Reply, error) {
 		var lines []string
 		for part := range slices.Chunk([]byte(hex.EncodeToString([]byte(text))), 100) {
 			lines = append(lines, fmt.Sprintf("part_%d=%s", len(lines)+1, part))
@@ -234,7 +233,7 @@ func TestRenewalKeeps(t *testing.T) {
 	}
 	for name, want := range map[string]string{"plans.txt": `{"failures": 1}`, "image-log.json": "LOG:  could not load the certificate of ADDRESS",
 		"authority-log.txt": "SIMULATED authority for ADDRESS and SECRET"} {
-		if text, err := os.ReadFile(filepath.Join(d.dir, "evidence", name)); err != nil || !strings.Contains(string(text), want) {
+		if text, err := os.ReadFile(filepath.Join(d.Dir, "evidence", name)); err != nil || !strings.Contains(string(text), want) {
 			t.Errorf("%s: %q %v", name, text, err)
 		}
 	}
@@ -268,7 +267,7 @@ func TestRenewalAfterKill(t *testing.T) {
 				if err := os.CopyFS(dead, os.DirFS(dir)); err != nil {
 					t.Error(err)
 				}
-				ledgers, _ := filepath.Glob(filepath.Join(dead, "*", ledgerFile))
+				ledgers, _ := filepath.Glob(filepath.Join(dead, "*", base.LedgerFile))
 				if len(ledgers) != 2 {
 					t.Errorf("%d ledgers", len(ledgers))
 				}
@@ -309,7 +308,7 @@ func TestAuthorityInput(t *testing.T) {
 // gone proves the end of the second app, if the run made its folder.
 func gone(t *testing.T, d *Driver, s Summary) {
 	t.Helper()
-	if d.authority != nil && (s.Authority == nil || !s.Authority.Closed || s.Authority.App.State != reliability.Gone && s.Authority.App.State != reliability.Planned) {
+	if d.authority != nil && (s.Authority == nil || !s.Authority.Closed || s.Authority.App.State != base.Gone && s.Authority.App.State != base.Planned) {
 		t.Errorf("the authority: %+v", s.Authority)
 	}
 }

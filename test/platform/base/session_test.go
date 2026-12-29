@@ -268,3 +268,50 @@ func TestRedeploy(t *testing.T) {
 		}
 	}
 }
+
+// TestSeveral shows that a failed look makes the looks before it worthless, and that a Fatal ends them.
+func TestSeveral(t *testing.T) {
+	bad, final := errors.New("bad"), Stop("final")
+	for _, x := range []struct {
+		looks []error
+		want  int // How many looks there are.
+		err   string
+	}{
+		{[]error{nil, nil, nil}, 3, ""},
+		{[]error{nil, nil, bad, nil, nil, nil}, 6, ""},
+		{[]error{nil, nil, final, nil}, 3, "final"},
+	} {
+		s, n := session(t, nil), 0
+		s.Time.Poll, s.Time.Looks = time.Millisecond, 3
+		err := s.Several(t.Context(), time.Minute, "proof", func() error {
+			n++
+			return x.looks[n-1]
+		})
+		if n != x.want || (err == nil) != (x.err == "") || err != nil && err.Error() != x.err {
+			t.Errorf("%v: %d looks, %v", x.looks, n, err)
+		}
+	}
+}
+
+// TestLockFile has one lock for each file, and none of them is the lock of the folder.
+func TestLockFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "other.lock")
+	unlock, err := LockFile(path, "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockFile(path, "busy"); err == nil || err.Error() != "busy" {
+		t.Errorf("a second process: %v", err)
+	}
+	folder, err := Lock(dir, "busy")
+	if err != nil {
+		t.Fatalf("the folder has its own lock: %v", err)
+	}
+	folder()
+	unlock()
+	if unlock, err = LockFile(path, "busy"); err != nil {
+		t.Fatalf("after the end of the first process: %v", err)
+	}
+	unlock()
+}

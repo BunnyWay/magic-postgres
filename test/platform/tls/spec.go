@@ -5,7 +5,6 @@
 package tls
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,10 +14,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -109,11 +108,63 @@ func readFile(path string) ([]byte, error) {
 	return text, err
 }
 
-// config is the part that the package reliability knows. Its track gives the name of
-// the app, so its cleanup accepts the ledger.
-func (s Spec) config() reliability.Config {
-	return reliability.Config{Track: reliability.Persistence, Profile: s.Profile, Image: s.Image, Registry: s.Registry, Region: s.Region,
-		Minutes: s.Minutes, Allowance: s.Allowance}
+// persistence is the track that the tool reliability also has. It gives the name of the app, so the
+// cleanup of that tool accepts the ledger too.
+const persistence = "persistence"
+
+const (
+	maxMinutes   = 60
+	maxAllowance = 5
+)
+
+// Config is the part of the specification that the ledger has. Its form never changes: tls cleanup
+// and the case production-renewal read it, and this tool reads the one of a persistence run.
+type Config struct {
+	Track    string `json:"track"`
+	Profile  string `json:"profile"`
+	Image    string `json:"image"`
+	Registry string `json:"registry"`
+	// Region has all apps of the run.
+	Region    base.Place `json:"region,omitzero"`
+	Minutes   int        `json:"minutes"`
+	Allowance float64    `json:"allowance_usd"`
+	// Outside is only in older results. Nothing reads the value.
+	Outside *float64 `json:"outside_usd,omitzero"`
+}
+
+func (s Spec) config() Config {
+	return Config{Track: persistence, Profile: s.Profile, Image: s.Image, Registry: s.Registry, Region: s.Region, Minutes: s.Minutes, Allowance: s.Allowance}
+}
+
+// Check refuses a configuration that is not complete.
+func (c Config) Check() error {
+	switch {
+	case c.Track != persistence:
+		return platform.Plain("the ledger has a different track")
+	case c.Minutes < 1 || c.Minutes > maxMinutes:
+		return platform.Plain(fmt.Sprintf("the test needs a limit from 1 to %d minutes", maxMinutes))
+	case !(c.Allowance > 0 && c.Allowance <= maxAllowance):
+		return platform.Plain(fmt.Sprintf("the allowance must be above 0, and %d USD at most", maxAllowance))
+	}
+	if err := c.Region.Check(); err != nil {
+		return err
+	}
+	return c.target(base.Resource{ID: "check", Name: "check"}).Check()
+}
+
+// target is the only correct app.
+func (c Config) target(r base.Resource) platform.Target {
+	return platform.Target{Profile: c.Profile, App: r.ID, Name: r.Name, Region: c.Region.Code(), Pod: r.Pod,
+		Containers: []platform.TargetContainer{{Name: database, Image: c.Image, Registry: c.Registry}},
+		Volume:     platform.TargetVolume{ID: r.Volume, Name: volumeName, GB: volumeGB}}
+}
+
+// Account is the profile of the CLI.
+func (c Config) Account() string { return c.Profile }
+
+// Parts has one app. The authority of the case renewal has its own ledger with the same form.
+func (c Config) Parts() base.Parts {
+	return base.Parts{Region: c.Region, App: persistence, Volume: volumeName}
 }
 
 // Check returns all problems. A simulation is no proof for a run on the platform.
@@ -162,10 +213,28 @@ func (h Help) check() error {
 	return errors.Join(problems...)
 }
 
+// persistenceRun is the result of the tool reliability for one image. It has all fields, because an
+// unknown one is refused.
+type persistenceRun struct {
+	Result    string               `json:"result"`
+	Track     string               `json:"track"`
+	Class     string               `json:"class"`
+	Takeover  string               `json:"automatic_takeover"`
+	Fencing   string               `json:"fencing"`
+	Refusal   string               `json:"product_refusal"`
+	Passed    []base.Step          `json:"passed_steps"`
+	Failed    *base.Step           `json:"failed_step,omitzero"`
+	NotProven []string             `json:"not_proven"`
+	Cleanup   string               `json:"cleanup"`
+	Problems  string               `json:"problems,omitempty"`
+	Ledger    *base.Ledger[Config] `json:"ledger"`
+	Ended     time.Time            `json:"ended_at"`
+}
+
 // canary accepts only a passed private run with exactly this image and this registry,
 // whose cleanup was complete.
 func (s Spec) canary(class string) error {
-	var c reliability.Summary
+	var c persistenceRun
 	text, err := readFile(s.Canary)
 	if err != nil || json.Unmarshal(text, &c, json.RejectUnknownMembers(true)) != nil || c.Ledger == nil || c.Ledger.App == nil {
 		return platform.Plain("canary: there is no result of a persistence run")
@@ -174,11 +243,11 @@ func (s Spec) canary(class string) error {
 	switch {
 	case c.Class != class || l.Class != class:
 		return platform.Plain("canary: a simulation and a real run must stay apart")
-	case c.Track != reliability.Persistence || l.Config.Track != reliability.Persistence:
+	case c.Track != persistence || l.Config.Track != persistence:
 		return platform.Plain("canary: the result is not from a persistence run")
 	case c.Result != "pass" || len(c.Passed) == 0 || c.Problems != "":
 		return platform.Plain("canary: the persistence run did not pass")
-	case c.Cleanup != "complete" || !l.Closed || l.App.State != reliability.Gone || l.App.ID == "" || l.App.Volume == "":
+	case c.Cleanup != "complete" || !l.Closed || l.App.State != base.Gone || l.App.ID == "" || l.App.Volume == "":
 		return platform.Plain("canary: the persistence run has no complete cleanup")
 	case l.Config.Image != s.Image || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
 		return platform.Plain("canary: the persistence run had a different image, registry, or profile")
@@ -200,7 +269,7 @@ func (s Spec) staged(class string) error {
 		return platform.Plain("staging: a simulation and a real run must stay apart")
 	case c.Case != Staging || c.Result != Pass || c.Problems != "":
 		return platform.Plain("staging: the case staging did not pass")
-	case c.Cleanup != "complete" || !l.Closed || l.App.State != reliability.Gone:
+	case c.Cleanup != "complete" || !l.Closed || l.App.State != base.Gone:
 		return platform.Plain("staging: the case staging has no complete cleanup")
 	case c.Image != s.Image || l.Config.Image != s.Image || l.Config.Registry != s.Registry || l.Config.Profile != s.Profile:
 		return platform.Plain("staging: the case staging had a different image, registry, or profile")
@@ -217,31 +286,20 @@ func (s Spec) settings(app, allow string) ([]byte, error) {
 
 func (s Spec) file(app string, endpoints any, env map[string]any) ([]byte, error) {
 	type object = map[string]any
-	// The guard of the test host reads the name, and wants it as the first field.
-	type first struct {
-		Name       string   `json:"name"`
-		Regions    []string `json:"regions"`
-		Scaling    object   `json:"scaling"`
-		Containers object   `json:"containers"`
-	}
-	return json.Marshal(object{"version": "2026-05-11", "app": first{app, []string{s.Region.Code()},
-		object{"min": 1, "max": 1}, object{database: object{
-			"image": s.Image, "registry": s.Registry, "endpoints": endpoints,
-			"env":     env,
-			"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}},
-		}}}}, jsontext.WithIndent("  "), json.Deterministic(true))
+	return base.Settings(app, s.Region, object{database: object{
+		"image": s.Image, "registry": s.Registry, "endpoints": endpoints,
+		"env":     env,
+		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}},
+	}})
 }
 
 // Plan returns the dry run as text. It starts nothing, writes nothing, and does not
 // show the address of this computer.
 func (s Spec) Plan() (string, error) {
-	if err := s.Check(reliability.ClassPlatform); err != nil {
+	if err := s.Check(base.ClassPlatform); err != nil {
 		return "", err
 	}
-	if _, err := s.Region.New(); err != nil {
-		return "", err
-	}
-	text, err := s.settings(appName("RUN"), "ADDRESS_FROM_ALLOW")
+	text, err := s.settings(base.NewLedger(s.config(), "RUN", base.ClassPlatform).App.Name, "ADDRESS_FROM_ALLOW")
 	if err != nil {
 		return "", err
 	}
@@ -255,5 +313,3 @@ func (s Spec) Plan() (string, error) {
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nNot proven by a pass:\n- %s\n",
 		text, strings.Join(addArgs("APP_ID", s.Profile), " "), second, s.Minutes, s.Allowance, strings.Join(NotProven, "\n- ")), nil
 }
-
-func appName(run string) string { return "mpg-rel-" + run + "-" + string(reliability.Persistence) }

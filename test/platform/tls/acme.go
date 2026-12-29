@@ -23,7 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
-	"github.com/BunnyWay/magic-postgres/test/platform/reliability"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/tls/witness"
 )
 
@@ -63,9 +63,9 @@ const (
 	// fits into it. The normal pause of the image does not, and that breaks the main flow.
 	firstMinutes = 15
 	// ACMEResultFile is the result, in the folder of the run.
-	ACMEResultFile = "evidence/acme.json"
+	ACMEResultFile = base.EvidenceDir + "/acme.json"
 	// chainFile has the last certificate that a client accepted, with its chain.
-	chainFile = "evidence/chain.pem"
+	chainFile = base.EvidenceDir + "/chain.pem"
 )
 
 // tolerant is factsScript for a server that can have no TLS yet.
@@ -97,7 +97,7 @@ const (
 
 func (d *Driver) testACME(ctx context.Context) error {
 	if d.Case != Long { // Run did it.
-		if err := d.version(ctx); err != nil {
+		if err := d.Version(ctx); err != nil {
 			return err
 		}
 	}
@@ -109,7 +109,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 
 	deploy := task{"Deploy the app with its endpoint", func() (_ map[string]string, err error) {
 		password, err = d.deploy(ctx)
-		began = d.book.App.Began
+		began = d.Book.App.Began
 		return nil, err
 	}}
 	var held own
@@ -182,9 +182,9 @@ func (d *Driver) testACME(ctx context.Context) error {
 		if before, err = d.settled(ctx, system); err != nil {
 			return err
 		}
-		args := []string{"apps", "restart", "--id", d.book.App.ID, "--profile", d.book.Config.Profile, "--output", "json"}
+		args := []string{"apps", "restart", "--id", d.Book.App.ID, "--profile", d.Book.Config.Profile, "--output", "json"}
 		d.planned = [][]string{args}
-		if err := d.change(ctx, emptyDir, args); err != nil {
+		if err := d.Change(ctx, base.EmptyDir, d.Time.Change, args); err != nil {
 			return err
 		}
 		return d.until(ctx, d.Time.Ready, "new start of Postgres", func() error {
@@ -306,7 +306,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 		}
 		return d.follow(append([]task{
 			{deploy.name, func() (map[string]string, error) {
-				if d.book.App.State == reliability.Planned {
+				if d.Book.App.State == base.Planned {
 					return deploy.do()
 				}
 				return nil, d.until(ctx, d.Time.Ready, "live app", func() error { return d.same(ctx) })
@@ -435,7 +435,7 @@ func unchanged(before, after map[string]string) error {
 
 // same proves the exact app and its volume. Its endpoint is the subject of address.
 func (d *Driver) same(ctx context.Context) error {
-	if there, err := d.find(ctx); err != nil || !there {
+	if there, err := d.Find(ctx, d.Book.App); err != nil || !there {
 		return errors.Join(err, platform.Plain("the app is not in the list"))
 	}
 	check := d.exact
@@ -467,7 +467,7 @@ func (d *Driver) trace(ctx context.Context) {
 		} `json:"volumeInstances"`
 	}
 	for op, into := range map[platform.Op]any{platform.ShowApp: &app, platform.ListVolumes: &volumes} {
-		if out, err := d.read(ctx, op); err != nil || json.Unmarshal(out, into) != nil {
+		if reply, err := d.Read(ctx, op, d.Book.App); err != nil || json.Unmarshal(reply.Out, into) != nil {
 			return
 		}
 	}
@@ -518,7 +518,7 @@ func (d *Driver) settled(ctx context.Context, system string) (map[string]string,
 	})
 }
 
-// sendRoots writes one root at a time. host.Process sends a script above 1024 bytes in parts.
+// sendRoots writes one root at a time. base.Process sends a script above 1024 bytes in parts.
 func (d *Driver) sendRoots(ctx context.Context) error {
 	n, roots := 0, stagingRoots
 	if len(d.roots) > 0 {
@@ -581,7 +581,7 @@ func (d *Driver) address(ctx context.Context) error {
 		e := &d.state.Endpoint
 		e.Seen = true
 		var x listed
-		if json.Unmarshal(list[0], &x, json.RejectUnknownMembers(true)) != nil || !identity.MatchString(x.ID) {
+		if json.Unmarshal(list[0], &x, json.RejectUnknownMembers(true)) != nil || !platform.IsWord(x.ID) {
 			return stop("the endpoint does not have the form of the CLI " + platform.HelpVersion)
 		}
 		address, err := x.address(uint16(d.ports()[0]))
@@ -589,7 +589,7 @@ func (d *Driver) address(ctx context.Context) error {
 			return errors.Join(d.saveState(), err)
 		}
 		if e.Address == "" {
-			e.ID, e.State, e.Address = x.ID, reliability.Owned, address
+			e.ID, e.State, e.Address = x.ID, base.Owned, address
 			if err := d.saveState(); err != nil {
 				return err
 			}
@@ -629,7 +629,7 @@ func (d *Driver) get80(ctx context.Context, path string) (string, error) {
 // own80 starts a small server in the container for a minute. A different app can have
 // port 80 of the same address, so only a random answer is a proof.
 func (d *Driver) own80(ctx context.Context) error {
-	path, answer := randomHex(16), randomHex(16)
+	path, answer := base.RandomHex(16), base.RandomHex(16)
 	script := `perl -e 'use strict; use Socket; use IO::Socket::INET; my $s = IO::Socket::INET->new(Listen => 8, LocalPort => 80, ReuseAddr => 1) or die; ` +
 		`alarm 50; my $n = 0; while ($n < 3) { my $c = $s->accept or next; setsockopt($c, SOL_SOCKET, SO_RCVTIMEO, pack("l!l!", 3, 0)); my $l = <$c> // ""; ` +
 		`if ($l =~ m{^GET /` + path + ` }) { $n++; print $c "HTTP/1.0 200 OK\r\n\r\n` + answer + `\n" } else { print $c "HTTP/1.0 404 Not Found\r\n\r\n" } close $c } print "served=$n\n"'`
@@ -661,14 +661,9 @@ func (d *Driver) own80(ctx context.Context) error {
 
 // shut80 wants several looks without an answer. own80 showed that the same way works.
 func (d *Driver) shut80(ctx context.Context) error {
-	looks := 0
-	return d.until(ctx, d.Time.Ready, "closed port 80", func() error {
+	return d.Several(ctx, d.Time.Ready, "closed port 80", func() error {
 		if _, err := d.get80(ctx, "/"); !closed(Unreachable, err) {
-			looks = 0
 			return platform.Plain("port 80 answers, or this computer has a problem")
-		}
-		if looks++; looks < d.Time.Looks {
-			return platform.Plain("too few looks")
 		}
 		return nil
 	})
@@ -679,14 +674,14 @@ func (d *Driver) shut80(ctx context.Context) error {
 // set merges settings into those of the app, in one step. The address of this computer is
 // only in the file, and never an argument.
 func (d *Driver) set(ctx context.Context, lines ...string) error {
-	file := filepath.Join(d.dir, privateDir, "acme.env")
+	file := filepath.Join(d.Dir, base.PrivateDir, "acme.env")
 	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(file)
-	args := []string{"apps", "env", "push", file, "--id", d.book.App.ID, "--container", database, "--profile", d.book.Config.Profile, "--output", "json"}
+	args := []string{"apps", "env", "push", file, "--id", d.Book.App.ID, "--container", database, "--profile", d.Book.Config.Profile, "--output", "json"}
 	d.planned = [][]string{args}
-	err := d.change(ctx, emptyDir, args)
+	err := d.Change(ctx, base.EmptyDir, d.Time.Change, args)
 	d.planned = nil
 	return err
 }
@@ -883,16 +878,20 @@ func (d *Driver) accept(chain []*x509.Certificate) (map[string]string, error) {
 	life := leaf.NotAfter.Sub(leaf.NotBefore)
 	d.peer = peer{Address: d.postgres(), Name: d.host(), Print: witness.Fingerprint(leaf.Raw), Roots: roots}
 	return map[string]string{"issuer": leaf.Issuer.CommonName, "fingerprint": d.peer.Print, "valid_hours": fmt.Sprintf("%.0f", life.Hours()),
-		"renewal_not_before": leaf.NotAfter.Add(-life / 2).UTC().Format(time.RFC3339)}, os.WriteFile(filepath.Join(d.dir, chainFile), public, 0o600)
+		"renewal_not_before": leaf.NotAfter.Add(-life / 2).UTC().Format(time.RFC3339)}, os.WriteFile(filepath.Join(d.Dir, chainFile), public, 0o600)
+}
+
+// readLog returns the answer for the log of the app.
+func (d *Driver) readLog(ctx context.Context, query string) ([]byte, error) {
+	d.planned = [][]string{d.LogArgs(d.Book.App, query)}
+	return d.ReadLog(ctx, d.Book.App, query)
 }
 
 // said returns the different lines of the log with this text. word is for the search.
 func (d *Driver) said(ctx context.Context, word, text string) (found []string, err error) {
-	args := d.logArgs(word)
-	d.planned = [][]string{args}
-	reply, err := d.call(ctx, emptyDir, d.Time.Call, args, strings.Join(args, " "))
+	out, err := d.readLog(ctx, search(word))
 	var v any
-	if err != nil || reply.Code != 0 || json.Unmarshal(reply.Out, &v) != nil {
+	if err != nil || json.Unmarshal(out, &v) != nil {
 		return nil, errors.Join(err, platform.Plain("the log has no answer"))
 	}
 	return linesWith(v, text), nil
@@ -938,16 +937,12 @@ func (d *Driver) reasons(ctx context.Context) string {
 
 // silentACME proves that the address does not show a certificate of the run any more.
 func (d *Driver) silentACME(ctx context.Context) error {
-	shown, looks := slices.Clone(d.state.Shown), 0
-	return d.until(ctx, d.Time.Gone, "proof that the public address is closed", func() error {
+	shown := slices.Clone(d.state.Shown)
+	return d.Several(ctx, d.Time.Gone, "proof that the public address is closed", func() error {
 		o, _, now, err := d.sight(ctx)
 		other := len(shown) > 0 && now != nil && !slices.Contains(shown, witness.Fingerprint(now[0].Raw))
 		if now == nil && !closed(o, err) || now != nil && !other {
-			looks = 0
 			return platform.Plain("the last answer of the address: " + string(o))
-		}
-		if looks++; looks < d.Time.Looks {
-			return platform.Plain("too few looks")
 		}
 		return nil
 	})
