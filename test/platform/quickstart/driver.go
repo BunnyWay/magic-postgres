@@ -725,7 +725,7 @@ func (p *person) sql(ctx context.Context, what, sql, want string) error {
 var publicAddress = regexp.MustCompile(`\b((?:[0-9]{1,3}\.){3}[0-9]{1,3}):5432\b`)
 
 // ownComputer connects from this computer to the public address, with the address and the
-// password from the app folder.
+// password from the app folder, and does the first query of the README there.
 func (p *person) ownComputer(ctx context.Context, x *Resource, password string) error {
 	list, connect := p.text.computer[0], p.text.computer[1]
 	if err := p.until(ctx, p.Time.Ready, "public address with the port 5432", func() (bool, error) {
@@ -740,13 +740,24 @@ func (p *person) ownComputer(ctx context.Context, x *Resource, password string) 
 		return err
 	}
 	p.passed(list)
-	if err := p.until(ctx, p.Time.Ready, "login from the own computer", func() (ok bool, err error) {
-		err = p.console(ctx, strings.Replace(connect, "ADDRESS", x.Address, 1), func(t *terminal) error { ok, err = t.answer(password); return err })
-		return ok, err
+	if err := p.until(ctx, p.Time.Ready, "login and first query from the own computer", func() (ok bool, err error) {
+		err = p.console(ctx, strings.Replace(connect, "ADDRESS", x.Address, 1), func(t *terminal) error {
+			if ok, err = t.answer(password); !ok || err != nil {
+				return err
+			}
+			if err = t.send(p.text.First + "\r"); err != nil {
+				return err
+			}
+			text, _, err := t.expect(psqlPrompt)
+			ok = strings.Contains(text, "PostgreSQL "+p.text.Postgres)
+			return err
+		})
+		return ok && err == nil, err
 	}); err != nil {
 		return err
 	}
 	p.passed(connect)
+	p.passed(p.text.First)
 	return nil
 }
 

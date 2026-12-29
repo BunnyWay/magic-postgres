@@ -111,6 +111,11 @@ func docker(args []string) int {
 		return 2
 	}
 	fmt.Print("psql (19.0)\nSSL connection (protocol: TLSv1.3)\n\npostgres=# ")
+	if line, _ := in.ReadString('\n'); strings.TrimSpace(line) == "SELECT version();" && mode != "no answer" {
+		fmt.Print(" PostgreSQL 19.0 (Debian)\n(1 row)\n\npostgres=# ")
+	} else {
+		fmt.Print("ERROR:  unknown query\npostgres=# ")
+	}
 	in.ReadString('\n')
 	return 0
 }

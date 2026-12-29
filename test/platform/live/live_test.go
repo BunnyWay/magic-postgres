@@ -823,6 +823,10 @@ func TestSource(t *testing.T) {
 	if got, err := source(t.Context(), repo, image); err != nil || got != tools {
 		t.Errorf("newer tools: got %q, %v", got, err)
 	}
+	text := change("internal/part/README.md")
+	if got, err := source(t.Context(), repo, image); err != nil || got != text {
+		t.Errorf("a different text: got %q, %v", got, err)
+	}
 	put(filepath.Join(repo, "new"), "new")
 	if _, err := source(t.Context(), repo, image); err == nil || !strings.Contains(err.Error(), "without a commit") {
 		t.Errorf("a new file: got %v", err)

@@ -435,7 +435,8 @@ func (c Config) access(ctx context.Context) error {
 }
 
 // source refuses changed files, and a product that is not the one of the image. The
-// test tools can be newer. It returns their commit.
+// test tools can be newer, and also the Markdown files: no program contains them. It returns
+// the commit of the tools.
 func source(ctx context.Context, repo, commit string) (string, error) {
 	git := func(args ...string) (string, error) {
 		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...).Output()
@@ -444,7 +445,7 @@ func source(ctx context.Context, repo, commit string) (string, error) {
 	if out, err := git("status", "--porcelain"); err != nil || out != "" {
 		return "", errors.New("the repository is not readable, or has changes without a commit")
 	}
-	if _, err := git("diff", "--quiet", commit, "HEAD", "--", "cmd", "internal", "Dockerfile", "go.mod", "go.sum"); err != nil {
+	if _, err := git("diff", "--quiet", commit, "HEAD", "--", "cmd", "internal", "Dockerfile", "go.mod", "go.sum", ":(exclude)*.md"); err != nil {
 		return "", errors.New("the product in this repository is not the one of the commit. The retention test uses its code")
 	}
 	return git("rev-parse", "HEAD")
