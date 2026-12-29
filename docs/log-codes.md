@@ -148,9 +148,10 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](firewall-allowed-ips.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
 | `MP610` | WARNING | The self-signed certificate on the volume has a problem. | Correct it. Compare the fingerprint after the next start. |
 | `MP611` | INFO | The image gets a certificate from the authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
-| `MP612` | WARNING | The authority gave no new certificate that works. Postgres keeps its certificate, also after its end. | Correct the problem in the log. The image tries again. |
+| `MP612` | WARNING | Renewal or issuance fails. PostgreSQL keeps its certificate, even after expiry. | Correct the problem in the log. The image tries again. If your web app needs port 80, [set `TLS_AUTO_CERTIFICATE=off`](lets-encrypt-certificates.md#turn-off-automatic-certificates). |
 | `MP613` | WARNING | The volume does not keep the certificate of the authority. After a restart, Postgres can use a self-signed one for some time. | Correct the volume before the next start. |
 | `MP614` | WARNING | The image cannot get a certificate from an authority, and asks for none. The access stays the same. | Read the reason in the log: port 80, the domain, the volume, or a folder on it. Correct it, then start the container again. |
+| `MP615` | INFO | Automatic certificates are off. The image leaves port 80 free and ignores `TLS_DOMAIN` and `ACME_DIRECTORY`. | Check `MP605` for the active certificate and [configure your clients](lets-encrypt-certificates.md#turn-off-automatic-certificates). |
 
 ## Console and webhook
 

@@ -48,7 +48,7 @@ var (
 		Code: "MP612", Level: Warning,
 		What: "The authority gave no new certificate that works. The image tries again.",
 		Data: "This has no effect on the data or on the access. Postgres keeps its certificate, also after its end.",
-		Next: "Correct the problem above. The image tries again without a restart.",
+		Next: "Correct the problem above. If your web app needs port 80, check your clients before you set TLS_AUTO_CERTIFICATE=off.",
 	})
 	CertificateNotKept = add(Message{
 		Code: "MP613", Level: Warning,
@@ -61,5 +61,11 @@ var (
 		What: "The image cannot get a certificate from an authority, so it does not ask for one.",
 		Data: "This has no effect on the data or on the access. Postgres uses its last certificate, or a self-signed one.",
 		Next: "Correct the problem above, then start the container again. Until then, sslmode=verify-full can fail.",
+	})
+	AutomaticCertificateOff = add(Message{
+		Code: "MP615", Level: Info,
+		What: "Automatic certificates are off. The image ignores TLS_DOMAIN and ACME_DIRECTORY.",
+		Data: "The image leaves port 80 free. External connections still require TLS.",
+		Next: "For external connections, check the certificate and client settings in MP605.",
 	})
 )

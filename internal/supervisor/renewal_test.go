@@ -442,6 +442,54 @@ func TestAutomatic(t *testing.T) {
 	}
 }
 
+func TestAutomaticCertificatesOff(t *testing.T) {
+	const pair = "=-----BEGIN -----END "
+	for name, extra := range map[string][]string{
+		"address":              nil,
+		"domain and directory": {"TLS_DOMAIN=db.example.com", "ACME_DIRECTORY=https://authority.example.com/directory"},
+		"own certificate":      {"TLS_CERTIFICATE" + pair, "TLS_KEY" + pair, "ACME_DIRECTORY=https://authority.example.com/directory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var log bytes.Buffer
+			env := append([]string{node, anycast, "TLS_AUTO_CERTIFICATE=off"}, extra...)
+			s := app(t, &log, env...)
+			s.automatic(env)
+			if s.outside.renewal != nil || !s.values.Outside() {
+				t.Error("the image plans a renewal or closes access")
+			}
+			if _, err := os.Stat(s.data + ".acme"); !os.IsNotExist(err) {
+				t.Errorf("the account folder must stay absent: %v", err)
+			}
+			if text := log.String(); strings.Count(text, "INFO MP615") != 1 || !strings.Contains(text, "TLS_DOMAIN") || !strings.Contains(text, "ACME_DIRECTORY") {
+				t.Errorf("the log is:\n%s", text)
+			}
+		})
+	}
+}
+
+func TestAutomaticCertificatesOffKeepsRetryTime(t *testing.T) {
+	at(t, func(t *testing.T, p *place) {
+		p.signer.set(true)
+		p.start()
+		p.sleep(time.Minute)
+		p.said("first failure", "MP611", "MP612")
+		p.stop()
+
+		var log bytes.Buffer
+		env := []string{node, anycast, "TLS_AUTO_CERTIFICATE=off", "TLS_DOMAIN=db.example.com", "ACME_DIRECTORY=https://authority.example.com/"}
+		s := app(t, &log, env...)
+		s.volume, s.data = p.folder, filepath.Join(p.folder, "data")
+		s.automatic(env)
+
+		p.signer.set(false)
+		p.start()
+		p.sleep(time.Minute)
+		p.said("before the retry", "MP611")
+		p.sleep(time.Hour)
+		p.said("after the retry", "MP608")
+	})
+}
+
 // TestProblemHere shows that a problem on this side keeps the last certificate of
 // the authority in use, and asks nobody.
 func TestProblemHere(t *testing.T) {

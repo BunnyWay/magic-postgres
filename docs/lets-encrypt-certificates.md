@@ -1,6 +1,6 @@
 # Automatic TLS certificates from Let's Encrypt
 
-Magic Postgres requests a short-lived certificate for the public Anycast IPv4 address. A domain name is optional.
+By default, Magic Postgres requests a short-lived certificate for the public Anycast IPv4 address. A domain name is optional.
 The image renews the certificate and loads it into PostgreSQL without a database restart.
 
 ## Endpoint and volume
@@ -14,10 +14,32 @@ The image identifies the database endpoint by public port 5432.
 Let's Encrypt checks control of the address or domain through an HTTP-01 challenge on port 80.
 The image listens on port 80 only during issuance or renewal.
 All containers in the app share that port. If a web server occupies it, the challenge fails with `MP612`.
-Give the web app a [separate endpoint and port](magic-containers.md#a-public-endpoint-for-your-app) or supply your own certificate.
+If your web server needs port 80, [turn off automatic certificates](#turn-off-automatic-certificates).
 
 When the image registers its ACME account, it accepts the [Let's Encrypt terms](https://letsencrypt.org/repository/) without an email address.
-To skip automatic issuance, omit public port 80 or [supply your own certificate](#use-your-own-certificate).
+
+## Turn off automatic certificates
+
+**Check your clients first.** PostgreSQL stops serving the automatic certificate, even if the volume has one.
+External connections still require TLS. The rules for `ALLOWED_IPS` stay the same.
+
+- To keep `sslmode=verify-full`, [supply a certificate](#use-your-own-certificate) for the address or domain your clients use.
+  Set `sslrootcert` to your authority's root certificate if the system does not trust it.
+- Without a supplied certificate, PostgreSQL uses its self-signed certificate.
+  It lacks the public address and domain, so `sslmode=verify-full` fails.
+  After startup, save the certificate from `MP605` as `server.crt` on each client.
+  Use `sslmode=verify-ca sslrootcert=server.crt` to trust that certificate without a hostname check.
+
+Set `TLS_AUTO_CERTIFICATE=off` on the database container. At the next start, `MP615` confirms the change.
+The image leaves port 80 free. It creates no account and sends no requests to the authority.
+The image still checks `TLS_DOMAIN` and `ACME_DIRECTORY` for valid values, but ignores them for issuance.
+The volume keeps the automatic certificate, account key and retry schedule.
+
+To resume, free port 80 for the database and remove any supplied certificate and key.
+Remove `TLS_AUTO_CERTIFICATE` and start the container again. The image reuses a matching stored certificate and resumes renewal.
+Check `MP605` or `MP608` before you restore the [client settings](#verify-the-server).
+
+Docker tests cover this setting. The [Magic Containers test](test-results.md#platform-and-local-tests-by-feature) is pending.
 
 ## Verify the server
 

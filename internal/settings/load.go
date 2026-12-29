@@ -118,11 +118,12 @@ func (v Values) combinations() (problems []string) {
 	if v.IsSet(TLSCertificate) != v.IsSet(TLSKey) {
 		problems = append(problems, TLSCertificate+" and "+TLSKey+" must be set together.")
 	}
-	if v.IsSet(TLSCertificate) && v.IsSet(TLSDomain) {
-		problems = append(problems, TLSDomain+" and "+TLSCertificate+" must not be set together. Select one.")
-	}
-	if v.IsSet(TLSCertificate) && v.IsSet(ACMEDirectory) {
-		problems = append(problems, ACMEDirectory+" and "+TLSCertificate+" must not be set together. Select one.")
+	if v.IsSet(TLSCertificate) && v.Get(TLSAutoCert) != "off" {
+		for _, name := range []string{TLSDomain, ACMEDirectory} {
+			if v.IsSet(name) {
+				problems = append(problems, name+" and "+TLSCertificate+" must not be set together. Select one.")
+			}
+		}
 	}
 	return problems
 }

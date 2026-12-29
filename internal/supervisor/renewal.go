@@ -54,6 +54,13 @@ func (nobody) Issue(context.Context, tlsconfig.Request) ([]byte, error) {
 // Without port 80, or with a domain that no authority accepts, there is no renewal, so the certificate is self-signed. One of
 // the authority on the volume would stay after its end, and nobody could renew it.
 func (s *supervisor) automatic(environ []string) {
+	if s.values.Get(settings.TLSAutoCert) == "off" {
+		s.say(message.AutomaticCertificateOff)
+		return
+	}
+	if s.values.IsSet(settings.TLSCertificate) {
+		return
+	}
 	public, ok := s.values.Public(environ)
 	if !ok {
 		var unused []string

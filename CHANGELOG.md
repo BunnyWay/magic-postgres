@@ -6,7 +6,14 @@ Each release has the differences that you can see, and what to do before an upda
 
 ### Before you update from 19.0-v2
 
+Automatic certificates stay on by default. To turn them off, [check your clients first](docs/lets-encrypt-certificates.md#turn-off-automatic-certificates).
+Clients with `sslmode=verify-full` need a trusted certificate for the public address or domain.
+
 ### Changes
+
+- **Port 80 for your web app.** Set `TLS_AUTO_CERTIFICATE=off` to stop automatic certificate requests and renewals.
+  PostgreSQL uses your certificate or a self-signed one. The automatic certificate stays on the volume.
+  External connections still require TLS. The Magic Containers test is pending.
 
 ## 19.0-v2
 

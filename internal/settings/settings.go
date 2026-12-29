@@ -49,6 +49,7 @@ const (
 	RestoreTo        = "RESTORE_TO"
 	RestoreApproval  = "RESTORE_APPROVAL"
 	AllowedIPs       = "ALLOWED_IPS"
+	TLSAutoCert      = "TLS_AUTO_CERTIFICATE"
 	TLSDomain        = "TLS_DOMAIN"
 	TLSCertificate   = "TLS_CERTIFICATE"
 	TLSKey           = "TLS_KEY"
@@ -95,6 +96,8 @@ var All = []Setting{
 
 	{Name: AllowedIPs, First: true, Default: "0.0.0.0/0", check: addresses,
 		Help: "Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432."},
+	{Name: TLSAutoCert, Default: "on", check: oneOf("on", "off"),
+		Help: "Set `off` to leave port 80 to your web app. PostgreSQL uses your certificate or a self-signed one for TLS."},
 	{Name: TLSDomain, check: domain,
 		Help: "A domain name for the automatic certificate, instead of the public address. Its A record must have this address."},
 	{Name: TLSCertificate, check: pemBlock,

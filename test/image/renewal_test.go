@@ -73,10 +73,19 @@ func (s *site) reach() (string, error) {
 // settings.
 func (s *site) start(volume, address string, more ...string) {
 	s.t.Helper()
+	s.run(s.options(volume, address, more...))
+}
+
+func (s *site) options(volume, address string, more ...string) Options {
 	s.name = address
-	s.d = Run(s.t, Options{Volume: volume, Ports: []string{"80"}, Files: map[string][]byte{trustFile: s.authority.Trust},
+	return Options{Volume: volume, Ports: []string{"80"}, Files: map[string][]byte{trustFile: s.authority.Trust},
 		Env: with(with(normal, "ALLOWED_IPS", s.list(), "SSL_CERT_FILE", trustFile, "ACME_DIRECTORY", s.authority.Directory,
-			"BUNNYNET_MC_HOSTIP", "5.5.5.5", "BUNNYNET_MC_PUBLIC_ENDPOINTS", address+":5432,"+address+":80"), more...)})
+			"BUNNYNET_MC_HOSTIP", "5.5.5.5", "BUNNYNET_MC_PUBLIC_ENDPOINTS", address+":5432,"+address+":80"), more...)}
+}
+
+func (s *site) run(o Options) {
+	s.t.Helper()
+	s.d = Run(s.t, o)
 	s.Join(s.d.Container, serverHost)
 	waitForLog(s.t, s.d, "INFO MP201")
 }

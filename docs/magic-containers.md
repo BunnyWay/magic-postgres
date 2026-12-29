@@ -191,6 +191,13 @@ bunny apps endpoints add --container app --type cdn --no-ssl --public-port 443 -
 
 `--no-ssl` is for an app with plain HTTP. Without it, the CLI expects TLS in your app.
 
+Keep port 5432 private if only your app needs PostgreSQL. Magic Postgres then leaves port 80 free.
+
+An app can have only one Anycast endpoint. If it needs public ports 5432 and 80, check [who can connect](firewall-allowed-ips.md#who-can-connect) first.
+**Clients with `sslmode=verify-full` need a matching certificate.** [Prepare your clients](lets-encrypt-certificates.md#turn-off-automatic-certificates) before you change the setting.
+Set `TLS_AUTO_CERTIFICATE=off` on the database container to leave port 80 to the web server.
+External PostgreSQL connections still require TLS. The Magic Containers test for this setting is pending.
+
 ## Deploy with a template
 
 The folder [`templates`](../templates) has three files for the `bunny` CLI.
@@ -328,6 +335,7 @@ Check the [environment variables](../README.md#settings) for the image before yo
 | At each start | Applies `POSTGRES_CONFIG` and sets the administrator password from `POSTGRES_PASSWORD`. If you omit the password, the current password stays. |
 | When it creates a database on an empty volume | Uses `POSTGRES_USER`, `POSTGRES_DB`, and [`SORT_ORDER`](sort-order.md#a-new-database). Create a [separate user for your app](extensions.md#a-user-for-your-app). |
 | When it restores to an empty volume | Checks `AUTO_RESTORE`, `RESTORE_FROM`, and `RESTORE_TO`. You must [approve the restore](restore.md#a-lost-volume-restore_approval). With backups off, `RESTORE_FROM` or `RESTORE_TO` prevents startup. |
+| At each start with `TLS_AUTO_CERTIFICATE=off` | Uses your certificate or a self-signed one for TLS. Skips automatic requests and renewals. |
 | When it requests an [automatic certificate](lets-encrypt-certificates.md) | Uses the Anycast IPv4 address unless you set `TLS_DOMAIN`. Both options need an Anycast endpoint with public ports 5432 and 80. |
 
 For PostgreSQL options such as `work_mem`, see [PostgreSQL settings](postgres-settings.md).
