@@ -34,7 +34,7 @@ func TestReadmeForDockerHub(t *testing.T) {
 		t.Errorf("the settings tables are old: run `make generate` (%v)", err)
 	}
 	status, _, _ := strings.Cut(strings.TrimPrefix(page, "# Magic Postgres\n\n"), "\n\n")
-	for _, part := range []string{"not an official bunny.net project at the moment", "tested", "you can use it", "issue", "nobody commits to support, maintenance, or a response time"} {
+	for _, part := range []string{"not an official bunny.net project at the moment", "tested", "you can use it"} {
 		if !strings.Contains(status, part) {
 			t.Errorf("the page does not start with the status %q: %s", part, status)
 		}

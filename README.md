@@ -1,8 +1,8 @@
 # Magic Postgres
 
 PostgreSQL 19 for bunny.net Magic Containers, with IP certificates, S3 backups, and point-in-time recovery.
-This is not an official bunny.net project at the moment, so nobody commits to support, maintenance, or a response time.
-The image is tested, and you can use it. Open an [issue](https://github.com/BunnyWay/magic-postgres/issues) for questions or problems.
+This is not an official bunny.net project at the moment.
+The image is tested, and you can use it.
 
 [![Docker pulls](https://img.shields.io/docker/pulls/bunnyway/magic-postgres)](https://hub.docker.com/r/bunnyway/magic-postgres) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
