@@ -10,14 +10,14 @@ login
 # The answer of the token service contains the rights that it gave. It gives fewer
 # rights than we ask for without an error, so only its content counts.
 answer=$(printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$DOCKERHUB_USERNAME" "$DOCKERHUB_TOKEN" | base64 -w0)" \
-  | ask -H @- "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$IMAGE:pull,push") \
+  | ask -H @- "$RIGHTS_URL:pull,push") \
   || refuse "The token service of Docker gives no answer about the rights."
-push=$(jq -ser --arg name "$IMAGE" '
-  if length == 1 then .[0].token | split(".")[1] else error("not clear") end
+# shellcheck disable=SC2016 # A filter of jq.
+push=$(one_answer '.token | split(".")[1]
   | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4) // "") | @base64d | fromjson | .access
   | if type == "array" and all(.[]; (.type | type == "string") and (.name | type == "string") and (.actions | type == "array"))
     then any(.[]; .type == "repository" and .name == $name and (.actions | index("push") != null)) | tostring
-    else error("not clear") end' <<<"$answer" 2>/dev/null) \
+    else error("not clear") end' --arg name "$IMAGE" <<<"$answer") \
   || refuse "The answer about the rights is not clear."
 
 # The page is not a condition for a push, so this part never fails the check. For Docker
@@ -26,20 +26,19 @@ push=$(jq -ser --arg name "$IMAGE" '
 # no field that shows it. So there is no clear "yes" or "no" here.
 page=unknown
 if session=$(hub_session); then
-  page=$(printf 'Authorization: Bearer %s\n' "$session" \
-    | ask -H @- "$HUB/namespaces/${IMAGE%/*}/repositories/${IMAGE#*/}" \
+  page=$(bearer "$session" | ask -H @- "$HUB_REPOSITORY" \
     | jq -er '.permissions | if .admin == true then "likely" else "unknown" end' 2>/dev/null) || page=unknown
 fi
 
-{
-  echo "### Rights of the Docker Hub token"
-  echo
-  echo "| Right | Answer |"
-  echo "|---|---|"
-  echo "| Log in | yes |"
-  echo "| Push an image | $([[ $push == true ]] && echo yes || echo no) |"
-  echo "| Change the text of the page | $page |"
-  echo
-  echo "The answer about the page is only a hint. Look for the scope Repository Edit in the settings of the token. Only a change proves the right."
-} | tee -a "$GITHUB_STEP_SUMMARY"
+tee -a "$GITHUB_STEP_SUMMARY" <<END
+### Rights of the Docker Hub token
+
+| Right | Answer |
+|---|---|
+| Log in | yes |
+| Push an image | $([[ $push == true ]] && echo yes || echo no) |
+| Change the text of the page | $page |
+
+The answer about the page is only a hint. Look for the scope Repository Edit in the settings of the token. Only a change proves the right.
+END
 [[ $push == true ]] || refuse "The token cannot push to the repository on Docker Hub."

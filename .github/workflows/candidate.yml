@@ -30,6 +30,9 @@ on:
 
 permissions: {}
 
+env:
+  COMMIT: ${{ inputs.commit }}
+
 # One group with the releases, so that the next number cannot change during a run.
 concurrency:
   group: image-tags
@@ -49,7 +52,6 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/authorize.sh
         env:
-          COMMIT: ${{ inputs.commit }}
           PUBLISH: ${{ inputs.publish }}
           TAG: ${{ inputs.tag }}
           BRANCH: ${{ inputs.branch }}
@@ -75,7 +77,6 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/build.sh
         env:
-          COMMIT: ${{ inputs.commit }}
           SOURCE: source
           PACKAGES: ${{ inputs.package-list }}
 
@@ -108,14 +109,12 @@ jobs:
       - id: build
         run: bash .github/scripts/build.sh
         env:
-          COMMIT: ${{ inputs.commit }}
           SOURCE: source
           PACKAGES: ${{ inputs.package-list }}
           TAG: ${{ inputs.tag }}
       - id: publish
         run: bash .github/scripts/publish.sh
         env:
-          COMMIT: ${{ inputs.commit }}
           TAG: ${{ inputs.tag }}
           IMAGE_ID: ${{ steps.build.outputs.image-id }}
           GH_TOKEN: ${{ github.token }}
@@ -136,7 +135,6 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/verify.sh
         env:
-          COMMIT: ${{ inputs.commit }}
           TAG: ${{ needs.publish.outputs.tag }}
           DIGEST: ${{ needs.publish.outputs.digest }}
           IMAGE_ID: ${{ needs.publish.outputs.image-id }}

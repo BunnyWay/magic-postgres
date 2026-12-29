@@ -6,15 +6,13 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 write_tag() { # tag
-  local tagged
   # Without this option, the registry gets a new index with a different digest.
   docker buildx imagetools create --prefer-index=false --tag "$REMOTE:$1" "$REMOTE@$DIGEST" >/dev/null \
     || refuse "The registry does not confirm a tag. Start the same run again."
-  tagged=$(registry_digest "$1") || exit 1
-  [[ $tagged == "$DIGEST" ]] || refuse "A new tag has a different digest. Do not use it."
+  has_digest "$1" || refuse "A new tag has a different digest. Do not use it."
 }
 
-need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
+need_release_input
 login
 # The last checks before the tags. Keep nothing between these lines.
 need_release

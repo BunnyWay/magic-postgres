@@ -7,7 +7,6 @@
 # Input: COMMIT, TAG of the release, SOURCE (a checkout of COMMIT).
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-need_commit
 need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
 need_source
 
@@ -21,7 +20,7 @@ jq -Rse --arg tag "$TAG" '[scan("[0-9]+\\.[0-9]+-v[0-9]+(?:\\.rc[0-9]+)?"), scan
 grep -qxF '| Setting | Default | Description |' "$SOURCE/README.md" || refuse "The README has no table of the settings."
 
 # A different form of a copy would get the newest files.
-clone="git clone https://github.com/$REPOSITORY" pinned="git clone https://github.com/$REPOSITORY && git -C ${REPOSITORY#*/} checkout $COMMIT"
+clone="git clone $GITHUB" pinned="git clone $GITHUB && git -C ${REPOSITORY#*/} checkout $COMMIT"
 jq -Rse --arg clone "$clone" 'gsub("\($clone)(?=[`\\n])"; "") | test("\\bclone\\b|/(archive|zipball|tarball)/") | not' "$SOURCE/README.md" >/dev/null \
   || refuse "The README has a copy of the repository in a form that this script does not know."
 
