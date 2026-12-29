@@ -11,7 +11,7 @@
 
 - [Configure automatic S3 backups](backups.md)
 - [Choose the backup ID for a database](backup-identity.md)
-- [Recover the latest changes or restore to a specific time](restore.md)
+- [Recover the latest changes, or use point-in-time recovery](restore.md)
 - [Restore a backup on your own server](restore-backup-to-your-own-server.md)
 
 ## Configure PostgreSQL
@@ -19,7 +19,7 @@
 - [Review optimizations for Magic Containers](magic-containers-optimizations.md)
 - [Change PostgreSQL settings](postgres-settings.md)
 - [Use PostgreSQL extensions](extensions.md)
-- [Check the sort order before an update](sort-order.md)
+- [Check the collations (sort order) of a volume](sort-order.md)
 
 ## Monitor and troubleshoot
 

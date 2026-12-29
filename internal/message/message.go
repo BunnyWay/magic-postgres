@@ -60,7 +60,7 @@ var (
 	SettingsUnused = add(Message{
 		Code: "MP103", Level: Warning,
 		What: "Some settings have no effect, because the app has no Anycast address for Postgres.",
-		Data: "The image asks no authority for a certificate.",
+		Data: "The image requests no certificate.",
 		Next: "Add an Anycast endpoint with the ports 5432 and 80 on Magic Containers, or remove the settings above.",
 	})
 	OfficialIgnored = add(Message{
@@ -79,7 +79,7 @@ var (
 		Code: "MP201", Level: Info,
 		What: "The database accepts connections from the containers in the same app.",
 		Data: "All data is available.",
-		Next: "If there is a connection text above, connect with it.",
+		Next: "If there is a connection string above, connect with it.",
 	})
 	Creating = add(Message{
 		Code: "MP202", Level: Info,
@@ -120,8 +120,8 @@ var (
 	})
 	SortOrderNotReady = add(Message{
 		Code: "MP209", Level: Refusal,
-		What: "This version of the image creates databases only with the built-in sort order.",
-		Next: "Remove SORT_ORDER. You can select a language for each column or query.",
+		What: "This version of the image creates databases only with the builtin collation provider.",
+		Next: "Remove SORT_ORDER. You can select a collation for each column or query.",
 	})
 	NotRoot = add(Message{
 		Code: "MP210", Level: Refusal,
@@ -136,8 +136,8 @@ var (
 	})
 	StoppedAlone = add(Message{
 		Code: "MP212", Level: Error,
-		What: "Postgres stopped, but nobody asked for it.",
-		Data: "The data stays on the volume. Postgres repairs it at the next start.",
+		What: "Postgres stopped unexpectedly.",
+		Data: "The data stays on the volume. Postgres runs crash recovery at the next start.",
 		Next: "Read the Postgres messages above this line, then start the container again.",
 	})
 	ConfigurationWrong = add(Message{
@@ -165,14 +165,14 @@ var (
 
 	LargeChangeFiles = add(Message{
 		Code: "MP217", Level: Info,
-		What: "The database has large change files, because a different image created it.",
+		What: "The database has large WAL segments, because a different image created it.",
 		Data: "This has no effect on the data. With backups, an upload can block writes for a short time.",
-		Next: "No action is necessary. For small files, copy the data to a new database.",
+		Next: "No action is necessary. For small segments, export the data and import it into a new database.",
 	})
 
 	RootFolder = add(Message{
 		Code: "MP218", Level: Refusal,
-		What: "The database is in the top folder of the volume. PGDATA cannot name this folder.",
+		What: "The database is in the root folder of the volume. PGDATA cannot name this folder.",
 		Next: "Attach the volume at /var/lib/postgresql/data, and set PGDATA to this folder. Then start the container again.",
 	})
 	JobsOff = add(Message{
@@ -184,33 +184,33 @@ var (
 
 	SortOrderUnproven = add(Message{
 		Code: "MP220", Level: Refusal,
-		What: "The image cannot prove that text indexes have the correct order on this system. Queries could miss rows.",
-		Next: "Keep the volume. Start it with its old image, copy the data with pg_dump, and import it into a new volume.",
+		What: "The image cannot prove that text indexes match the collations of this system. Queries can miss rows.",
+		Next: "Keep the volume. Start it with its old image, export the data with pg_dump, and import it into a new volume.",
 	})
 	SortOrderUnused = add(Message{
 		Code: "MP221", Level: Warning,
-		What: "Some sort orders in the database are from a different system. No index uses them.",
-		Data: "The indexes are correct. If a new index uses such an order, the next start refuses the database.",
-		Next: "Before you use such an order, run ALTER COLLATION with REFRESH VERSION for it.",
+		What: "Some collations in the database are from a different system. No index uses them.",
+		Data: "The indexes are correct. If a new index uses such a collation, the next start refuses the database.",
+		Next: "Before you use such a collation, run ALTER COLLATION with REFRESH VERSION for it.",
 	})
 
 	// MP320 is from an older version. Do not use it again.
 	OthersFound = add(Message{
 		Code: "MP321", Level: Warning,
 		What: "The storage zone has other backups, but the image creates a new and empty database.",
-		Data: "The other backups do not change. The new database has its own place in S3.",
+		Data: "The other backups do not change. The new database has its own backup location in S3.",
 		Next: "If you expected an empty database, do nothing. To replace a lost app, set BACKUP_NAME to its backup ID. To copy a database, set RESTORE_FROM to its backup ID. Both need a new and empty volume.",
 	})
 	OthersUnknown = add(Message{
 		Code: "MP322", Level: Warning,
-		What: "The image could not look for other backups in the storage zone. It creates a new and empty database.",
+		What: "The image could not check the storage zone for other backups. It creates a new and empty database.",
 		Data: "This has no effect on the new database.",
-		Next: "If this app replaces a lost app, look into the storage zone. The names below /magic-postgres are the backup IDs.",
+		Next: "If this app replaces a lost app, open the storage zone. The folder names in /magic-postgres are the backup IDs.",
 	})
 
 	ZoneWaiting = add(Message{
 		Code: "MP323", Level: Warning,
-		What: "The storage zone does not exist. A new zone can need some seconds, so the image looks again for up to one minute.",
+		What: "The storage zone does not exist. A new zone can need some seconds, so the image tries again for up to one minute.",
 		Data: "The existing data did not change.",
 		Next: "If you made the zone now, wait. If not, make sure that S3_BUCKET has the name of the zone.",
 	})
@@ -220,11 +220,11 @@ var (
 		Code: "MP302", Level: Warning,
 		What: "Backups are off.",
 		Data: "If you lose the volume, you lose all data.",
-		Next: "Set the three S3 settings to turn backups on, or make your own copies with pg_dump.",
+		Next: "Set the three S3 settings to turn backups on, or export your data with pg_dump.",
 	})
 	BackupUnknown = add(Message{
 		Code: "MP303", Level: Refusal,
-		What: "The volume is empty, and S3 can have a backup. With backups off, the image does not look.",
+		What: "The volume is empty, and S3 can have a backup. With backups off, the image does not check S3.",
 		Next: "Attach the volume with the data. For a new and empty database, remove the S3 settings.",
 	})
 	BackupUnreadable = add(Message{
@@ -240,18 +240,18 @@ var (
 	})
 	BackupForeign = add(Message{
 		Code: "MP306", Level: Refusal,
-		What: "The place for the backups in S3 belongs to a different database.",
+		What: "The backup location in S3 belongs to a different database.",
 		Next: "Attach the volume of that database, or set BACKUP_NAME to a new, random backup ID.",
 	})
 	BackupUnclear = add(Message{
 		Code: "MP307", Level: Refusal,
-		What: "The place for the backups in S3 is in use, but it has no complete backup.",
+		What: "The backup location in S3 is in use, but it has no complete backup.",
 		Next: "Attach the volume with the data, or set BACKUP_NAME to a new, random backup ID. Do not delete unknown files.",
 	})
 	BackupDone = add(Message{
 		Code: "MP308", Level: Info,
 		What: "A backup is complete, and the image found its files in S3.",
-		Data: "S3 has the data of this moment. Only a restore proves that a backup is correct.",
+		Data: "S3 has the data up to the end of this backup. Only a restore proves that a backup is correct.",
 		Next: "No action is necessary.",
 	})
 	BackupFailed = add(Message{
@@ -268,32 +268,32 @@ var (
 	})
 	ChangesWait = add(Message{
 		Code: "MP311", Level: Warning,
-		What: "Some changes wait too long for S3.",
-		Data: "These changes are only on the volume. If you lose the volume, you lose them.",
+		What: "Some WAL segments wait too long for their upload to S3.",
+		Data: "Their changes are only on the volume. If you lose the volume, you lose them.",
 		Next: "Make sure that S3 works, and that the volume has free space. The image continues to try.",
 	})
 	ChangesArrive = add(Message{
 		Code: "MP312", Level: Info,
-		What: "The changes reach S3 again.",
-		Data: "No change waits too long.",
+		What: "WAL segments reach S3 again.",
+		Data: "No WAL segment waits too long.",
 		Next: "No action is necessary.",
 	})
 	ChangesMissing = add(Message{
 		Code: "MP313", Level: Warning,
-		What: "The image cannot prove that S3 has all changes, so it makes a new full backup.",
-		Data: "The database has all data. A restore to a moment before the new backup can be impossible.",
+		What: "The image cannot prove that S3 has all WAL segments, so it makes a new full backup.",
+		Data: "The database has all data. A restore to a time before the new backup can be impossible.",
 		Next: "Wait for the message MP308.",
 	})
 	ChangesDropped = add(Message{
 		Code: "MP314", Level: Warning,
-		What: "S3 did not take the changes, and the volume was almost full. The image gave up the changes above.",
+		What: "S3 did not accept the WAL segments, and the volume was almost full. The image dropped the segments above without an upload.",
 		Data: "The database has all data. If you lose the volume now, you lose all changes since the start of the gap.",
 		Next: "Make sure that S3 works. The image then makes a new full backup. Wait for the message MP315.",
 	})
 	GapClosed = add(Message{
 		Code: "MP315", Level: Info,
 		What: "The backup tool read the new full backup, and found no error. It protects the database again.",
-		Data: "A restore to a moment in the gap is not possible.",
+		Data: "A restore to a time in the gap is not possible.",
 		Next: "No action is necessary.",
 	})
 	VolumeLow = add(Message{
@@ -318,7 +318,7 @@ var (
 		Code: "MP319", Level: Warning,
 		What: "After a deletion of old backups, S3 is not as expected. The image deletes nothing more until its next start.",
 		Data: "The database has all data. A restore can be impossible.",
-		Next: "Do not delete the volume. Copy your data with pg_dump, then look at the backups.",
+		Next: "Do not delete the volume. Export your data with pg_dump, then check the backups.",
 	})
 	AutoRestoreOff = add(Message{
 		Code: "MP402", Level: Refusal,
@@ -328,9 +328,9 @@ var (
 
 	PasswordGenerated = add(Message{
 		Code: "MP601", Level: Info,
-		What: "The image generated a password. This connection text is for a container in the same app.",
+		What: "The image generated a password. This connection string is for a container in the same app.",
 		Data: "The log shows the password only this one time.",
-		Next: "Copy the text now. To select your own password, set POSTGRES_PASSWORD.",
+		Next: "Copy the connection string now. To select your own password, set POSTGRES_PASSWORD.",
 	})
 	PasswordNotSet = add(Message{
 		Code: "MP602", Level: Error,

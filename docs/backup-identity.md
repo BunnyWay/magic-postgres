@@ -7,8 +7,8 @@ The backups are in your storage zone, at `/magic-postgres/BACKUP_ID/repo`. The I
 | Identity | What it does | What it does not do |
 |---|---|---|
 | Name of the app | People read it. | It never selects a backup. |
-| Backup ID: the ID of the app, or `BACKUP_NAME` | Selects the place in S3. | It does not prove who owns the backup. |
-| PostgreSQL system ID | Shows that a volume and a backup belong together. | It cannot select a place. A copy can have the same one. |
+| Backup ID: the ID of the app, or `BACKUP_NAME` | Selects the backup location in S3. | It does not prove who owns the backup. |
+| PostgreSQL system ID | Shows that a volume and a backup belong together. | It cannot select a backup location. A copy can have the same one. |
 
 ## Write down the backup ID
 
@@ -37,7 +37,7 @@ sh templates/check-backup-name.sh ~/my-db
 
 It cannot see which IDs other apps use.
 
-**Never change, add, or remove `BACKUP_NAME` for an existing database**, except after one of these messages. The image does not move files in S3. With a different ID, it starts a second set of backups, and the first set gets no new changes. If your database already has a `BACKUP_NAME`, keep it.
+**Never change, add, or remove `BACKUP_NAME` for an existing database**, except after one of these messages. The image does not move files in S3. With a different ID, it starts a second set of backups. The first set gets no new backups or WAL segments. If your database already has a `BACKUP_NAME`, keep it.
 
 ### Make a random backup ID
 
@@ -51,7 +51,7 @@ For an existing app, [send it with `env set`](magic-containers.md#a-setting-that
 
 A new app cannot find the old backups itself.
 
-1. **Find the backup ID of the old database.** It is in the status, in your notes, or in the old log. If you have none of them, look below `/magic-postgres` in the storage zone: the names of the folders are the backup IDs.
+1. **Find the backup ID of the old database.** It is in the status, in your notes, or in the old log. If you have none of them, open `/magic-postgres` in the storage zone: the names of the folders are the backup IDs.
 2. **Make sure that the old instance does not run.** The image cannot check this. Do not delete the backups, or the old volume if you have it.
    - The old app exists: stop it, with step 3 of [A lost volume](restore.md#a-lost-volume-restore_approval).
    - You deleted the old app: there is nothing to stop. Make sure that `bunny apps list` does not show it.
@@ -79,7 +79,7 @@ A new app cannot find the old backups itself.
 7. Give the new app its data:
    - **You have the old volume:** attach it to the new app at `/var/lib/postgresql`, instead of the empty one. Start the container. It needs no restore, and no approval. Only a local test shows this.
    - **The old volume is lost:** use the approval from `MP416` for the new app. Continue with step 5 of [A lost volume](restore.md#a-lost-volume-restore_approval).
-8. After `MP201`, do the steps 6 to 8 of the deploy guide: look at the status, write down the two lines, and delete `.env`. With the old volume, `MP308` can come up to one day later, with the next backup. Do not wait for it.
+8. After `MP201`, do the steps 6 to 8 of the deploy guide: check the status, write down the two lines, and delete `.env`. With the old volume, `MP308` can come up to one day later, with the next backup. Do not wait for it.
 
 **Do you write the files by hand,** as in [Write two files](magic-containers.md#write-two-files)? The same order applies. The command there makes a new `SECRET_BACKUP_PASSPHRASE`: replace it with the old one. Add `BACKUP_NAME` before the first deploy.
 
@@ -87,15 +87,15 @@ Keep `BACKUP_NAME` for the life of the new app.
 
 ### Without the old backup ID
 
-**The new app creates a new and empty database.** It writes its backups to its own place. The old backups do not change.
+**The new app creates a new and empty database.** It writes its backups to its own backup location. The old backups do not change.
 
-The log shows `MP321` with the backup IDs that it found, or `MP322` if it could not look.
+The log shows `MP321` with the backup IDs that it found, or `MP322` if it could not check the storage zone.
 
 Did you expect your data? Then the new volume has the wrong database, and the image does not restore to it. If the new database has no data that you need, delete the new app and its volume. Start again at step 1.
 
 ## A copy
 
-A copy reads the place of the original, and writes to its own one. In a new app, leave `BACKUP_NAME` out: the copy then uses the ID of this app. **The S3 key of the copy can also delete the backups of the original.** See [A copy](restore.md#a-copy-restore_from).
+A copy reads the backup location of the original, and writes to its own. In a new app, leave `BACKUP_NAME` out: the copy then uses the ID of this app. **The S3 key of the copy can also delete the backups of the original.** See [A copy](restore.md#a-copy-restore_from).
 
 ## What is tested
 

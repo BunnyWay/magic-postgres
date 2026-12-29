@@ -145,7 +145,7 @@ func TestOwnServer(t *testing.T) {
 
 			restore := block(t, "4. Copy the backup", "sh", 0)
 			if c.moment && !c.incomplete {
-				restore = block(t, "Restore a moment", "sh", 0)
+				restore = block(t, "Restore to a specific time", "sh", 0)
 			}
 			ok(t)(sh(restore))
 			if _, err := sh(restore); err == nil {
@@ -208,7 +208,7 @@ func TestOwnServer(t *testing.T) {
 				}
 				startAgain(t, d, sh)
 				values = append(values, "19/restored", "19/restored2", "19 restored", "19 restored2", "19-restored.log", "19-restored2.log")
-				ok(t)(sh(block(t, "Restore a moment", "sh", 0)))
+				ok(t)(sh(block(t, "Restore to a specific time", "sh", 0)))
 				ok(t)(sh(block(t, start, "sh", 0)))
 			}
 			complete := func() bool {
@@ -222,7 +222,7 @@ func TestOwnServer(t *testing.T) {
 				}
 			case c.moment:
 				until(t, time.Minute, "moment", func() bool {
-					out, err := sh(block(t, "Restore a moment", "sh", 1))
+					out, err := sh(block(t, "Restore to a specific time", "sh", 1))
 					return err == nil && strings.Contains(out, "paused") && strings.Contains(out, "recovery stopping before "+c.next)
 				})
 			case c.lost:
@@ -232,7 +232,7 @@ func TestOwnServer(t *testing.T) {
 				if out := state(); !strings.HasPrefix(out, "t f ") {
 					t.Errorf("the missing file is not visible:\n%s\n%s", out, log())
 				}
-				list := ok(t)(sh(block(t, "A change file is missing", "sh", 0)))
+				list := ok(t)(sh(block(t, "A WAL segment is missing", "sh", 0)))
 				if c.damaged {
 					if strings.Count(list, last) != 3 {
 						t.Errorf("the list does not repeat the damaged file:\n%s", list)

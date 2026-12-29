@@ -48,23 +48,23 @@ docker logs db 2>&1 | grep -F '[magic]'
 | `MP202` | INFO | The volume is empty. The image creates a database. | Wait for `MP201`. |
 | `MP203` | REFUSED | The database is from a different major version. | Use an image with the old version again. |
 | `MP204` | REFUSED | The database is in a different folder. | Set `PGDATA` to the folder in the log. |
-| `MP205` | REFUSED | The folder has files, but no complete database. | Look at the files, or attach the correct volume. |
+| `MP205` | REFUSED | The folder has files, but no complete database. | Examine the files, or attach the correct volume. |
 | `MP206` | WARNING | The database has no volume. You lose the data with the container. If the log names a folder, the database does not use it. | Attach a volume at `/var/lib/postgresql`. |
 | `MP207` | REFUSED | The volume is in the wrong folder, so the image creates no database. With Docker, a folder outside `/var/lib/postgresql` gives only `MP206`. | If the volume is for the database, set its path to `/var/lib/postgresql`. If it is for a different purpose, keep it, and add a volume at `/var/lib/postgresql`. A deploy does not do this. See [The volume](magic-containers.md#the-volume). |
 | `MP208` | REFUSED | A different container uses the volume. | Stop the other container. |
 | `MP209` | REFUSED | `SORT_ORDER` has a language. | Remove it. See [Sort order](sort-order.md#a-new-database). |
 | `MP210` | REFUSED | The container does not start as root. | Remove the user option. |
 | `MP211` | ERROR | The creation failed. No data is lost. | Correct the problem in the log. The creation starts from zero. |
-| `MP212` | ERROR | Postgres stopped on its own. | Read the Postgres lines above. Start the container again. |
+| `MP212` | ERROR | Postgres stopped unexpectedly. | Read the Postgres lines above. Start the container again. |
 | `MP213` | REFUSED | Postgres does not accept its configuration. | Correct `POSTGRES_CONFIG` or the command. |
 | `MP214` | ERROR | The database did not start. The data stays on the volume. | Correct the problem in the log. |
 | `MP215` | INFO | The database stopped cleanly. | Nothing. |
 | `MP216` | REFUSED | The image cannot read the volume. | Make sure that the volume works. |
-| `MP217` | INFO | A different image created the database, with larger change files. | Nothing. |
+| `MP217` | INFO | A different image created the database, with WAL segments larger than 1 MB. | Nothing. |
 | `MP218` | REFUSED | The database is at the volume root, which cannot be used as `PGDATA` at the current mount. | Mount the volume at `/var/lib/postgresql/data` and set `PGDATA` to that path. |
 | `MP219` | WARNING | The configured pg_cron database was not found. Scheduled jobs are disabled, not changed. | Correct the user and database settings, then restart. |
-| `MP220` | REFUSED | Nothing proves that indexes on text are correct on this system, for example with a volume from Alpine. | Move the data with `pg_dump`. See [Sort order of an old volume](sort-order.md#move-the-data-mp220). |
-| `MP221` | WARNING | The database has sort orders from a different system. No index uses them. | See [Unused sort orders](sort-order.md#unused-sort-orders-mp221). |
+| `MP220` | REFUSED | Nothing proves that text indexes match the collations (sort orders) of this system, for example with a volume from Alpine. | Move the data with `pg_dump`. See [Move the data](sort-order.md#move-the-data-mp220). |
+| `MP221` | WARNING | The database has collations from a different system. No index uses them. | See [Unused collations](sort-order.md#unused-collations-mp221). |
 | `MP222` | REFUSED | The lock file `postmaster.pid` is empty. | See [The lock file is empty](#the-lock-file-is-empty-mp222). |
 | `MP223` | WARNING | The size of the volume is not clear, so the image cannot tell if one is attached. The log can also name other folders. | See [The volume](magic-containers.md#the-volume). |
 
@@ -82,7 +82,7 @@ Postgres creates `postmaster.pid` at each start, and then writes into it. A kill
      /var/lib/postgresql/19/docker/postmaster.pid -maxdepth 0 -type f -empty -delete
    ```
 
-3. Start the container again. Postgres repairs the database.
+3. Start the container again. Postgres runs crash recovery.
 
 **Do not delete other files.** This procedure is not tested on Magic Containers.
 
@@ -90,45 +90,47 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 
 ## Backups and restore
 
+PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one file of this log. Some detail lines in the log call it a `change file`, and call a collation a `sort order`.
+
 | Code | Level | Meaning | What to do |
 |---|---|---|---|
-| `MP302` | WARNING | Backups are off. | Set the three S3 settings, or make copies with `pg_dump`. |
-| `MP303` | REFUSED | The volume is empty, and S3 can have a backup. With `BACKUPS=off`, the image does not look. | Attach the volume with the data. For a new database, remove the S3 settings. |
+| `MP302` | WARNING | Backups are off. | Set the three S3 settings, or export your data with `pg_dump`. |
+| `MP303` | REFUSED | The volume is empty, and S3 can have a backup. With `BACKUPS=off`, the image does not check S3. | Attach the volume with the data. For a new database, remove the S3 settings. |
 | `MP304` | REFUSED | The image cannot read the backups in S3. The log has the reason. | Correct the key, the zone, the address, or the passphrase. |
 | `MP305` | WARNING | S3 does not answer. The start continues when S3 answers. | Wait. Make sure that `S3_ENDPOINT` is correct. |
-| `MP306` | REFUSED | The place in S3 has the backups of a different database. | Attach the volume of that database, or set `BACKUP_NAME` to a [random ID](backup-identity.md#make-a-random-backup-id). |
-| `MP307` | REFUSED | The place in S3 is in use, but has no complete backup. | See [The place in S3 is not clear](backups.md#the-place-in-s3-is-not-clear-mp307). |
+| `MP306` | REFUSED | The backup location in S3 has the backups of a different database. | Attach the volume of that database, or set `BACKUP_NAME` to a [random ID](backup-identity.md#make-a-random-backup-id). |
+| `MP307` | REFUSED | The backup location in S3 is in use, but has no complete backup. | See [The backup location is not clear](backups.md#the-backup-location-is-not-clear-mp307). |
 | `MP308` | INFO | A backup is complete. The image found its files in S3. This does not close a gap. | Nothing. After `MP314`, wait for `MP315`. |
 | `MP309` | WARNING | The image could not make a backup, read S3, or confirm a new backup after a gap. The log has the reason and the next try. | Correct the problem in the log. Wait for `MP308`, and after a gap for `MP315`. |
 | `MP310` | ERROR | The image could not prepare the backups. | Correct the problem in the log. |
-| `MP311` | WARNING | Changes wait for S3 for more than 1 minute. | Make sure that S3 works, and that the volume has free space. |
-| `MP312` | INFO | The changes reach S3 again. | Nothing. |
-| `MP313` | WARNING | The image cannot prove that S3 has all changes. It makes a new full backup. | Wait for `MP308`. |
-| `MP314` | WARNING | S3 did not take the changes, and the volume was almost full. The image gave up changes. | Make sure that S3 works. Do not delete the volume. Wait for `MP315`. |
+| `MP311` | WARNING | A WAL segment waits for its upload to S3 for more than 1 minute. | Make sure that S3 works, and that the volume has free space. |
+| `MP312` | INFO | WAL segments reach S3 again. | Nothing. |
+| `MP313` | WARNING | The image cannot prove that S3 has all WAL segments. It makes a new full backup. | Wait for `MP308`. |
+| `MP314` | WARNING | S3 did not accept the WAL segments, and the volume was almost full. The image dropped segments without an upload. This is a gap in the WAL archive. | Make sure that S3 works. Do not delete the volume. Wait for `MP315`. |
 | `MP315` | INFO | A checked full backup protects the database again after a gap. | Nothing. |
 | `MP316` | WARNING | The volume is almost full. This check also runs with `BACKUPS=off`. | Make it larger, or delete data. |
 | `MP317` | INFO | The image deleted backups that are older than `BACKUP_DAYS`. | Nothing. |
 | `MP318` | WARNING | Old backups stay, and the storage grows. The log has the reason. | See [When old backups stay](backups.md#when-old-backups-stay-mp318). |
-| `MP319` | WARNING | After a deletion, S3 is not as expected. The image deletes nothing more until its next start. | Do not delete the volume. Copy your data with `pg_dump`. |
+| `MP319` | WARNING | After a deletion, S3 is not as expected. The image deletes nothing more until its next start. | Do not delete the volume. Export your data with `pg_dump`. |
 | `MP321` | WARNING | The image creates an empty database, but the storage zone has other backups. The log has up to 10 backup IDs. | A new database: nothing. A lost app: set `BACKUP_NAME` to its backup ID. A copy: set `RESTORE_FROM`. Both need a new, empty volume. |
-| `MP322` | WARNING | The image could not look for other backups. It creates the empty database. | If the app replaces a lost one, look below `/magic-postgres` in the storage zone. |
-| `MP323` | WARNING | The storage zone does not exist. The image looks again for up to one minute, and then refuses with `MP304`. | A new zone: wait. If not, correct `S3_BUCKET`. |
+| `MP322` | WARNING | The image could not check the storage zone for other backups. It creates the empty database. | If the app replaces a lost one, find its backup ID in `/magic-postgres` in the storage zone. |
+| `MP323` | WARNING | The storage zone does not exist. The image tries again for up to one minute, and then refuses with `MP304`. | A new zone: wait. If not, correct `S3_BUCKET`. |
 | `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. If it is lost, follow `MP416`. |
 | `MP404` | REFUSED | The settings ask for a restore, but backups are off. | Set `BACKUPS` to `auto` or `on`. |
 | `MP405` | REFUSED | An earlier restore on this volume did not end, and its backup is not in S3. | Correct the S3 settings, `BACKUP_NAME`, and `RESTORE_FROM`. |
 | `MP406` | INFO | The volume is empty. The restore begins. | Wait for `MP407`. Do not stop the container. |
-| `MP407` | INFO | The restore is complete, up to the last change file in the log. **This does not prove that no change is lost.** | Wait for `MP201`, and remove `RESTORE_APPROVAL`. See [What you can lose](restore.md#what-you-can-lose). |
+| `MP407` | INFO | The restore is complete, up to the last WAL segment in the log. **This does not prove that no change is lost.** | Wait for `MP201`, and remove `RESTORE_APPROVAL`. See [What you can lose](restore.md#what-you-can-lose). |
 | `MP408` | ERROR | The restore failed. The volume has no database, and the backups did not change. | Read the reason in the log, and remove `RESTORE_APPROVAL`. See [Restore](restore.md#messages). |
 | `MP409` | ERROR | The database is on the volume, but the record of its restore is not clear. Nobody can connect. | Do not delete anything. Correct the problem in the log, and start again. |
 | `MP410` | INFO | The restore continues. The log has the progress. | Wait for `MP407`. |
 | `MP411` | WARNING | This database is a copy, so its scheduled jobs are off. This version cannot turn them on. | Run the commands of a job yourself. See [Jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). |
 | `MP412` | INFO | The container stopped during the restore. The volume has no database. | Start the container again. The restore starts from zero. |
 | `MP413` | REFUSED | S3 has no backup, but it has the record of a restore. | Attach the volume with the data, or set `BACKUP_NAME` to a [random ID](backup-identity.md#make-a-random-backup-id). |
-| `MP414` | WARNING | A change file is missing in S3, but there are later changes. The image looks again for 2 minutes. | Wait. |
-| `MP415` | REFUSED | The change file did not arrive. The image does not open a database without it. | Do not delete the backups. See [A change file is missing](restore.md#a-change-file-is-missing-mp414-mp415). |
-| `MP416` | WARNING | The volume is empty, and S3 has a backup. The log has the approval for this volume. If an earlier recovery did not end, the approval gives it up. | Look for the old volume first. See [A lost volume](restore.md#a-lost-volume-restore_approval). |
+| `MP414` | WARNING | A WAL segment is missing in S3, but there are later changes. The image checks S3 every 10 seconds for 2 minutes. | Wait. |
+| `MP415` | REFUSED | The WAL segment did not arrive. The image does not open a database without it. | Do not delete the backups. See [A WAL segment is missing](restore.md#a-wal-segment-is-missing-mp414-mp415). |
+| `MP416` | WARNING | The volume is empty, and S3 has a backup. The log has the approval for this volume. If an earlier recovery did not end, the approval replaces it. | Look for the old volume first. See [A lost volume](restore.md#a-lost-volume-restore_approval). |
 | `MP417` | REFUSED | The approval is wrong, too old, used, or for a different app, backup ID, or volume. | Remove `RESTORE_APPROVAL`, and start again. |
-| `MP419` | REFUSED | The settings have an approval, but the place in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
+| `MP419` | REFUSED | The settings have an approval, but the backup location in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
 | `MP420` | REFUSED | The volume is empty, and a restore needs the approval of an operator. | Attach the volume with the data. If it is lost, follow `MP416`. |
 
 `MP301`, `MP320`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now.
@@ -141,16 +143,16 @@ If the log names an empty `/run/postgresql/.s.PGSQL.5432.lock`, the volume is no
 | `MP602` | ERROR | The image cannot set the password, because the user cannot log in. | Set `POSTGRES_USER` to a user that exists. |
 | `MP603` | WARNING | The user in the settings cannot log in. The others can. | Set `POSTGRES_USER` to a user that exists. |
 | `MP604` | WARNING | The configured database does not exist or does not accept connections. | Set `POSTGRES_DB` to an existing database that accepts connections, or create it, then restart. |
-| `MP605` | INFO | Computers outside the app can connect. The log says if this is everybody, or only your list. | Follow the steps in the log. |
+| `MP605` | INFO | Clients outside the app can connect. The log says if this is everybody, or only your list. | Follow the steps in the log. |
 | `MP606` | WARNING | No usable certificate. New connections from outside are not possible. | Correct the problem in the log. Start the container again. |
-| `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one ends. |
+| `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one expires. |
 | `MP608` | INFO | Postgres uses a new certificate. | Replace copies of the old one. |
 | `MP609` | WARNING | Your own certificate has no effect, because [nobody outside can connect](firewall-allowed-ips.md#who-can-connect). | Add the public port 5432, or set a list in `ALLOWED_IPS`. If not, remove the certificate. |
 | `MP610` | WARNING | The self-signed certificate on the volume has a problem. | Correct it. Compare the fingerprint after the next start. |
-| `MP611` | INFO | The image gets a certificate from the authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
+| `MP611` | INFO | The image requests a certificate from the certificate authority. Until then, Postgres uses a self-signed one. | Wait for `MP608` before you use `sslmode=verify-full`. |
 | `MP612` | WARNING | Renewal or issuance fails. PostgreSQL keeps its certificate, even after expiry. | Correct the problem in the log. The image tries again. If your web app needs port 80, [set `TLS_AUTO_CERTIFICATE=off`](lets-encrypt-certificates.md#turn-off-automatic-certificates). |
-| `MP613` | WARNING | The volume does not keep the certificate of the authority. After a restart, Postgres can use a self-signed one for some time. | Correct the volume before the next start. |
-| `MP614` | WARNING | The image cannot get a certificate from an authority, and asks for none. The access stays the same. | Read the reason in the log: port 80, the domain, the volume, or a folder on it. Correct it, then start the container again. |
+| `MP613` | WARNING | The image cannot store the certificate of the certificate authority on the volume. After a restart, Postgres can use a self-signed one until the authority issues a new one. | Correct the volume before the next start. |
+| `MP614` | WARNING | The image cannot get a certificate from a certificate authority, and does not request one. The access stays the same. | Read the reason in the log: port 80, the domain, the volume, or a folder on it. Correct it, then start the container again. |
 | `MP615` | INFO | Automatic certificates are off. The image leaves port 80 free and ignores `TLS_DOMAIN` and `ACME_DIRECTORY`. | Check `MP605` for the active certificate and [configure your clients](lets-encrypt-certificates.md#turn-off-automatic-certificates). |
 
 ## Console and webhook
@@ -165,7 +167,7 @@ The first three are in the log. The others are answers of a command in the conso
 | `MP705` | WARNING | The command has no result. | Read the reason. Make sure that the container runs, and that you are root. |
 | `MP706` | INFO | The image accepted the request for a backup. **There is no backup yet.** | Run `magic-postgres status`. |
 | `MP707` | INFO | A backup already waits or runs. | Run `magic-postgres status`. |
-| `MP708` | WARNING | No backup now: backups are off, the last request is too new, or the database does not run. | Read the reason. |
+| `MP708` | WARNING | No backup now: backups are off, the [pause](backups.md#make-a-backup-now) of 10 minutes after a backup or 1 minute after a failure is not over, or the database does not run. | Read the reason. |
 | `MP709` | INFO | The webhook accepted the test call. | Look for `webhook_test` there. |
 | `MP710` | WARNING | There is no webhook. | Set `WEBHOOK_URL`. |
 | `MP711` | WARNING | The test call failed. | Read the reason. See [Webhook](webhook.md#set-it-up). |

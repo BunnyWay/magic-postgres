@@ -132,7 +132,7 @@ See [when settings take effect](docs/magic-containers.md#when-settings-take-effe
 | `S3_ENDPOINT` | None | The S3 address of the storage region, for example `de-s3.storage.bunnycdn.com`. |
 | `S3_BUCKET` | None | The name of the storage zone. This is also the access key. |
 | `S3_SECRET_KEY` | None | The password of the storage zone. |
-| `BACKUP_DAYS` | `14` | How many days back you can restore. |
+| `BACKUP_DAYS` | `14` | The recovery window in days: how far back you can restore. |
 | `BACKUP_PASSPHRASE` | None | Encrypts the backups. If you lose it, nobody can read them. |
 | `ALLOWED_IPS` | `0.0.0.0/0` | Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432. |
 | `WEBHOOK_URL` | None | Receives the alerts. It must be a public address with `https://`. |
@@ -142,24 +142,24 @@ See [when settings take effect](docs/magic-containers.md#when-settings-take-effe
 | Setting | Default | Description |
 |---|---|---|
 | `BACKUPS` | `auto` | `auto` turns backups on when the three S3 settings exist. `on` and `off` force it. |
-| `BACKUP_INTERVAL` | `30s` | How often an idle or slow database sends its changes to S3, from `5s` to `1h`. A busy one sends them sooner. |
-| `BACKUP_NAME` | From the app | The backup ID: the place of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app. |
+| `BACKUP_INTERVAL` | `30s` | After changes, PostgreSQL closes a write-ahead log (WAL) segment that is not full after this time, from `5s` to `1h`. The upload to S3 follows. |
+| `BACKUP_NAME` | From the app | The backup ID. It selects the backup location of this database in the storage zone. Set it only for a new app with an old database, or for a second database in one app. |
 | `AUTO_RESTORE` | `on` | Never restores without `RESTORE_APPROVAL`. With `off`, a request must have both `RESTORE_FROM` and `RESTORE_TO`. |
 | `RESTORE_FROM` | Own backup | The backup ID of the database to copy. |
-| `RESTORE_TO` | Newest data | The moment to restore, for example `2025-01-31T10:00:00Z`. |
+| `RESTORE_TO` | Latest data | The recovery target time for point-in-time recovery, for example `2025-01-31T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
 | `TLS_AUTO_CERTIFICATE` | `on` | Set `off` to leave port 80 to your web app. PostgreSQL uses your certificate or a self-signed one for TLS. |
 | `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |
 | `TLS_KEY` | None | The private key of your certificate, in PEM format. |
-| `SORT_ORDER` | `builtin` | The default order of text in a new database. Only `builtin` works in this version. The image refuses a language. |
+| `SORT_ORDER` | `builtin` | The default collation (sort order of text) in a new database. Only `builtin` works in this version. The image refuses a language. |
 | `POSTGRES_CONFIG` | None | Extra lines for `postgresql.conf`. |
 
 <!-- settings: end -->
 
 ## Try it locally
 
-You need only Docker. This database makes no backups. **It is only for a look: `docker stop` deletes the container and its data.**
+You need only Docker. This database makes no backups. **Use it only for evaluation: `docker stop` deletes the container and its data.**
 
 ```sh
 demo=$(docker run --rm -d --platform linux/amd64 -e POSTGRES_PASSWORD=local-only bunnyway/magic-postgres:19.0-v3)
@@ -168,7 +168,7 @@ docker exec -it "$demo" psql -U postgres
 docker stop "$demo"
 ```
 
-The database needs some seconds to start. Use one terminal for all commands, because `$demo` has the ID of this container. Docker makes a new volume for it, and uses none of yours. A computer with ARM must emulate `linux/amd64`.
+The database takes several seconds to start. Use one terminal for all commands, because `$demo` has the ID of this container. Docker makes a new volume for it, and uses none of yours. A computer with ARM must emulate `linux/amd64`.
 
 ## License
 

@@ -21,7 +21,7 @@ var (
 	})
 	Restored = add(Message{
 		Code: "MP407", Level: Info,
-		What: "The restore is complete. Postgres repeated the changes to the end above, and stopped cleanly.",
+		What: "The restore is complete. Postgres replayed the WAL up to the end above, and stopped cleanly.",
 		Data: "Changes that did not reach S3 are lost. The image cannot see if there were any.",
 		Next: "Wait for the message MP201. Then remove RESTORE_APPROVAL, because it does not work again.",
 	})
@@ -46,7 +46,7 @@ var (
 	CopyHeld = add(Message{
 		Code: "MP411", Level: Warning,
 		What: "This database is a copy, so its scheduled jobs are off.",
-		Data: "All data is available. The copy has its own place in S3.",
+		Data: "All data is available. The copy has its own backup location in S3.",
 		Next: "If you need a job, run its command yourself. This version cannot turn the jobs of a copy on.",
 	})
 	RestoreStopped = add(Message{
@@ -62,13 +62,13 @@ var (
 	})
 	RestoreWaits = add(Message{
 		Code: "MP414", Level: Warning,
-		What: "One change file is missing in S3, but there are later changes. The image looks again for 2 minutes.",
+		What: "One WAL segment is missing in S3, but there are later changes. The image checks S3 again for 2 minutes.",
 		Data: "The volume and the backups do not change.",
-		Next: "Wait. The missing file can still arrive.",
+		Next: "Wait. The missing segment can still arrive.",
 	})
 	RestoreGap = add(Message{
 		Code: "MP415", Level: Refusal,
-		What: "The image does not restore the database, because a change file is missing in S3 before later changes.",
-		Next: "Do not delete the backups. To accept the loss of all changes after a moment, set RESTORE_TO before the gap.",
+		What: "The image does not restore the database, because a WAL segment is missing in S3 before later changes.",
+		Next: "Do not delete the backups. To accept the loss of all later changes, set RESTORE_TO to a time before the gap.",
 	})
 )

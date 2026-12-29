@@ -4,7 +4,7 @@ Magic Postgres builds on `postgres:19-trixie`. Its startup program configures Po
 
 ## Write-ahead log and checkpoints
 
-PostgreSQL records changes in its write-ahead log (WAL). The backup process sends completed WAL segments to S3.
+PostgreSQL records changes in its write-ahead log (WAL). With backups on, it archives completed WAL segments to S3.
 Magic Postgres creates new databases with 1 MB segments. Smaller segments reduce the amount of data per upload.
 An existing cluster keeps its original segment size.
 
@@ -47,14 +47,14 @@ The image shows warning `MP104` for these, and starts without them:
 | `PGDATA` | Must be a folder inside `/var/lib/postgresql`. |
 | Other commands, for example `bash` | Refused with `MP712`. Use `docker exec`. |
 | The `--user` option of Docker, or `USER` in an image that builds on this one | Refused with `MP210`. The container starts as root, and Postgres itself does not run as root. |
-| Sort order of a new database | By character code. See [Sort order](sort-order.md#a-new-database). |
+| Collation (sort order) of a new database | By character code. See [Sort order](sort-order.md#a-new-database). |
 | PostgreSQL settings | Some have different values, and some are fixed. See [the table](postgres-settings.md#the-settings). |
 
 ## Use a volume of the official image
 
-**Make a copy with `pg_dump` first.** Stop the old container before you start this image.
+**Export the data with `pg_dump` first.** Stop the old container before you start this image.
 
-- **`postgres:19-trixie`:** works, also after a crash. The database keeps its 16 MB change files, and the log shows `MP217`.
+- **`postgres:19-trixie`:** works, also after a crash. The database keeps its 16 MB WAL segments, and the log shows `MP217`.
 - **Other images of version 19, for example Alpine or an older Debian:** the image can refuse with `MP220`. See [An old volume](sort-order.md#an-old-volume).
 - **Other major versions:** refused with `MP203`. The volume does not change. Move the data with `pg_dump`.
 

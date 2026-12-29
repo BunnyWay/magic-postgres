@@ -37,9 +37,9 @@ To see a value in effect, run `show work_mem;`.
 | `ssl` | `off` | `on` | With access from outside | Connections from outside need TLS. | No |
 | `ssl_cert_file` | `server.crt` | `/run/magic-postgres/tls/server.pem` | With access from outside | The image writes your certificate, or its own one, into this file. | No |
 | `ssl_key_file` | `server.key` | `/run/magic-postgres/tls/server.pem` | With access from outside | The key is in the same file as the certificate. | No |
-| `archive_mode` | `off` | `on` | With backups | Backups need each change file (WAL). | No |
-| `archive_command` | Empty | `/usr/local/bin/magic-postgres archive /run/magic-postgres/pgbackrest-archive.json %p` | With backups | Sends the change files to the storage. | No |
-| `archive_timeout` | `0` | `BACKUP_INTERVAL`, by default `30s` | With backups | An idle or slow database also sends its changes. Change `BACKUP_INTERVAL` instead. | No |
+| `archive_mode` | `off` | `on` | With backups | Backups need each segment of the write-ahead log (WAL). | No |
+| `archive_command` | Empty | `/usr/local/bin/magic-postgres archive /run/magic-postgres/pgbackrest-archive.json %p` | With backups | Uploads the WAL segments to S3. | No |
+| `archive_timeout` | `0` | `BACKUP_INTERVAL`, by default `30s` | With backups | After changes, PostgreSQL closes a WAL segment that is not full after this time. The upload follows. Change `BACKUP_INTERVAL` instead. | No |
 | `config_file` | `/var/lib/postgresql/19/docker/postgresql.conf` | `/run/magic-postgres/postgresql.conf` | Always | The image writes this file at each start. It includes the file on the volume. | No |
 | `hba_file` | `/var/lib/postgresql/19/docker/pg_hba.conf` | `/run/magic-postgres/pg_hba.conf` | Always | The image makes the access rules. With access from outside, they contain the addresses of `ALLOWED_IPS`. | No |
 | `ident_file` | `/var/lib/postgresql/19/docker/pg_ident.conf` | `/run/magic-postgres/pg_ident.conf` | Always | It belongs to the access rules of the image. | No |
@@ -49,12 +49,12 @@ To see a value in effect, run `show work_mem;`.
 | `cron.database_name` | `postgres` | `POSTGRES_DB` | Always | pg_cron keeps its jobs in your database. | Yes |
 | `cron.use_background_workers` | `off` | `on` | Always | Jobs run inside PostgreSQL. A connection would need a password. | Yes |
 | `cron.launch_active_jobs` | `on` | `off` | In a copy | The jobs of the original must not run two times. See [Jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). | No |
-| `wal_segment_size` | `16MB` | `1MB` | New database | Larger change files block writes during an upload. | No, fixed at the creation |
-| `wal_buffers` | `4MB` | `1MB` | New database | PostgreSQL calculates it from `shared_buffers`, up to the size of one change file. Your own value can be larger. | Yes |
+| `wal_segment_size` | `16MB` | `1MB` | New database | Larger WAL segments block writes during an upload. | No, fixed at the creation |
+| `wal_buffers` | `4MB` | `1MB` | New database | PostgreSQL calculates it from `shared_buffers`, up to the size of one WAL segment. Your own value can be larger. | Yes |
 | `max_wal_size` | `1GB` | `128MB` | New database, volume of 4 to 100 GB | With 256 MB, the slowest updates needed 2 to 3 times longer on Magic Containers. | Yes |
 | `min_wal_size` | `80MB` | `32MB` | New database, volume of 4 to 100 GB | It is a quarter of `max_wal_size`. | Yes |
-| `max_wal_size` | `1GB` | `64MB` | New database, other volume | `initdb` selects it for change files of 1 MB. | Yes |
-| `min_wal_size` | `80MB` | `5MB` | New database, other volume | `initdb` selects it for change files of 1 MB. | Yes |
+| `max_wal_size` | `1GB` | `64MB` | New database, other volume | `initdb` selects it for WAL segments of 1 MB. | Yes |
+| `min_wal_size` | `80MB` | `5MB` | New database, other volume | `initdb` selects it for WAL segments of 1 MB. | Yes |
 | `lc_messages` | `en_US.utf8` | `C.UTF-8` | New database | The image creates each database with the locale `C.UTF-8`, and not with the one of the system. | Yes |
 | `lc_monetary` | `en_US.utf8` | `C.UTF-8` | New database | As `lc_messages`. | Yes |
 | `lc_numeric` | `en_US.utf8` | `C.UTF-8` | New database | As `lc_messages`. | Yes |
@@ -80,7 +80,7 @@ The page leaves out values that PostgreSQL only calculates and nobody can set, f
 - **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
 - **In a copy:** in a database that came from `RESTORE_FROM`.
 - **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.
-- **On a newer timeline:** each restore starts a new timeline in the change files. If the next restore uses a backup from before it, `recovery_target_timeline` has the number of the newer timeline.
+- **On a newer timeline:** each restore starts a new timeline in the WAL. If the next restore uses a backup from before it, `recovery_target_timeline` has the number of the newer timeline.
 - **New database:** this image created it. A restore keeps these values of the original. A volume of the official Docker image keeps its values too: see [Use a volume of the official image](magic-containers-optimizations.md#use-a-volume-of-the-official-image).
 
 During a start or a restore, the image runs PostgreSQL for a short time with other values. No client can connect then, and this page does not list them.

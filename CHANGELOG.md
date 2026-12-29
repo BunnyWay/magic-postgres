@@ -14,6 +14,9 @@ Clients with `sslmode=verify-full` need a trusted certificate for the public add
 - **Port 80 for your web app.** Set `TLS_AUTO_CERTIFICATE=off` to stop automatic certificate requests and renewals.
   PostgreSQL uses your certificate or a self-signed one. The automatic certificate stays on the volume.
   External connections still require TLS. The Magic Containers test is pending.
+- **Standard PostgreSQL terms** in the guides and the `MP` messages, for example "WAL segment" and "collation".
+  Some detail lines in the log still say `change file` and `sort order`.
+  The `message` field of webhook events has the new texts. The codes, event names and facts stay the same.
 
 ## 19.0-v2
 
@@ -23,9 +26,9 @@ See [its README](https://github.com/BunnyWay/magic-postgres/blob/f166a9fb0cebf3e
 
 Do these steps in this order. A change of the volume, of a setting, or of the image starts a new container.
 
-1. **Look at the volume before you change anything.** With `MP206` in the log, the database is only in the container, and each new container deletes it. You need a complete copy first: read [the rules](docs/magic-containers.md#copy-a-database-without-a-volume-mp206). The path of [the volume](docs/magic-containers.md#the-volume) must be `/var/lib/postgresql`. With a volume in a different folder, `19.0-v1` can start without it, and `MP206` does not name the folder.
+1. **Check the volume before you change anything.** With `MP206` in the log, the database is only in the container, and each new container deletes it. You need a complete copy first: read [the rules](docs/magic-containers.md#copy-a-database-without-a-volume-mp206). The path of [the volume](docs/magic-containers.md#the-volume) must be `/var/lib/postgresql`. With a volume in a different folder, `19.0-v1` can start without it, and `MP206` does not name the folder.
 2. **An app with the public port 5432 and without `ALLOWED_IPS` opens.** In `19.0-v1`, it was closed. After the update, everybody with the password can connect. Before the update, do one of these:
-   - **Set [your list](docs/firewall-allowed-ips.md#restrict-the-access).** The containers of the app then need TLS: add `sslmode=require` to their connection text. Only the new image shows the text about the list with `MP605`, so look for it after the update.
+   - **Set [your list](docs/firewall-allowed-ips.md#restrict-the-access).** The containers of the app then need TLS: add `sslmode=require` to their connection string. Only the new image shows the instructions for the list with `MP605`, so read them after the update.
    - **Remove the port.** The database then has no TLS after the next new container. Change [each client that requires it](docs/firewall-allowed-ips.md#clients-without-tls). The log of `19.0-v1` can show `sslmode=require` also for a closed app.
 
    If you want the open app, its containers need `sslmode=require` too.
