@@ -25,8 +25,7 @@ type Candidate struct {
 	Max int64
 }
 
-// Candidates are the present value, the careful start, and the limit of the
-// profiles.
+// Candidates are the max_wal_size values in the local comparison.
 var Candidates = []Candidate{{"64MB", 0}, {"256MB", 256 << 20}, {"1GB", 1 << 30}}
 
 func (c Candidate) args() []string {

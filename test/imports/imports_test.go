@@ -40,10 +40,9 @@ var permitted = map[string][]string{
 		"internal/control", "internal/message", "internal/operations", "internal/restore", "internal/server",
 		"internal/settings", "internal/start", "internal/tlsconfig", "internal/tuning",
 	},
-	"internal/tlsconfig":         nil,
-	"internal/tuning":            nil,
-	"internal/tuning/capture":    {"internal/tuning"},
-	"internal/tuning/cmd/tuning": {"internal/tuning", "internal/tuning/capture"},
+	"internal/tlsconfig":      nil,
+	"internal/tuning":         nil,
+	"internal/tuning/capture": {"internal/tuning"},
 }
 
 // TestImports ignores build constraints, so a file for a different system

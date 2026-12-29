@@ -49,7 +49,7 @@ Each part has one responsibility:
 | `internal/restore` | Brings a database back to an empty volume: the approval, the plan, the replay, and the proof of the result |
 | `internal/collation` | Finds text indexes that can have the wrong order. It changes nothing. |
 | `internal/server` | Runs the Postgres programs, and has their options. Only the replay of `internal/restore` starts Postgres on its own. |
-| `internal/tuning` | The limits for the change files of a new database. **Not active in the image:** the profiles for CPU and memory, and the tools in `capture` and `cmd`. See its [README](internal/tuning/README.md). |
+| [`internal/tuning`](internal/tuning/README.md) | Sets WAL limits for new databases. The benchmarks use `capture` to read PostgreSQL settings and resource limits. |
 | `internal/access` | Passwords, and who can connect |
 | `internal/tlsconfig` | Certificates, keys, and allowed networks. The only part that makes and stores certificates. |
 | `internal/acmecert` | Requests to an ACME authority: when, for which names, and the account key. See its [README](internal/acmecert/README.md). |

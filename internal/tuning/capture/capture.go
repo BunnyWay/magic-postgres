@@ -8,7 +8,6 @@ import (
 	"context"
 	"io/fs"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,24 +42,6 @@ type Snapshot struct {
 	Settings     []Setting `json:"settings"`
 	// Missing are names that this Postgres does not have.
 	Missing []string `json:"missing"`
-}
-
-// Difference is a recommendation that the database does not use.
-type Difference struct {
-	Name        string `json:"name"`
-	Recommended string `json:"recommended"`
-	Effective   string `json:"effective"`
-	Source      string `json:"source"`
-}
-
-// Evidence compares a snapshot with a profile.
-type Evidence struct {
-	Snapshot    Snapshot       `json:"snapshot"`
-	Profile     tuning.Profile `json:"profile"`
-	Differences []Difference   `json:"differences"`
-	Unsafe      []string       `json:"unsafe"`
-	// Timings is always "not measured": this tool measures no speed.
-	Timings string `json:"timings"`
 }
 
 // names are all settings in a snapshot. Never add one that can have a secret.
@@ -147,63 +128,4 @@ func (s Snapshot) Unsafe() []string {
 		}
 	}
 	return unsafe
-}
-
-// Differences lists the recommendations that the database does not use.
-func (s Snapshot) Differences(p tuning.Profile) []Difference {
-	different := []Difference{}
-	for _, want := range p.Settings {
-		got, ok := s.find(want.Name)
-		n, known := got.amount()
-		if known && n == want.Value {
-			continue
-		}
-		d := Difference{Name: want.Name, Recommended: want.Text(), Effective: "unknown", Source: got.Source}
-		if known {
-			d.Effective = tuning.Setting{Value: n, Bytes: want.Bytes}.Text()
-		} else if ok {
-			d.Effective = got.Value + got.Unit
-		}
-		different = append(different, d)
-	}
-	return different
-}
-
-// amount calculates the value without its unit. Postgres has units such as
-// "8kB".
-func (s Setting) amount() (int64, bool) {
-	n, err := strconv.ParseInt(s.Value, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	if s.Unit == "" || n < 0 {
-		return n, true
-	}
-	letters := strings.TrimLeft(s.Unit, "0123456789")
-	size, ok := map[string]int64{"B": 1, "kB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}[letters]
-	if !ok {
-		return 0, false
-	}
-	if count := strings.TrimSuffix(s.Unit, letters); count != "" {
-		pages, err := strconv.ParseInt(count, 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		size *= pages
-	}
-	return n * size, true
-}
-
-// NewEvidence compares a snapshot with the profile for a budget. The quota and
-// the size of the change files come from the snapshot.
-func NewEvidence(s Snapshot, in tuning.Input) (Evidence, error) {
-	in.Quota = s.Limits
-	if x, ok := s.find("wal_segment_size"); ok {
-		in.Segment, _ = x.amount()
-	}
-	p, err := tuning.Resolve(in)
-	if err != nil {
-		return Evidence{}, err
-	}
-	return Evidence{Snapshot: s, Profile: p, Differences: s.Differences(p), Unsafe: s.Unsafe(), Timings: "not measured"}, nil
 }
