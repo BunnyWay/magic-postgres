@@ -61,7 +61,7 @@ func TestImageLabels(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"title":       "Magic Postgres",
-		"description": "PostgreSQL 19 for Magic Containers, tested. Not an official bunny.net project now. Issues welcome.",
+		"description": "Tested Postgres 19 for Magic Containers, ready to use. Unofficial bunny.net project. Issues welcome.",
 		"source":      "https://github.com/BunnyWay/magic-postgres",
 		"licenses":    "MIT",
 	} {

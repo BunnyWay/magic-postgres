@@ -48,7 +48,7 @@ ENV POSTGRES_USER=postgres \
 # Settings: end
 # The platform shows these labels. The description is also the short text on Docker Hub.
 LABEL org.opencontainers.image.title="Magic Postgres" \
-      org.opencontainers.image.description="PostgreSQL 19 for Magic Containers, tested. Not an official bunny.net project now. Issues welcome." \
+      org.opencontainers.image.description="Tested Postgres 19 for Magic Containers, ready to use. Unofficial bunny.net project. Issues welcome." \
       org.opencontainers.image.source="https://github.com/BunnyWay/magic-postgres" \
       org.opencontainers.image.licenses="MIT"
 # tini removes processes that lost their parent.

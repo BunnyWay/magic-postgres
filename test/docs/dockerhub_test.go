@@ -34,7 +34,7 @@ func TestReadmeForDockerHub(t *testing.T) {
 		t.Errorf("the settings tables are old: run `make generate` (%v)", err)
 	}
 	status, _, _ := strings.Cut(strings.TrimPrefix(page, "# Magic Postgres\n\n"), "\n\n")
-	for _, part := range []string{"not an official bunny.net project at the moment", "tested", "you can use it"} {
+	for _, part := range []string{"We maintain Magic Postgres", "tested", "ready to use", "unofficial bunny.net project"} {
 		if !strings.Contains(status, part) {
 			t.Errorf("the page does not start with the status %q: %s", part, status)
 		}
@@ -109,7 +109,7 @@ func TestDockerHubShortText(t *testing.T) {
 		t.Fatalf("the Dockerfile has %d descriptions", len(found))
 	}
 	short := found[0][1]
-	if len(short) > shortLimit || !strings.Contains(short, "tested. Not an official bunny.net project now. Issues welcome.") || forbidden(short) != nil {
+	if len(short) > shortLimit || !strings.HasPrefix(short, "Tested ") || !strings.Contains(short, "ready to use. Unofficial bunny.net project. Issues welcome.") || forbidden(short) != nil {
 		t.Errorf("the short text is too long, has no status, or has a forbidden text: %s", short)
 	}
 }
