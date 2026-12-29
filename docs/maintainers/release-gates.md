@@ -11,6 +11,11 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 5. **Gates for advertised features.** For operator-approved new-volume recovery, prove the actual product flow, same approval retry and later reuse refusal, and explicit clone source/destination isolation. Keep it gated while ownership safety cannot be established; do not advertise unattended new-volume takeover. External access requires trusted TLS, actual client-IP allowlist proof (including a denied client), and no plaintext. Automated ACME issuance and renewal need their own live evidence, and the guide names the authority of each proof. The image accepts the terms of the authority without a setting, and the guide must say so. Webhooks need live delivery and safe logs. The image deletes old backups by default, after 14 days. Tests on real Bunny Storage must show that the oldest and the newest kept moment restore after a deletion and after an interruption. The guide names each case that only local tests cover. A one-minute crash-loss claim requires a passing live crash test under its stated conditions. Missing evidence cannot silently turn a claim into a pass.
 6. **Release decision.** Record the decision, operating limits, rollback digest, and recovery and upgrade paths. Require evidence for each release check. Verify certificate renewal with the short test authority case. Name the authority in the results.
 
+### Live record
+
+From v3, [record the results](publishing.md#record-the-live-results) in `docs/maintainers/live-TAG.tsv` on `main`.
+Use the release tag for `TAG`. Each required run needs one pass and cleanup proof for the candidate commit and digest.
+
 ### Long tests on main
 
 From v3, the release checks exclude live runs with an estimated duration over 120 minutes.

@@ -340,3 +340,56 @@ func (c Config) Record(runs []*Run, key, result string, values []Measured, evide
 	}
 	return c.add(runs, a)
 }
+
+// Evidence combines the release runs from all roots. Each run needs one source.
+// A root orders its own retries. There is no such order between roots.
+func (c Config) Evidence(runs []*Run, roots []string) (string, error) {
+	results := map[string]*Attempt{}
+	for _, root := range roots {
+		c.Root = root
+		if err := c.Check(); err != nil {
+			return "", err
+		}
+		report, err := c.Table(runs)
+		if err != nil {
+			return "", err
+		}
+		if len(report.Left) > 0 {
+			return "", errors.New("a live attempt has no proof of cleanup")
+		}
+		for _, row := range report.Rows {
+			a := row.Last
+			if a == nil {
+				continue
+			}
+			if results[a.Key] != nil {
+				return "", fmt.Errorf("%s has results in two roots", a.Key)
+			}
+			if a.Commit != c.Commit {
+				return "", fmt.Errorf("%s has a different commit", a.Key)
+			}
+			if a.Result != passed || len(row.Failed) > 0 {
+				return "", fmt.Errorf("%s did not pass in all required regions", a.Key)
+			}
+			// Table checks the contents of the file. Require the exact file of this run.
+			files, err := a.find(row.Run.File)
+			if err != nil || len(files) != 1 || files[0] != a.Evidence {
+				return "", fmt.Errorf("%s needs one evidence file from its tool", a.Key)
+			}
+			if a.Gone != "evidence" && a.Gone != "cleanup" {
+				return "", fmt.Errorf("%s has an unknown proof of cleanup", a.Key)
+			}
+			results[a.Key] = a
+		}
+	}
+	var b strings.Builder
+	b.WriteString("run\tcommit\tdigest\tresult\tgone\n")
+	for _, r := range runs {
+		a := results[r.Key]
+		if a == nil {
+			return "", fmt.Errorf("%s has no result for this image", r.Key)
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\n", a.Key, a.Commit, digest(a.Image), a.Result, a.Gone)
+	}
+	return b.String(), nil
+}

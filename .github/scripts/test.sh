@@ -27,6 +27,11 @@ case "$*" in
   "api --method GET repos/BunnyWay/magic-postgres/git/ref/heads/release/v1") [[ $RELEASE != missing ]] && printf "%s" "$RELEASE" ;;
   "api --method GET repos/BunnyWay/magic-postgres/compare/$COMMIT...$RELEASE_NEXT") [[ $RELEASE_COMPARE != fails ]] && printf "%s" "$RELEASE_COMPARE" ;;
   "api --method GET repos/BunnyWay/magic-postgres/commits/$COMMIT/statuses?per_page=100") cat "$STATUSES"; [[ $STATUSES_FAIL == no ]] ;;
+  "api --method GET repos/BunnyWay/magic-postgres/contents/docs/maintainers/live-$TAG.tsv?ref=refs/heads/main")
+    [[ $LIVE != missing ]] || exit 9
+    path=docs/maintainers/live-$TAG.tsv
+    jq -n --arg url "https://api.github.com/${4%main}$LIVE_REF" --arg path "$path" --arg content "$(printf "%s\n" "$LIVE" | base64)" \
+      "{type: \"file\", path: \$path, url: \$url, encoding: \"base64\", content: \$content}" ;;
   *"/git/"* | *"/compare/"* | *"/commits/"*) exit 9 ;;
   "api repos/BunnyWay/magic-postgres") [[ $REPOSITORY_ANSWER != none ]] && printf "%s" "$REPOSITORY_ANSWER" ;;
   *) exit 9 ;;
@@ -111,9 +116,9 @@ compare() { # status, ahead, behind, merge base, newest commit of the branch
     "$sha" "${5:-$next}" "$1" "$2" "$3" "$sha" "$4"
 }
 ahead=$(compare ahead 2 0 "$sha")
-status() { # ID, state, context, commit
-  printf '{"id":%s,"state":"%s","context":"%s","url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
-    "$1" "$2" "${3:-full-suite}" "${4:-$sha}"
+status() { # ID, state, context, commit, author ID
+  printf '{"id":%s,"state":"%s","context":"%s","creator":{"login":"bogdan-at-bunny","id":%s},"url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
+    "$1" "$2" "${3:-full-suite}" "${5:-185778277}" "${4:-$sha}"
 }
 green=$(status 5 success)
 echo "[$(status 6 failure),$green]" >"$work/red"
@@ -186,6 +191,12 @@ good=(
 digest=sha256:$(repeat c 64)
 wrong=sha256:$(repeat d 64)
 listed=$(images "$other_tag" "c $candidate")
+
+# The release needs one pass for each short run, including the previous image check.
+record=$(jq -sr --arg sha "$sha" --arg digest "$digest" '
+  ["run","commit","digest","result","gone"], (.[] | .name as $test | .runs[] | select(.minutes <= 120)
+    | [$test+"/"+.name,$sha,$digest,"pass","evidence"]) | @tsv' ../../test/platform/live/tests/*.json)
+good+=("LIVE=$record" LIVE_REF=main)
 
 failures=0
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
@@ -339,6 +350,20 @@ candidate_tags() { # script
   both_lists "$script" "$candidate" "$listed" TAG=19.0-v1.rc2
 }
 
+live_results() {
+  local script=$1 row=${record#*$'\n'} unclear="live record is not clear"
+  accepts "$script: cleanup command" "$script" "LIVE=${record/evidence/cleanup}"
+  refuses "$script: no record" "does not show the live record" "$script" LIVE=missing
+  refuses "$script: other branch" "live record is not from main" "$script" LIVE_REF=other
+  refuses "$script: missing run" "live run is missing" "$script" "LIVE=${record%$'\n'*}"
+  refuses "$script: duplicate run" "$unclear" "$script" "LIVE=$record"$'\n'"${row%%$'\n'*}"
+  refuses "$script: other run" "$unclear" "$script" "LIVE=${record/basic\/guard/basic\/other}"
+  refuses "$script: other commit" "live result is for a different commit" "$script" "LIVE=${record/$sha/$other}"
+  refuses "$script: other digest" "live result is for a different digest" "$script" "LIVE=${record/$digest/$wrong}"
+  refuses "$script: failed" "live run did not pass" "$script" "LIVE=${record/$'\tpass\t'/$'\tfail\t'}"
+  refuses "$script: no cleanup" "cleanup" "$script" "LIVE=${record/evidence/unknown}"
+}
+
 # Both jobs refuse a wrong input, a wrong number, and each digest that is not the last candidate in the lists.
 release_tags() { # script
   local script=$1 tag last="not the last candidate"
@@ -464,6 +489,11 @@ live_state() { # script
 
   SUITE_NOW="[$(status 7 failure other/check),$green,$(status 4 failure)]" accepts "$script: green after a failure" "$script" X=
   SUITE_NOW='[]' refuses "$script: no status" "$none" "$script" X=
+  local untrusted="author of the full suite is not trusted"
+  SUITE_NOW="[$(status 6 success '' '' 42),$green]" refuses "$script: new author after green" "$untrusted" "$script"
+  SUITE_NOW="[${green/bogdan-at-bunny/other}]" refuses "$script: other login" "$untrusted" "$script"
+  SUITE_NOW="[${green/creator/other}]" refuses "$script: no author" "about the full suite is not clear" "$script"
+  SUITE_NOW="[$(status 5 success '' "$other")]" refuses "$script: wrong commit" "status is for a different commit" "$script"
   # Only the exact name counts.
   for answer in other/full-suite full-suite-2 Full-Suite; do
     SUITE_NOW="[$(status 5 success "$answer")]" refuses "$script: only the status '$answer'" "$none" "$script" X=
@@ -474,7 +504,7 @@ live_state() { # script
   done
   refuses "$script: the statuses fail" "does not show the statuses" "$script" STATUSES_FAIL=yes
   for answer in "" "[" null "{}" "$green" "[$green][$green]" '{"message":"Not Found"}' "[null]" "[$green,$green]" "[$green,$(status 6 failure)]" \
-    "[$(status 5 SUCCESS)]" "[$(status 5 '')]" "[$(status '"5"' success)]" "[$(status 5 success '' "$other")]" "[${green/success/::notice::}]" \
+    "[$(status 5 SUCCESS)]" "[$(status 5 '')]" "[$(status '"5"' success)]" "[${green/success/::notice::}]" \
     "[${green/\"context\"/\"name\"}]" "[${green/\"state\"/\"name\"}]"; do
     SUITE_NOW=$answer refuses "$script: status answer '$answer'" "about the full suite is not clear" "$script" X=
     if grep -qF '::notice::' "$work/log"; then fail "$script: printed an answer"; fi
@@ -633,6 +663,7 @@ digest=$digest" ]] || fail "wrong result"
     starts release-check
     only_public_repository release-check
     live_state release-check
+    live_results release-check
     release_history release-check "$second" TAG=19.0-v2
     release_tags release-check
     bad_facts release-check
@@ -654,6 +685,7 @@ digest=$digest" ]] || fail "wrong result"
     starts release-tag
     only_public_repository release-tag
     live_state release-tag
+    live_results release-tag
     release_history release-tag "$second" TAG=19.0-v2
     release_tags release-tag
     refuses "release: wrong login" "refuses the login" release-tag LOGIN_FAILS=yes
@@ -667,8 +699,9 @@ $create $remote:$release $remote@$digest
 $look $remote:$release
 $create $remote:19 $remote@$digest
 $look $remote:19" ]] || fail "the release does more than two tags, or in a different order"
-    [[ $(grep -B1 "^docker buildx imagetools create .*$release" "$work/calls" | head -1) == *"/commits/$sha/statuses?per_page=100" ]] \
-      || fail "the full suite is not the last check before the tag"
+    [[ $(grep -B2 "^docker buildx imagetools create .*$release" "$work/calls" | head -2) == "gh api --method GET repos/BunnyWay/magic-postgres/contents/docs/maintainers/live-$release.tsv?ref=refs/heads/main
+gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page=100" ]] \
+      || fail "the live record and full suite are not the last checks before the tag"
     no_leak "release"
     HAS="19 $wrong" accepts "the moving tag moves" release-tag "$second" TAG=19.0-v2
     [[ $(cat "$work/calls.registry/19") == "$digest" ]] || fail "the moving tag did not move"
