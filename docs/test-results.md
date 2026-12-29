@@ -132,6 +132,10 @@ In normal operation in the earlier run, 95% of the updates needed less than 0.2 
 
 Load data outside of busy hours. In your app, set a timeout of 30 seconds or more for writes.
 
+### Security reports
+
+The project lists no private address for security reports. Keep sensitive information out of public issues.
+
 ## Not tested
 
 These can work. Do not depend on them before your own test.

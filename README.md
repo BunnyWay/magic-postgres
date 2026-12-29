@@ -174,7 +174,8 @@ The [changelog](CHANGELOG.md) has the differences between the releases, and what
 
 - **One instance.** Magic Postgres runs one instance per volume, without replicas or automatic failover.
 - **Persistent storage.** Mount a [volume](docs/magic-containers.md#the-volume) at `/var/lib/postgresql`. Without it, a new container loses the database.
-- **Recovery.** Enable Bunny Storage backups before you need them. You [approve each restore](docs/restore.md#a-lost-volume-restore_approval). [Recent writes](docs/restore.md#what-you-can-lose) can be lost.
+- **Recovery.** Without backups, you lose the database if you lose the volume. [Approve each restore](docs/restore.md#a-lost-volume-restore_approval) and check [which writes you can lose](docs/restore.md#what-you-can-lose).
+- **Backup retention.** [Automatic deletion stops](docs/backups.md#when-old-backups-stay-mp318) above 100 GB of backups. Storage costs can increase.
 - **Major upgrades.** [Export and import your data](docs/magic-containers-optimizations.md#use-a-volume-of-the-official-image) to change PostgreSQL major versions.
 
 See the full [design choices](docs/test-results.md#design-choices) and [operating limits](docs/test-results.md#operating-limits).
