@@ -836,3 +836,17 @@ func TestSource(t *testing.T) {
 		t.Errorf("a different product: got %v", err)
 	}
 }
+
+func TestReleaseDuration(t *testing.T) {
+	short := &Run{Key: "small", Minutes: 120}
+	long := &Run{Key: "large", Minutes: 121, Needs: []string{"small"}}
+	runs := []*Run{short, long}
+	var c Config
+	if got, err := c.Round(runs); err != nil || !slices.Equal(got, runs[:1]) {
+		t.Fatalf("release: %v, %v", got, err)
+	}
+	c.Only = []string{long.Key}
+	if got, err := c.Round(runs); err != nil || !slices.Equal(got, runs) {
+		t.Fatalf("long run: %v, %v", got, err)
+	}
+}
