@@ -16,7 +16,7 @@ need_public_repository
 need_release_tags
 
 # From here, a failure says nothing about the image.
-readonly READY="The image has both tags, and is ready. Only the page on Docker Hub is not."
+readonly READY="The image has both tags. The page on Docker Hub is not ready."
 
 texts=$(bash "$(dirname "${BASH_SOURCE[0]}")/page-text.sh") || refuse "$READY The commit has no correct text for it."
 

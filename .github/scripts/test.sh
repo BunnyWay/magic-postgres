@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # The groups do not depend on each other, so they run at the same time.
 if [[ $# == 0 ]]; then
-  printf '%s\n' release-tag release-page release-check publish authorize verify build check workflows | xargs -P 4 -n 1 bash ./test.sh || exit 1
+  printf '%s\n' release-tag release-page release-check release-github publish authorize verify build check workflows | xargs -P 4 -n 1 bash ./test.sh || exit 1
   echo "The release scripts and workflows are correct."
   exit
 fi
@@ -32,6 +32,16 @@ case "$*" in
     path=docs/maintainers/live-$TAG.tsv
     jq -n --arg url "https://api.github.com/${4%main}$LIVE_REF" --arg path "$path" --arg content "$(printf "%s\n" "$LIVE" | base64)" \
       "{type: \"file\", path: \$path, url: \$url, encoding: \"base64\", content: \$content}" ;;
+  "api --method GET repos/BunnyWay/magic-postgres/git/matching-refs/tags/$TAG")
+    if [[ -f $HOME/ref ]]; then cat "$HOME/ref"; else echo "[]"; fi ;;
+  "api --paginate repos/BunnyWay/magic-postgres/releases?per_page=100")
+    if [[ -f $HOME/releases ]]; then cat "$HOME/releases"; else echo "[]"; fi ;;
+  "api --method POST repos/BunnyWay/magic-postgres/git/refs -f ref=refs/tags/$TAG -f sha=$COMMIT")
+    [[ ! -e $HOME/ref ]] || exit 9
+    echo "[{\"ref\":\"refs/tags/$TAG\",\"object\":{\"type\":\"commit\",\"sha\":\"$COMMIT\"}}]" >"$HOME/ref" ;;
+  "api --method POST repos/BunnyWay/magic-postgres/releases -f tag_name=$TAG -f target_commitish=$COMMIT -f name=$TAG -F body=@-")
+    [[ -e $HOME/ref && ! -e $HOME/releases ]] || exit 9
+    jq -Rs --arg tag "$TAG" "[{tag_name: \$tag, body: ., draft: false, prerelease: false, assets: []}]" >"$HOME/releases" ;;
   *"/git/"* | *"/compare/"* | *"/commits/"*) exit 9 ;;
   "api repos/BunnyWay/magic-postgres") [[ $REPOSITORY_ANSWER != none ]] && printf "%s" "$REPOSITORY_ANSWER" ;;
   *) exit 9 ;;
@@ -69,7 +79,13 @@ case "${*: -1}" in
     cat "${file#@}" >"$CALLS.page" ;;
   *) exit 9 ;;
 esac'
-stand_in git '[[ "$*" == "-C $SOURCE rev-parse HEAD" ]] && echo "$SOURCE_COMMIT"'
+stand_in git '
+case "$*" in
+  "-C $SOURCE rev-parse HEAD") echo "$SOURCE_COMMIT" ;;
+  "show $GITHUB_SHA:docs/maintainers/live-$TAG.tsv") echo "${PINNED-$LIVE}" ;;
+  "show $GITHUB_SHA:docs/maintainers/release-gates.md") echo "$GATES" ;;
+  *) exit 9 ;;
+esac'
 stand_in go '[[ "$*" != "$GO_FAILS" ]] || { echo "go failed"; exit 1; }'
 stand_in docker '
 [[ $1 != "$MAIN_MOVES_AT" ]] || cp "$MOVED" "$MAIN"
@@ -176,6 +192,23 @@ candidate=19.0-v1.rc1 release=19.0-v1
 source_files() { # folder, tag of a different release
   mkdir -p "$1"
   cp ../../Dockerfile "$1"
+  cat >"$1/CHANGELOG.md" <<END
+## ${2-$release}
+
+### Before you update from the last release
+
+Check [TLS](docs/outside.md) first.
+
+### Changes
+
+Other changes.
+
+## 18.0-v1
+
+### Before you update from an older release
+
+Old steps.
+END
   sed -E "s/[0-9]+\.[0-9]+-v[0-9]+/${2-$release}/g" ../../README.md >"$1/README.md"
 }
 source_files "$work/source"
@@ -213,7 +246,18 @@ listed=$(images "$other_tag" "c $candidate")
 record=$(jq -sr --arg sha "$sha" --arg digest "$digest" '
   ["run","commit","digest","result","gone"], (.[] | .name as $test | .runs[] | select(.minutes <= 120)
     | [$test+"/"+.name,$sha,$digest,"pass","evidence"]) | @tsv' ../../test/platform/live/tests/*.json)
-good+=("LIVE=$record" LIVE_REF=main)
+url=https://github.com/BunnyWay/magic-postgres
+gates="## Evidence of the candidate
+
+| Value | Candidate |
+|---|---|
+| Commit | \`$sha\` |
+| Digest | \`$digest\` |
+| GitHub run | [42]($url/actions/runs/42) |
+| Skipped tests | TestOptional needs a server. |
+| Long tests without results | soak/24h, production-renewal |
+| Known limits | Renewal uses a test authority. |"
+good+=("LIVE=$record" LIVE_REF=main "GATES=$gates")
 
 failures=0
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
@@ -246,7 +290,7 @@ refuses() { # name, message, script, changes
   # Only builtins: this runs for each case, and a new process is slow.
   [[ $(<"$work/log") == *"$message"* ]] || { fail "$name: wrong reason"; cat "$work/log"; }
   calls=$'\n'$(<"$work/calls")
-  if [[ $calls == *$'\n'"docker push"* || $calls == *$'\n'"docker buildx imagetools create"* || $calls == *" -X PATCH "* ]]; then fail "$name: pushed"; fi
+  if [[ $calls == *$'\n'"docker push"* || $calls == *$'\n'"docker buildx imagetools create"* || $calls == *" -X PATCH "* || $calls == *"gh api --method POST "* ]]; then fail "$name: pushed"; fi
   [[ ! -s $work/output && ! -s $work/summary ]] || fail "$name: wrote a result"
   no_leak "$name"
 }
@@ -370,6 +414,7 @@ candidate_tags() { # script
 live_results() {
   local script=$1 row=${record#*$'\n'} unclear="live record is not clear"
   accepts "$script: cleanup command" "$script" "LIVE=${record/evidence/cleanup}"
+  refuses "$script: changed record" "differs from" "$script" "PINNED=${record/evidence/cleanup}"
   refuses "$script: no record" "does not show the live record" "$script" LIVE=missing
   refuses "$script: other branch" "live record is not from main" "$script" LIVE_REF=other
   refuses "$script: missing run" "live run is missing" "$script" "LIVE=${record%$'\n'*}"
@@ -774,6 +819,51 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     HAS="$release $digest" refuses "no moving tag" "does not have the digest" release-verify
     ;;
 
+  release-github)
+    refuses "notes: no limits" "one value for Known limits" release-check "GATES=${gates%| Known limits*}"
+    refuses "notes: wrong candidate" "does not identify this image" release-check "GATES=${gates/$digest/$wrong}"
+    refuses "notes: wrong run" "run link" release-check "GATES=${gates/runs\/42/runs\/43}"
+    sed -i 's/^## 19.0-v1$/## 19.0-v2/' "$work/source/CHANGELOG.md"
+    refuses "notes: no upgrade" "needs upgrade steps" release-check
+    source_files "$work/source"
+    accepts "prepare notes" release-check
+    notes="$(<"$work/output")"
+    [[ $notes == notes=?* ]] || fail "Check supplies no notes"
+    HAS="$release $digest"$'\n'"19 $digest"
+    good+=("NOTES=${notes#notes=}" DOCKERHUB_USERNAME= DOCKERHUB_TOKEN=)
+    refuses "GitHub: no notes" "did not supply" release-github NOTES=
+    refuses "GitHub: missing record" "does not show the live record" release-github LIVE=missing
+    refuses "GitHub: different record" "differs from" release-github "PINNED=${record/evidence/cleanup}"
+    SUITE_NOW='[]' refuses "GitHub: no suite" "$none" release-github
+    HAS="$release $wrong"$'\n'"19 $digest" refuses "GitHub: failed verification" "does not have the digest" release-github
+    echo "[{\"ref\":\"refs/tags/$release\",\"object\":{\"type\":\"commit\",\"sha\":\"$scripts_sha\"}}]" >"$work/ref"
+    for script in release-check release-github; do
+      refuses "$script: conflicting tag" "free Git tag" "$script"
+    done
+    rm "$work/ref"
+    echo '[{}]' >"$work/releases"
+    refuses "GitHub: unclear release list" "clear release state" release-github
+    rm "$work/releases"
+
+    accepts "publish GitHub Release" release-github
+    [[ $(grep -c 'gh api --method POST' "$work/calls") == 2 ]] || fail "GitHub: expected one tag and one release"
+    body=$(jq -r '.[0].body' "$work/releases")
+    for part in "[\`bunnyway/magic-postgres:$release\`](https://hub.docker.com/r/bunnyway/magic-postgres/tags?name=$release)" \
+      "$digest" "$rows" "Check [TLS]($url/blob/$sha/docs/outside.md) first." "$url/actions/runs/42" "$url/actions/runs/7" \
+      "## Local results" "full suite passes" "$url/commit/$sha" "## Platform results" "required runs pass" \
+      "$url/blob/$scripts_sha/docs/maintainers/live-$release.tsv" "$url/blob/$scripts_sha/docs/maintainers/release-gates.md" \
+      "TestOptional" "soak/24h" "production-renewal" "Renewal uses a test authority."; do
+      [[ $body == *"$part"* ]] || fail "GitHub: no $part"
+    done
+    [[ $body != *"Old steps"* && $body != *"Other changes"* ]] || fail "GitHub: the notes include unrelated text"
+    no_leak "GitHub"
+    accepts "repeat GitHub Release" release-github GITHUB_RUN_ID=8
+    if grep -q 'gh api --method POST' "$work/calls"; then fail "GitHub: writes again"; fi
+    rm "$work/releases"
+    accepts "resume after the Git tag" release-github
+    [[ $(grep -c 'gh api --method POST' "$work/calls") == 1 && -s $work/releases ]] || fail "GitHub: cannot resume"
+    ;;
+
   release-page) # The page changes only after both tags have the correct digest.
     tags="does not have the digest" both="$release $digest"$'\n'"19 $digest"
     refuses "page: no tags" "$tags" release-page
@@ -791,7 +881,7 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     refuses "page: source of a different commit" "source is from a different commit" release-page "SOURCE_COMMIT=$scripts_sha"
 
     # Each failure of the page is visible, and says that the image is ready.
-    ready="The image has both tags, and is ready. Only the page on Docker Hub is not."
+    ready="The image has both tags. The page on Docker Hub is not ready."
     bad_texts release-page "$ready The commit has no correct text for it."
     refuses "page: no session" "$ready Docker Hub does not accept the token" release-page HUB_FAILS=session
     page_fails() { # name, message, change
@@ -899,7 +989,10 @@ release.yml: docker-hub: .github/scripts/release-page.sh" ]] || fail "a differen
     if grep -nHE 'secrets|DOCKERHUB' ./*.yml | grep -vE ':[0-9]+:#|:          (DOCKERHUB_(USERNAME|TOKEN)): \$\{\{ secrets\.\1 \}\}$'; then fail "a secret has a different name or a different place"; fi
     [[ $(cat ./*.yml | grep -c 'secrets\.') == 8 && $(cat ./*.yml | grep -c 'environment:') == 4 ]] || fail "not exactly four steps with the two secrets"
     forbid "a workflow uses the packages of GitHub" 'packages:|ghcr'
-    forbid "a workflow has a right to write" ': *write|write-all'
+    [[ $(awk '
+      /^  [a-zA-Z0-9_-]+:/ {job = $1}
+      /:[[:space:]]*["\047]?write|write-all/ {print FILENAME, job, $0}' ./*.yml) == \
+      "./release.yml github-release:       contents: write" ]] || fail "only GitHub Release can write contents"
     forbid "a trigger runs foreign code with rights" 'pull_request_target|workflow_run|repository_dispatch|issue_comment'
     forbid "a workflow runs on a private runner" 'self-hosted'
     # In a public repository, others can download an artifact, and a pull request can read a cache.
@@ -915,14 +1008,14 @@ release.yml: docker-hub: .github/scripts/release-page.sh" ]] || fail "a differen
 ci.yml: pull_request push: contents:read
 docker-hub-check.yml: workflow_dispatch: contents:read
 gates.yml: workflow_call: contents:read
-release.yml: workflow_dispatch: contents:read statuses:read
+release.yml: workflow_dispatch: contents:read contents:write statuses:read
 weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different start, or different rights"
     if grep -nHE 'github\.token|GITHUB_TOKEN|GH_TOKEN|environment:' ci.yml gates.yml weekly.yml; then
       fail "a workflow for a pull request has a token or an environment"
     fi
     if grep -hE '^ *(- )?uses:' ./*.yml | grep -vE 'uses: (\./\.github/workflows/[a-z]+\.yml|actions/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$'; then fail "an action has no fixed commit"; fi
     if grep -hE '^ *(- )?run:.*\$\{\{|^ {10,}[^ :#]+ .*\$\{\{' ./*.yml | grep -vE '^ *[A-Za-z0-9_-]+: \$\{\{'; then fail "a script contains an expression"; fi
-    [[ $(cat ./*.yml | grep -cE '^      statuses: read( |$)') == 4 ]] || fail "not exactly four rights to read statuses"
+    [[ $(cat ./*.yml | grep -cE '^      statuses: read( |$)') == 5 ]] || fail "not exactly five rights to read statuses"
     for file in candidate.yml release.yml docker-hub-check.yml; do
       [[ $(sed -n '/^on:/,/^permissions:/p' "$file" | grep -E '^  [a-z]') == "  workflow_dispatch:" ]] || fail "$file: a person is not the only start"
     done
@@ -931,7 +1024,7 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
       if sed -n '/^  verify:/,/^  page:/p' "$file" | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
     done
     # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
-    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page,page-text}.sh | grep -v ':[0-9]*:#'; then fail "a candidate uses the commit of the run"; fi
+    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page,release-github,page-text}.sh | grep -vE ':[0-9]+:#|[$]GITHUB_SHA[:/]docs/maintainers/'; then fail "a candidate uses the commit of the run"; fi
     [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 2 && $(grep -c ' ref:' candidate.yml) == 2 ]] || fail "the source is not the input commit"
     [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
@@ -941,12 +1034,20 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
     [[ $(grep -h 'inputs\.branch' ./*.yml) == '          BRANCH: ${{ inputs.branch }}' ]] || fail "the branch input has a different place"
     [[ $(grep -lx '  group: image-tags' ./*.yml | xargs) == "./candidate.yml ./release.yml" ]] || fail "a candidate and a release can run together"
     for name in commit digest tag; do
-      [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 4 ]] || fail "a release script does not get the input $name"
+      [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 5 ]] || fail "a release script does not get the input $name"
     done
-    [[ $(grep -c ' run:' release.yml) == 4 ]] || fail "the release has a different number of steps"
+    [[ $(grep -c ' run:' release.yml) == 5 ]] || fail "the release has a different number of steps"
     [[ $(sed -n '/^  check:/,/^  tag:/p' release.yml | grep -cE '^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 3 ]] || fail "the check of a release reads a different README"
     # The page is a separate job after the check of both tags. Its text comes from the commit of the image.
-    [[ $(sed -n '/^  page:/,$p' release.yml | grep -cE '^    needs: verify$|^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 4 ]] || fail "the page has a different place or source"
+    [[ $(sed -n '/^  page:/,/^  github-release:/p' release.yml | grep -cE '^    needs: verify$|^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 4 ]] || fail "the page has a different place or source"
+    github=$(sed -n '/^  github-release:/,$p' release.yml)
+    grep -qxF '      - run: bash .github/scripts/release-github.sh' <<<"$github" || fail "GitHub Release needs the publication script"
+    grep -qxF '    needs: [check, verify]' <<<"$github" || fail "GitHub Release must wait for Verify"
+    grep -qxF "    if: github.ref == 'refs/heads/main'" <<<"$github" || fail "GitHub Release must require main and success"
+    grep -qxF '          NOTES: ${{ needs.check.outputs.notes }}' <<<"$github" || fail "GitHub Release needs the notes from Check"
+    grep -qxF '      notes: ${{ steps.check.outputs.notes }}' release.yml || fail "Check must supply the notes"
+    if grep -E 'environment:|secrets|DOCKERHUB' <<<"$github"; then fail "GitHub Release can use Docker Hub secrets"; fi
+    if grep -q 'continue-on-error' release.yml; then fail "Release can ignore a failure"; fi
     for file in ./*.yml; do
       grep -qx 'permissions: {}' "$file" || fail "$file: rights by default"
       [[ $(grep -c 'uses: actions/checkout@' "$file") == $(grep -c 'persist-credentials: false' "$file") ]] || fail "$file: checkout keeps the token"

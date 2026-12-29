@@ -18,7 +18,8 @@ All images go to the public repository [`bunnyway/magic-postgres`](https://hub.d
 
 CI and the weekly check run the gates: the workflow tests, `go vet`, all tests of the repository, and the build of a candidate. "Candidate" runs no gates: the full suite runs before it, on the test host. Only the fast Go tests in the Dockerfile run again.
 
-No workflow uses a bunny.net key, or a real storage zone. No workflow has a right to write in GitHub.
+No workflow uses a bunny.net key or a real storage zone.
+Only the job "GitHub Release" has `contents: write`. It has no Docker Hub secrets or environment.
 
 ### Who can read the token
 
@@ -40,7 +41,7 @@ A fork can change each file in its pull request, also the workflows. So the limi
 | Workflow | A fork can start it | Rights | Why it is safe |
 |---|---|---|---|
 | CI, with the gates | Yes, with a pull request | Read the code | No secret, environment, artifact, or cache. It runs on a computer of GitHub. |
-| Candidate, Release, Docker Hub check | No | Read the code. "Candidate" and "Release" also read the statuses. | Only a person with write access can start them, and only from `main` of this repository. The environment refuses each other branch. |
+| Candidate, Release, Docker Hub check | No | All read code. Candidate and Release also read statuses. Only GitHub Release can write contents. | A person with write access starts them from `main` of this repository. The Docker Hub environment refuses each other branch. |
 | Weekly check | No | Read the code | Only the schedule of `main` starts it. |
 
 `.github/scripts/test.sh` has the list of the starts and rights of each workflow, and of the steps with a secret. A new one fails it.
@@ -215,6 +216,17 @@ The repository must be public.
 "Check" and "Tag" each read the [live record](#record-the-live-results) from `main` and verify the full suite.
 "Tag" repeats these checks directly before it writes the tags.
 
+Before you start, merge the [live record](#record-the-live-results) and the [candidate table](release-gates.md#evidence-of-the-candidate) into `main`.
+Keep the table heading `Value | Candidate` and the rows `Commit`, `Digest` and `GitHub run`.
+Use the commit and digest in backticks. Link the Candidate run with its number as the link text.
+Include three more rows for the public notes. Use one line per row and write `None` for an empty list.
+
+| Row | What to include |
+|---|---|
+| Skipped tests | Name each skipped test and give the reason. Run all required live tests. |
+| Long tests without results | Name each [long test](../../test/platform/README.md#long-tests) without a result for this image. |
+| Known limits | Give the limits of the results, including package differences and the certificate authority for renewal. |
+
 The commit and the digest come from the summary of "Verify" of the candidate. The tag is the tag of the last candidate, without `.rc` and its number, for example `19.0-v1`:
 
 ```sh
@@ -223,10 +235,11 @@ gh workflow run release.yml --ref main -f commit=FULL_SHA -f digest=sha256:DIGES
 
 | Job | Work |
 |---|---|
-| Check | Checks the conditions below and the text of [the page](#the-page-on-docker-hub), downloads the digest without a login, and compares the commit and the PostgreSQL version with the image |
+| Check | Checks the conditions below and [the page](#the-page-on-docker-hub). Downloads the image without a login and checks the commit and PostgreSQL version. Prepares the GitHub Release notes. |
 | Tag | Checks the conditions again. Writes the release tag, and compares its digest. Then writes the moving tag of the major version, for example `19`. |
 | Verify | Reads both tags without a login, and compares their digests |
 | Page | Writes [the page on Docker Hub](#the-page-on-docker-hub) |
+| GitHub Release | After Verify, checks both tags, the live record and the full suite again. Creates the Git tag and [GitHub Release](#github-release). |
 
 The conditions:
 
@@ -244,6 +257,26 @@ An error or an unclear answer is a refusal. The workflow builds nothing, runs no
 **If a run stopped between the two tags, start the same run again.** It accepts the release tag with this digest, and writes only the moving tag. A release tag with a different digest is always a refusal.
 
 **A release is ready only if "Verify" is green.** A red "Page" changes nothing for the image.
+
+### GitHub Release
+
+From v3, the Git tag has the fixed Docker Hub tag name and points directly to the image commit.
+"Check" and "GitHub Release" refuse a Git tag that points elsewhere.
+
+"Check" takes component versions from the image.
+It copies the upgrade steps from the changelog at the image commit.
+Use the heading `### Before you update from …` in the release entry.
+The notes link both workflow runs and show local and platform results separately.
+Links to the live record and release gates use the revision of `main` at the start of the run.
+Check, Tag and GitHub Release require the same live record at that revision and on `main`. Only the GitHub Release notes include the digest for customers.
+The image stays on Docker Hub. The workflow attaches no files.
+
+"Page" and "GitHub Release" run independently after "Verify".
+If GitHub publication fails, check the tag and the error before you retry.
+Use `gh run rerun RUN_ID --failed` for a temporary failure.
+If you change the evidence on `main`, start a new run with the same inputs.
+The job reuses a matching Git tag and leaves an existing release for the same digest unchanged.
+It never moves a Git tag or edits a release.
 
 ### The page on Docker Hub
 
@@ -293,6 +326,10 @@ The summary of "Page" links the README on GitHub at the commit of the release. A
 
 ## What the workflows cannot prevent
 
+- The permission `contents: write` also permits other changes to the repository. Review changes to this job and its scripts.
+- A writer can change Git tags or releases outside the workflow. The job cannot lock a tag during publication.
+- GitHub and Docker Hub publish separately. A failure can leave public image tags without a GitHub Release.
+- The workflow trusts the candidate table for the run link, skipped tests, long tests and limits.
 - A person with the token, or with the right to push on Docker Hub, can push or move a tag without these workflows. The templates use only the fixed tag, so they do not notice this. The release evidence has the correct digest.
 - An administrator can change the environment `docker-hub`, or permit a different branch.
 - A person who can merge to `main` can change the workflows.
@@ -380,7 +417,7 @@ Before you turn it on, look at the time of some CI runs, and set the budget in s
 
 - CI uses up to 60 minutes for each change. A newer change stops the older run.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 25 for "Publish", and 10 for "Verify". Without `publish`, it is 20.
-- A release uses up to 25 minutes: 10 for "Check", and 5 each for "Tag", "Verify" and "Page". The check of the token uses up to 5.
+- A release uses up to 30 minutes. "Check" has 10 minutes. "Tag", "Verify", "Page" and "GitHub Release" each have 5. The check of the token uses up to 5.
 - Candidates stay on Docker Hub. Never delete the candidates of a release before this release: they decide the next number. Never delete a release tag.
 
 ## Change the workflows

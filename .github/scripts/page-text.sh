@@ -25,20 +25,9 @@ clone="git clone https://github.com/$REPOSITORY" pinned="git clone https://githu
 jq -Rse --arg clone "$clone" 'gsub("\($clone)(?=[`\\n])"; "") | test("\\bclone\\b|/(archive|zipball|tarball)/") | not' "$SOURCE/README.md" >/dev/null \
   || refuse "The README has a copy of the repository in a form that this script does not know."
 
-page=$(jq -Rs --arg clone "$clone" --arg pinned "$pinned" --arg files "https://github.com/$REPOSITORY/blob/$COMMIT/" --arg images "https://raw.githubusercontent.com/$REPOSITORY/$COMMIT/" '
-  def fixed($base): if test("\\A(https://|#)[^\\s<>]+\\z") then .
-    elif test("\\A\\w[\\w./-]*(#[\\w-]+)?\\z") and (contains("..") | not) then $base + .
-    else error("unknown link") end;
-  def links: if test("^[ \\t>]*\\[[^\\]]+\\]:|\\b(href|src)\\s*="; "i") then error("unknown link")
-    else gsub("(?<image>!\\[[^\\]]*)?\\]\\((?<to>[^)]*)\\)";
-      . as $m | "\($m.image // "")](\($m.to | fixed(if $m.image then $images else $files end)))") end;
-  # A code block stays as it is.
-  reduce (split("\n")[]) as $line ({code: false, lines: []};
-    if $line | test("^\\s*```") then .code |= not | .lines += [$line]
-    elif .code then .lines += [$line]
-    else .lines += [$line | links] end)
-  | if .code then error("open code block") else .lines | join("\n") | gsub("\($clone)(?=[`\\n])"; $pinned) end' "$SOURCE/README.md" 2>/dev/null) \
+page=$(fixed_links <"$SOURCE/README.md") \
   || refuse "The README has a link that is not a file of the repository, a heading, or an https address."
+page=$(jq --arg clone "$clone" --arg pinned "$pinned" 'gsub("\($clone)(?=[`\\n])"; $pinned)' <<<"$page")
 # The limit of Docker Hub is in characters. Bytes are never fewer.
 jq -e 'utf8bytelength <= 25000' <<<"$page" >/dev/null || refuse "The README is too long for Docker Hub."
 

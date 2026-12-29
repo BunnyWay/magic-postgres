@@ -13,3 +13,74 @@ need_revision "$image"
 facts=$(image_facts "$image") || exit 1
 need_version "$facts"
 echo "$facts"
+
+# Use the same revision of main for the live record and the notes about test coverage.
+git_tag_state >/dev/null
+url=https://github.com/$REPOSITORY
+gates=$(git show "$GITHUB_SHA:docs/maintainers/release-gates.md" | awk '
+  /^## / {candidate = ($0 == "## Evidence of the candidate")}
+  candidate && /^\| Value \| Candidate \|$/ {table = 1}
+  !/^\|/ {table = 0}
+  table {print}') || refuse "GitHub does not show the release gates."
+
+field() {
+  awk -F ' [|] ' -v key="| $1" '$1 == key {
+      if (++n != 1 || NF != 2 || !sub(/ [|]$/, "", $2) || $2 !~ /[^[:space:]]/) exit 1
+      value = $2
+    }
+    END {if (n != 1) exit 1; print value}' <<<"$gates" || refuse "The candidate table needs one value for $1."
+}
+
+[[ $(field Commit) == "\`$COMMIT\`" && $(field Digest) == "\`$DIGEST\`" ]] \
+  || refuse "The candidate table does not identify this image."
+run=$(field "GitHub run")
+id=${run%%]*}
+id=${id#\[}
+need_format "$id" '[1-9][0-9]*' "The candidate run"
+[[ $run == "[$id]($url/actions/runs/$id)" ]] || refuse "The candidate run link is not clear."
+skipped=$(field "Skipped tests")
+long=$(field "Long tests without results")
+limits=$(field "Known limits")
+
+upgrade=$(awk -v tag="$TAG" '
+  /^## / {entry = ($0 == "## " tag); if (entry) entries++}
+  /^###? / {steps = entry && /^### Before you update from /; if (steps) sections++}
+  steps {print; if (!/^### / && /[^[:space:]]/) text = 1}
+  END {if (entries != 1 || sections != 1 || !text) exit 1}' "$SOURCE/CHANGELOG.md" | fixed_links | jq -r .) \
+  || refuse "The changelog needs upgrade steps for this release."
+
+notes=$(cat <<END
+[\`$IMAGE:$TAG\`](https://hub.docker.com/r/$IMAGE/tags?name=$TAG) on Docker Hub
+
+Image digest \`$DIGEST\`
+
+| Component | Version |
+|---|---|
+$(tail -n 4 <<<"$facts")
+
+## Upgrade
+
+$upgrade
+
+## Local results
+
+The full suite passes for the [source commit]($url/commit/$COMMIT).
+The suite tests a local build. The [Candidate run]($url/actions/runs/$id) compares the packages and verifies the image.
+
+## Platform results on Magic Containers and Bunny Storage
+
+All required runs pass with cleanup proof in the [live record]($url/blob/$GITHUB_SHA/docs/maintainers/live-$TAG.tsv).
+The run \`update/persistence-previous\` checks the previous image.
+The [Release run]($url/actions/runs/$GITHUB_RUN_ID) verifies both Docker Hub tags.
+
+## Test coverage
+
+- **Skipped tests** — $skipped
+- **Long tests without results** — $long
+- **Known limits** — $limits
+
+See the [release gates]($url/blob/$GITHUB_SHA/docs/maintainers/release-gates.md#evidence-of-the-candidate).
+END
+)
+# Keep Markdown on one output line. Only the job after Verify can publish it.
+printf 'notes=%s\n' "$(printf '%s' "$notes" | base64 -w0)" >>"$GITHUB_OUTPUT"

@@ -146,16 +146,22 @@ need_full_suite() {
 
 # Read the reviewed file again before the tags. The image commit predates the tests.
 need_live_results() {
-  local dir path="docs/maintainers/live-$TAG.tsv" request answer
+  local dir path="docs/maintainers/live-$TAG.tsv" request answer pinned=
   dir=$(dirname "${BASH_SOURCE[0]}")
+  # A release links the record at the start of the run. A manual check needs only main.
+  if [[ ${1:-} == pinned ]]; then
+    pinned=$(git show "$GITHUB_SHA:docs/maintainers/live-$TAG.tsv") && [[ -n $pinned ]] \
+      || refuse "The run starts without a live record."
+  fi
   request="repos/$REPOSITORY/contents/$path?ref=refs/heads/main"
   answer=$(gh api --method GET "$request") || refuse "GitHub does not show the live record."
-  answer=$(jq -ser --slurpfile reply /dev/stdin --arg url "https://api.github.com/$request" \
+  answer=$(jq -ser --arg pinned "$pinned" --slurpfile reply /dev/stdin --arg url "https://api.github.com/$request" \
     --arg path "$path" --arg commit "$COMMIT" --arg digest "$DIGEST" \
     -f "$dir/live.jq" "$dir"/../../test/platform/live/tests/*.json <<<"$answer" 2>/dev/null) \
     || refuse "The live record is not clear."
   case $answer in
     pass) ;;
+    changed) refuse "The live record differs from the one at the start of this run." ;;
     source) refuse "The live record is not from main." ;;
     missing) refuse "A required live run is missing." ;;
     commit) refuse "A live result is for a different commit." ;;
@@ -164,6 +170,24 @@ need_live_results() {
     cleanup) refuse "A live run has no proof of cleanup." ;;
     *) refuse "The live record is not clear." ;;
   esac
+}
+
+# A prefix can also match other tags, such as v10 for v1.
+git_tag_state() {
+  gh api --method GET "repos/$REPOSITORY/git/matching-refs/tags/$TAG" |
+    jq -ser --arg ref "refs/tags/$TAG" --arg commit "$COMMIT" '
+      if length != 1 or (.[0] | type != "array") then error("refs") else .[0] end
+      | if any(.[]; .ref | type != "string") then error("ref") else map(select(.ref == $ref)) end
+      | if length == 0 then "free"
+        elif length == 1 and .[0].object.type == "commit" and .[0].object.sha == $commit then "same"
+        else error("tag") end' 2>/dev/null \
+    || refuse "GitHub must show a free Git tag or a tag at the image commit."
+}
+
+# Fix relative links in Markdown from the image commit.
+fixed_links() {
+  jq -Rse --arg files "https://github.com/$REPOSITORY/blob/$COMMIT/" --arg images "https://raw.githubusercontent.com/$REPOSITORY/$COMMIT/" \
+    -f "$(dirname "${BASH_SOURCE[0]}")/links.jq" 2>/dev/null
 }
 
 # All tags on Docker Hub, as a list of {tag, digest}. It needs no login.
@@ -277,7 +301,7 @@ need_release() {
   fixed=$(registry_digest "$TAG") || exit 1
   [[ -z $fixed || $fixed == "$DIGEST" ]] || refuse "The tag exists already, with a different digest."
   need_history
-  need_live_results
+  need_live_results pinned
   need_full_suite
 }
 
