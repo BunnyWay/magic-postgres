@@ -129,7 +129,7 @@ Write the design decision and the rejected options in the commit message. Plans 
 2. Run `make test-fast`, and the tests that your change can affect. `make test` runs all tests, and needs much time.
 3. Say in the pull request what you changed, why, and what you tested.
 
-The checks on GitHub can be off, or wait for an approval. They get no secrets, and can only read the code.
+GitHub runs all tests for each pull request, and again for each update. For an external contributor, the run waits for the approval of a maintainer. The tests get no secrets, and can only read the code.
 
 Your contribution gets the [MIT license](LICENSE) of this project.
 

@@ -1055,7 +1055,7 @@ weekly.yml: schedule: contents:read" ]] || fail "a workflow has a different star
     done
     [[ $(grep -lE '^  schedule:' ./*.yml) == ./weekly.yml ]] || fail "a different workflow has a schedule"
     grep -qx "    if: vars.WEEKLY_CHECK == 'enabled'" weekly.yml || fail "the weekly check is on by default"
-    grep -qx "    if: vars.CI_CHECK == 'enabled'" ci.yml || fail "CI is on by default"
+    if grep -nE '^ *(- )?if:|vars\.' ci.yml gates.yml; then fail "CI has a condition, so a change can miss its result"; fi
     if grep -nE '^ *(export|environment):' weekly.yml ci.yml; then fail "a check can export or publish"; fi
     ;;
 
