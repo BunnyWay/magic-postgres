@@ -187,14 +187,29 @@ func (f *fake) created(dir string, app *standin.App) {
 	a := &fakeApp{App: app}
 	f.inApp[app.ID] = a
 	db, ok := a.Containers[database]
+	command := strings.Join(db.Command, " ")
+	for _, mark := range []string{hasDatabase, hasFiles} {
+		if strings.Contains(command, mark) && f.Fault != "volume not filled" {
+			a.write(mark)
+		}
+	}
+	if len(db.Endpoints) > 0 {
+		ports := "5432\u21925432"
+		if f.Fault == "one more port" {
+			ports += ", 80\u219280"
+		}
+		a.Endpoints = []object{{"id": "e1", "container": database, "name": "outside", "type": db.Endpoints[0]["type"], "host": "9.9.9.9:5432", "ssl": nil, "ports": ports}}
+	}
 	if !a.bare() {
 		if f.Fault == "warning with a volume" {
 			a.say("WARNING MP206")
 		} else if f.Fault == "volume not clear" {
 			a.say("WARNING MP223")
 		}
+	} else if strings.Contains(command, hasFiles) {
+		f.files(a)
 	} else if len(db.Volumes) > 0 && f.Fault != "start in spite of the folder" {
-		a.refuses = true
+		a.refuses = f.Fault != "no refusal"
 	} else if ok && f.Fault != "no warning" && f.Fault != "start in spite of the folder" {
 		// A look can begin before a line is visible. So a fault writes only one forbidden code.
 		a.say("WARNING MP206")
@@ -217,7 +232,7 @@ func (f *fake) created(dir string, app *standin.App) {
 			a.Status = "progressing"
 		}
 		a.NoPod = f.Fault == "no instance"
-	} else if !a.bare() || f.Fault != "no start" {
+	} else if (!a.bare() || f.Fault != "no start") && f.Fault != "no refusal" {
 		a.say("INFO MP201")
 	}
 	if a.bare() && f.Fault == "allowed elsewhere" {
@@ -233,7 +248,7 @@ func (f *fake) created(dir string, app *standin.App) {
 	if !a.bare() && f.Fault == "no second volume" {
 		a.Volumes = slices.DeleteFunc(a.Volumes, func(v standin.Volume) bool { return v.Name != volumeName })
 	}
-	if strings.Contains(strings.Join(db.Command, " "), "hosts=closed") {
+	if strings.Contains(command, "hosts=closed") {
 		a.closed = true
 		f.does(a, "runs MP305:start_waits")
 	}
@@ -246,6 +261,44 @@ func (f *fake) created(dir string, app *standin.App) {
 	if f.Fault == "no link" {
 		os.Remove(filepath.Join(dir, ".bunny", "app.json"))
 	}
+}
+
+// files is a start with other files at otherFolder.
+func (f *fake) files(a *fakeApp) {
+	if f.Fault == "files refused" {
+		a.refuses = true
+		return
+	}
+	if f.Fault != "no warning" {
+		a.say("WARNING MP206")
+	}
+	if f.Fault != "no folder" {
+		a.write("[magic] - The folder " + cmp.Or(map[string]string{"different folder": "/other"}[f.Fault], otherFolder) + " can be a volume. The database does not use it.")
+	}
+	if f.Fault == "not ready" {
+		a.Status = "progressing"
+	}
+}
+
+// state is what the image gives a client in the app.
+func (f *fake) state(a *fakeApp, script string) string {
+	open, require := len(a.Endpoints) > 0, strings.Contains(script, "PGSSLMODE=require")
+	if f.Fault == "no state" {
+		return ""
+	} else if f.Fault == "policy of the other case" {
+		open = !open
+	} else if f.Fault == "unknown state" {
+		return "state=unknown\n"
+	}
+	switch {
+	case f.Fault == "always without TLS" || !open && !require:
+		return "state=" + withoutTLS + "\n"
+	case open && require:
+		return "state=" + withTLS + "\n"
+	case open:
+		return "state=" + needsTLS + "\n"
+	}
+	return "state=" + hasNoTLS + "\n"
 }
 
 var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+), ([0-9]+)\)`)
@@ -542,6 +595,11 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		out += cmp.Or(map[string]string{"gap": "Gaps          closed. You cannot restore a moment inside a gap.\n"}[f.Fault], "Gaps          none\n")
 	case is("login=denied"):
 		out = cmp.Or(map[string]string{"open login": "login=open\n"}[f.Fault], "login=denied\n")
+	case is("PGSSLMODE="):
+		if container != client {
+			return hunter, 1
+		}
+		out = f.state(a, script)
 	case is(goodLogin):
 		if container != client {
 			return hunter, 1

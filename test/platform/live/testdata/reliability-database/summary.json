@@ -1,0 +1,16 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "wrong-folder",
+ "case": "database",
+ "product_refusal": "MP207: a volume with a database outside the database folder",
+ "ledger": {
+  "config": {
+   "track": "wrong-folder",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 1
+  }
+ }
+}

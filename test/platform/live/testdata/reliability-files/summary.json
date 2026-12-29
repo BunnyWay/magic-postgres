@@ -1,0 +1,16 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "wrong-folder",
+ "case": "files",
+ "product_warning": "MP206: a volume with other files outside the database folder",
+ "ledger": {
+  "config": {
+   "track": "wrong-folder",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 1
+  }
+ }
+}

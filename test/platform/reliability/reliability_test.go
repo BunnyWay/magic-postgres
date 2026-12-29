@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,8 +21,14 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
+// forms has all tracks, and then each case after the name of its track.
+var forms = append(slices.Clone(Tracks), Sidecar+" public-port", WrongFolder+" database", WrongFolder+" files")
+
+// config takes a name of forms.
 func config(t Track) Config {
-	c := Config{Track: t, Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, Minutes: 5, Allowance: 2,
+	name, more, _ := strings.Cut(string(t), " ")
+	t = Track(name)
+	c := Config{Track: t, Case: Case(more), Profile: "SIMULATED", Registry: "42", Region: platform.Regions[0].Apps, Minutes: 5, Allowance: 2,
 		Image: platform.PublicRepository + ":simulated@sha256:" + strings.Repeat("ab", 32)}
 	switch t {
 	case Soak:
@@ -92,8 +99,17 @@ func clean(t *testing.T, f *fake, d *Driver) {
 	safe(t, f, d)
 }
 
+// results has the refusal, the warning, and the states of TLS that the live list reads.
+var results = map[Track]string{
+	Sidecar:                   "not-tested  map[disable:no-tls require:server-has-no-tls]",
+	Sidecar + " public-port":  "not-tested  map[disable:server-needs-tls require:tls]",
+	WrongFolder:               "MP207: a new volume outside the database folder  map[]",
+	WrongFolder + " database": "MP207: a volume with a database outside the database folder  map[]",
+	WrongFolder + " files":    "not-tested MP206: a volume with other files outside the database folder map[]",
+}
+
 func TestTracks(t *testing.T) {
-	for _, track := range Tracks {
+	for _, track := range forms {
 		t.Run(string(track), func(t *testing.T) {
 			f := newFake()
 			d := driver(f)
@@ -111,6 +127,10 @@ func TestTracks(t *testing.T) {
 			if json.Unmarshal(text, &back) != nil || back.Fencing != "not-claimed" || !strings.HasPrefix(back.Takeover, "not-implemented") ||
 				strings.HasPrefix(back.Refusal, "MP208") != (track == Persistence) {
 				t.Errorf("%s", text)
+			}
+			got := fmt.Sprintln(back.Refusal, back.Warning, back.TLS)
+			if want := results[track]; want != "" && got != want+"\n" {
+				t.Errorf("the result has %q, want %q", got, want)
 			}
 		})
 	}
@@ -137,6 +157,14 @@ func TestFaults(t *testing.T) {
 		{S3Outage, "gap", "normal status"},
 		{Sidecar, "open login", "not denied"},
 		{Sidecar, "open address", "address of the pod"},
+		{Sidecar, "policy of the other case", "sslmode=require: the state is tls, and not server-has-no-tls"},
+		{Sidecar, "policy of the other case", "sslmode=disable: the state is server-needs-tls, and not no-tls"},
+		{Sidecar, "no state", "sslmode=require: the state is missing"},
+		{Sidecar, "unknown state", "sslmode=disable: the state is unknown"},
+		{Sidecar + " public-port", "policy of the other case", "sslmode=require: the state is server-has-no-tls, and not tls"},
+		{Sidecar + " public-port", "always without TLS", "sslmode=disable: the state is no-tls, and not server-needs-tls"},
+		{Sidecar + " public-port", "no state", "sslmode=disable: the state is missing"},
+		{Sidecar + " public-port", "one more port", "only port 5432 is public"},
 		{Soak, "no webhook", "test of the webhook"},
 		{Soak, "secret in an event", "has a secret"},
 		{Soak, "no arrival", "changes_arrive"},
@@ -156,6 +184,17 @@ func TestFaults(t *testing.T) {
 		{WrongFolder, "two volumes refused", "the app is not active"},
 		{WrongFolder, "warning with a volume", "with two volumes shows MP206"},
 		{WrongFolder, "no second volume", "other-data is not there as planned"},
+		{WrongFolder + " database", "no refusal", "does not show MP207"},
+		{WrongFolder + " database", "volume not filled", "does not show VolumeHasDatabase"},
+		{WrongFolder + " database", "start in spite of the folder", "only at /data shows MP201"},
+		{WrongFolder + " database", "ready after the refusal", "only at /data is ready"},
+		{WrongFolder + " files", "files refused", "shows MP207"},
+		{WrongFolder + " files", "no warning", "does not show MP206"},
+		{WrongFolder + " files", "volume not filled", "does not show VolumeHasFiles"},
+		{WrongFolder + " files", "no start", "does not show MP201"},
+		{WrongFolder + " files", "different folder", "names a different folder than /data"},
+		{WrongFolder + " files", "no folder", "does not name the folder /data"},
+		{WrongFolder + " files", "not ready", "is not ready"},
 		{Events, "slow interval", "BACKUP_INTERVAL"},
 		{Events, "open order", "different sort order"},
 		{Events, "wrong answer", "the extension vector"},
@@ -179,7 +218,7 @@ func TestFaults(t *testing.T) {
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
 			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed",
-				"no folder", "two volumes refused", "no second volume", "first volume elsewhere":
+				"no refusal", "volume not filled", "not ready", "no folder", "two volumes refused", "no second volume", "first volume elsewhere":
 				d.Time.Ready = short
 			case "no arrival":
 				d.pace.event = 5 * time.Second
@@ -287,7 +326,7 @@ func TestFailedScript(t *testing.T) {
 
 // TestInterrupted stops the run at each command. The cleanup still removes everything.
 func TestInterrupted(t *testing.T) {
-	for _, track := range Tracks {
+	for _, track := range forms {
 		t.Run(string(track), func(t *testing.T) {
 			t.Parallel()
 			f := newFake()
@@ -325,6 +364,8 @@ func TestKilled(t *testing.T) {
 		"api GET /mc/apps/SIM2/logs": NoVolume,
 		// One app refuses, and the other one has two volumes.
 		"apps console --id SIM2": WrongFolder,
+		// The port is public.
+		"apps volumes list": Sidecar + " public-port",
 		// The database of the soak, in the first sample.
 		"api GET /mc/apps/SIM3/logs": Soak,
 		// The database of the events, and the one with the new image.
@@ -433,19 +474,21 @@ func TestOneProcess(t *testing.T) {
 
 func TestRefusedConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"track":              func(c *Config) { c.Track = "failover" },
-		"minutes":            func(c *Config) { c.Minutes = 61 },
-		"region":             func(c *Config) { c.Region = "a region" },
-		"load":               func(c *Config) { c.Load = 1 },
-		"no load":            func(c *Config) { c.Track = Soak },
-		"long load":          func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
-		"no time":            func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
-		"allowance":          func(c *Config) { c.Allowance = 0 },
-		"tag only":           func(c *Config) { c.Image = platform.PublicRepository + ":latest" },
-		"image":              func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
-		"no public registry": func(c *Config) { c.Track = Moves },
-		"public registry":    func(c *Config) { c.PublicRegistry = "4321" },
-		"profile":            func(c *Config) { c.Profile = "--api-key" },
+		"track":                     func(c *Config) { c.Track = "failover" },
+		"case":                      func(c *Config) { c.Case = "failover" },
+		"case of a different track": func(c *Config) { c.Case = PublicPort },
+		"minutes":                   func(c *Config) { c.Minutes = 61 },
+		"region":                    func(c *Config) { c.Region = "a region" },
+		"load":                      func(c *Config) { c.Load = 1 },
+		"no load":                   func(c *Config) { c.Track = Soak },
+		"long load":                 func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
+		"no time":                   func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
+		"allowance":                 func(c *Config) { c.Allowance = 0 },
+		"tag only":                  func(c *Config) { c.Image = platform.PublicRepository + ":latest" },
+		"image":                     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
+		"no public registry":        func(c *Config) { c.Track = Moves },
+		"public registry":           func(c *Config) { c.PublicRegistry = "4321" },
+		"profile":                   func(c *Config) { c.Profile = "--api-key" },
 	} {
 		c := config(Persistence)
 		if change(&c); c.Check() == nil {

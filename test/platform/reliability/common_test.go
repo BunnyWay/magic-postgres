@@ -69,14 +69,19 @@ var (
 			"public": {want: "no endpoint", at: 2}, "secret in an answer": {want: "unknown line", at: 2}},
 		Events: {"public": {want: "no endpoint", at: 2},
 			"secret in an answer": {want: "the list of the receiver does not have the known form"}},
-		NoVolume:    {"secret in an answer": {not: "the track runs no script in a container"}},
+		NoVolume:                 {"secret in an answer": {not: "the track runs no script in a container"}},
+		Sidecar + " public-port": {"public": {want: "only port 5432 is public"}},
+		WrongFolder + " database": {"secret in an answer": {not: "the track runs no script in a container"},
+			"lost creation of the app": {lost: "the app never becomes ready, as in the normal form of the track"}},
+		WrongFolder + " files": {"secret in an answer": {not: "the track runs no script in a container"},
+			"lost creation of the app": {lost: "only the app decides, as in the normal form of the track"}},
 		WrongFolder: {"lost creation of the app": {lost: "the first app never becomes ready, so the CLI can report an error. Then only the app decides"}},
 	}
 )
 
 // TestCommonFaults does the complete list of the common faults on the good run of each track.
 func TestCommonFaults(t *testing.T) {
-	for _, track := range Tracks {
+	for _, track := range forms {
 		t.Run(string(track), func(t *testing.T) {
 			t.Parallel()
 			table := maps.Clone(common)
@@ -137,7 +142,7 @@ func commonFaults(t *testing.T, track Track, table map[string]expected) {
 			if n, usual := sent(since(f, lost), e.again), sent(since(normal, lost), e.again); n != usual+1 {
 				t.Errorf("%s: %d times after the lost answer, and %d without the fault", e.again, n, usual)
 			}
-		case e.foreign && len(f.Foreign) != len(normal.Foreign)+len(d.Book.All()), e.lost != "" && (lost == "" || f.Lose != ""), !e.foreign && e.lost == "":
+		case e.foreign && len(f.Foreign) != len(normal.Foreign)+made(d.Book), e.lost != "" && (lost == "" || f.Lose != ""), !e.foreign && e.lost == "":
 			t.Error("nothing shows the fault")
 		}
 		if e.only != "" && slices.ContainsFunc(f.Calls, func(call string) bool { return call != e.only }) {
@@ -157,6 +162,11 @@ func commonFaults(t *testing.T, track Track, table map[string]expected) {
 		}
 		safe(t, f, d)
 	})
+}
+
+// made counts the resources that the run created. A case of WrongFolder creates only one of its two apps.
+func made(l *Ledger) int {
+	return len(slices.DeleteFunc(l.All(), func(r *Resource) bool { return r.State == Planned }))
 }
 
 // sent is how often the calls have a command.

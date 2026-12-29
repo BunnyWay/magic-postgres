@@ -113,12 +113,19 @@ func evidence(t *testing.T, dir string) names {
 // reads its stand-in for this evidence, but that has only some fields. testdata/fields.json has
 // all names of a live run, without the values.
 //
+// testdata/cases.json is the same for each case. fields.json has only tracks, because the test of
+// recoveryguard reads it too.
+//
 // A new track has no live run. Its test fails, and shows the names of the run with the stand-in.
 // Compare them with the code, and add them to testdata/fields.json. After the first live run,
 // correct them with the evidence of that run.
 func TestEvidence(t *testing.T) {
 	var live map[string]map[string]string
 	if err := json.Unmarshal(content(t, "testdata/fields.json"), &live); err != nil {
+		t.Fatal(err)
+	}
+	var more map[string]map[string]string
+	if err := json.Unmarshal(content(t, "testdata/cases.json"), &more); err != nil {
 		t.Fatal(err)
 	}
 	const recorded = "../live/testdata/reliability-"
@@ -131,12 +138,16 @@ func TestEvidence(t *testing.T) {
 			t.Errorf("testdata/fields.json has %q, but Tracks does not have it", track)
 		}
 	}
+	for name, track := range cases {
+		run := string(track) + " " + string(name)
+		live[run], tracks[run] = more[string(name)], true
+	}
 	folders, _ := filepath.Glob(recorded + "*")
 	if len(folders) == 0 {
 		t.Error("the live list has no recorded run")
 	}
 	for _, folder := range folders {
-		if track := strings.TrimPrefix(folder, recorded); !tracks[track] {
+		if track := strings.TrimPrefix(folder, recorded); !tracks[track] && cases[Case(track)] == "" {
 			t.Errorf("%s has no case: add a track with the name %q to Tracks, and its fields to testdata/fields.json", folder, track)
 		}
 	}
@@ -155,13 +166,13 @@ func TestEvidence(t *testing.T) {
 					list[entry] = strings.Join(fields, " ")
 				}
 				text, _ := json.Marshal(list, json.Deterministic(true))
-				t.Fatalf("testdata/fields.json has no %q. Read the comment of this test, and add the fields: %s", track, text)
+				t.Fatalf("testdata has no %q. Read the comment of this test, and add the fields: %s", track, text)
 			}
 			want := names{}
 			for entry, fields := range live[track] {
 				want.add(entry, strings.Fields(fields)...)
 			}
-			if text, err := os.ReadFile(recorded + track + "/summary.json"); err == nil {
+			if text, err := os.ReadFile(recorded + track[strings.Index(track, " ")+1:] + "/summary.json"); err == nil {
 				want.read("", "", parse(t, text))
 				delete(want, "passed_steps.marker") // An invented step. No run has it.
 			} else if !os.IsNotExist(err) {

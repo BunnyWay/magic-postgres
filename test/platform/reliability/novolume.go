@@ -22,6 +22,9 @@ func bareSettings(l *Ledger) ([]byte, []string, error) {
 		"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}}
 	if l.Config.Track == WrongFolder {
 		db["volumes"] = []object{otherVolume}
+		if fill := fills[l.Config.Case]; fill != "" {
+			db["command"] = []string{"tini", "--", "bash", "-c", fill + "; exec magic-postgres postgres"}
+		}
 	}
 	text, err := File(l.Bare.Name, l.Config.Region, object{database: db})
 	return text, []string{"SECRET_POSTGRES_PASSWORD"}, err

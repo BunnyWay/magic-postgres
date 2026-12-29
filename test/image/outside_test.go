@@ -399,6 +399,9 @@ func TestOutsideNeedsAPublicPort(t *testing.T) {
 			if err := inPod(d, Password, "sslmode=disable"); err != nil {
 				t.Errorf("in the pod: %v", err)
 			}
+			if err := inPod(d, Password, "sslmode=require"); err == nil || !strings.Contains(err.Error(), "server refused TLS") {
+				t.Errorf("in the pod with TLS: %v", err)
+			}
 		})
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json/v2"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -60,6 +62,58 @@ func official(a *fakeApp, name string) string {
 	return ""
 }
 
+// endpoints gives a container the variables of the platform for an app with a public port.
+func endpoints(a *fakeApp, name string) {
+	if len(a.Endpoints) > 0 {
+		env := a.Containers[name].Env
+		env["BUNNYNET_MC_HOSTIP"], env["BUNNYNET_MC_PUBLIC_ENDPOINTS"] = "5.5.5.5", a.Endpoints[0]["host"].(string)
+	}
+}
+
+// TestRealImageDatabase starts the command of the case WithDatabase two times on one volume. Docker
+// only warns about each volume at otherFolder. TestVolumeElsewhere in internal/supervisor has the
+// refusal, with recorded data of the platform.
+func TestRealImageDatabase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+	docker.Need(t)
+	t.Parallel()
+	text, _, err := bareSettings(newLedger(config(WrongFolder+" database"), "0123abcd", "local-image"))
+	var file struct {
+		App struct {
+			Containers map[string]struct {
+				Command []string `json:"command"`
+			} `json:"containers"`
+		} `json:"app"`
+	}
+	if err := errors.Join(err, json.Unmarshal(text, &file)); err != nil {
+		t.Fatal(err)
+	}
+	command := file.App.Containers[database].Command
+	c := docker.Start(t, docker.Options{Image: docker.Build(t, "../../.."), Ports: []string{}, Volumes: map[string]string{docker.Volume(t): otherFolder},
+		Env: map[string]string{"POSTGRES_PASSWORD": "simulated-password", "BACKUPS": "off"}, Entrypoint: command[0], Args: command[1:]})
+	var first string
+	for n := 1; n <= 2; n++ {
+		for end := time.Now().Add(time.Minute); strings.Count(c.Logs(), " MP201: ") < n; time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(end) || c.Stopped() {
+				t.Fatalf("start %d does not come:\n%s", n, c.Logs())
+			}
+		}
+		if log := c.Logs(); strings.Count(log, hasDatabase) != n || strings.Count(log, "The folder "+otherFolder+" can be a volume.") != n {
+			t.Errorf("start %d does not have the mark and the folder:\n%s", n, log)
+		}
+		id, err := c.ExecRoot("bash", "-c", "pg_controldata -D "+otherFolder+"/19/docker | grep -E 'system identifier|cluster state'")
+		if err != nil || !strings.Contains(id, "shut down") || n == 2 && id != first {
+			t.Errorf("start %d: the database on the volume is %q, and was %q: %v", n, id, first, err)
+		}
+		if first = id; n == 1 {
+			c.Stop()
+			c.Restart()
+		}
+	}
+}
+
 // TestRealImage runs the same tracks and scripts in the image of the project, with
 // the local S3 stand-in. Only the platform is a stand-in. It is no evidence for
 // bunny.net.
@@ -69,9 +123,14 @@ func TestRealImage(t *testing.T) {
 	}
 	docker.Need(t)
 	image := docker.Build(t, "../../..")
-	for _, track := range Tracks {
-		t.Run(string(track), func(t *testing.T) {
+	for _, form := range forms {
+		if config(form).Case == WithDatabase {
+			continue // Docker gives no refusal for it. TestRealImageDatabase has its volume.
+		}
+		t.Run(string(form), func(t *testing.T) {
 			t.Parallel()
+			c := config(form)
+			track := c.Track
 			const ca = "/etc/s3-ca.pem"
 			// Docker never refuses a volume at otherFolder. This folder gives the same refusal, so
 			// the text of the message is real, and only the folder is not.
@@ -81,7 +140,6 @@ func TestRealImage(t *testing.T) {
 			d.Class, d.Log = "local-image", func(s string) { t.Log(s) }
 			d.Time.Poll, d.Time.Ready, d.Time.Gone = 500*time.Millisecond, 4*time.Minute, 20*time.Second
 			d.pace = pace{minute: time.Minute, batch: 10 * time.Second, sample: 30 * time.Second, event: 5 * time.Minute, settle: time.Second}
-			c := config(track)
 			if track == Soak || track == Events {
 				c.Minutes = 15
 			}
@@ -115,6 +173,7 @@ func TestRealImage(t *testing.T) {
 			}
 			// beside starts a container in the network of the database, as in a pod.
 			beside := func(a *fakeApp, name string) {
+				endpoints(a, name)
 				args := []string{"run", "-d", "--network", "container:" + containers[database].ID}
 				for k, v := range a.Containers[name].Env {
 					args = append(args, "-e", k+"="+v)
@@ -126,7 +185,10 @@ func TestRealImage(t *testing.T) {
 			f.started = func(a *fakeApp) {
 				if a.bare() && (track == NoVolume || track == WrongFolder) {
 					o := docker.Options{Image: image, Ports: []string{}, Env: a.Containers[database].Env}
-					if track == WrongFolder {
+					if c.Case == WithFiles {
+						command := a.Containers[database].Command
+						o.Volumes, o.Entrypoint, o.Args = map[string]string{docker.Volume(t): otherFolder}, command[0], command[1:]
+					} else if track == WrongFolder {
 						o.Volumes = map[string]string{docker.Volume(t): refusedFolder}
 					}
 					bare = docker.Start(t, o)
@@ -139,6 +201,7 @@ func TestRealImage(t *testing.T) {
 					f.host, trust = cdn(t, public, containers[receiver])
 					return
 				}
+				endpoints(a, database)
 				if db := containers[database]; db != nil && track != Moves {
 					db.Restart()
 					return

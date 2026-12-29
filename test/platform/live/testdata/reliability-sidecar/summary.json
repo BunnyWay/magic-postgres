@@ -3,6 +3,10 @@
  "class": "platform",
  "cleanup": "complete",
  "track": "sidecar",
+ "tls_in_app": {
+  "disable": "no-tls",
+  "require": "server-has-no-tls"
+ },
  "ledger": {
   "config": {
    "track": "sidecar",

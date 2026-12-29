@@ -1,0 +1,19 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "sidecar",
+ "case": "public-port",
+ "tls_in_app": {
+  "disable": "server-needs-tls",
+  "require": "tls"
+ },
+ "ledger": {
+  "config": {
+   "track": "sidecar",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 2
+  }
+ }
+}

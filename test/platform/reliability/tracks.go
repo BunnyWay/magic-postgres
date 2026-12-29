@@ -1,6 +1,7 @@
 package reliability
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5"
 	"errors"
@@ -19,14 +20,14 @@ import (
 )
 
 // notProven is in each plan and each result.
-func notProven(t Track) []string {
+func notProven(c Config) []string {
 	list := []string{
 		"Automatic takeover: the image does not have it. An empty volume with a backup refuses to start without the approval of an operator.",
 		"Fencing: a stopped app and a free volume do not prove that no old writer exists.",
 		"A sudden loss of the container, the volume, or the computer.",
 		"A clean stop: MP215 is only in the log, and the test does not read the log.",
 	}
-	switch t {
+	switch c.Track {
 	case Persistence:
 		return append(list, "The refusal of a second container or computer. The test sees MP208 only for a second start in the same container.")
 	case S3Outage:
@@ -40,8 +41,11 @@ func notProven(t Track) []string {
 	case NoVolume:
 		return append(list[:3:3], "The loss of the data without a volume. The test only looks for the warning.")
 	case WrongFolder:
-		return append(list[:3:3], "A volume in a wrong folder that has files or a database. The volume of the test is new.",
-			"The correction of the folder in the dashboard.")
+		list = append(list[:3:3], "The correction of the folder in the dashboard.")
+		if c.Case != "" {
+			return append(list, "Files that a customer wrote: a command in the container fills the volume before the image starts.")
+		}
+		return append(list, "A volume in a wrong folder that has files or a database: the cases database and files have it.")
 	case Events:
 		return []string{
 			"The event backups_kept: it needs an old backup that the image does not delete, or a failure of S3 in the short moment between a backup and the look at the old ones.",
@@ -58,7 +62,7 @@ func notProven(t Track) []string {
 			"The webhook for MP316: the track events has it.",
 		}
 	default:
-		return append(list, "The app of a customer. The same image stands in for it.", "Access from other apps, and TLS.")
+		return append(list, "The app of a customer. The same image stands in for it.", "Access from other apps, and a connection from outside.")
 	}
 }
 
@@ -285,6 +289,9 @@ type part struct {
 
 func (d *Driver) parts(parts ...part) error {
 	for _, p := range parts {
+		if p.do == nil { // The case does not have it.
+			continue
+		}
 		if err := d.step(p.name, p.do); err != nil {
 			return err
 		}
@@ -424,9 +431,11 @@ func (d *Driver) outage(ctx context.Context) error {
 
 // Sidecar ---------------------------------------------------------------------
 
-// login is a script for the second container. It never shows the text of psql.
+// inApp connects from the second container. A script never shows its errors.
+const inApp = ` psql -XAtqw -P pager=off -h localhost -p 5432 -U postgres -d postgres -c `
+
 func login(password string) string {
-	return password + ` psql -XAtqw -P pager=off -h localhost -p 5432 -U postgres -d postgres -c "select 'system_id=' || system_identifier from pg_control_system()"`
+	return password + inApp + `"select 'system_id=' || system_identifier from pg_control_system()"`
 }
 
 func denied(password, text string) string {
@@ -440,8 +449,53 @@ const (
 		`if timeout 5 bash -c "</dev/tcp/$ip/5432" 2>/dev/null; then echo address=open; exit 0; fi; done; [ $n -gt 0 ]; echo address=closed`
 )
 
+// States of a connection in the app. Postgres itself tells the first two.
+const (
+	withTLS    = "tls"
+	withoutTLS = "no-tls"
+	hasNoTLS   = "server-has-no-tls"
+	needsTLS   = "server-needs-tls"
+)
+
+// stateScript asks for the real state of a connection with this sslmode.
+func stateScript(mode string) string {
+	return `if out=$(LC_ALL=C PGSSLMODE=` + mode + ` ` + goodLogin + inApp + `"select case when ssl then '` + withTLS + `' else '` + withoutTLS + `' end from pg_stat_ssl where pid = pg_backend_pid()" 2>&1); ` +
+		`then echo "state=$out"; else case $out in *"server does not support SSL"*) echo state=` + hasNoTLS + `;; *", no encryption"*) echo state=` + needsTLS + `;; *) echo state=unknown;; esac; fi`
+}
+
+// states records both states before it compares them, so a failed step has both too.
+func (d *Driver) states(ctx context.Context) (map[string]string, error) {
+	facts, problems := map[string]string{}, []error{}
+	want := map[string]string{"require": hasNoTLS, "disable": withoutTLS}
+	if d.Book.Config.Case == PublicPort {
+		want = map[string]string{"require": withTLS, "disable": needsTLS}
+	}
+	for _, mode := range []string{"require", "disable"} {
+		got, err := d.ask(ctx, client, "sslmode="+mode, stateScript(mode))
+		if err != nil {
+			return facts, err
+		}
+		state := cmp.Or(got["state"], "missing")
+		if facts["sslmode_"+mode] = state; state != want[mode] {
+			problems = append(problems, stop("sslmode="+mode+": the state is "+state+", and not "+want[mode]))
+		}
+	}
+	return facts, errors.Join(problems...)
+}
+
 func (d *Driver) sidecar(ctx context.Context) error {
 	var id string
+	address := part{"Postgres does not listen on the address of the pod", func() (map[string]string, error) {
+		got, err := d.ask(ctx, client, "address of the pod", addressScript)
+		if err == nil && got["address"] != "closed" {
+			err = stop("Postgres listens on the address of the pod")
+		}
+		return got, err
+	}}
+	end, endpoints := "The app still has no public endpoint", "0"
+	if d.Book.Config.Case == PublicPort { // Then Postgres listens on all addresses.
+		address, end, endpoints = part{}, "Still only port 5432 is public", "1"
+	}
 	return d.parts(
 		part{"Deploy one private app with two containers", func() (map[string]string, error) {
 			err := d.deploy(ctx, "", nil)
@@ -480,15 +534,10 @@ func (d *Driver) sidecar(ctx context.Context) error {
 			}
 			return map[string]string{"login": "denied"}, nil
 		}},
-		part{"Postgres does not listen on the address of the pod", func() (map[string]string, error) {
-			got, err := d.ask(ctx, client, "address of the pod", addressScript)
-			if err == nil && got["address"] != "closed" {
-				err = stop("Postgres listens on the address of the pod")
-			}
-			return got, err
-		}},
-		part{"The app still has no public endpoint", func() (map[string]string, error) {
-			return map[string]string{"endpoints": "0", "checked_at": time.Now().UTC().Format("2006-01-02T15:04:05Z")}, d.live(ctx)
+		part{"The state of TLS in the app is the planned one", func() (map[string]string, error) { return d.states(ctx) }},
+		address,
+		part{end, func() (map[string]string, error) {
+			return map[string]string{"endpoints": endpoints, "checked_at": time.Now().UTC().Format("2006-01-02T15:04:05Z")}, d.live(ctx)
 		}},
 	)
 }
