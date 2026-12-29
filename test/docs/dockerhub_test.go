@@ -3,6 +3,7 @@ package docs
 import (
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -91,8 +92,16 @@ func TestReleaseLinks(t *testing.T) {
 // the templates of main can already name the next image. The release does the same for the README.
 func TestPinnedCopy(t *testing.T) {
 	const pinned = "git clone https://github.com/BunnyWay/magic-postgres && git -C magic-postgres checkout REVISION"
-	for name, text := range userPages(t) {
-		if name != "README.md" && strings.Contains(strings.ReplaceAll(text, pinned, ""), " clone ") {
+	guides, err := filepath.Glob("../../docs/*.md")
+	if err != nil || len(guides) == 0 {
+		t.Fatal("no guides", err)
+	}
+	for _, name := range guides {
+		text, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ReplaceAll(string(text), pinned, ""), " clone ") {
 			t.Errorf("%s has a copy of the repository without a revision: use %q", name, pinned)
 		}
 	}
