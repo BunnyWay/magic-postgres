@@ -145,7 +145,9 @@ The place has files, but no complete backup. This can happen when the first star
 4. **The database is new, and there is no data to lose:** set `BACKUP_NAME` to a random ID, as in step 2.
 5. Look at the files in the old place later. Delete them only if you know what they are.
 
-**After you delete all files of a place, `MP307` can stay.** Bunny Storage keeps the folder of a deleted file. The image starts if `archive/main` and `backup/main` are empty. It refuses with `MP307` if one of them still has an entry, also if this is only an empty folder. Then use a random ID, as in step 2. Only local tests cover these cases, with a stand-in that answers like Bunny Storage.
+**After you delete all files of a place, `MP307` can stay.** Bunny Storage keeps the folder of a deleted file. The image starts if `archive/main` and `backup/main` are empty. It refuses with `MP307` if one of them still has an entry, also if this is only an empty folder. Then use a random ID, as in step 2.
+
+A [local S3 test](test-results.md#platform-and-local-tests-by-feature) simulates these responses. The tests on Bunny Storage did not cover these cases.
 
 ## Events for programs
 

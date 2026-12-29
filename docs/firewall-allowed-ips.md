@@ -47,5 +47,5 @@ Without Anycast port 5432, an explicit `0.0.0.0/0` has the same effect as the de
 This also applies to a published Docker port or a different public port.
 To permit all IPv4 addresses on such a port, set `0.0.0.0/1,128.0.0.0/1`.
 
-Platform tests cover port 5432 with the default policy and a restricted list.
-Only local tests cover other public ports. See [access test results](test-results.md#access-from-outside).
+[Magic Containers tests](test-results.md#access-from-outside) cover port 5432 with the default policy and a restricted list.
+A [Docker test](test-results.md#platform-and-local-tests-by-feature) simulates port 6432. The platform tests did not cover that port.

@@ -104,4 +104,4 @@ The source code of PostgreSQL has `/tmp` for `unix_socket_directories`. The pack
 
 ## What is tested
 
-A local test compares this page with the image. **It did not run on Magic Containers.** See [Test results](test-results.md#tested-only-locally).
+A [Docker test](test-results.md#tests-on-debian-and-docker) compares this guide with Magic Postgres and the official PostgreSQL image.

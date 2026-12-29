@@ -2,17 +2,19 @@
 
 Magic Postgres is not an official bunny.net project at the moment. Use these results to check your configuration before you [deploy](../README.md#quick-start).
 
-| Group | Meaning |
+| Test results | What the tests check |
 |---|---|
-| [Tested on Magic Containers](#tested-on-magic-containers) | It passed there with test data, and most of it also in local tests. The region is DE, if the row names no other one. For `19.0-v2.rc1` and `19.0-v1`, each storage zone was in DE. Tests without backups had no zone. The image is `19.0-v2.rc1`, if the row names no other one: a test image for the release `19.0-v2`. An "earlier build" is an image from before `19.0-v1`. |
-| [Tested only locally](#tested-only-locally) | It passed with the real image on a local computer, with a stand-in for the storage. |
-| [Design choices](#design-choices) | How the image handles recovery, upgrades, and connections |
-| [Operating limits](#operating-limits) | Constraints on storage, recovery, and performance |
-| [Not tested](#not-tested) | It can work, but nobody proved it. |
+| [Magic Containers](#tested-on-magic-containers) | Deployment, connections, backups, recovery, and updates on the platform |
+| [Debian and Docker](#tests-on-debian-and-docker) | Recovery on your own server and a comparison with the official PostgreSQL image |
+| [Platform and local tests by feature](#platform-and-local-tests-by-feature) | Which cases passed on the platform and which passed in separate tests |
 
-Most cases ran one to four times. The numbers are measurements, and no guarantee.
+See also [design choices](#design-choices), [operating limits](#operating-limits), and [untested cases](#not-tested).
 
 ## Tested on Magic Containers
+
+Unless a row says otherwise, the tests used `19.0-v2.rc1` in DE. This candidate became `19.0-v2`.
+All storage zones for `19.0-v2.rc1` and `19.0-v1` were in DE. Tests without backups used no storage zone.
+An earlier build predates `19.0-v1`. Most cases ran one to four times. Timings describe those runs.
 
 | Subject | What the tests showed |
 |---|---|
@@ -52,19 +54,32 @@ Most cases ran one to four times. The numbers are measurements, and no guarantee
 | [Webhook](webhook.md): 21 of the 23 events | IT: they arrived at a public address. The test did not compare the `facts` in the calls. |
 | 24 hours of operation with small writes | [One run](#24-hours-of-operation), with the app in PL and the storage zone in DE |
 
-## Tested only locally
+## Tests on Debian and Docker
 
-| Subject | What is open |
-|---|---|
-| Deletion of old backups after a restore, and after an interruption by a crash | The same by the image on the platform. See [the runs](#deletion-of-old-backups). |
-| [`ALLOWED_IPS`](firewall-allowed-ips.md#limits) with a different public port than 5432 | The same on the platform |
-| [TLS in the app](firewall-allowed-ips.md#who-can-connect): not necessary for your containers without the public port 5432, and necessary with it | The same on the platform. Containers connected there, but the tests did not record if they used TLS. |
-| [Unclear place in S3](backups.md#the-place-in-s3-is-not-clear-mp307), `MP307` | The same on Bunny Storage |
-| Update and rollback during the first full backup | The same on the platform |
-| The events `backups_kept` and `deletion_wrong` of the [webhook](webhook.md) | The same on the platform |
-| [Restore on your own PostgreSQL server](restore-backup-to-your-own-server.md), on Debian 13 | The same with Bunny Storage, and with a large database |
-| Refusal of a volume in a folder outside `/var/lib/postgresql` that has a database, and the [warning](magic-containers.md#the-volume) for one with other files | The same on the platform. The test used recorded data of the platform. |
-| The list of [changed PostgreSQL settings](postgres-settings.md) | The same on the platform. The test compares each row with all settings of this image and of `postgres:19-trixie`. It also tries to change each setting, except `wal_segment_size` and the settings that a restore leaves. A different test does this for the jobs of a copy. |
+**[Restore to your own PostgreSQL server](restore-backup-to-your-own-server.md).**
+The test restores a Magic Postgres backup on a clean Debian 13 system without the Magic Postgres image.
+It checks both the latest data and recovery to a specific time.
+See [restore results](#own-postgresql-server) for the storage setup and failure cases.
+
+**[PostgreSQL settings](postgres-settings.md).**
+The test compares the settings of Magic Postgres and `postgres:19-trixie` in Docker.
+It checks each row in the guide against both images.
+It also tries to override each setting except `wal_segment_size` and settings left by a restore.
+A separate test checks scheduled jobs in a copy.
+
+## Platform and local tests by feature
+
+Use the last column to see which cases still need a test on Magic Containers or Bunny Storage.
+
+| Feature | What the platform tests verified | What separate tests verified |
+|---|---|---|
+| [Database firewall](firewall-allowed-ips.md#limits) | On public port 5432, clients connected with the default policy. A restricted list blocked an unlisted client. | A Docker test simulated public port 6432. With `ALLOWED_IPS=0.0.0.0/0`, the database refused external connections. |
+| [TLS within the app](firewall-allowed-ips.md#who-can-connect) | Containers in the same app connected. The tests did not record whether they used TLS. | With the default policy, clients in the app need TLS when port 5432 is public. Otherwise, TLS is optional. |
+| [Backup retention](#deletion-of-old-backups) | The image deleted old backups on Bunny Storage. | With a local S3 service, the image also handled deletion after a restore and after a crash during deletion. |
+| [Backup location](backups.md#the-place-in-s3-is-not-clear-mp307) | The image refused to start on an empty volume when a backup already existed (`MP420`). | With a local S3 service, the image refused to start when it could not identify the backup location (`MP307`). |
+| Updates and rollback | Both passed on the same volume without load. | After an update or rollback interrupted the first full backup, the replacement image completed a new backup. |
+| [Webhook alerts](webhook.md) | The endpoint received 21 of the 23 events. | Local tests covered the two remaining events, `backups_kept` and `deletion_wrong`. |
+| [Volume location](magic-containers.md#the-volume) | The image refused an empty volume outside `/var/lib/postgresql` with `MP207`. | Tests with recorded platform data verified refusal for a volume with a database and a warning for other files. |
 
 ## Design choices
 
@@ -273,7 +288,9 @@ Not tested: a deletion after a restore on Bunny Storage, an interruption of the 
 
 ### Own PostgreSQL server
 
-This is about [Restore on your own PostgreSQL server](restore-backup-to-your-own-server.md). A test runs its commands in a new container of Debian 13 on `amd64`, without a part of the image. The backup is from the image, with a passphrase. The old app stopped cleanly. The storage is a local S3 stand-in. The versions are PostgreSQL 19.0, pgBackRest 2.60.2, pg_cron 1.6.8, pgvector 1.0.0, and PostGIS 3.7.1.
+The test runs the [restore commands](restore-backup-to-your-own-server.md) in a fresh Debian 13 container on `amd64`.
+The original app stopped cleanly. The test reads the encrypted backup from a local S3 service.
+The destination runs PostgreSQL 19.0, pgBackRest 2.60.2, pg_cron 1.6.8, pgvector 1.0.0, and PostGIS 3.7.1.
 
 | Case | Result |
 |---|---|

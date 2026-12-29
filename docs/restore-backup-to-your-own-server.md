@@ -266,4 +266,7 @@ Each try needs an empty folder. This keeps the first try, and uses the new name 
 
 ## What is tested
 
-The commands of this guide have only local tests. **Nobody tested them with Bunny Storage, with a large database, or after a sudden stop of the old app.** See [the cases and all limits](test-results.md#own-postgresql-server).
+The test runs these commands on Debian 13 without the Magic Postgres image.
+It restores an encrypted backup from a local S3 service.
+The test does not cover Bunny Storage, a large database, or a sudden stop of the original app.
+See [restore results and limits](test-results.md#own-postgresql-server).
