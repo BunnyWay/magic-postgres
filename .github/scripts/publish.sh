@@ -6,9 +6,7 @@
 # Input: COMMIT, TAG, IMAGE_ID, GH_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-need_run
-need_format "${IMAGE_ID:-}" 'sha256:[0-9a-f]{64}' "The image ID"
-need_format "${TAG:-}" "$CANDIDATE_TAG" "The tag"
+need_candidate_input
 
 candidate=$LOCAL:$COMMIT
 need_image "$candidate"
@@ -16,7 +14,8 @@ need_image "$candidate"
 login
 # A new attempt refuses the tag of an earlier push, so no push can move a tag.
 need_next_tag
-need_free_tag
+existing=$(registry_digest "$TAG") || exit 1
+[[ -z $existing ]] || refuse "The tag exists already."
 
 docker tag "$candidate" "$REMOTE:$TAG"
 # The last checks before the push. Keep nothing between these lines.
@@ -26,7 +25,7 @@ docker push --quiet "$REMOTE:$TAG" >/dev/null
 digest=$(docker image inspect "$REMOTE:$TAG" \
   | jq -er --arg image "$IMAGE@" '[.[0].RepoDigests[] | select(startswith($image)) | ltrimstr($image)] | if length == 1 then .[0] else error("not one digest") end') \
   || refuse "The push gave no clear digest."
-need_format "$digest" 'sha256:[0-9a-f]{64}' "The digest"
+need_format "$digest" "$SHA256" "The digest"
 {
   echo "tag=$TAG"
   echo "digest=$digest"

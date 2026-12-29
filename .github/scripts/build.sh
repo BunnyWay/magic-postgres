@@ -6,13 +6,12 @@
 # of the full suite, the summary shows the differences.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-need_commit
 need_source
 tested=
 # CI ran the tests itself, and has no list. "Candidate" always sets PACKAGES, and an empty one is a refusal.
 if [[ -v PACKAGES ]]; then tested=$(suite_packages) || exit 1; fi
 # A release is its last candidate, so the README must already be the one of the release.
-[[ -z ${TAG:-} ]] || TAG=${TAG%.rc*} bash "$(dirname "${BASH_SOURCE[0]}")/page-text.sh" >/dev/null
+[[ -z ${TAG:-} ]] || TAG=${TAG%.rc*} bash "$SCRIPTS/page-text.sh" >/dev/null
 
 # An attestation contains the time, so each build would have a different ID.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1

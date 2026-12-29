@@ -2,9 +2,7 @@
 # Publish the notes from Check only after Verify. Never update a ref or an existing release.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-need_run
-need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
-need_format "${TAG:-}" "$RELEASE_TAG" "The tag"
+need_release_input
 notes=$(printf '%s' "${NOTES:-}" | base64 -d) && [[ $notes == *"\`$IMAGE:$TAG\`"* && $notes == *"\`$DIGEST\`"* ]] \
   || refuse "Check did not supply the release notes for this image."
 need_public_repository

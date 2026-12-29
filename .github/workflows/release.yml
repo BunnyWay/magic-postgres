@@ -22,6 +22,11 @@ on:
 
 permissions: {}
 
+env:
+  COMMIT: ${{ inputs.commit }}
+  DIGEST: ${{ inputs.digest }}
+  TAG: ${{ inputs.tag }}
+
 # One group with the candidates, so that the last candidate cannot change during a run.
 concurrency:
   group: image-tags
@@ -50,9 +55,6 @@ jobs:
       - id: check
         run: bash .github/scripts/release-check.sh
         env:
-          COMMIT: ${{ inputs.commit }}
-          DIGEST: ${{ inputs.digest }}
-          TAG: ${{ inputs.tag }}
           SOURCE: source
           GH_TOKEN: ${{ github.token }}
 
@@ -72,9 +74,6 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/release-tag.sh
         env:
-          COMMIT: ${{ inputs.commit }}
-          DIGEST: ${{ inputs.digest }}
-          TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -92,10 +91,6 @@ jobs:
         with:
           persist-credentials: false
       - run: bash .github/scripts/release-verify.sh
-        env:
-          COMMIT: ${{ inputs.commit }}
-          DIGEST: ${{ inputs.digest }}
-          TAG: ${{ inputs.tag }}
 
   # The page on Docker Hub. The image is ready before this job, so a failure here changes
   # nothing for the tags. A person can repeat only this job.
@@ -119,9 +114,6 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/release-page.sh
         env:
-          COMMIT: ${{ inputs.commit }}
-          DIGEST: ${{ inputs.digest }}
-          TAG: ${{ inputs.tag }}
           SOURCE: source
           GH_TOKEN: ${{ github.token }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -142,8 +134,5 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/release-github.sh
         env:
-          COMMIT: ${{ inputs.commit }}
-          DIGEST: ${{ inputs.digest }}
-          TAG: ${{ inputs.tag }}
           NOTES: ${{ needs.check.outputs.notes }}
           GH_TOKEN: ${{ github.token }}

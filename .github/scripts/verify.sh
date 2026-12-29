@@ -4,37 +4,33 @@
 # Input: COMMIT, TAG, DIGEST, IMAGE_ID.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-need_run
-need_format "${TAG:-}" "$CANDIDATE_TAG" "The tag"
-need_format "${DIGEST:-}" 'sha256:[0-9a-f]{64}' "The digest"
-need_format "${IMAGE_ID:-}" 'sha256:[0-9a-f]{64}' "The image ID"
+need_candidate_input
+need_format "${DIGEST:-}" "$SHA256" "The digest"
 
-# The list can be a moment behind the push.
-for try in 1 2 3 4 5 6; do
+only_pair() {
+  local existing
   existing=$(hub_tags) || exit 1
-  if jq -e --arg tag "$TAG" --arg digest "$DIGEST" \
-    'map(select(.digest == $digest or .tag == $tag)) == [{tag: $tag, digest: $digest}]' <<<"$existing" >/dev/null; then
-    break
-  fi
-  [[ $try != 6 ]] || refuse "The tag and the digest do not belong together."
-  sleep "${VERIFY_PAUSE:-10}"
-done
+  jq -e --arg tag "$TAG" --arg digest "$DIGEST" \
+    'map(select(.digest == $digest or .tag == $tag)) == [{tag: $tag, digest: $digest}]' <<<"$existing" >/dev/null
+}
+wait_for "The tag and the digest do not belong together." only_pair
 
-docker pull --quiet "$REMOTE@$DIGEST" >/dev/null || refuse "The candidate cannot be downloaded."
-need_image "$REMOTE@$DIGEST"
-facts=$(image_facts "$REMOTE@$DIGEST") || exit 1
+image=$REMOTE@$DIGEST
+docker pull --quiet "$image" >/dev/null || refuse "The candidate cannot be downloaded."
+need_image "$image"
+facts=$(image_facts "$image") || exit 1
 need_version "$facts"
 
-{
-  echo "### Candidate"
-  echo
-  echo "This is a public image for tests, and not a release. Use only the digest:"
-  echo
-  echo "\`$IMAGE@$DIGEST\`"
-  echo
-  echo "Commit \`$COMMIT\`, tag \`$TAG\`."
-  echo
-  echo "| Evidence | Value in the image |"
-  echo "|---|---|"
-  echo "$facts"
-} >>"$GITHUB_STEP_SUMMARY"
+cat >>"$GITHUB_STEP_SUMMARY" <<END
+### Candidate
+
+This is a public image for tests, and not a release. Use only the digest:
+
+\`$IMAGE@$DIGEST\`
+
+Commit \`$COMMIT\`, tag \`$TAG\`.
+
+| Evidence | Value in the image |
+|---|---|
+$facts
+END

@@ -281,20 +281,48 @@ accepts() { # name, script, changes
   local name=$1
   shift
   run "$@" || { fail "$name"; cat "$work/log"; }
+  no_leak "$name"
 }
 
-refuses() { # name, message, script, changes
-  local name=$1 message=$2 calls
+fails() { # name, message, script, changes
+  local name=$1 message=$2
   shift 2
   if run "$@"; then fail "$name: accepted"; fi
   # Only builtins: this runs for each case, and a new process is slow.
   [[ $(<"$work/log") == *"$message"* ]] || { fail "$name: wrong reason"; cat "$work/log"; }
-  calls=$'\n'$(<"$work/calls")
-  if [[ $calls == *$'\n'"docker push"* || $calls == *$'\n'"docker buildx imagetools create"* || $calls == *" -X PATCH "* || $calls == *"gh api --method POST "* ]]; then fail "$name: pushed"; fi
-  [[ ! -s $work/output && ! -s $work/summary ]] || fail "$name: wrote a result"
+  [[ $(<"$work/log") != *::notice::* ]] || fail "$name: printed an answer"
   no_leak "$name"
 }
 
+# A refusal also changes nothing, and writes no result.
+refuses() { # name, message, script, changes
+  local name=$1 calls
+  fails "$@"
+  calls=$'\n'$(<"$work/calls")
+  if [[ $calls == *$'\n'"docker push"* || $calls == *$'\n'"docker buildx imagetools create"* || $calls == *" -X PATCH "* || $calls == *"gh api --method POST "* ]]; then fail "$name: pushed"; fi
+  [[ ! -s $work/output && ! -s $work/summary ]] || fail "$name: wrote a result"
+}
+
+# Each form of a value is a refusal. The scripts share the checks of lib.sh, so one script
+# tests all forms. Each other script tests only the first one, to show that it uses the check.
+# Input: script. The variable goes to the script, and to "run" for MAIN_NOW and SUITE_NOW.
+each_form() { # script that tests all forms, name, message, changes, variable, "=", forms
+  local owner=$1 name=$2 message=$3 changes=() variable form
+  shift 3
+  while [[ $2 != = ]]; do changes+=("$1"); shift; done
+  variable=$1
+  for form in "${@:3}"; do
+    local "$variable=$form"
+    refuses "$script: $name '$form'" "$message" "$script" "${changes[@]}" "$variable=$form"
+    [[ $script == "$owner" ]] || break
+  done
+}
+
+reads_only() { # name
+  if grep -qE "^docker login|$writes" "$work/calls"; then fail "$1: has a login, or writes"; fi
+}
+
+writes='^docker (push|build |tag|buildx imagetools create)'
 # No token is in a command, a log, or a result, also not in the form of a login.
 basic=$(printf 'bunnyway:token-for-tests' | base64 -w0)
 no_leak() { # name
@@ -323,14 +351,12 @@ both_repositories() { # script
 }
 
 only_public_repository() { # script
-  local answer
-  refuses "$1: private repository" "repository is not public" "$1" "REPOSITORY_ANSWER=$private_repository"
-  for answer in "" "{" null "[$public_repository]" "$public_repository$public_repository" "${public_repository/\"public\"\}/\"internal\"\}}" \
+  local script=$1 answer
+  refuses "$script: private repository" "repository is not public" "$script" "REPOSITORY_ANSWER=$private_repository"
+  each_form release-check "repository answer" "about the repository is not clear" REPOSITORY_ANSWER = "" "{" null "[$public_repository]" "$public_repository$public_repository" "${public_repository/\"public\"\}/\"internal\"\}}" \
     "${private_repository/true/false}" "${public_repository/false/true}" "${public_repository/false/null}" "${public_repository/,\"visibility\"*/\}}" \
-    "${public_repository/magic-postgres/other}"; do
-    refuses "$1: repository answer '$answer'" "about the repository is not clear" "$1" "REPOSITORY_ANSWER=$answer"
-  done
-  refuses "$1: no repository answer" "does not show the repository" "$1" REPOSITORY_ANSWER=none
+    "${public_repository/magic-postgres/other}"
+  refuses "$script: no repository answer" "does not show the repository" "$script" REPOSITORY_ANSWER=none
 }
 
 # Each script that reads the list of Docker Hub refuses an answer that is not clear.
@@ -342,46 +368,37 @@ clear_list() { # script, tag of the good list, changes
   accepts "$script: two pages" "$script" "$@" "TAGS=$(hub count=2 "$other_tag")" "TAGS_2=${one/\"count\":1/\"count\":2}"
   accepts "$script: the count is late" "$script" "$@" "TAGS=${full/\"count\":2/\"count\":0}"
   # Page 2 repeats page 1, is empty, has a higher count, or fails.
-  for answer in "$(hub count=2 "$other_tag")" '{"count":2,"next":null,"previous":null,"results":[]}' "${one/\"count\":1/\"count\":3}" ""; do
-    refuses "$script: page 2 '$answer'" "list of the tags is not clear" "$script" "$@" "TAGS=$(hub count=2 "$other_tag")" "TAGS_2=$answer"
-  done
-  for answer in "" "{" null "[]" "[$full]" "$full$full" '{"message":"object not found","errinfo":{}}' '{"count":0,"results":[]}' \
+  each_form authorize "page 2" "list of the tags is not clear" "$@" "TAGS=$(hub count=2 "$other_tag")" TAGS_2 = "$(hub count=2 "$other_tag")" '{"count":2,"next":null,"previous":null,"results":[]}' "${one/\"count\":1/\"count\":3}" ""
+  each_form authorize "list" "list of the tags is not clear" "$@" TAGS = "" "{" null "[]" "[$full]" "$full$full" '{"message":"object not found","errinfo":{}}' '{"count":0,"results":[]}' \
     '{"count":2,"next":null,"previous":null,"results":[]}' '{"count":0,"next":null,"previous":null,"results":null}' \
     '{"count":null,"next":null,"previous":null,"results":[]}' '{"count":0,"next":"https://hub.docker.com/next","previous":null,"results":[]}' \
     "${full/\"count\":2/\"count\":3}" "${full/\"count\":2/\"count\":\"2\"}" "${full/\"next\":null/\"next\":7}" "${full/\"name\"/\"tag\"}" \
-    "${full/\"digest\"/\"sum\"}" "${full/sha256:/sha256:1}" "${full/\"test\"/\"$tag\"}"; do
-    refuses "$script: list '$answer'" "list of the tags is not clear" "$script" "$@" "TAGS=$answer"
-  done
+    "${full/\"digest\"/\"sum\"}" "${full/sha256:/sha256:1}" "${full/\"test\"/\"$tag\"}"
   refuses "$script: the list fails" "does not show the tags" "$script" "$@" HUB_FAILS=yes
 }
 
-names() { printf 'REGISTRY_LIST={"name":"bunnyway/magic-postgres","tags":["%s"]}' "${*// /\",\"}"; }
+names() { printf '{"name":"bunnyway/magic-postgres","tags":["%s"]}' "${*// /\",\"}"; }
 # Both lists must have the same versions, and each answer of the registry must be clear.
 both_lists() { # script, a tag that must be in the good list, changes
   local script=$1 known=$2 answer unknown='{"errors":[{"code":"NAME_UNKNOWN","detail":{"name":"bunnyway/magic-postgres"}}]}'
   shift 2
-  accepts "$script: other tags are only in the registry" "$script" "$@" "$(names "$known latest 19 test")"
+  accepts "$script: other tags are only in the registry" "$script" "$@" "REGISTRY_LIST=$(names "$known latest 19 test")"
   # The list of Docker Hub is old: a later candidate, also with a new PostgreSQL, or a release.
-  for answer in 19.0-v1.rc9 19.1-v1.rc9 20.0-v2; do
-    refuses "$script: only the registry has $answer" "do not show the same tags" "$script" "$@" "$(names "$known $answer")"
-  done
-  refuses "$script: the list of the registry is old" "do not show the same tags" "$script" "$@" "$(names test)"
+  each_form authorize "a tag is only in the registry" "do not show the same tags" "$@" REGISTRY_LIST = \
+    "$(names "$known 19.0-v1.rc9")" "$(names "$known 19.1-v1.rc9")" "$(names "$known 20.0-v2")"
+  refuses "$script: the list of the registry is old" "do not show the same tags" "$script" "$@" "REGISTRY_LIST=$(names test)"
   refuses "$script: the registry has no repository" "do not show the same tags" "$script" "$@" "REGISTRY_LIST=$unknown"
-  for answer in "" "{" null "[]" "{}" "$unknown$unknown" "${unknown/NAME_UNKNOWN/UNAUTHORIZED}" "${unknown/magic-postgres/other}" \
-    '{"name":"bunnyway/magic-postgres","tags":null}' '{"name":"bunnyway/magic-postgres","tags":[7]}' '{"name":"bunnyway/other","tags":[]}'; do
-    refuses "$script: registry list '$answer'" "list of the registry is not clear" "$script" "$@" "REGISTRY_LIST=$answer"
-  done
+  each_form authorize "registry list" "list of the registry is not clear" "$@" REGISTRY_LIST = "" "{" null "[]" "{}" "$unknown$unknown" "${unknown/NAME_UNKNOWN/UNAUTHORIZED}" "${unknown/magic-postgres/other}" \
+    '{"name":"bunnyway/magic-postgres","tags":null}' '{"name":"bunnyway/magic-postgres","tags":[7]}' '{"name":"bunnyway/other","tags":[]}'
   refuses "$script: no token to read" "token service of Docker does not answer" "$script" "$@" HUB_FAILS=token
   refuses "$script: no list of the registry" "does not show its tags" "$script" "$@" HUB_FAILS=registry
 }
 
 # The registry has the last word about a tag, because the list can be old.
 registry_answers() { # script
-  local answer
-  for answer in "" "ERROR: TAG: 401 Unauthorized" "ERROR: other: not found" "ERROR: pull access denied"; do
-    refuses "$1: registry answer '$answer'" "does not say that the tag is free" "$1" "REGISTRY_ANSWER=$answer"
-  done
-  refuses "$1: no digest from the registry" "digest in the registry has a wrong format" "$1" "REGISTRY_ANSWER=Name: TAG" REGISTRY_FAILS=0
+  local script=$1 answer
+  each_form publish "registry answer" "does not say that the tag is free" REGISTRY_ANSWER = "" "ERROR: TAG: 401 Unauthorized" "ERROR: other: not found" "ERROR: pull access denied"
+  refuses "$script: no digest from the registry" "digest in the registry has a wrong format" "$script" "REGISTRY_ANSWER=Name: TAG" REGISTRY_FAILS=0
 }
 
 # The tags on Docker Hub decide which candidate is next.
@@ -395,16 +412,10 @@ candidate_tags() { # script
   accepts "$script: first candidate with a new PostgreSQL" "$script" "$later" TAG=19.1-v2.rc1
   accepts "$script: tenth candidate" "$script" "$(images "4 19.0-v1.rc8" "5 19.0-v1.rc9" "6 19.0-v1.rc2")" TAG=19.0-v1.rc10
   accepts "$script: second candidate with a new PostgreSQL" "$script" "$listed" TAG=19.1-v1.rc2
-  for tag in "" latest 19 19.0 "$release" "candidate-$sha-7-1" 19.0-20261225T1114Z 19.0-v1.rc 19.0-v1.rc0 19.0-v0.rc1 19.0-v01.rc1 \
-    19.0-v1.rc01 19-v1.rc1 19rc1-v1.rc1 19.0-v1-rc1 "$candidate"$'\n'; do
-    refuses "$script: tag '$tag'" "The tag has a wrong format" "$script" "TAG=$tag"
-  done
-  for tag in 19.0-v1.rc2 19.0-v2.rc1 19.1-v3.rc1; do
-    refuses "$script: $tag in an empty repository" "not the next one" "$script" "TAG=$tag"
-  done
-  for tag in 19.0-v1.rc3 19.0-v2.rc2 19.0-v3.rc1 19.1-v1.rc1 20.0-v1.rc3; do
-    refuses "$script: $tag after a release" "not the next one" "$script" "$later" "TAG=$tag"
-  done
+  each_form authorize "tag" "The tag has a wrong format" TAG = "" latest 19 19.0 "$release" "candidate-$sha-7-1" 19.0-20261225T1114Z 19.0-v1.rc 19.0-v1.rc0 19.0-v0.rc1 19.0-v01.rc1 \
+    19.0-v1.rc01 19-v1.rc1 19rc1-v1.rc1 19.0-v1-rc1 "$candidate"$'\n'
+  each_form authorize "in an empty repository" "not the next one" TAG = 19.0-v1.rc2 19.0-v2.rc1 19.1-v3.rc1
+  each_form authorize "after a release" "not the next one" "$later" TAG = 19.0-v1.rc3 19.0-v2.rc2 19.0-v3.rc1 19.1-v1.rc1 20.0-v1.rc3
   refuses "$script: existing tag" "exists already" "$script" "$listed"
   refuses "$script: the candidate has a release tag" "exists already" "$script" "$later"
   clear_list "$script" "$candidate" TAG=19.0-v1.rc2
@@ -429,9 +440,7 @@ live_results() {
 # Both jobs refuse a wrong input, a wrong number, and each digest that is not the last candidate in the lists.
 release_tags() { # script
   local script=$1 tag last="not the last candidate"
-  for tag in "" latest 19 19.0 "candidate-$sha-7-1" 19.0-20261225T1114Z 19beta1-v1 19.0-v0 19.0-v01 19.0-1 "$candidate" "$release-1" "$release"$'\n'; do
-    refuses "$script: tag '$tag'" "The tag has a wrong format" "$script" "TAG=$tag"
-  done
+  each_form release-check "tag" "The tag has a wrong format" TAG = "" latest 19 19.0 "candidate-$sha-7-1" 19.0-20261225T1114Z 19beta1-v1 19.0-v0 19.0-v01 19.0-1 "$candidate" "$release-1" "$release"$'\n'
   refuses "$script: no digest" "digest has a wrong format" "$script" DIGEST=
   refuses "$script: a tag as the digest" "digest has a wrong format" "$script" "DIGEST=$release"
   accepts "$script: second candidate" "$script" "$(images "4 $candidate" "c 19.0-v1.rc2")"
@@ -456,8 +465,26 @@ release_tags() { # script
   clear_list "$script" "$candidate"
   both_lists "$script" "$candidate"
   # If both lists are old, a direct question finds the next candidate with the same version of PostgreSQL.
-  HAS="19.0-v1.rc2 $wrong" refuses "$script: both lists miss the next candidate with the same PostgreSQL" "$last" "$script" "$(names "$candidate")"
+  HAS="19.0-v1.rc2 $wrong" refuses "$script: both lists miss the next candidate with the same PostgreSQL" "$last" "$script" "REGISTRY_LIST=$(names "$candidate")"
   registry_answers "$script"
+}
+
+# A job after "Tag" refuses a wrong input, and each other answer about the two tags.
+both="$release $digest"$'\n'"19 $digest"
+after_tag() { # script
+  local script=$1 HAS name tags="does not have the digest"
+  while IFS='|' read -r name HAS; do
+    HAS=${HAS/, /$'\n'} refuses "$script: $name" "$tags" "$script"
+  done <<END
+no tags|
+no moving tag|$release $digest
+no release tag|19 $digest
+wrong digest of the release tag|$release $wrong, 19 $digest
+wrong digest of the moving tag|$release $digest, 19 $wrong
+END
+  HAS=$both
+  refuses "$script: no digest" "digest has a wrong format" "$script" DIGEST=
+  refuses "$script: tag of a candidate" "The tag has a wrong format" "$script" "TAG=$candidate"
 }
 
 bad_facts() { # script, changes
@@ -471,7 +498,7 @@ bad_facts() { # script, changes
 # The README or the short text is not correct for the release. The scripts say it before a tag
 # exists, because nobody can change the commit of an image.
 bad_texts() { # script, text after the reason
-  local script=$1 after=${2-} name reason text broken=$work/broken
+  local script=$1 after=${2-} name reason last='' text broken=$work/broken
   text_fails() { # name, reason
     refuses "$script: $1" "$2" "$script" "SOURCE=$broken"
     [[ $(<"$work/log") == *"$after"* ]] || fail "$script: $1: it does not say what this means"
@@ -480,6 +507,8 @@ bad_texts() { # script, text after the reason
   rm "$broken/README.md"
   text_fails "no README" "has no README"
   while IFS='|' read -r name reason text; do
+    [[ $script == build || $reason != "$last" ]] || continue # As in "each_form".
+    last=$reason
     source_files "$broken"
     printf '%b\n' "$text" >>"$broken/README.md"
     text_fails "$name" "$reason"
@@ -496,11 +525,11 @@ link in angle brackets|has a link|[a](<a.md>)
 definition of a link|has a link|[a][b]\\n\\n[b]: a.md
 link in HTML|has a link|<a href="a.md">a</a>
 image in HTML|has a link|<img src=a.png>
+open code block|has a link|\`\`\`
 copy into a different folder|copy of the repository|git clone https://github.com/BunnyWay/magic-postgres other
 copy with an option|copy of the repository|git clone --depth 1 https://github.com/BunnyWay/magic-postgres
 copy with a different tool|copy of the repository|gh repo clone BunnyWay/magic-postgres
 copy as an archive|copy of the repository|https://github.com/BunnyWay/magic-postgres/archive/refs/heads/main.zip
-open code block|has a link|\`\`\`
 END
   source_files "$broken"
   sed -i '/magic-postgres:/d; /19\.0-v/d' "$broken/README.md"
@@ -515,6 +544,7 @@ END
   for text in "" "$(repeat a 101)" $'a"\norg.opencontainers.image.description="b'; do
     echo "LABEL org.opencontainers.image.description=\"$text\"" >"$broken/Dockerfile"
     text_fails "short text '$text'" "has no correct short text"
+    [[ $script == build ]] || break
   done
 }
 
@@ -525,52 +555,42 @@ other=$(repeat d 40)
 none="no proof of the full suite"
 red="full suite is not green"
 live_state() { # script
-  local script=$1 attempt answer state
-  for attempt in 1 2 10; do
+  local script=$1 attempt
+  for attempt in 2 1 10; do
     accepts "$script: newest commit, attempt $attempt" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
     MAIN_NOW=$moved accepts "$script: older commit, attempt $attempt" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
     MAIN_NOW=$moved SUITE_NOW='[]' refuses "$script: older commit without a status, attempt $attempt" "$none" "$script" "GITHUB_RUN_ATTEMPT=$attempt"
     MAIN_NOW=$moved refuses "$script: other history, attempt $attempt" "not in the history" "$script" "GITHUB_RUN_ATTEMPT=$attempt" "COMPARE_ANSWER=$(compare diverged 3 1 "$other")"
+    [[ $script == authorize ]] || break
   done
   refuses "$script: GitHub fails" "does not show main" "$script" MAIN_FAILS=yes
   # shellcheck disable=SC2016
-  for answer in "" "{" null "[]" "[$good_main]" "$good_main$good_main" '{"message":"Not Found"}' \
+  each_form authorize "main answer" "about main is not clear" MAIN_NOW = "" "{" null "[]" "[$good_main]" "$good_main$good_main" '{"message":"Not Found"}' \
     "${good_main/heads\/main/heads/main2}" "${good_main/\"commit\"/\"tag\"}" "${good_main/$sha/${sha:1}}" \
     "${good_main/$sha/${sha^^}}" "${good_main/$sha/$sha\\n}" "${good_main/\"$sha\"/null}" "${good_main/\"$sha\"/7}" \
-    "${good_main/$sha/::notice::\$(touch $work/owned)}"; do
-    MAIN_NOW=$answer refuses "$script: main answer '$answer'" "about main is not clear" "$script" X=
-    if grep -qF '::notice::' "$work/log"; then fail "$script: printed an answer"; fi
-  done
+    "${good_main/$sha/::notice::\$(touch $work/owned)}"
   MAIN_NOW=$moved refuses "$script: main went back" "not in the history" "$script" "COMPARE_ANSWER=$(compare behind 0 2 "$next")"
   MAIN_NOW=$moved refuses "$script: comparison fails" "does not compare" "$script" COMPARE_FAILS=yes
-  for answer in "" "{" null "[$ahead]" "$ahead$ahead" '{"message":"Not Found"}' "$(compare identical 0 0 "$sha")" "$(compare unknown 2 0 "$sha")" \
+  MAIN_NOW=$moved each_form authorize "comparison" "comparison with main is not clear" COMPARE_ANSWER = "" "{" null "[$ahead]" "$ahead$ahead" '{"message":"Not Found"}' "$(compare identical 0 0 "$sha")" "$(compare unknown 2 0 "$sha")" \
     "$(compare ahead 0 0 "$sha")" "$(compare ahead '"2"' 0 "$sha")" "$(compare ahead 2 1 "$sha")" "$(compare ahead 2 0 "$other")" \
-    "$(compare diverged 2 1 "$sha")" "${ahead/\"base_commit\":\{\"sha\":\"$sha/\"base_commit\":\{\"sha\":\"$other}" "${ahead/...$next/...$other}"; do
-    MAIN_NOW=$moved refuses "$script: comparison '$answer'" "comparison with main is not clear" "$script" "COMPARE_ANSWER=$answer"
-  done
+    "$(compare diverged 2 1 "$sha")" "${ahead/\"base_commit\":\{\"sha\":\"$sha/\"base_commit\":\{\"sha\":\"$other}" "${ahead/...$next/...$other}"
 
-  SUITE_NOW="[$(status 7 failure other/check),$green,$(status 4 failure)]" accepts "$script: green after a failure" "$script" X=
-  SUITE_NOW='[]' refuses "$script: no status" "$none" "$script" X=
+  SUITE_NOW="[$(status 7 failure other/check),$green,$(status 4 failure)]" accepts "$script: green after a failure" "$script"
+  SUITE_NOW='[]' refuses "$script: no status" "$none" "$script"
   local untrusted="author of the full suite is not trusted"
   SUITE_NOW="[$(status 6 success '' '' 42),$green]" refuses "$script: new author after green" "$untrusted" "$script"
   SUITE_NOW="[${green/bogdan-at-bunny/other}]" refuses "$script: other login" "$untrusted" "$script"
   SUITE_NOW="[${green/creator/other}]" refuses "$script: no author" "about the full suite is not clear" "$script"
   SUITE_NOW="[$(status 5 success '' "$other")]" refuses "$script: wrong commit" "status is for a different commit" "$script"
   # Only the exact name counts.
-  for answer in other/full-suite full-suite-2 Full-Suite; do
-    SUITE_NOW="[$(status 5 success "$answer")]" refuses "$script: only the status '$answer'" "$none" "$script" X=
-  done
-  for state in failure error pending; do
-    SUITE_NOW="[$(status 5 "$state")]" refuses "$script: full suite $state" "$red" "$script" X=
-    SUITE_NOW="[$(status 6 "$state"),$green]" refuses "$script: $state after green" "$red" "$script" X=
-  done
+  each_form authorize "other status" "$none" SUITE_NOW = \
+    "[$(status 5 success other/full-suite)]" "[$(status 5 success full-suite-2)]" "[$(status 5 success Full-Suite)]"
+  each_form authorize "full suite" "$red" SUITE_NOW = "[$(status 6 failure),$green]" "[$(status 6 error),$green]" "[$(status 6 pending),$green]" \
+    "[$(status 5 failure)]" "[$(status 5 error)]" "[$(status 5 pending)]"
   refuses "$script: the statuses fail" "does not show the statuses" "$script" STATUSES_FAIL=yes
-  for answer in "" "[" null "{}" "$green" "[$green][$green]" '{"message":"Not Found"}' "[null]" "[$green,$green]" "[$green,$(status 6 failure)]" \
+  each_form authorize "status answer" "about the full suite is not clear" SUITE_NOW = "" "[" null "{}" "$green" "[$green][$green]" '{"message":"Not Found"}' "[null]" "[$green,$green]" "[$green,$(status 6 failure)]" \
     "[$(status 5 SUCCESS)]" "[$(status 5 '')]" "[$(status '"5"' success)]" "[${green/success/::notice::}]" \
-    "[${green/\"context\"/\"name\"}]" "[${green/\"state\"/\"name\"}]"; do
-    SUITE_NOW=$answer refuses "$script: status answer '$answer'" "about the full suite is not clear" "$script" X=
-    if grep -qF '::notice::' "$work/log"; then fail "$script: printed an answer"; fi
-  done
+    "[${green/\"context\"/\"name\"}]" "[${green/\"state\"/\"name\"}]"
   [[ ! -e $work/owned ]] || fail "$script: an answer ran as code"
 }
 
@@ -593,21 +613,14 @@ release_history() { # script, changes for a tag of the second release
   grep -q '/git/ref/heads/release/v2$' "$work/calls" || fail "$script: the tag does not decide the branch"
   SUITE_NOW='[]' refuses "$script: commit of the release without a status" "$none" "$script" "$off_main" "$on_release"
   # A clear branch of the release does not repair an unclear answer about main.
-  for answer in "" "${diverged/,\"merge_base_commit\"*/\}}" "$(compare diverged 3 1 "")" "$(compare diverged 3 1 "$next")" "$(compare diverged 3 0 "$other")" \
-    "$(compare diverged 0 1 "$other")" "$(compare diverged 3 null "$other")" "$(compare behind 0 2 "$other")" "$(compare behind 1 2 "$next")" "$(compare behind 0 0 "$next")"; do
-    refuses "$script: main '$answer', clear release" "comparison with main is not clear" "$script" "COMPARE_ANSWER=$answer" "$on_release"
-  done
-  for answer in "" "[$(branch_is release/v1 "$sha")]" "$(main_is "$sha")" "$(branch_is release/v10 "$sha")"; do
-    refuses "$script: release answer '$answer'" "about the branch of the release is not clear" "$script" "$off_main" "RELEASE=$answer"
-  done
+  each_form authorize "main, clear release" "comparison with main is not clear" "$on_release" COMPARE_ANSWER = "" "${diverged/,\"merge_base_commit\"*/\}}" "$(compare diverged 3 1 "")" "$(compare diverged 3 1 "$next")" "$(compare diverged 3 0 "$other")" \
+    "$(compare diverged 0 1 "$other")" "$(compare diverged 3 null "$other")" "$(compare behind 0 2 "$other")" "$(compare behind 1 2 "$next")" "$(compare behind 0 0 "$next")"
+  each_form authorize "release answer" "about the branch of the release is not clear" "$off_main" RELEASE = "" "[$(branch_is release/v1 "$sha")]" "$(main_is "$sha")" "$(branch_is release/v10 "$sha")"
   refuses "$script: release comparison fails" "does not compare the commit with the branch" "$script" "$off_main" RELEASE_COMPARE=fails
-  for answer in "" "$ahead" "$(compare unknown 2 0 "$sha" "$release_next")"; do
-    refuses "$script: release comparison '$answer'" "comparison with the branch of the release is not clear" "$script" "$off_main" "RELEASE_COMPARE=$answer"
-  done
+  each_form authorize "release comparison" "comparison with the branch of the release is not clear" "$off_main" RELEASE_COMPARE = "" "$ahead" "$(compare unknown 2 0 "$sha" "$release_next")"
 }
 
 remote=docker.io/bunnyway/magic-postgres
-writes='^docker (push|build |tag|buildx imagetools create)'
 
 case $group in
   authorize)
@@ -625,10 +638,8 @@ case $group in
     build_only refuses "wrong tag" "The tag has a wrong format" authorize TAG=latest
     unset MAIN_NOW
     refuses "the branch is not the one of the tag" "does not belong to the release" authorize BRANCH=release/v2
-    for branch in main feature release release/1 release/v release/v0 release/v01 release/v1.1 release/v1/fix fix/release/v1 \
-      refs/heads/release/v1 refs/pull/1/head person:release/v1 release/v1$'\n'; do
-      refuses "branch '$branch'" "The branch input has a wrong format" authorize PUBLISH=false TAG= "BRANCH=$branch"
-    done
+    script=authorize each_form authorize "branch" "The branch input has a wrong format" PUBLISH=false TAG= BRANCH = main feature release release/1 \
+      release/v release/v0 release/v01 release/v1.1 release/v1/fix fix/release/v1 refs/heads/release/v1 refs/pull/1/head person:release/v1 release/v1$'\n'
     candidate_tags authorize
     for answer in "$private_repository" "$public_repository"; do
       accepts "build only, without Docker Hub" authorize "REPOSITORY_ANSWER=$answer" PUBLISH=false HUB_FAILS=yes
@@ -669,7 +680,6 @@ docker push --quiet $remote:$candidate" ]] || fail "not exactly one push of the 
 gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page=100" ]] || fail "main and the full suite are not the last checks before the push"
     [[ $(cat "$work/output") == "tag=$candidate
 digest=$digest" ]] || fail "wrong result"
-    no_leak "publish"
     ;;
 
   verify)
@@ -687,7 +697,7 @@ digest=$digest" ]] || fail "wrong result"
     refuses "no download without a login" "cannot be downloaded" verify PULL_FAILS=yes
     bad_facts verify
     accepts "verify" verify
-    if grep -qE "^docker login|$writes" "$work/calls"; then fail "verify: has a login, or writes"; fi
+    reads_only verify
     grep -qx "docker pull --quiet $remote@$digest" "$work/calls" || fail "verify: wrong download"
     grep -qF "\`bunnyway/magic-postgres@$digest\`" "$work/summary" || fail "no digest in the summary"
     grep -qF "Commit \`$sha\`, tag \`$candidate\`." "$work/summary" || fail "wrong commit in the summary"
@@ -716,12 +726,10 @@ digest=$digest" ]] || fail "wrong result"
 | libc6 | none | 2.41-12+deb13u3 |
 | ncurses | 6.40 | 6.4 |" ]] || { fail "build: wrong package differences"; cat "$work/summary"; }
     grep -qxF "Packages that are different from the full suite: 4" "$work/summary" || fail "build: wrong number of package differences"
-    for answer in "" "${packages#*$'\n'}" "${packages/$sha/$scripts_sha}" "commit $sha"; do
-      refuses "build: package list '$answer'" "full suite is not for this commit" build "PACKAGES=$answer"
-    done
-    for answer in "commit $sha"$'\n' "$packages"$'\nzlib1g' "$packages"$'\nzlib1g <b>' "$packages"$'\nabc 1.0' "$packages"$'\nlibgdal39 3.13.3+dfsg-1'; do
-      refuses "build: package list '$answer'" "package list of the full suite is not clear" build "PACKAGES=$answer"
-    done
+    script=build each_form build "package list" "full suite is not for this commit" PACKAGES = \
+      "" "${packages#*$'\n'}" "${packages/$sha/$scripts_sha}" "commit $sha"
+    script=build each_form build "package list" "package list of the full suite is not clear" PACKAGES = \
+      "commit $sha"$'\n' "$packages"$'\nzlib1g' "$packages"$'\nzlib1g <b>' "$packages"$'\nabc 1.0' "$packages"$'\nlibgdal39 3.13.3+dfsg-1'
     refuses "the image does not show its packages" "does not show its packages" build LIST_FAILS=yes
     refuses "the image has no packages" "package list of the image is not clear" build INSTALLED=
     with_list=("${good[@]}")
@@ -765,7 +773,7 @@ digest=$digest" ]] || fail "wrong result"
     refuses "release of a different commit" "from a different commit" release-check "LOCAL_REVISION=$scripts_sha"
     refuses "no download" "cannot be downloaded" release-check PULL_FAILS=yes
     accepts "release check" release-check
-    if grep -qE "^docker login|$writes" "$work/calls"; then fail "the release check has a login, or writes"; fi
+    reads_only "release check"
     ;;
 
   release-tag)
@@ -789,15 +797,12 @@ $look $remote:19" ]] || fail "the release does more than two tags, or in a diffe
     [[ $(grep -B2 "^docker buildx imagetools create .*$release" "$work/calls" | head -2) == "gh api --method GET repos/BunnyWay/magic-postgres/contents/docs/maintainers/live-$release.tsv?ref=refs/heads/main
 gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page=100" ]] \
       || fail "the live record and full suite are not the last checks before the tag"
-    no_leak "release"
     HAS="19 $wrong" accepts "the moving tag moves" release-tag "$second" TAG=19.0-v2
     [[ $(cat "$work/calls.registry/19") == "$digest" ]] || fail "the moving tag did not move"
 
     stops() { # message, tags after the stop, change
-      if run release-tag "$3"; then fail "$3: accepted"; fi
-      grep -qF "$1" "$work/log" || { fail "$3: wrong reason"; cat "$work/log"; }
+      fails "$3" "$1" release-tag "$3"
       [[ $(cd "$work/calls.registry" && echo *) == "$2" ]] || fail "$3: wrong tags"
-      no_leak "$3"
     }
     stops "does not confirm a tag" "*" "STOPS_AT=$release"
     stops "different digest" "$release" "WRITTEN=$wrong"
@@ -809,14 +814,12 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     [[ $(grep '^docker buildx imagetools create' "$work/calls") == "$create $remote:19 $remote@$digest" ]] || fail "the second run writes more than the moving tag"
 
     # The last job reads both tags without a login.
-    HAS="$release $digest"$'\n'"19 $digest"
+    after_tag release-verify
+    HAS=$both
     starts release-verify
-    if grep -qE "^docker login|$writes" "$work/calls"; then fail "the last job has a login, or writes"; fi
     accepts "release verify" release-verify
+    reads_only "release verify"
     grep -qF "\`bunnyway/magic-postgres:$release@$digest\`" "$work/summary" || fail "no release in the summary"
-    HAS="$release $wrong"$'\n'"19 $digest" refuses "wrong digest of the release tag" "does not have the digest" release-verify
-    HAS="$release $digest"$'\n'"19 $wrong" refuses "wrong digest of the moving tag" "does not have the digest" release-verify
-    HAS="$release $digest" refuses "no moving tag" "does not have the digest" release-verify
     ;;
 
   release-github)
@@ -829,13 +832,13 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     accepts "prepare notes" release-check
     notes="$(<"$work/output")"
     [[ $notes == notes=?* ]] || fail "Check supplies no notes"
-    HAS="$release $digest"$'\n'"19 $digest"
+    HAS=$both
     good+=("NOTES=${notes#notes=}" DOCKERHUB_USERNAME= DOCKERHUB_TOKEN=)
     refuses "GitHub: no notes" "did not supply" release-github NOTES=
     refuses "GitHub: missing record" "does not show the live record" release-github LIVE=missing
     refuses "GitHub: different record" "differs from" release-github "PINNED=${record/evidence/cleanup}"
     SUITE_NOW='[]' refuses "GitHub: no suite" "$none" release-github
-    HAS="$release $wrong"$'\n'"19 $digest" refuses "GitHub: failed verification" "does not have the digest" release-github
+    after_tag release-github
     echo "[{\"ref\":\"refs/tags/$release\",\"object\":{\"type\":\"commit\",\"sha\":\"$scripts_sha\"}}]" >"$work/ref"
     for script in release-check release-github; do
       refuses "$script: conflicting tag" "free Git tag" "$script"
@@ -856,7 +859,6 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
       [[ $body == *"$part"* ]] || fail "GitHub: no $part"
     done
     [[ $body != *"Old steps"* && $body != *"Other changes"* ]] || fail "GitHub: the notes include unrelated text"
-    no_leak "GitHub"
     accepts "repeat GitHub Release" release-github GITHUB_RUN_ID=8
     if grep -q 'gh api --method POST' "$work/calls"; then fail "GitHub: writes again"; fi
     rm "$work/releases"
@@ -865,19 +867,12 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     ;;
 
   release-page) # The page changes only after both tags have the correct digest.
-    tags="does not have the digest" both="$release $digest"$'\n'"19 $digest"
-    refuses "page: no tags" "$tags" release-page
-    HAS="$release $digest" refuses "page: no moving tag" "$tags" release-page
-    HAS="19 $digest" refuses "page: no release tag" "$tags" release-page
-    HAS="$release $wrong"$'\n'"19 $digest" refuses "page: wrong digest of the release tag" "$tags" release-page
-    HAS="$release $digest"$'\n'"19 $wrong" refuses "page: wrong digest of the moving tag" "$tags" release-page
+    after_tag release-page
     HAS=$both
     starts release-page
     only_public_repository release-page
     refuses "page: no user name" "no user name or no token" release-page DOCKERHUB_USERNAME=
     refuses "page: no token" "no user name or no token" release-page DOCKERHUB_TOKEN=
-    refuses "page: no digest" "digest has a wrong format" release-page DIGEST=
-    refuses "page: tag of a candidate" "The tag has a wrong format" release-page "TAG=$candidate"
     refuses "page: source of a different commit" "source is from a different commit" release-page "SOURCE_COMMIT=$scripts_sha"
 
     # Each failure of the page is visible, and says that the image is ready.
@@ -885,11 +880,9 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     bad_texts release-page "$ready The commit has no correct text for it."
     refuses "page: no session" "$ready Docker Hub does not accept the token" release-page HUB_FAILS=session
     page_fails() { # name, message, change
-      if run release-page "$3"; then fail "page: $1: accepted"; fi
-      grep -qF "::error::$ready $2" "$work/log" || { fail "page: $1: wrong reason"; cat "$work/log"; }
+      fails "page: $1" "::error::$ready $2" release-page "$3"
       [[ ! -s $work/summary ]] || fail "page: $1: wrote a result"
-      if grep -qE "$writes" "$work/calls"; then fail "page: $1: changed a tag"; fi
-      no_leak "page: $1"
+      reads_only "page: $1"
     }
     page_fails "no right to edit" "Docker Hub does not accept the text" HUB_FAILS=page
     page_fails "old text" "It does not show the new text" 'SHOWN={"description":"old","full_description":"old"}'
@@ -921,10 +914,9 @@ echo [f](docs/f.md)
     summary_links "without a clone"
     grep -qF "image.description=\"$(jq -r .description "$work/calls.page")\"" ../../Dockerfile || fail "page: a different short text"
     [[ $(jq -c keys "$work/calls.page") == '["description","full_description"]' ]] || fail "page: it changes more than the texts"
-    if grep -qE "^docker login|$writes" "$work/calls"; then fail "page: has a login for images, or writes a tag"; fi
+    reads_only page
     [[ $(grep -c -- '-X PATCH' "$work/calls") == 1 && $(grep -n -- '-X PATCH' "$work/calls" | cut -d: -f1) -gt $(grep -n '^docker buildx imagetools inspect' "$work/calls" | tail -1 | cut -d: -f1) ]] \
       || fail "page: not one change after the check of both tags"
-    no_leak "page"
     ;;
 
   check) # The check of the token only reads.
@@ -932,15 +924,12 @@ echo [f](docs/f.md)
     refuses "check: wrong login" "refuses the login" hub-check LOGIN_FAILS=yes
     refuses "check: no token" "no user name or no token" hub-check DOCKERHUB_TOKEN=
     refuses "check: no answer about the rights" "gives no answer about the rights" hub-check HUB_FAILS=rights
-    for answer in "" "{" null '{"token":7}' '{"token":"a"}' '{"token":"a.%.c"}' "$(rights '{}')" "$(rights '{"access":null}')" "$(rights '{"access":[{}]}')" \
-      "$(rights "$can_push")$(rights "$can_push")"; do
-      refuses "check: rights '$answer'" "about the rights is not clear" hub-check "RIGHTS=$answer"
-    done
+    script=hub-check each_form hub-check "rights" "about the rights is not clear" RIGHTS = "" "{" null '{"token":7}' '{"token":"a"}' '{"token":"a.%.c"}' "$(rights '{}')" "$(rights '{"access":null}')" "$(rights '{"access":[{}]}')" \
+      "$(rights "$can_push")$(rights "$can_push")"
     # The token service gives fewer rights without an error.
     for answer in '{"access":[]}' "${can_push/,\"push\"/}" "${can_push/magic-postgres/other}" "${can_push/\"repository\"/\"registry\"}"; do
-      if run hub-check "RIGHTS=$(rights "$answer")"; then fail "check: accepted $answer"; fi
-      { grep -qF "cannot push" "$work/log" && grep -qxF "| Push an image | no |" "$work/summary"; } || fail "check: no clear answer for $answer"
-      no_leak "check: $answer"
+      fails "check: $answer" "cannot push" hub-check "RIGHTS=$(rights "$answer")"
+      grep -qxF "| Push an image | no |" "$work/summary" || fail "check: no clear answer for $answer"
     done
     page() { # answer, changes
       local answer=$1
@@ -948,9 +937,8 @@ echo [f](docs/f.md)
       accepts "check: page $answer" hub-check "$@"
       { grep -qxF "| Push an image | yes |" "$work/summary" && grep -qxF "| Change the text of the page | $answer |" "$work/summary"; } \
         || fail "check: wrong answer about the page, not $answer"
-      no_leak "check: page $answer"
     }
-    page likely X=
+    page likely
     # The right to push is not the right to change the page.
     page unknown 'PAGE={"permissions":{"read":true,"write":true,"admin":false}}'
     page unknown 'PAGE={"permissions":{"read":true,"write":false,"admin":false}}'
@@ -1019,32 +1007,36 @@ weekly.yml: schedule workflow_dispatch: contents:read" ]] || fail "a workflow ha
     for file in candidate.yml release.yml docker-hub-check.yml; do
       [[ $(sed -n '/^on:/,/^permissions:/p' "$file" | grep -E '^  [a-z]') == "  workflow_dispatch:" ]] || fail "$file: a person is not the only start"
     done
+    job() { sed -n "/^  $2:/,/^  [a-z]/p" "$1"; } # file, job
     # The jobs that read as a customer have no token.
     for file in candidate.yml release.yml; do
-      if sed -n '/^  verify:/,/^  page:/p' "$file" | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
+      if job "$file" verify | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
     done
     # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
     if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page,release-github,page-text}.sh | grep -vE ':[0-9]+:#|[$]GITHUB_SHA[:/]docs/maintainers/'; then fail "a candidate uses the commit of the run"; fi
     [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 2 && $(grep -c ' ref:' candidate.yml) == 2 ]] || fail "the source is not the input commit"
-    [[ $(grep -c '^          COMMIT: ${{ inputs.commit }}$' candidate.yml) == $(grep -c 'run: bash' candidate.yml) ]] || fail "a script does not get the input commit"
+    # All scripts of a workflow get the same inputs, and no step changes them.
+    [[ $(sed -n '/^env:/,/^$/p' candidate.yml; grep -E '^ {3,}COMMIT:' candidate.yml) == 'env:
+  COMMIT: ${{ inputs.commit }}' ]] || fail "a candidate script does not get the input commit"
+    [[ $(sed -n '/^env:/,/^$/p' release.yml; grep -E '^ {3,}(COMMIT|DIGEST|TAG):' release.yml) == 'env:
+  COMMIT: ${{ inputs.commit }}
+  DIGEST: ${{ inputs.digest }}
+  TAG: ${{ inputs.tag }}' ]] || fail "a release script does not get the inputs"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
     [[ $(grep -c '^          TAG: ${{ inputs.tag }}$' candidate.yml) == 3 ]] || fail "a candidate script does not get the tag"
     [[ $(grep -c '^          PACKAGES: ${{ inputs.package-list }}$' candidate.yml) == 2 ]] || fail "a build does not get the package list of the full suite"
     # The branch input counts only in the first job. All other checks take the branch from the tag.
     [[ $(grep -h 'inputs\.branch' ./*.yml) == '          BRANCH: ${{ inputs.branch }}' ]] || fail "the branch input has a different place"
     [[ $(grep -lx '  group: image-tags' ./*.yml | xargs) == "./candidate.yml ./release.yml" ]] || fail "a candidate and a release can run together"
-    for name in commit digest tag; do
-      [[ $(grep -c "^          ${name^^}: \${{ inputs.$name }}\$" release.yml) == 5 ]] || fail "a release script does not get the input $name"
-    done
     [[ $(grep -c ' run:' release.yml) == 5 ]] || fail "the release has a different number of steps"
-    [[ $(sed -n '/^  check:/,/^  tag:/p' release.yml | grep -cE '^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 3 ]] || fail "the check of a release reads a different README"
+    [[ $(job release.yml check | grep -cE '^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 3 ]] || fail "the check of a release reads a different README"
     # The page is a separate job after the check of both tags. Its text comes from the commit of the image.
-    [[ $(sed -n '/^  page:/,/^  github-release:/p' release.yml | grep -cE '^    needs: verify$|^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 4 ]] || fail "the page has a different place or source"
-    github=$(sed -n '/^  github-release:/,$p' release.yml)
-    grep -qxF '      - run: bash .github/scripts/release-github.sh' <<<"$github" || fail "GitHub Release needs the publication script"
-    grep -qxF '    needs: [check, verify]' <<<"$github" || fail "GitHub Release must wait for Verify"
-    grep -qxF "    if: github.ref == 'refs/heads/main'" <<<"$github" || fail "GitHub Release must require main and success"
-    grep -qxF '          NOTES: ${{ needs.check.outputs.notes }}' <<<"$github" || fail "GitHub Release needs the notes from Check"
+    [[ $(job release.yml page | grep -cE '^    needs: verify$|^          ref: \$\{\{ inputs\.commit \}\}$|^          path: source$|^          SOURCE: source$') == 4 ]] || fail "the page has a different place or source"
+    github=$(job release.yml github-release)
+    for line in '      - run: bash .github/scripts/release-github.sh' '    needs: [check, verify]' "    if: github.ref == 'refs/heads/main'" \
+      '          NOTES: ${{ needs.check.outputs.notes }}'; do
+      grep -qxF -- "$line" <<<"$github" || fail "GitHub Release needs the line '$line'"
+    done
     grep -qxF '      notes: ${{ steps.check.outputs.notes }}' release.yml || fail "Check must supply the notes"
     if grep -E 'environment:|secrets|DOCKERHUB' <<<"$github"; then fail "GitHub Release can use Docker Hub secrets"; fi
     if grep -q 'continue-on-error' release.yml; then fail "Release can ignore a failure"; fi
