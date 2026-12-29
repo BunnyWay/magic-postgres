@@ -13,12 +13,12 @@ This checklist governs the releases of Magic Postgres. Nothing here authorizes a
 
 ## Evidence of the candidate
 
-**State: `19.0-v2.rc1` is not released. Each gate has evidence for this candidate,** with the limits and gaps below. The final tags come next.
+**State: `19.0-v2.rc1` is released, as `19.0-v2` and `19`. Each gate has evidence for this image,** with the limits and gaps below.
 
-**Decision of the owner: `19.0-v2` gets no new candidate for its final texts.** The commit of the image has the README from before its last revision. Its guides have no results of the soak and of the restores by size for this image. This does not hold up the tags:
+**Decision of the owner: `19.0-v2` gets no new candidate for its final texts.** The commit of the image has the README from before its last revision. Its guides have no results of the soak and of the restores by size for this image. So the texts come after the tags:
 
-1. "Release" writes [the page on Docker Hub](publishing.md#the-page-on-docker-hub) from the commit of the image, as for each release.
-2. After the tags, `page-text.sh` makes the text of the page from one fixed commit of `main`.
+1. "Release" wrote [the page on Docker Hub](publishing.md#the-page-on-docker-hub) from the commit of the image, as for each release. **The page has this README now,** until step 3. A later change records the new page.
+2. `page-text.sh` makes the text of the page from one fixed commit of `main`.
 3. The owner puts this text on Docker Hub by hand.
 4. The [changelog](../../CHANGELOG.md) links the README of the release at this commit.
 
@@ -34,30 +34,32 @@ This table is the only place that names the candidate. A new candidate changes i
 | Build time | 2026-12-28 08:48:08 UTC |
 | Base image | `sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
 | GitHub run | [52259600429](https://github.com/BunnyWay/magic-postgres/actions/runs/52259600429) |
-| Release tags | None yet |
+| Release tags | `bunnyway/magic-postgres:19.0-v2` and `bunnyway/magic-postgres:19`, both with the digest above |
+| Release run | [52501431824](https://github.com/BunnyWay/magic-postgres/actions/runs/52501431824) |
 | PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
 | Extensions | pg_cron 1.6.8-2.pgdg13+1, pgvector 1.0.0-1.pgdg13+1, PostGIS 3.7.1+dfsg-1.pgdg13+1 |
-| Commit of the live test tools | `489630598669fd37d9cfde3736a95c2ec80e8e6a`. The second attempt of `restore/copy` records `2e6f05125203f498c41fc5d78470f3fe695bf45c`. Its files are equal to those of `dbdd50b0434fb891fae7873b0668cf408ee908ef` on `main`. The runs with [the text of `main`](#two-texts-of-the-quick-start) record `8179b26355cb69437f5d2c988472c2f41a65f149`, and `650c06293dd3db723062cf67444db4692a0b0196` for the second run of `quick-start/readme`. The files of the second one are equal to those of `d4e674d0ba4a530aea316821d799c074867d6d18` on `main`, except one README. |
+| Commit of the live test tools | `489630598669fd37d9cfde3736a95c2ec80e8e6a`. The second attempt of `restore/copy` records `2e6f05125203f498c41fc5d78470f3fe695bf45c`. Its files are equal to those of `dbdd50b0434fb891fae7873b0668cf408ee908ef` on `main`. The runs with [the text of `main`](#texts-of-the-quick-start) record `8179b26355cb69437f5d2c988472c2f41a65f149`, and `650c06293dd3db723062cf67444db4692a0b0196` for the second run of `quick-start/readme`. The files of the second one are equal to those of `d4e674d0ba4a530aea316821d799c074867d6d18` on `main`, except one README. The runs with the public image record `4e67a97947cfd9f82b8399f96e8cdb7bf649613c` with the text of `main`, and `28896d886a8eae691a0836e9a4f5e6e61500dd59` with the new text. |
 | Image for a rollback | The release [`19.0-v1`](#release-190-v1), `sha256:e8e23bd4bd6801e7d0dbe5d93c409aaa26aa7679a6f9c0f4cf205cdde39a25e6` |
 
-The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. The restores of 2 GB and 10 GB ran one after the other on the same day, between 08:56 and 11:03 UTC. The soak ran from 28 December, 08:57 UTC, to 29 December, 09:05 UTC. The three runs with the text of `main` were on 29 December, between 09:29 and 09:50 UTC. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
+The short live runs were on 28 December 2026, between 08:55 and 10:19 UTC. The restores of 2 GB and 10 GB ran one after the other on the same day, between 08:56 and 11:03 UTC. The soak ran from 28 December, 08:57 UTC, to 29 December, 09:05 UTC. The three runs with the text of `main` were on 29 December, between 09:29 and 09:50 UTC. The four runs with the public image were on the same day, between 10:34 and 11:02 UTC, after the release. Each run had its apps and volumes in one region: PL, ES, or IT. The column "App / zone" names the region of the app, and then the one of its storage zone. **All zones were in DE,** so each time and delay with a zone is between two regions. A run with "none" had no zone. The platform refused no deploy, so no run changed its region. `retention/plain` and `retention/passphrase` had their containers on a local computer.
 
 The two runs by hand are not in the live list: `QUICK-START-WALK` and `SECRET-NAME-REFUSED`. Both were in DE, and had no storage zone.
 
-Each run of the list passed in its first attempt, except `restore/copy`. With the text of `main`, `quick-start/readme` passed two times: the second run added the first query from the own computer. All resources of these runs are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner. Each row has a result, or `not selected` with its reason.
+Each run of the list passed in its first attempt, except `restore/copy`. With the text of `main`, `quick-start/readme` passed two times with the tag of the candidate: the second run added the first query from the own computer. With the public tag, it passed one time with each text of `main`. All resources of these runs are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner. Each row has a result, or `not selected` with its reason.
 
-### Two texts of the quick start
+### Texts of the quick start
 
-The quick start of the README changed after the commit of the image. `quick-start/readme` and `retention/default-days` ran with both texts, and each result counts only for its own text:
+The quick start of the README changed after the commit of the image. `quick-start/readme` and `retention/default-days` ran with each text, and each result counts only for its own text:
 
 | Name in the table | Commit of the text | Where a reader finds it |
 |---|---|---|
-| Text of the image | `b1c836028b6a2a0cd36e58da17b75005df4ba57d` | The page that "Release" writes |
-| Text of `main` | `73733d40fe0e2b628f5d5cb9ac15bf4d0aea88f0` | The README at this commit. The README on `main` got one sentence after it. |
+| Text of the image | `b1c836028b6a2a0cd36e58da17b75005df4ba57d` | The page that "Release" wrote |
+| Text of `main` | `73733d40fe0e2b628f5d5cb9ac15bf4d0aea88f0` | The README at this commit |
+| New text of `main` | `28896d886a8eae691a0836e9a4f5e6e61500dd59` | The README on `main`, and the page after the change by hand |
 
-The live tool compares the complete text of the README, the guide for deploys, and the templates. After a change of one of them, it does not count these two runs. To see the results for the text of the image, use `-repo` with a checkout of its commit.
+The live tool compares the complete text of the README, the guide for deploys, and the templates. After a change of one of them, it does not count the earlier results of these two runs. To see the results for the text of the image, use `-repo` with a checkout of its commit.
 
-**The text of `main` in this table has no step for `No route to host`.** After its commit, the README on `main` got one sentence with this step. No command changed, and no live run used the new text yet. In the three standalone runs without the step, the first `psql` command from the own computer gave this error, because the address did not accept connections yet. The tool tried again, and the login worked 11 to 18 s after the first try. The text of the image tells the reader to wait and to run the command again.
+**The new text of `main` has one sentence more than the text of `main`:** a step for `No route to host`. No command is different. In all seven standalone runs with these two texts, the first `psql` command from the own computer gave this error, because the address did not accept connections yet. The tool tried again, and the login worked 11 to 18 s after the first try. The text of the image has this step too.
 
 ### Results
 
@@ -67,7 +69,15 @@ The live tool compares the complete text of the README, the guide for deploys, a
 | 2 | One build and one push | GitHub run, "Authorize" and "Publish" | None | pass | |
 | 2 | Download without a login, commit, versions | GitHub run, "Verify" | None | pass | First attempt |
 | 2 | Pull by Magic Containers without a login | `quick-start/readme`, sidecar | PL / DE | pass | The quick start of the README names no registry, and the CLI can select one with a login. It did so in the walk by hand. |
+| 2 | Release tags with the digest of the candidate, without a login | Release run, "Check", "Tag", "Verify", and "Page" | None | pass | One run, first attempt. Nothing was built again. A pull without a login gave the same digest for both tags. `19.0-v1` keeps its digest. |
+| 2 | Page on Docker Hub, without a login | Comparison with the text of `page-text.sh` | None | pass | It is equal to the README at the commit of the image, with all 22 settings. All links open. Not the text of `main`. |
+| 2 | Quick start with the public image `19.0-v2` | `quick-start/readme`, `19.0-v2-public/quick-start-readme/1/runs/run/evidence/summary.json` | IT / DE | pass, text of `main` | The live test ran the commands, and not a person. No registry credential, and no `ALLOWED_IPS`. Standalone: first query after 16.2 s, login after 33.8 s with 4 more tries in 15 s, first backup after 91.0 s. Sidecar from the guide: 19.9 s and 33.2 s. The platform sometimes needed 5 to 6 minutes for the new container after a change of a setting, in all four runs with the public image. |
+| 2 | The same | `quick-start/readme`, `19.0-v2-public-retry-step/quick-start-readme/1/runs/run/evidence/summary.json` | IT / DE | pass, new text of `main` | Standalone: 15.6 s, login after 29.4 s with 3 more tries in 11 s, first backup after 98.0 s. Sidecar: 21.9 s and 37.7 s. |
+| 2 | The same | `retention/default-days`, `19.0-v2-public/retention-default-days/1/runs/run/evidence/summary.json` | IT / DE | pass, text of `main` | The status shows 14 days, and the run deletes no old backup. Standalone: 17.2 s, login after 32.2 s with 3 more tries in 11 s, first backup after 82.2 s. |
+| 2 | The same | `retention/default-days`, `19.0-v2-public-retry-step/retention-default-days/1/runs/run/evidence/summary.json` | IT / DE | pass, new text of `main` | The same limit. Standalone: 22.1 s, login after 43.1 s with 5 more tries in 18 s, first backup after 89.8 s. |
+| 2 | Local start of the README with the public image | `docker run` on the test host | Local | pass | One time: status, `psql`, and stop |
 | 2 | Settings that the platform suggests for the image | Answer of the platform to a dry run of a deploy, `19.0-v2.rc1-config-suggestions/answer.json` | None | pass | All 22 settings of the image and `PGDATA`, with the same defaults, for the same digest. `ALLOWED_IPS` has `0.0.0.0/0`. The suggested public port for 5432 is 5433. No setting in this answer has a description. **Gap: the dashboard.** Nobody looked at it. |
+| 2 | The same for the public image `19.0-v2` | Answer of the platform, `19.0-v2-public-config-suggestions/answer.json` | None | pass | The same settings, defaults, and digest, with `0.0.0.0/0` for `ALLOWED_IPS`. **Gap: none of the 23 has a description.** **Gap: the instructions in this answer still say "alpha" and "not for production".** The page and the image do not say this. The platform gives the same text for `19.0-v1`. |
 | 2 | No secret and no internal data in the image | Scan before and after the push, `CANDIDATE-SCAN` | None | pass | Not the layers of the official base image |
 | 3 | Restart, stop, and start on the same volume | `update/persistence` | ES / none | pass | `MP208` only for a second start in the same container |
 | 3 | Sidecar with a password, and no endpoint | `basic/sidecar` | PL / none | pass | The same image stands in for the app. **Gap: no run records if a connection in the app has TLS.** |
