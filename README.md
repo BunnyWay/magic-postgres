@@ -87,6 +87,7 @@ psql "host=ADDRESS user=postgres dbname=postgres sslmode=require"
 
 Replace `ADDRESS` with the IPv4 address before `:5432` in the `Host` column.
 If the address is empty, wait for the app to start and list the endpoints again.
+If `psql` shows `No route to host`, wait a few seconds and run it again.
 At the password prompt, open `.env` in your app folder and enter the value after `=`.
 At the `postgres=#` prompt, try `SELECT version();`.
 

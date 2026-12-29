@@ -2,7 +2,7 @@
 
 This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
 
-**State: the [steps below](#what-it-does) passed on Magic Containers in IT with the text of today,** with the storage zone in DE, the image `19.0-v2.rc1`, and the CLI 0.25.1. A change of a command needs new runs.
+**State: the [steps below](#what-it-does) passed on Magic Containers in IT with the text before the step for a second try of `psql`,** with the storage zone in DE, the image `19.0-v2.rc1`, and the CLI 0.25.1. A change of a command needs new runs.
 
 - **Standalone:** three runs. In each one, the first `psql` from the own computer failed with `No route to host`. The tool tried again, and the login worked 11 to 18 seconds after the first try. Only the last run did the first query at the prompt.
 - **Sidecar:** two runs.
