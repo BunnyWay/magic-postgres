@@ -116,7 +116,7 @@ The first line removes the old values of `ALTER SYSTEM`, and keeps them in `post
 
 The server now repeats the changes. It permits only queries that read, and only the Linux user `postgres` of this server can connect.
 
-If the administrator of the old database is not `postgres`, the start needs more time. The log then has `role "postgres" does not exist`, which is no problem. Permit the login first. Replace `ADMIN` with the value of `POSTGRES_USER`, and add `-U ADMIN -d postgres` to each `psql` command below:
+If the administrator of the old database is not `postgres`, the start needs more time. The log then has `role "postgres" does not exist`, which is no problem. Permit the login first. Replace `ADMIN` with the value of `POSTGRES_USER`, and add `-U ADMIN` to each `psql` command below. Add `-d postgres` if the command has no `-d` option.
 
 ```sh
 echo "restored postgres ADMIN" | sudo tee -a /etc/postgresql/19/restored/pg_ident.conf
@@ -152,7 +152,7 @@ sudo grep -h "restored log file \"LAST_FILE\"" /var/log/postgresql/postgresql-19
 | `closed` | `complete` | `rest` | Meaning |
 |---|---|---|---|
 | `t` | `t` | 0 or less | If the log has the line, PostgreSQL repeated all changes up to the end of `LAST_FILE`. `last_transaction` is the time of the last commit or rollback. Continue with step 7. |
-| `t` | `t` | More than 0 | **The last record in S3 is not complete.** Its other part did not arrive in S3, or the file is damaged. No check here tells which. Do not open the database. To accept the loss, [restore a moment](#restore-a-moment) before `last_transaction`. |
+| `t` | `t` | More than 0 | **The last record in S3 is not complete.** Its other part did not arrive in S3, or the file is damaged. No check here tells which. Do not open the database. To accept the loss, [start again](#start-again) at a time before `last_transaction`. |
 | `t` | `f`, or empty | Any | **A change file is missing or damaged, or S3 does not answer.** Do not open the database. See [A change file is missing](#a-change-file-is-missing). |
 | `f` | Any | Any | The database is open already. Somebody did step 8, or step 4 had no `--type=standby`. Do not trust it. Start again with a new folder. |
 
@@ -248,11 +248,23 @@ sudo grep -h "recovery stopping" /var/log/postgresql/postgresql-19-restored.log
 
 ## Start again
 
-Each try needs an empty folder. This keeps the first try, and uses the new name `restored2`:
+Use a new folder for each attempt. Keep the first cluster and its files.
+If the first cluster still runs, stop it before you change the backup configuration.
 
-1. Stop the first one: `sudo pg_ctlcluster 19 restored stop`.
-2. In `/etc/pgbackrest/restored.conf`, change `pg1-path` to `/var/lib/postgresql/19/restored2`.
-3. Repeat from step 4, with `restored2` instead of `restored` in each command. The file `/etc/pgbackrest/restored.conf` keeps its name.
+```sh
+sudo pg_ctlcluster 19 restored stop
+```
+
+Set the restore destination to a new folder.
+
+```sh
+sudo sed -i 's|^pg1-path=/var/lib/postgresql/19/restored$|pg1-path=/var/lib/postgresql/19/restored2|' /etc/pgbackrest/restored.conf
+```
+
+Check that `pg1-path` now ends in `/restored2`.
+Repeat from step 4 with the cluster name `restored2`, including in paths and log names.
+Keep the name `/etc/pgbackrest/restored.conf`.
+For an earlier time, use the step 4 commands in [Restore a moment](#restore-a-moment).
 
 ## Problems
 
@@ -264,9 +276,19 @@ Each try needs an empty folder. This keeps the first try, and uses the new name 
 | `insufficient parameter settings` | The old database had a larger value, for example for `max_connections`. The log has the setting and its value. Write it into `/etc/postgresql/19/restored/postgresql.conf`, and start again. |
 | `could not access file` with the name of a library | Install its package. If you do not need it, remove it from `shared_preload_libraries`. |
 
+For example, if the log shows `max_connections` of 150 on the original server, use these commands.
+
+```sh
+echo "max_connections = 150" | sudo tee -a /etc/postgresql/19/restored/postgresql.conf
+sudo pg_ctlcluster 19 restored start
+```
+
 ## What is tested
 
 The test runs these commands on Debian 13 without the Magic Postgres image.
-It restores an encrypted backup from a local S3 service.
+It restores backups with and without a passphrase from a local S3 service.
+It checks a different administrator, a higher connection limit and a scheduled job.
+It also checks that PostgreSQL refuses writes when S3 has only part of the last WAL record.
+The test then restores to an earlier time in a new folder and checks the first cluster for changes.
 The test does not cover Bunny Storage, a large database, or a sudden stop of the original app.
 See [restore results and limits](test-results.md#own-postgresql-server).
