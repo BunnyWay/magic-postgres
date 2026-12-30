@@ -159,13 +159,9 @@ need_history() {
 # The proof of the full suite is a commit status. GitHub keeps all statuses, and
 # gives the newest first. A new status gets a higher ID, so the ID proves the order.
 need_full_suite() {
-  local answer
-  one_answer 'type == "array" and length > 0 and
-    all(.[]; type == "array" and length == 2 and
-      (.[0] | type == "string" and test("^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$") and (test("[^a-zA-Z0-9-]") | not)) and
-      (.[1] | type == "number" and . > 0 and . < 9007199254740992 and . == floor)) and
-    (length == (map(.[0] | ascii_downcase) | unique | length)) and
-    (length == (map(.[1]) | unique | length))' <<<"${SUITE_AUTHORS:-}" >/dev/null \
+  local answer fingerprint
+  one_answer 'type == "array" and length > 0 and length == (unique | length) and
+    all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z"))' <<<"${SUITE_AUTHORS:-}" >/dev/null \
     || refuse "The suite account list is invalid."
   answer=$(github "commits/$COMMIT/statuses?per_page=100") \
     || refuse "GitHub does not show the statuses of the commit."
@@ -176,13 +172,16 @@ need_full_suite() {
         and map(.id) == (map(.id) | unique | reverse) then . else error("not clear") end
     | if $wrong then "The status is for a different commit."
       elif length == 0 then "The commit has no proof of the full suite."
-      elif (.[0].creator | (.login | type != "string") or (.id | type != "number")) then error("author")
-      elif (.[0].creator | [.login,.id] | IN($authors[]) | not) then "The author of the full suite is not trusted."
-      elif .[0].state == "success" then "pass"
-      else "The full suite is not green for this commit." end' --arg context "$SUITE" --argjson authors "$SUITE_AUTHORS" \
+      elif (.[0].creator | (.login | type != "string" or length == 0) or
+            (.id | type != "number" or . <= 0 or . >= 9007199254740992 or . != floor)) then error("author")
+      elif .[0].state == "success" then .[0].creator | [.login,.id] | @json
+      else "The full suite is not green for this commit." end' --arg context "$SUITE" \
     --arg url "https://api.github.com/repos/$REPOSITORY/statuses/$COMMIT" <<<"$answer") \
     || refuse "The answer about the full suite is not clear."
-  [[ $answer == pass ]] || refuse "$answer"
+  [[ $answer == '['* ]] || refuse "$answer"
+  fingerprint=$(sha256sum <<<"$answer") || refuse "Cannot check the suite account."
+  one_answer 'index($key) != null' --arg key "${fingerprint%% *}" <<<"$SUITE_AUTHORS" >/dev/null \
+    || refuse "The author of the full suite is not trusted."
 }
 
 # Read the reviewed file again before the tags. The image commit predates the tests.

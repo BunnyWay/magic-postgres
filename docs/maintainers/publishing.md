@@ -77,7 +77,7 @@ It pushes nothing, and changes nothing.
 
    **Do not use `make test` here.** Go can then show old results from its cache, and write no [package list](#the-packages-of-the-full-suite). `gates.sh` runs each test again, with `-count=1`.
 2. Use an account in the repository variable `SUITE_AUTHORS`.
-   The list pairs each GitHub login with its account ID. Both must match.
+   Each fingerprint covers a GitHub login and its numeric account ID. Both must match.
    Write the result on the exact commit. For a failure, use `state=failure` and change the description.
 
    ```sh
@@ -379,14 +379,20 @@ A repository administrator does these steps.
    ```
 
    **Before publication**, the owner verifies each login and numeric ID with `gh api users/LOGIN`.
-   Set the repository variable `SUITE_AUTHORS` to a JSON list of these pairs, such as `[["suite-example",1234]]`.
-   This variable has no credentials. Keep the list out of source code.
+   GitHub can show variables in logs. Store only SHA-256 fingerprints of the compact JSON pairs, including the final newline.
+   A fingerprint lets a reader check a known pair. It does not hide the public status author.
    The owner approves the exact list in the protected environment. Restrict changes to that environment to the owner.
-   Read the list back and check it before you approve it.
+   For one account, replace `LOGIN` and run these commands on Linux.
 
    ```sh
-   authors=$(gh variable get SUITE_AUTHORS) && printf '%s\n' "$authors"
-   # Only after the owner checks the list
+   set -eo pipefail
+   account=$(gh api users/LOGIN | jq -ce '[.login, .id]')
+   printf '%s\n' "$account"
+   # Continue only after the owner checks both fields.
+   key=$(printf '%s\n' "$account" | sha256sum | cut -d' ' -f1)
+   authors=$(jq -cn --arg key "$key" '[$key]')
+   gh variable set SUITE_AUTHORS --body "$authors"
+   test "$(gh variable get SUITE_AUTHORS)" = "$authors"
    printf '%s' "$authors" | sha256sum | cut -d' ' -f1 | gh secret set SUITE_APPROVAL --env docker-hub
    ```
 

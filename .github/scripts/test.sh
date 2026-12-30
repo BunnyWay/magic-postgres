@@ -216,7 +216,8 @@ source_files "$work/source"
 source_for() { source_files "$work/source-$1" "$1" && printf 'SOURCE=%s' "$work/source-$1"; } # tag of a release
 
 # The good state. Each case changes one thing.
-authors='[["suite-example",1234]]'
+fingerprint=$(printf '%s\n' '["suite-example",1234]' | sha256sum | cut -d' ' -f1)
+authors=$(jq -cn --arg key "$fingerprint" '[$key]')
 approval=$(printf '%s' "$authors" | sha256sum)
 good=(
   "SUITE_AUTHORS=$authors" "SUITE_APPROVAL=${approval%% *}"
@@ -583,7 +584,8 @@ live_state() { # script
   SUITE_NOW='[]' refuses "$script: no status" "$none" "$script"
   if [[ $script == authorize ]]; then
     each_form authorize "account list" "account list is invalid" SUITE_AUTHORS = "" "{}" null '[]' "$authors$authors" \
-      '[["suite-example",1234],null]' '[["suite-example",1234],["other",1234]]' '[["suite-example","1234"]]'
+      '[["suite-example",1234]]' '[null]' '["short"]' "$(jq -c '. + .' <<<"$authors")"
+    accepts "multiple trusted accounts" authorize "SUITE_AUTHORS=$(jq -c --arg key "${wrong#*:}" '. + [$key]' <<<"$authors")"
   fi
   local untrusted="author of the full suite is not trusted"
   SUITE_NOW="[$(status 6 success '' '' 42),$green]" refuses "$script: new author after green" "$untrusted" "$script"
@@ -632,7 +634,7 @@ remote=docker.io/bunnyway/magic-postgres
 
 if [[ $group == publish || $group == release-tag ]]; then
   refuses "missing approval" "account list needs approval" "$group" SUITE_APPROVAL=
-  refuses "changed accounts" "account list needs approval" "$group" 'SUITE_AUTHORS=[["suite-example",1234],["other",5678]]'
+  refuses "changed accounts" "account list needs approval" "$group" "SUITE_AUTHORS=$(jq -c --arg key "${wrong#*:}" '. + [$key]' <<<"$authors")"
 fi
 case $group in
   authorize)
