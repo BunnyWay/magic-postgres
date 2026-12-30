@@ -265,7 +265,7 @@ func TestNextBackup(t *testing.T) {
 // copy has its own volume and its own zone.
 func (r rehearsal) copy(t *testing.T, content map[string][]byte) rehearsal {
 	t.Helper()
-	own := docker.SmallVolume(t, r.image, 1024)
+	own := docker.Volume(t)
 	copied := docker.Start(t, docker.Options{Image: r.image, Entrypoint: "cp", Args: []string{"-a", "/from/.", "/to/"}, Volumes: map[string]string{r.volume: "/from", own: "/to"}})
 	if code := copied.Wait(time.Minute); code != 0 {
 		t.Fatal("the copy of the volume fails")

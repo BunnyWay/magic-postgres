@@ -217,8 +217,7 @@ func TestWarnings(t *testing.T) {
 	t.Parallel()
 	t.Run("none", func(t *testing.T) {
 		t.Parallel()
-		image, _ := build(t)
-		d := Start(t, Options{Volume: docker.SmallVolume(t, image, largeVolume)})
+		d := Start(t, Options{Volume: docker.Volume(t)})
 		log := waitForLog(t, d, "INFO MP201")
 		if n := strings.Count(log, "[magic] WARNING"); n != 1 || !strings.Contains(log, "WARNING MP302") {
 			t.Errorf("%d warnings:\n%s", n, log)

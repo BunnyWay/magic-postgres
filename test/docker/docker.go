@@ -62,9 +62,9 @@ func BuildOn(t *testing.T, image, commands string) string {
 	return must(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "build", "-q", "--label", label, "-")
 }
 
-// Volume creates an empty volume. It lives as long as the test. It has the size and the free
-// space of the disk of this computer, so the image gives MP316 if this disk is almost full. A
-// test that refuses each warning needs SmallVolume.
+// Volume creates an empty volume on disk for the duration of the test.
+// Use it also for tests that reject unexpected warnings.
+// The image gives MP316 if the disk is almost full.
 func Volume(t *testing.T) string {
 	t.Helper()
 	name := "magic-test-" + strings.ToLower(rand.Text()[:12])
@@ -73,8 +73,9 @@ func Volume(t *testing.T) string {
 	return name
 }
 
-// SmallVolume creates a volume in memory that has a fixed size. It keeps its
-// files while the test runs, also when no other container uses it.
+// SmallVolume creates a volume in memory with a fixed size.
+// Use it only for tests that check capacity.
+// It keeps its files until the test ends, even when no other container uses it.
 func SmallVolume(t *testing.T, image string, megabytes int) string {
 	t.Helper()
 	name := "magic-test-" + strings.ToLower(rand.Text()[:12])
