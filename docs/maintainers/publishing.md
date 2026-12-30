@@ -211,6 +211,21 @@ Keep each run and its retries in one root folder.
 
 ## Make a release
 
+Before approval and again before dispatch, compare the workflow files at the image commit and on `main`.
+Fetch the current `main` first. Use the full image commit for `COMMIT`.
+
+```sh
+git diff --name-status "$COMMIT" origin/main -- .github/workflows
+```
+
+If the files differ, GitHub can refuse the Git tag or the release with HTTP 403.
+Docker Hub can already have both tags when this happens.
+Confirm who can publish the approved commit and which account appears as the author before applying any tag.
+
+Check the live test list on `main` again. It can change after the image build.
+The workflow uses the list at dispatch. Each required run needs a result in the [live record](#record-the-live-results).
+For a changed test, verify that the evidence still covers its inputs.
+
 The owner decides on a release after all [release gates](release-gates.md) have evidence for the digest.
 The repository must be public.
 
@@ -274,7 +289,11 @@ Check, Tag and GitHub Release require the same live record at that revision and 
 The image stays on Docker Hub. The workflow attaches no files.
 
 "Page" and "GitHub Release" run independently after "Verify".
-If GitHub publication fails, check the tag and the error before you retry.
+If GitHub refuses publication, check both Docker Hub tags, the Git tag and the GitHub Release first.
+Compare the image digest, source commit and notes with the output of "Check".
+Stop if any existing fixed tag or release differs.
+For manual recovery, use only the approved commit and the exact notes from "Check".
+Correct the cause before you retry.
 Use `gh run rerun RUN_ID --failed` for a temporary failure.
 If you change the evidence on `main`, start a new run with the same inputs.
 The job reuses a matching Git tag and leaves an existing release for the same digest unchanged.
