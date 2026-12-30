@@ -4,7 +4,7 @@ This tool runs the commands from the README and deployment guide on Magic Contai
 The [live list](../README.md) uses it for `quick-start/readme`, `quick-start/secret-name` and `retention/default-days`.
 
 **Previous live results** cover the earlier tool with image `19.0-v2` and CLI 0.25.1 in IT. The storage zone was in DE.
-The new digest check, public TLS write and automated refusal still need a live run.
+The current tool passed on Magic Containers: the digest check, the public TLS write and the refusal with `MP105`.
 
 - **Standalone:** seven runs, also with the text before the step for a second try of `psql`. In each one, the first `psql` from the own computer failed with `No route to host`. The tool tried again, and the login worked 11 to 18 seconds after the first try. The first two runs did not do the first query at the prompt.
 - **Sidecar:** four runs.

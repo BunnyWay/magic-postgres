@@ -71,7 +71,6 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 - A real outage of Bunny Storage: the run closes the name of S3 only in its own container
 - An ambiguous backup location (`MP307`). The live case [`basic/unclear-place`](NATIVE.md#ambiguous-backup-location) checks this refusal on an empty volume with one incomplete backup.
   It stops the app and compares the entire Bunny Storage zone.
-  Until the first live run, [`testdata`](../live/testdata/nativestart-unclear/restore.json) contains simulated evidence.
   Only `TestUnclearPlace` in `test/image` checks four S3 states on both empty and existing database volumes.
   It also checks the volume contents after each refusal.
 

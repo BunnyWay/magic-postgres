@@ -105,5 +105,13 @@
   "passed_steps.Stop the app": "ended_at name seconds",
   "passed_steps.Upload the backups, and compare them": "ended_at facts.files name seconds",
   "passed_steps.Wait until the image deleted the old backups": "ended_at facts.MP201 facts.MP317 facts.MP318 facts.MP319 facts.seconds name seconds"
+ },
+ "nativestart-unclear": {
+  "": "apps automatic_takeover class cleanup encrypted ended_at fencing group image not_proven passed_steps result times.poll_seconds",
+  "apps.0": "app.began app.id app.kind app.name app.state app.volume began class closed config.allowance_usd config.image config.minutes config.profile config.region config.registry config.track run started zone.began zone.id zone.kind zone.name zone.region zone.state",
+  "passed_steps.Check that the image refuses the ambiguous backup location": "ended_at facts.app facts.deploy_answer facts.instances facts.lines facts.other_refusals facts.quiet_looks facts.refused facts.seconds_to_first_line facts.status facts.volume name seconds",
+  "passed_steps.Create one zone without a pull zone": "ended_at facts.zone name seconds",
+  "passed_steps.Stop the app, and compare all files of the zone": "ended_at facts.files_unchanged name seconds",
+  "passed_steps.Write a part of a backup into the zone": "ended_at facts.files name seconds"
  }
 }
