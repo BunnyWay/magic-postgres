@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
 )
 
 // The stand-in for the CLI is this test program. One file has the account of bunny.net.
@@ -116,6 +118,39 @@ func docker(args []string) int {
 	} else {
 		fmt.Print("ERROR:  unknown query\npostgres=# ")
 	}
+	if line, _ := in.ReadString('\n'); strings.TrimSpace(line) != "select ssl, version from pg_stat_ssl where pid=pg_backend_pid();" {
+		return 1
+	}
+	if mode == "no TLS" {
+		fmt.Print(" f   |\n(1 row)\n\npostgres=# ")
+	} else {
+		fmt.Print(" t   | TLSv1.3\n(1 row)\n\npostgres=# ")
+	}
+	if line, _ := in.ReadString('\n'); strings.TrimSpace(line) != "create table before_backups (run bigint);" {
+		return 1
+	}
+	if mode == "no table" {
+		fmt.Print("ERROR: permission denied\npostgres=# ")
+	} else {
+		fmt.Print("CREATE TABLE\npostgres=# ")
+	}
+	line, _ := in.ReadString('\n')
+	insert := regexp.MustCompile(`^insert into before_backups values \(([0-9]+)\) returning run;$`).FindStringSubmatch(strings.TrimSpace(line))
+	if insert == nil {
+		return 1
+	}
+	change(home, func(a *account) {
+		for _, x := range a.Apps {
+			if x.Host == m[1] {
+				x.Row = insert[1]
+			}
+		}
+	})
+	row := insert[1]
+	if mode == "wrong row" {
+		row = "0"
+	}
+	fmt.Printf(" %s\n(1 row)\n\nINSERT 0 1\npostgres=# ", row)
 	in.ReadString('\n')
 	return 0
 }
@@ -292,7 +327,17 @@ func bunny(home string, args []string) (code int) {
 			if mode == "no location" {
 				regions = []any{}
 			}
-			print(map[string]any{"id": app.ID, "name": app.Name, "containerInstances": pods, "overview": map[string]any{"regions": regions},
+			digest := (platform.Spec{Image: app.Image}).Digest()
+			if mode == "wrong digest" {
+				digest = "sha256:" + strings.Repeat("b", 64)
+			}
+			value := app.Admin
+			if mode == "other password" {
+				value = "other"
+			}
+			env := []any{map[string]string{"name": "POSTGRES_PASSWORD", "value": value}}
+			db := map[string]any{"name": "db", "image": platform.Shown(app.Image), "imageDigest": digest, "environmentVariables": env}
+			print(map[string]any{"id": app.ID, "name": app.Name, "containerTemplates": []any{db}, "containerInstances": pods, "overview": map[string]any{"regions": regions},
 				"regionSettings": map[string]any{"allowedRegionIds": []string{shown}, "requiredRegionIds": []string{shown}}})
 		case is("apps volumes list"):
 			list := []any{}
@@ -334,6 +379,34 @@ func bunny(home string, args []string) (code int) {
 			default:
 				fmt.Printf(" ID  Container  Type     Host  SSL  Ports\n e1  db         anycast  %s  No   5432→5432, 80→80\n", host)
 			}
+		case is("api GET") && strings.HasSuffix(args[2], "/logs?limit=100"):
+			x := a.Apps[filepath.Base(filepath.Dir(args[2]))]
+			if x == nil || x.Admin != "SECRET_POSTGRES_PASSWORD" {
+				code = fail("no refusal")
+				return
+			}
+			lines := []string{"[magic] REFUSED MP105: POSTGRES_PASSWORD is the name of a secret.", "Received 'die' event with exit code 1 for pod p1 from Docker."}
+			switch mode {
+			case "no MP105":
+				lines[0] = "[magic] INFO MP105: wrong level"
+			case "no exit":
+				lines = lines[:1]
+			case "postgres starts":
+				lines = append(lines, "LOG:  database system is ready to accept connections")
+			case "MP201", "MP202", "MP601":
+				lines = append(lines, "[magic] INFO "+mode+": unexpected")
+			case "value in log":
+				lines = append(lines, "password="+x.Admin)
+			case "connection in log":
+				lines = append(lines, "postgres://postgres:unexpected@localhost")
+			case "full log":
+				lines = append(lines, make([]string, 100-len(lines))...)
+			}
+			var items []any
+			for _, line := range lines {
+				items = append(items, map[string]any{"message": map[string]string{"log": line}})
+			}
+			print(map[string]any{"items": items})
 		case is("api GET"):
 			if app := a.Apps[filepath.Base(args[2])]; app != nil {
 				print(map[string]string{"id": app.ID})
@@ -462,7 +535,14 @@ func deploy(a *account, dry bool, mode string) int {
 	if e := file.App.Containers["db"].Endpoints; len(e) > 0 && e[0].Ports[0].Public == 5432 || mode == "public" {
 		x.Host = publicHost
 	}
-	secrets := variables(".env")
+	var secrets map[string]string
+	if strings.HasSuffix(x.Name, "-secret-name") {
+		if _, err := os.Stat(".env"); !os.IsNotExist(err) || !platform.NameFirst(text) || len(file.App.Containers["db"].Endpoints) != 0 {
+			return 1
+		}
+	} else {
+		secrets = variables(".env")
+	}
 	for name, c := range file.App.Containers {
 		x.Env[name] = map[string]string{}
 		for key, value := range c.Env {
@@ -509,9 +589,6 @@ func command(x *fakeApp, container, line, mode string) int {
 			deletion += " " + x.Env["db"]["S3_SECRET_KEY"]
 		}
 		fmt.Printf("Database       running\nProtection     %s\nStorage zone   %s\nBackup ID      %s\nLast backup    %s\nDeletion       %s\n", state, x.Env["db"]["S3_BUCKET"], x.ID, last, deletion)
-	case container == "db" && strings.Contains(line, "create table if not exists before_backups"):
-		x.Row = regexp.MustCompile(`as select ([0-9]+) as run$`).FindStringSubmatch(line)[1]
-		fmt.Println("SELECT 1")
 	case container == "db" && strings.HasSuffix(line, "select run from before_backups"):
 		fmt.Printf("    run\n------------\n %s\n", x.Row)
 	case container == "db" && strings.Contains(line, "select version()"):

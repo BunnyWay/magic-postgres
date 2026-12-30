@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
 )
 
 // The prompts in the container. A psql prompt has "=" before its last sign.
@@ -196,4 +198,29 @@ func (t *terminal) answer(password string) (bool, error) {
 		return false, errors.New("the login failed, but not because of the password")
 	}
 	return false, nil
+}
+
+// Check the server view of this session. The client can echo the SQL before the answer.
+var tlsSession = regexp.MustCompile(`(?m)^ *t *\| *TLSv[0-9]+\.[0-9]+ *$`)
+
+// writeOverTLS writes the row that the console reads after the change of backup settings.
+// Never repeat a write after an uncertain result.
+func (t *terminal) writeOverTLS(row string) error {
+	query := func(sql string, want *regexp.Regexp, problem string) error {
+		if err := t.send(sql + "\r"); err != nil {
+			return base.Fatal{Err: err}
+		}
+		text, _, err := t.expect(psqlPrompt)
+		if err != nil || !want.MatchString(text) {
+			return base.Stop(problem)
+		}
+		return nil
+	}
+	if err := query("select ssl, version from pg_stat_ssl where pid=pg_backend_pid();", tlsSession, "the public session does not show TLS"); err != nil {
+		return err
+	}
+	if err := query("create table before_backups (run bigint);", regexp.MustCompile(`(?m)^CREATE TABLE$`), "the public session cannot create a table"); err != nil {
+		return err
+	}
+	return query("insert into before_backups values ("+row+") returning run;", regexp.MustCompile(`(?m)^ *`+row+` *$\n\(1 row\)\n\nINSERT 0 1$`), "the public session did not return the inserted row")
 }

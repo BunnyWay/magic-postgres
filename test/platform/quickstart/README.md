@@ -1,11 +1,16 @@
 # The quick start from the text of the README
 
-This tool does the quick start on Magic Containers with the commands from the text. **It has no copy of a command.** It gives the evidence for `quick-start/readme` and `retention/default-days` of the [live tests](../README.md).
+This tool runs the commands from the README and deployment guide on Magic Containers.
+The [live list](../README.md) uses it for `quick-start/readme`, `quick-start/secret-name` and `retention/default-days`.
 
-**State: the [steps below](#what-it-does) passed on Magic Containers in IT with the text of today,** with the storage zone in DE, the image `19.0-v2`, and the CLI 0.25.1. A change of a command needs new runs.
+**Previous live results** cover the earlier tool with image `19.0-v2` and CLI 0.25.1 in IT. The storage zone was in DE.
+The new digest check, public TLS write and automated refusal still need a live run.
 
 - **Standalone:** seven runs, also with the text before the step for a second try of `psql`. In each one, the first `psql` from the own computer failed with `No route to host`. The tool tried again, and the login worked 11 to 18 seconds after the first try. The first two runs did not do the first query at the prompt.
 - **Sidecar:** four runs.
+
+**`run` costs money.** Each template creates one app with a volume. The default runs also create one storage zone each.
+The standalone app opens a public endpoint and requests a certificate from Let's Encrypt. It needs Docker for `psql`.
 
 ```sh
 go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
@@ -14,8 +19,6 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 /tmp/quickstart cleanup -dir FOLDER -cli /PATH/bunny -home "$HOME" -profile PROFILE    # after a kill
 ```
 
-**`run` costs money.** It makes one zone and one app for each template, with names that start with `mpg-`. The standalone app has a public endpoint, and gets a certificate from Let's Encrypt. The run needs Docker.
-
 | Option | Meaning |
 |---|---|
 | `-dir` | A new folder outside of a repository, also behind a link. Its path has no colon. No folder above it can have `.env`, `.bunny`, or `bunny.jsonc`, because the CLI looks there too. |
@@ -23,31 +26,53 @@ go build -o /tmp/quickstart ./test/platform/quickstart/cmd/quickstart
 | `-image` | The image under test: `bunnyway/magic-postgres:TAG@sha256:DIGEST` |
 | `-public-registry` | The registry of Docker Hub without a login, for the image and for the test app |
 | `-region` | One region of the [shared setting](../README.md#regions). It replaces the region of the text. The setting also has the region of the zone. |
-| `-template` | `sidecar` or `standalone`. The default is both, one after the other. |
+| `-template` | The default runs `sidecar` and `standalone` in order. Select either one or `secret-name` for a single run. |
 
 ## What it does
 
-**Standalone** is the quick start of the README, for a person without a copy of the repository:
+### Manual walk and automated checks
 
-1. "Configure the database" and "Deploy". The tool writes the image, the name, and the region into the pasted file.
-2. "Check a standalone database" from the deployment guide, in the console.
-3. "Connect", from the computer of the tool, with the first query at the prompt. The name `psql` starts the one of `postgres:19-trixie` with Docker.
-4. The status must show that backups are off, and the tool writes a row. Guide: "Storage zone", "Turn on backups", and "Check that it works". Then the row must still be there.
-5. Guide: "A setting that is not a secret", without the approval of a restore, and "A secret" for `POSTGRES_PASSWORD`.
+The standalone part of `quick-start/readme` covers the functional steps of the v2 walk.
 
-**Sidecar** has only steps of the guide:
+| Manual step | Automated check |
+|---|---|
+| Create a folder, app link, password and configuration | Run the README setup. Check the empty app link and mode `600` of `.env`. Compare the configuration with the template. |
+| Deploy and check the image | Run `bunny apps deploy`. Check the image digest and the regions of the app and volume. |
+| Run the first query in the console | Repeat the guide query until it returns the PostgreSQL major version. |
+| List endpoints and read the password | Wait for an IPv4 address on port 5432. Read the password from `.env` without printing it. |
+| Connect from the local computer | Start `psql` from `postgres:19-trixie` with `sslmode=require`. Answer the prompt and check `SELECT version();`. Retry while the endpoint starts. |
+| Check TLS and write a row | Check the current connection in `pg_stat_ssl`. Create a table and check the value from `INSERT ... RETURNING`. |
+| Quit, list and delete the app | Send Ctrl-D to `psql`. After the guide checks, find and delete the app. Verify removal of the app, volume and endpoint. |
+| Measure the walk by hand | Record manual times separately. The tool cannot measure how long a person needs to read and type. |
+
+Both runs use an installed CLI with a login. Neither checks installation or sign-in on a clean computer.
+
+The tool also checks that backups are off at first. It enables them and reads the same row through the console.
+It then changes the backup retention period and the password of `postgres`.
+
+### Secret name refusal
+
+`quick-start/secret-name` uses the standalone configuration without an endpoint or `.env`.
+The app must receive the literal secret name as `POSTGRES_PASSWORD` on a new volume.
+The log must show `REFUSED MP105` and exit code 1.
+The check rejects database creation (`MP202`), startup (`MP201`), password generation (`MP601`) and a visible password.
+It does not test an existing database.
+
+### Sidecar
 
 1. "Storage zone", "Write two files", "Check the files, and deploy", and "Check that it works".
 2. "Connect your app (sidecar)", "The password of the user `app`", and "A secret" for `DATABASE_URL`.
 
 No run starts the commands of "Deploy with a template". `TestText` only compares their text.
 
-- **It changes only these parts:** the image, the names, the region, the `REPLACE_` values, and `ADDRESS`. The text itself makes all first passwords.
+### Run details
+
+- **The default runs change only these parts:** the image, the names, the region, the `REPLACE_` values, and `ADDRESS`. The text itself makes all first passwords.
 - **Files:** the `bunny.jsonc` of the README must be equal to the template with a public endpoint, without the registry, the backups, and the list of addresses. Both files of the sidecar must be equal to their template, without its comments. If not, nothing starts, and `TestText` fails.
-- **Own computer:** `own_computer` is `pass` or `fail`, and `own_computer_s` is the time from the first command to the answer of this query, or to the failure. **An image that is closed by default fails here,** after the first query. The error names the step.
+- **Own computer:** `own_computer` is `pass` or `fail`, and `own_computer_s` is the time from the first command to the first public query result or failure. **An image that is closed by default fails here,** after the first query. The error names the step.
 - **Public address:** the standalone app is open to everybody with the password for some minutes. The password is random, and the data is test data.
 - **Registry:** the README names none, so the CLI selects it. Only the sidecar proves the pull without a login.
-- **Missing secret:** the two checks of the files must show nothing, and the dry run must say `Dry run complete`. If not, the tool does not deploy.
+- **Sidecar file checks:** the two checks of the files must show nothing, and the dry run must say `Dry run complete`. If not, the tool does not deploy.
 - **First query:** `first_query_s` is the time from the first command to the first good query. The zone of the sidecar exists before. A slow query is no failure. The tool stops after 15 minutes without a good query, because the run then hangs.
 - **First backup:** `first_backup_s` is the time when the tool saw the backup. It looks only after the first good query, so the backup can be earlier. For the standalone app, it includes the connection from the own computer and the new zone. This time has no limit.
 - **Folder:** the deploy starts only in the new folder, and only if its `.bunny/app.json` is empty. So it changes no foreign app. Without this file, the CLI can use the app of a folder above.

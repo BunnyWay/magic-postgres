@@ -37,7 +37,7 @@ func TestList(t *testing.T) {
 	// Without one of these, a release passes without its proof.
 	for _, key := range []string{"basic/sidecar", "basic/sidecar-public-port", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
 		"basic/wrong-folder", "basic/wrong-folder-database", "basic/wrong-folder-files",
-		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme",
+		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme", "quick-start/secret-name",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/10gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/image", "retention/default-days", "soak/24h",
 		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "certificate/renewal", "tls/outside", "tls/port-6432",
@@ -450,7 +450,7 @@ func TestChangedReadme(t *testing.T) {
 	must(0, os.MkdirAll(filepath.Join(repo, filepath.Dir(script)), 0o700))
 	must(0, os.Symlink(filepath.Join(r.Repo, script), filepath.Join(repo, script)))
 	r.Repo, r.Only = repo, []string{"quick-start", "retention/default-days", "crash/fast"}
-	results := map[string]string{"quick-start/readme": passed, "retention/default-days": passed, "crash/fast": passed}
+	results := map[string]string{"quick-start/readme": passed, "quick-start/secret-name": passed, "retention/default-days": passed, "crash/fast": passed}
 	r.want(r.start(t.Context()), "open", results)
 	r.calls()
 	r.start(t.Context())
@@ -461,14 +461,14 @@ func TestChangedReadme(t *testing.T) {
 		path := filepath.Join(repo, name)
 		put(path, string(must(os.ReadFile(path)))+"\nnew\n")
 		report := must(r.Table(must(List())))
-		r.want(report, "open", map[string]string{"quick-start/readme": "missing", "retention/default-days": "missing", "crash/fast": passed})
+		r.want(report, "open", map[string]string{"quick-start/readme": "missing", "quick-start/secret-name": "missing", "retention/default-days": "missing", "crash/fast": passed})
 		if !strings.Contains(report.Text(), "a different text of the README") {
 			t.Errorf("%s: the table does not tell the reason", name)
 		}
 		r.want(r.start(t.Context()), "open", results)
 		calls := r.calls()
 		slices.Sort(calls)
-		if want := []string{"end quick-start-readme", "end retention-default-days", "start quick-start-readme", "start retention-default-days"}; !slices.Equal(calls, want) {
+		if want := []string{"end quick-start-readme", "end quick-start-secret-name", "end retention-default-days", "start quick-start-readme", "start quick-start-secret-name", "start retention-default-days"}; !slices.Equal(calls, want) {
 			t.Errorf("%s: started %q", name, calls)
 		}
 	}
