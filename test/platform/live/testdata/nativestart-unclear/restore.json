@@ -1,0 +1,34 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "image": "IMAGE",
+ "group": "unclear",
+ "encrypted": "false",
+ "times": {
+  "poll_seconds": "5.0"
+ },
+ "passed_steps": [
+  {
+   "name": "Create one zone without a pull zone"
+  },
+  {
+   "name": "Write a part of a backup into the zone",
+   "facts": {
+    "files": "8"
+   }
+  },
+  {
+   "name": "Check that the image refuses the ambiguous backup location",
+   "facts": {
+    "refused": "MP307"
+   }
+  },
+  {
+   "name": "Stop the app, and compare all files of the zone",
+   "facts": {
+    "files_unchanged": "8"
+   }
+  }
+ ]
+}

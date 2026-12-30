@@ -73,6 +73,8 @@ func TestEvidence(t *testing.T) {
 	if err := json.Unmarshal(text, &live); err != nil {
 		t.Fatal(err)
 	}
+	// Nobody ran this group live yet, so only the live list compares its fields.
+	const unrecorded = "nativestart-unclear"
 	c := config()
 	group := func(name string) func(*testing.T) (*Driver, error) {
 		return func(t *testing.T) (*Driver, error) {
@@ -104,6 +106,11 @@ func TestEvidence(t *testing.T) {
 			_, err := r.Run(t.Context(), root(t), c)
 			return r.Driver, err
 		}},
+		unrecorded: {RestoreResultFile, func(t *testing.T) (*Driver, error) {
+			_, r := unclearRun(t, "")
+			_, err := r.Run(t.Context(), root(t), c)
+			return r.Driver, err
+		}},
 	} {
 		t.Run(folder, func(t *testing.T) {
 			t.Parallel()
@@ -122,8 +129,12 @@ func TestEvidence(t *testing.T) {
 					}
 				}
 			}
-			absent(t, "missing", want, got)
-			absent(t, "extra", got, want)
+			if folder != unrecorded {
+				absent(t, "missing", want, got)
+				absent(t, "extra", got, want)
+			} else if live[folder] != nil {
+				t.Error("the group has a live run now: compare it like the others")
+			}
 			absent(t, "missing for the live list", fieldsOf(t, filepath.Join("../live/testdata", folder, filepath.Base(x.file))), got)
 		})
 	}

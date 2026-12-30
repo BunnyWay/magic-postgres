@@ -39,6 +39,8 @@ func good(t *testing.T, name string) (f *fake, d *Driver, do func() (result, cle
 		}
 	case groupDeletion:
 		f, r = deletionRun(t, "")
+	case groupUnclear:
+		f, r = unclearRun(t, "")
 	default:
 		of := newRestoreFake("")
 		f, r = of.fake, restore(of, name)
@@ -96,6 +98,10 @@ var (
 		groupInterrupted: { // It starts the source and the restored app again.
 			"second app": {want: "no stable refusal"}, // The cleanup finds the second app, and removes both.
 			"new volume": {want: "second or a different volume", open: true},
+		},
+		groupUnclear: {
+			"secret in an answer":      {not: "the run sends no commands to the container"},
+			"lost creation of the app": {not: "TestUnclear checks the app after a lost deploy response"},
 		},
 	}
 )

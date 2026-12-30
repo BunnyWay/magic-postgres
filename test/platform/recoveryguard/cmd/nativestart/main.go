@@ -32,8 +32,8 @@ nativestart restore-plan  (the options of plan) [-group G]
 nativestart restore  (the options of run) [-group G] [-files 900] [-repo .]
       Restores lost volumes with the approval from the log. The group load also restarts
       its source during writes. The group deletion lets the image delete old backups, and
-      needs Docker. All groups run at the same time, each one in its own folder below the
-      root folder.
+      needs Docker. The group unclear checks for MP307 when S3 has an incomplete backup.
+      All groups run at the same time in separate folders below the root folder.
       The allowance is for each group.
 nativestart cleanup -root FOLDER -cli /PATH/bunny -home /HOME
       Removes what all dead runs below the root folder left. It leaves a run that works.
