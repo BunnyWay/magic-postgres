@@ -4,7 +4,8 @@ One disposable app gets a public Anycast address for a short time. The run prove
 
 - `tls/outside` tests `ALLOWED_IPS` on port 5432 with two computers. It also checks [certificate changes](#change-of-the-own-certificate).
   Earlier images pass this test on Magic Containers. Each new image needs its own run.
-- `tls/port-6432` checks the [default policy and a restricted list](#public-port-6432). Only stand-ins test this run so far.
+- `tls/port-6432` checks the [default policy and a restricted list](#public-port-6432).
+  `19.0-v2` passed this test on Magic Containers. Each new image needs its own run.
 - `tls acme` checks [automatic certificates](#automatic-certificate) and [port 80 with automatic certificates off](#web-server-on-port-80).
   The `production` case also checks [default access](#default-access) without `ALLOWED_IPS`.
   Stand-ins test all cases. Docker also tests `renewal` and `web`.
@@ -74,7 +75,7 @@ For a pass, `default_closed`, `listed_tls_login` and `denial_from_second_compute
 | `ssl` | `null`, from `--no-ssl` |
 | `ports` | `5432→5432` for `tls/outside`, `6432→5432` for `tls/port-6432` |
 
-- The platform records cover port 5432. The tool rejects an unexpected mapping and starts cleanup.
+- Live runs passed with both mappings. The tool rejects an unexpected mapping and starts cleanup.
 - **The host can be late.** While it is empty or has a different form, the run looks again, for 10 minutes at most. It never connects to such a value. An early preflight saw a text that was no address.
 - If no address comes, the cleanup stays `incomplete`: nobody can test an unknown address.
 - After the first address, a different host ends the run.
