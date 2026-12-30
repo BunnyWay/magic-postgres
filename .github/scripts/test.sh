@@ -84,6 +84,7 @@ case "$*" in
   "-C $SOURCE rev-parse HEAD") echo "$SOURCE_COMMIT" ;;
   "show $GITHUB_SHA:docs/maintainers/live-$TAG.tsv") echo "${PINNED-$LIVE}" ;;
   "show $GITHUB_SHA:docs/maintainers/release-gates.md") echo "$GATES" ;;
+  "show $GITHUB_SHA:CHANGELOG.md") sed "s/^Check /Recheck /" "$SOURCE/CHANGELOG.md" ;;
   *) exit 9 ;;
 esac'
 stand_in go '[[ "$*" != "$GO_FAILS" ]] || { echo "go failed"; exit 1; }'
@@ -863,7 +864,7 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     [[ $(grep -c 'gh api --method POST' "$work/calls") == 2 ]] || fail "GitHub: expected one tag and one release"
     body=$(jq -r '.[0].body' "$work/releases")
     for part in "[\`bunnyway/magic-postgres:$release\`](https://hub.docker.com/r/bunnyway/magic-postgres/tags?name=$release)" \
-      "$digest" "$rows" "Check [TLS]($url/blob/$sha/docs/outside.md) first." "$url/actions/runs/42" "$url/actions/runs/7" \
+      "$digest" "$rows" "Recheck [TLS]($url/blob/$scripts_sha/docs/outside.md) first." "$url/actions/runs/42" "$url/actions/runs/7" \
       "## Local results" "full suite passes" "$url/commit/$sha" "## Platform results" "required runs pass" \
       "$url/blob/$scripts_sha/docs/maintainers/live-$release.tsv" "$url/blob/$scripts_sha/docs/maintainers/release-gates.md" \
       "TestOptional" "soak/24h" "production-renewal" "Renewal uses a test authority."; do
@@ -1026,7 +1027,7 @@ weekly.yml: schedule workflow_dispatch: contents:read" ]] || fail "a workflow ha
       if job "$file" verify | grep -E 'TOKEN|github\.token'; then fail "$file: a job that must work without a login has a token"; fi
     done
     # GITHUB_SHA is the commit of the scripts, and not the commit of the image.
-    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page,release-github,page-text}.sh | grep -vE ':[0-9]+:#|[$]GITHUB_SHA[:/]docs/maintainers/'; then fail "a candidate uses the commit of the run"; fi
+    if grep -niE 'github[._]sha' candidate.yml release.yml ../scripts/{lib,authorize,build,publish,verify,release-check,release-tag,release-verify,release-page,release-github,page-text}.sh | grep -vE ':[0-9]+:#|[$]GITHUB_SHA[:/]docs/maintainers/|[$]GITHUB_SHA:CHANGELOG\.md|fixed_links "[$]GITHUB_SHA"'; then fail "a candidate uses the commit of the run"; fi
     [[ $(grep -A2 'ref: ${{ inputs.commit }}' candidate.yml | grep -c 'path: source') == 2 && $(grep -c ' ref:' candidate.yml) == 2 ]] || fail "the source is not the input commit"
     # All scripts of a workflow get the same inputs, and no step changes them.
     [[ $(sed -n '/^env:/,/^$/p' candidate.yml; grep -E '^ {3,}COMMIT:' candidate.yml) == 'env:

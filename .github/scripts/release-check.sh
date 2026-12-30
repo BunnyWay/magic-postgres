@@ -42,11 +42,11 @@ skipped=$(field "Skipped tests")
 long=$(field "Long tests without results")
 limits=$(field "Known limits")
 
-upgrade=$(awk -v tag="$TAG" '
+upgrade=$(git show "$GITHUB_SHA:CHANGELOG.md" | awk -v tag="$TAG" '
   /^## / {entry = ($0 == "## " tag); if (entry) entries++}
   /^###? / {steps = entry && /^### Before you update from /; if (steps) sections++}
   steps {print; if (!/^### / && /[^[:space:]]/) text = 1}
-  END {if (entries != 1 || sections != 1 || !text) exit 1}' "$SOURCE/CHANGELOG.md" | fixed_links | jq -r .) \
+  END {if (entries != 1 || sections != 1 || !text) exit 1}' | fixed_links "$GITHUB_SHA" | jq -r .) \
   || refuse "The changelog needs upgrade steps for this release."
 
 notes=$(cat <<END

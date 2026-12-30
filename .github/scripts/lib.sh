@@ -212,9 +212,10 @@ git_tag_state() {
     || refuse "GitHub must show a free Git tag or a tag at the image commit."
 }
 
-# Fix relative links in Markdown from the image commit.
+# Pin each link to the revision that supplies the text.
 fixed_links() {
-  jq -Rse --arg files "$GITHUB/blob/$COMMIT/" --arg images "https://raw.githubusercontent.com/$REPOSITORY/$COMMIT/" \
+  local revision=${1:-$COMMIT}
+  jq -Rse --arg files "$GITHUB/blob/$revision/" --arg images "https://raw.githubusercontent.com/$REPOSITORY/$revision/" \
     -f "$SCRIPTS/links.jq" 2>/dev/null
 }
 

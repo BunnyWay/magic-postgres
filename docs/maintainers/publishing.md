@@ -265,7 +265,8 @@ From v3, the Git tag has the fixed Docker Hub tag name and points directly to th
 "Check" and "GitHub Release" refuse a Git tag that points elsewhere.
 
 "Check" takes component versions from the image.
-It copies the upgrade steps from the changelog at the image commit.
+It copies the upgrade steps for this tag from the changelog on `main` when the workflow starts.
+Links in these steps use the same revision. This includes corrections from the live tests.
 Use the heading `### Before you update from …` in the release entry.
 The notes link both workflow runs and show local and platform results separately.
 Links to the live record and release gates use the revision of `main` at the start of the run.
