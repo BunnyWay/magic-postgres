@@ -224,6 +224,22 @@ func (f *restoreFake) start(a *fakeApp) {
 	if d.held {
 		say(message.CopyHeld)
 	}
+	switch env["BACKUP_PASSPHRASE"] {
+	case secretNames[1]:
+		if f.broken == "warning without name" {
+			say(message.EncryptionOff)
+		} else if f.broken != "missing source warning" {
+			say(message.EncryptionOff, "The file .env did not have SECRET_BACKUP_PASSPHRASE when the CLI sent the settings.")
+		}
+	case "":
+		if f.broken != "missing restore warning" {
+			say(message.EncryptionOff)
+		}
+	default:
+		if f.broken == "warning with passphrase" {
+			say(message.EncryptionOff)
+		}
+	}
 	say(message.Ready)
 }
 
@@ -402,7 +418,7 @@ func (f *restoreFake) zone(r *http.Request) (*http.Response, error) {
 	defer f.Mu.Unlock()
 	if strings.HasSuffix(r.URL.Path, listFile) {
 		text := cipherMark + "x"
-		if (f.passphrase == "") != (f.broken == "other encryption") {
+		if (f.passphrase == "" || f.passphrase == secretNames[1]) != (f.broken == "other encryption") {
 			text = "[backup:current]"
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(text))}, nil
@@ -460,7 +476,14 @@ func TestRestore(t *testing.T) {
 	}
 	for i, s := range results {
 		d := runs[s.Group].Driver
-		clean(t, fakes[s.Group].fake, d)
+		f := fakes[s.Group]
+		clean(t, f.fake, d)
+		if s.Group == groupInterrupted {
+			source, restored := f.inApp[d.source.Book.App.ID], f.inApp[d.guard.Book.App.ID]
+			if _, has := source.Secrets[secretNames[1]]; has || f.passphrase != secretNames[1] || restored.db().Env["BACKUP_PASSPHRASE"] != "" {
+				t.Error("the source needs only the secret name and the restore needs no passphrase")
+			}
+		}
 		if s.Encrypted == (s.Group == groupInterrupted) || s.Group != GroupNames[i] || s.Result != "pass" || len(s.Apps) != Groups[s.Group] || s.Fencing != "not-claimed" || s.Cleanup != "complete" {
 			t.Errorf("%+v", s)
 		}
@@ -505,13 +528,17 @@ func TestRestoreFaults(t *testing.T) {
 		"old volume opens later":         {groupInterrupted, "after the restore: THE IMAGE CREATED, RESTORED, OR OPENED A DATABASE: MP201"},
 		"old volume writes":              {groupInterrupted, "S3 CHANGED"},
 		"wrong reason":                   {groupInterrupted, "correct reason"},
+		"missing source warning":         {groupInterrupted, "no warning MP324"},
+		"missing restore warning":        {groupInterrupted, "no warning MP324"},
+		"warning without name":           {groupInterrupted, "does not name"},
+		"warning with passphrase":        {groupLost, "MP324 with a real"},
 		"other encryption":               {groupInterrupted, "setting of the passphrase"},
 	} {
 		t.Run(broken, func(t *testing.T) {
 			t.Parallel()
 			f := newRestoreFake(broken)
 			r := restore(f, x[0])
-			if slices.Contains([]string{"setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart", "wrong reason"}, broken) {
+			if slices.Contains([]string{"missing source warning", "missing restore warning", "warning without name", "setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart", "wrong reason"}, broken) {
 				r.Time.Ready = short
 			}
 			s, err := r.Run(t.Context(), root(t), config())

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/crash"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
 )
@@ -69,6 +70,43 @@ func (a *fakeApp) say(text string) { a.lines = append(a.lines, a.line(a.Pods, te
 // start is each start of the container, in a new pod or in the same one.
 func (f *fake) start(a *fakeApp) {
 	a.starts++
+	env := a.Containers[database].Env
+	if place := env["BACKUP_NAME"]; place != "" {
+		source := f.inApp[place]
+		if source == nil || !source.Stopped || env["BACKUP_PASSPHRASE"] != secretPassphrase {
+			return
+		}
+		if f.Broken("source volume") {
+			a.Volumes[0].ID = source.Volumes[0].ID
+		}
+		approval := a.ID + "/" + place + "/" + strings.Repeat("A", 26)
+		if env[applog.ApprovalName] != approval {
+			if f.Broken("wrong approval") {
+				approval = "other/" + place + "/" + strings.Repeat("A", 26)
+			}
+			if f.Broken("early restore") {
+				a.say("[magic] INFO MP407: Restore complete.")
+			}
+			if !f.Broken("no refusal") {
+				a.say("[magic] REFUSED MP420: Restore approval required.")
+			}
+			a.say("[magic] - The setting is RESTORE_APPROVAL=" + approval)
+			return
+		}
+		a.run, a.rows = source.run, source.rows
+		if f.Broken("lost on restore") {
+			a.rows--
+		}
+		if !f.Broken("no restore") {
+			a.say("[magic] INFO MP407: Restore complete.")
+		}
+	} else if env["BACKUP_PASSPHRASE"] == secretPassphrase && a.starts == 2 && !f.Broken("missing MP325") {
+		pod := a.Pods
+		if f.Broken("old MP325") {
+			pod--
+		}
+		a.lines = append(a.lines, a.line(pod, "[magic] WARNING MP325: The passphrase is the name of a secret."))
+	}
 	a.paused = slices.Contains(a.Containers[database].Command, pauseFirst) && !a.allowed
 	if a.crashed {
 		a.say("LOG:  database system was not properly shut down; automatic recovery in progress")
@@ -183,6 +221,23 @@ func (f *fake) backups(a *fakeApp, script string) (string, int) {
 		}
 		out = fmt.Sprintf(`[{"backup":[{"label":"20261225-100000F","type":"full","error":false,"timestamp":{"start":%d},"archive":{"start":"000000010000000000000001"}},
 			{"label":"20261225-100000F_20261225-100100I","prior":"%s","type":"incr","error":false}]}]`, started, prior) + "\n"
+		if a.Containers[database].Env["BACKUP_PASSPHRASE"] == secretPassphrase {
+			cipher := "aes-256-cbc"
+			if f.Broken("plain repository") {
+				cipher = "none"
+			}
+			out = strings.Replace(out, `"backup":`, `"cipher":"`+cipher+`","backup":`, 1)
+			if a.asked == 2 {
+				prior := "20261225-100000F_20261225-100100I"
+				if f.Broken("different chain") {
+					prior = "20261225-100000F_20261225-100130I"
+				}
+				if f.Broken("broken chain") {
+					prior = "other"
+				}
+				out = strings.Replace(out, `]}`, `,{"label":"20261225-100000F_20261225-100200I","prior":"`+prior+`","type":"incr","error":false}]}`, 1)
+			}
+		}
 		if f.Broken("missing full") {
 			out = `[{"backup":[]}]` + "\n"
 		}
@@ -226,6 +281,9 @@ func (f *fake) backups(a *fakeApp, script string) (string, int) {
 		label := "20261225-100000F"
 		if a.asked > 0 {
 			label += fmt.Sprintf("_20261225-10%02d00I", a.asked)
+		}
+		if f.Broken("different chain") && a.asked == 1 {
+			label = "20261225-100000F_20261225-100130I"
 		}
 		out = "Protection    " + pick("at risk", "AT RISK. Read the lines below, and the log.", "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL.") +
 			"\nLast backup   " + label + ", from 2026-12-25T10:00:00Z\n"
@@ -320,6 +378,9 @@ func (f *fake) inside(a *fakeApp, script string) (string, int) {
 		}
 		out = fmt.Sprintf("container=%d\nbuild=%s\nversion=%s\nsystem_id=%s\ncatalog=%s\nstarted=%d\nrows=%d\nsum=%s\n", fakeStart.Unix()+int64(60*starts), contentOf(running),
 			pick("major", "200001", "190001"), pick("other database", "7", "7400"), pick("catalog", "2", "1"), fakeStarted(starts), a.rows, facts.Sum(a.run, a.rows))
+		if a.Containers[database].Env["BACKUP_NAME"] != "" && f.Broken("wrong restore database") {
+			out = strings.Replace(out, "system_id=7400", "system_id=1234", 1)
+		}
 		for _, name := range facts.Extensions {
 			out += name + "=" + pick("extension version", "2.0", "1.0") + "\n"
 		}

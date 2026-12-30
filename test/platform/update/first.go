@@ -55,26 +55,39 @@ func (d *Driver) paused(ctx context.Context, last bool) (map[string]string, erro
 
 const infoScript = pgBackRest + " --stanza=main info --output=json; echo"
 
+type repository struct {
+	Cipher string
+	Backup []struct {
+		Label, Type, Prior string
+		Error              *bool
+		Archive            struct{ Start string }
+		Timestamp          struct{ Start int64 }
+	}
+}
+
+func (d *Driver) repository(ctx context.Context) (repository, error) {
+	out, err := d.s3().Text(ctx, "backup list", infoScript)
+	if err != nil {
+		return repository{}, err
+	}
+	var info []repository
+	if json.Unmarshal([]byte(out), &info, json.MatchCaseInsensitiveNames(true)) != nil || len(info) != 1 {
+		return repository{}, base.Stop("the backup list has an unknown form")
+	}
+	return info[0], nil
+}
+
 // Compare the status with the repository. The first complete backup must
 // start on the replacement server and supply the base of the next backup.
 func (d *Driver) archiveBase(ctx context.Context, now Revision, values map[string]string) error {
-	db := d.s3()
-	out, err := db.Text(ctx, "backup list", infoScript)
+	info, err := d.repository(ctx)
 	if err != nil {
 		return err
 	}
-	var info []struct {
-		Backup []struct {
-			Label, Type, Prior string
-			Error              *bool
-			Archive            struct{ Start string }
-			Timestamp          struct{ Start int64 }
-		}
-	}
-	if json.Unmarshal([]byte(out), &info, json.MatchCaseInsensitiveNames(true)) != nil || len(info) != 1 || len(info[0].Backup) != 2 {
+	if len(info.Backup) != 2 {
 		return base.Stop("the repository does not have the two completed backups")
 	}
-	full, next := info[0].Backup[0], info[0].Backup[1]
+	full, next := info.Backup[0], info.Backup[1]
 	if full.Type != "full" || full.Label != values["backup_before"] || full.Error == nil || *full.Error ||
 		full.Timestamp.Start < now.Started/1e6 || !outage.WALFile.MatchString(full.Archive.Start) {
 		return base.Stop("the replacement image has no new full backup")
@@ -82,7 +95,7 @@ func (d *Driver) archiveBase(ctx context.Context, now Revision, values map[strin
 	if next.Error == nil || *next.Error || next.Label != values["backup"] || next.Prior != full.Label {
 		return base.Stop("the next backup does not use the new full backup")
 	}
-	files, err := archiveFiles(ctx, db, full.Archive.Start, values["wal"])
+	files, err := archiveFiles(ctx, d.s3(), full.Archive.Start, values["wal"])
 	if err != nil {
 		return err
 	}

@@ -30,8 +30,11 @@ func (s Spec) notProven() []string {
 			"The exact downtime. proven_seconds is only an upper limit.")
 	}
 	list = append(list, "Load, and public access. The app in the same pod writes only two rows each second.",
-		"The app of a customer. A loop in the initial image stands in for it, and its own image never changes.",
-		"A restore from these backups, and a rollback after a restore.")
+		"The app of a customer. A loop in the initial image stands in for it, and its own image never changes.")
+	if s.Case == Legacy {
+		return append(list, "A rollback, an outage of S3, or a crash.")
+	}
+	list = append(list, "A restore from these backups, and a rollback after a restore.")
 	if !s.interrupt() {
 		list = append(list, "An update during a backup.")
 	}
@@ -63,7 +66,8 @@ type Driver struct {
 	result *Summary
 	// endpoint and key are for the zone of the run.
 	endpoint, key string
-	starts        int // How many times the database started until now.
+	approval      string // Only the second app can receive its own approval.
+	starts        int    // How many times the database started until now.
 	// unknownCLI is true from the begin of a run until the CLI has the known version after the
 	// test. Until then, the cleanup sends no command to the cloud.
 	unknownCLI bool
@@ -96,6 +100,7 @@ type Summary struct {
 	Initial   string               `json:"initial"`
 	Target    string               `json:"target"`
 	Rollback  string               `json:"rollback"`
+	Legacy    *LegacyResult        `json:"legacy,omitempty"`
 	ClientTLS map[string]bool      `json:"client_tls,omitempty"`
 	Passed    []base.Step          `json:"passed_steps"`
 	Changes   []Change             `json:"changes"`
@@ -136,7 +141,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	d.open(dir, book)
 	d.spec, d.result, d.unknownCLI = spec, &s, true
 	s = Summary{Case: spec.Case, Class: d.Class, Initial: spec.Initial.Name, Target: spec.Target.Name, Rollback: spec.Rollback, NotProven: spec.notProven()}
-	if spec.Case == Outages || spec.Case == FirstUpdate {
+	if !spec.rollback() {
 		s.Rollback = "" // It has none.
 	}
 	err = d.Frame(ctx, time.Duration(spec.Minutes)*time.Minute, resultName, func(ctx context.Context) (err error) {
@@ -145,10 +150,17 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	}, func(end base.End) any {
 		s.Result, s.Cleanup, s.Problems, s.Ended = end.Result, end.Cleanup, end.Problems, end.At
 		s.Passed, s.Ledger = d.Passed, d.Book
+		if s.Legacy != nil && s.Legacy.Restore != nil && !s.Legacy.Restore.Closed {
+			s.Cleanup = "incomplete"
+		}
 		return s
 	})
 	if s.Cleanup == "incomplete" {
-		err = errors.Join(err, platform.Plain("the cleanup has no proof. Use reliability cleanup -dir "+d.dir))
+		if spec.Case == Legacy {
+			err = errors.Join(err, platform.Plain("the cleanup has no proof. Use nativestart cleanup -root "+root))
+		} else {
+			err = errors.Join(err, platform.Plain("the cleanup has no proof. Use reliability cleanup -dir "+d.dir))
+		}
 	}
 	if err != nil {
 		s.Result = "fail"
@@ -201,6 +213,11 @@ func (d *Driver) test(ctx context.Context) error {
 			}
 			if values, err = d.protected(ctx); err != nil {
 				return err
+			}
+			if d.spec.Case == Legacy {
+				if err = d.encryptedBackup(ctx, values); err != nil {
+					return err
+				}
 			}
 			if d.spec.interrupt() {
 				if err = d.archiveBase(ctx, now, values); err != nil {
@@ -283,6 +300,10 @@ func (d *Driver) test(ctx context.Context) error {
 	case Backups:
 		steps = []step{zone, deploy, fill, protected("initial image"), update, more("with the target"), protected("target"),
 			rollback, more("after the rollback"), protected("initial image after the rollback")}
+	case Legacy:
+		d.result.Legacy = &LegacyResult{}
+		steps = []step{zone, deploy, fill, protected("initial image"), update, more("with the target"), protected("target"),
+			{"Stop the source and restore both sets of rows with approval", func() error { return d.restore(ctx, now) }}}
 	case FirstUpdate:
 		steps = []step{zone, deploy, fill, paused(true), update, more("with the target"), protected("target")}
 	case FirstRollback:
@@ -417,7 +438,20 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	if dir != base.EmptyDir || app.State != base.Owned {
 		return false
 	}
-	for _, c := range d.spec.containers(d.image) {
+	if d.spec.Case == Legacy {
+		if zone != nil && d.image == d.spec.Target && is(base.EmptyDir, "apps undeploy --id", app.ID, "--force") {
+			return true
+		}
+		if zone == nil && d.approval != "" && slices.Equal(args, d.approvalArgs()) {
+			return true
+		}
+		for _, word := range legacySearches {
+			if slices.Equal(args, d.logArgs(word)) {
+				return true
+			}
+		}
+	}
+	for _, c := range d.containers() {
 		if head := d.head(c.Name); app.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head) {
 			return true
 		}
@@ -444,7 +478,7 @@ func (d *Driver) until(ctx context.Context, limit time.Duration, what string, lo
 // live proves the exact app with the image of this moment.
 func (d *Driver) live(ctx context.Context) error {
 	return d.Live(ctx, d.Book.App, func(r base.Resource) platform.Target {
-		return target(d.spec.Profile, d.spec.Region, r, d.spec.containers(d.image))
+		return target(d.spec.Profile, d.spec.Region, r, d.containers())
 	}, nil)
 }
 
@@ -458,7 +492,10 @@ func (d *Driver) deploy(ctx context.Context) error {
 	}
 	names := []string{secretPassword}
 	if d.spec.backups() {
-		names = append(names, secretPassphrase, secretKey)
+		names = append(names, secretKey)
+		if d.spec.Case != Legacy {
+			names = append(names, secretPassphrase)
+		}
 	}
 	if err := d.Private(base.AppDir, settings, names, map[string]string{secretKey: d.key}); err != nil {
 		return err

@@ -3,7 +3,7 @@
  "class": "platform",
  "cleanup": "complete",
  "image": "IMAGE",
- "group": "interrupted",
+ "group": "interrupted", "source_warning": "MP324", "missing_secret": "SECRET_BACKUP_PASSPHRASE", "restore_warning": "MP324",
  "encrypted": "false",
  "times": {
   "poll_seconds": "5.0"

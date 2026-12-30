@@ -176,6 +176,10 @@ func updateAndRollback(t *testing.T, c Spec) {
 	if json.Unmarshal(text, &s) != nil || s.Result != "pass" || s.Case != c.Case || s.Cleanup != "complete" || s.Class != simulated {
 		t.Fatalf("%s", text)
 	}
+	if c.Case == Legacy {
+		checkLegacy(t, s)
+		return
+	}
 	if c.interrupt() {
 		checkFirstBackup(t, s)
 		return
@@ -207,6 +211,15 @@ func updateAndRollback(t *testing.T, c Spec) {
 	}
 	if c.backups() != (len(backups) == 3) {
 		t.Errorf("new backups: %v", backups)
+	}
+}
+
+func checkLegacy(t *testing.T, s Summary) {
+	t.Helper()
+	l := s.Legacy
+	if len(s.Changes) != 1 || s.Rollback != "" || l == nil || l.Restore == nil || !l.Restore.Closed ||
+		l.Restore.App.Volume == s.Ledger.App.Volume || l.Before == "" || l.Initial != "aes-256-cbc" || l.Update != l.Initial || l.Warning != "MP325" || l.Rows != 2*rowsEach {
+		t.Fatalf("legacy restore: %+v", l)
 	}
 }
 
@@ -292,6 +305,19 @@ func faults(t *testing.T, c Spec) {
 		at    int
 		want  string
 	}{
+		{"plain repository", 1, "no encrypted backups"},
+		{"plain repository", 2, "no encrypted backups"},
+		{"source volume", 2, "volume of the source"},
+		{"wrong restore database", 2, "different database"},
+		{"different chain", 2, "from the previous image"},
+		{"early restore", 2, "before approval"},
+		{"no refusal", 2, "no MP420"},
+		{"old MP325", 2, "no warning MP325"},
+		{"broken chain", 2, "does not continue"},
+		{"missing MP325", 2, "no warning MP325"},
+		{"wrong approval", 2, "different app"},
+		{"lost on restore", 2, "ROWS ARE LOST"},
+		{"no restore", 2, "no MP407"},
 		{"no TLS state", 1, "no TLS state"},
 		{"wrong start", 2, "no TLS state"},
 		{"unexpected TLS", 2, "private client uses TLS"},
@@ -339,7 +365,7 @@ func faults(t *testing.T, c Spec) {
 		{"file missing", 2, "MISSING IN S3"},
 	} {
 		only, ok := onlyIn[x.fault]
-		if ok && !slices.Contains(only, c.Case) || x.at == 3 && (c.Case == Outages || c.Case == FirstUpdate) {
+		if ok && !slices.Contains(only, c.Case) || x.at == 3 && !c.rollback() {
 			continue
 		}
 		t.Run(fmt.Sprint(x.fault, x.at), func(t *testing.T) {
@@ -365,9 +391,8 @@ type expected struct {
 	// again is the command that a passed run sends one more time than without the fault.
 	again   string
 	only    string           // The tool sends no other command.
-	foreign bool             // The account has one more foreign app, and one more foreign zone for a run with a zone.
+	foreign bool             // The account adds a foreign resource for each creation.
 	test    func(*testing.T) // This test of the tool plants the fault.
-	not     string           // Why the tool cannot have the fault.
 }
 
 var common = map[string]expected{
@@ -376,7 +401,7 @@ var common = map[string]expected{
 	"second app":                {want: "more than one app"},
 	"other name of the app":     {want: "do not belong together", open: true},
 	"other name of the zone":    {want: "do not belong together", open: true},
-	"volume stays attached":     {not: "the tool stops an app only directly before its deletion, and then proves that the volume is gone"},
+	"volume stays attached":     {want: "still attached", waits: true},
 	"lost creation of the app":  {want: "no answer"},
 	"lost creation of the zone": {want: "no answer"},
 	"lost stop":                 {again: "apps undeploy"},
@@ -410,8 +435,8 @@ func commonFaults(t *testing.T, c Spec) {
 			t.Fatal("a test of the tool must plant exactly the faults that the account cannot plant")
 		case x.Own:
 			t.Skip("a different test of this tool has it")
-		case e.not != "":
-			t.Skip(e.not)
+		case x.Name == "volume stays attached" && c.Case != Legacy:
+			t.Skip("only legacy stops the app before a restore")
 		case x.Zone && !c.backups():
 			t.Skip("this case has no zone")
 		}
@@ -446,7 +471,7 @@ func commonFaults(t *testing.T, c Spec) {
 			t.Fatal(err)
 		case e.again != "" && sent(f, e.again) != sent(good, e.again)+1:
 			t.Errorf("%s: %d times, and %d without the fault", e.again, sent(f, e.again), sent(good, e.again))
-		case e.foreign && len(f.Foreign) != len(good.Foreign)+map[bool]int{false: 1, true: 2}[c.backups()], e.again == "" && !e.foreign:
+		case e.foreign && len(f.Foreign) != len(good.Foreign)+sent(good, "apps delete")+sent(good, "storage zones delete"), e.again == "" && !e.foreign:
 			t.Error("nothing shows the fault")
 		}
 		if e.only != "" && slices.ContainsFunc(f.Calls, func(call string) bool { return call != e.only }) {
@@ -473,6 +498,9 @@ var onlyIn = func() map[string][]string {
 	m := map[string][]string{"same content": {Plain, Backups, Crashes}, "no new start": {Crashes}, "lost in the crash": {Outages, Crashes}, "lost confirmed row": {Outages, Crashes}, "other row for a lost one": {Outages, Crashes}, "no crash": {Outages, Crashes},
 		"no wait": {Outages}, "open again": {Outages}, "file missing": {Outages, FirstUpdate, FirstRollback},
 		"wrong start": {Backups}, "no TLS state": {Backups}, "unexpected TLS": {Backups}}
+	for _, name := range []string{"source volume", "wrong restore database", "different chain", "early restore", "no refusal", "old MP325", "plain repository", "broken chain", "missing MP325", "wrong approval", "lost on restore", "no restore"} {
+		m[name] = []string{Legacy}
+	}
 	for _, name := range []string{"not paused", "already complete", "no new backup", "missing full", "failed full", "stale full", "not full", "other base"} {
 		m[name] = []string{FirstUpdate, FirstRollback}
 	}

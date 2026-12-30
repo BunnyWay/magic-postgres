@@ -1,0 +1,16 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "case": "legacy",
+ "initial": "PREVIOUS",
+ "target": "IMAGE",
+ "rollback": "",
+ "legacy": {
+  "initial_cipher": "aes-256-cbc",
+  "update_cipher": "aes-256-cbc",
+  "warning": "MP325",
+  "restored_rows": 1000,
+  "restore": {"config": {"image": "IMAGE"}, "closed": true}
+ }
+}

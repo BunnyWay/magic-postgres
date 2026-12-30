@@ -420,7 +420,9 @@ func (d *Driver) write(u *unit) error {
 	}
 	if d.plain {
 		more = maps.Clone(more)
-		more["BACKUP_PASSPHRASE"] = ""
+		if _, keep := more["BACKUP_PASSPHRASE"]; !keep {
+			more["BACKUP_PASSPHRASE"] = ""
+		}
 		names = []string{secretNames[0], secretNames[2]}
 	}
 	text, err := d.config.settings(u.Book.App.Name, d.endpoint, d.source.Book.Zone.Name, more, u.command)

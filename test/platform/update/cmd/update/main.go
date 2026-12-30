@@ -21,10 +21,11 @@ import (
 const usage = `update plan [-case CASE] -spec FILE
       Checks the proofs of both images, and shows the plan. Starts nothing.
 update run  [-case CASE] -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
-      Creates one private app, updates it, goes back, and removes it.
-      CASE is plain, backups, outage, crash, first-update, or first-rollback.
+      Updates a private app and removes all resources.
+      CASE is plain, backups, legacy, outage, crash, first-update, or first-rollback.
       All except plain, the default, have a zone and an app in the same pod.
-      The cases outage and first-update stop without a rollback.
+      The cases legacy, outage and first-update stop without a rollback.
+      The legacy case restores to a second app. Use nativestart cleanup -root FOLDER for both apps.
 After a dead run, also for its zone: reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
 `
 

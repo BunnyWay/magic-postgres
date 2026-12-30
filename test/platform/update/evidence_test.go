@@ -109,7 +109,7 @@ func TestEvidence(t *testing.T) {
 		}
 		got, want := fieldsOf(result), map[string][]string{}
 		absent(t, "missing for the live list", fieldsOf(recorded[c.Case]), got)
-		if c.interrupt() && live[c.Case] == nil {
+		if (c.interrupt() || c.Case == Legacy) && live[c.Case] == nil {
 			return // No recorded platform runs yet.
 		}
 		if c.Case == Backups {
