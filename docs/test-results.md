@@ -104,7 +104,7 @@ A separate test checks scheduled jobs in a copy.
 | Volume at `PGDATA` | Mount it at `/var/lib/postgresql`. A new database refuses to start with `MP207`. An existing database makes a full backup with each new container. |
 | [Volume size](https://bunny.net/docs/magic-containers/persistent-volumes) | Allow space for data, indexes, and write-ahead logs. One volume holds up to 100 GB on standard accounts and 30 GB on trial accounts. |
 | [Volume throughput](https://bunny.net/docs/magic-containers/persistent-volumes) | Each volume allows 10 MB/s for reads and 10 MB/s for writes. See [write times](#write-times). |
-| `pg_wal` links outside the database directory | Local tests with `19.0-v2` and a build of `19.0-v3` show `MP308` but recovery fails. [Check imported volumes](magic-containers-optimizations.md#use-a-volume-of-the-official-image). |
+| `pg_wal` links outside the database directory | In local tests, a restore gives all archived rows and makes `pg_wal` a normal directory (`MP421`). `19.0-v2` and `19.0-v3` refuse this restore. With other links, a backup can complete with `MP308`, but its restore refuses with `MP408`. [Check imported volumes](magic-containers-optimizations.md#use-a-volume-of-the-official-image). |
 | New `BACKUP_NAME` after a restore on `19.0-v2` | Local tests show a missing timeline history file. The image gives no warning and refuses recovery. [Choose a new backup location after update](backups.md#new-backup-location-after-a-restore). |
 | Missing WAL segment | Restore to a time before the gap. |
 | [Copy](restore.md#a-copy-restore_from) | Use the same zone and a key with write access. **This key can delete the original backups.** |

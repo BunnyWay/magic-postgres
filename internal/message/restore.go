@@ -71,4 +71,10 @@ var (
 		What: "The image does not restore the database, because a WAL segment is missing in S3 before later changes.",
 		Next: "Do not delete the backups. To accept the loss of all later changes, set RESTORE_TO to a time before the gap.",
 	})
+	RestoredWAL = add(Message{
+		Code: "MP421", Level: Info,
+		What: "In the old database, pg_wal was a link. It is now a normal directory in the database directory.",
+		Data: "The WAL is now on the volume of the database. The restore did not create the old link target.",
+		Next: "If the WAL had its own volume, make sure that the database volume has sufficient space for it.",
+	})
 )

@@ -62,6 +62,9 @@ func TestRestoreToMoment(t *testing.T) {
 	if strings.Contains(d.Logs(), notEncrypted) {
 		t.Error("the log says that the backups are not encrypted")
 	}
+	if strings.Contains(d.Logs(), restoredWAL) {
+		t.Error("the log says that pg_wal was a link")
+	}
 	if strings.Contains(d.Logs(), "MP103") {
 		t.Error("the log says that a setting has no effect")
 	}

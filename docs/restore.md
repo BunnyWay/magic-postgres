@@ -200,6 +200,8 @@ Measured on Magic Containers with Bunny Storage. Each value is one measurement, 
 | **No adoption of a copy.** | See [The jobs of a copy stay off](#the-jobs-of-a-copy-stay-off). |
 | **No cancel.** | A crash can leave a restore open. Only its own approval continues it, or a new approval replaces it. While a restore is open, the old volume refuses with `MP409`. |
 | **No tablespaces.** | The image refuses such a backup. |
+| **No links except `pg_wal`.** | The image refuses a backup with a different link in the database directory with `MP408`, before any change. The volume stays without a database, and the backups do not change. See [Messages](#messages). |
+| **A linked `pg_wal` becomes a normal directory.** | The WAL is then on the database volume, also if it had its own volume before. The log shows `MP421`. `19.0-v2` and `19.0-v3` refuse this restore. See [Use a volume of the official image](magic-containers-optimizations.md#use-a-volume-of-the-official-image). |
 | **No update of the major version.** | The backup must be from the same major version. |
 
 The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It has no secret, and it is not encrypted. **Do not change or delete it.** Without it, the image can use an old recovery target again.
@@ -219,6 +221,7 @@ The record of the requests is in S3, at `/magic-postgres/NAME/restore.json`. It 
 | `there is no proof that the restored database is correct` | A WAL segment can be damaged. Keep all files. Set a recovery target before the last segment in the log. |
 | `the result of the last restore is not in the backups` | The last restore ended, but you lost its volume before a backup. Keep all files, and look for this volume. |
 | `this volume is older than the last restore` | A restore ended on a different volume. Use that volume. This one never starts again with this backup ID. To read its old data, start it with a [random backup ID](backup-identity.md#make-a-random-backup-id) in `BACKUP_NAME`, and not with your app. Its scheduled jobs then run too. |
+| `the backup has links that the restore does not support` | The log has the names of the links. The backups did not change. Remove `RESTORE_APPROVAL`. This guide has no tested steps to move such a database to a new one. **Do not replace a link while PostgreSQL runs: you can lose writes.** First stop the container, and wait for `MP215`. |
 | `the volume is too small` | Attach a larger one. The log has the size. |
 | `the record of earlier restores is not clear` | Make sure that the S3 key can read and write. Do not delete the record. |
 

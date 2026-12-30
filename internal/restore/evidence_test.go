@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -133,6 +134,7 @@ func TestFiles(t *testing.T) {
 		"restored, no replay":      {remove(restored, "recovery.signal"), after, false},
 		"restored, as standby":     {add(restored, "standby.signal"), after, false},
 		"restored, tablespace":     {add(restored, "pg_tblspc/16400/"), after, false},
+		"restored, no WAL folder":  {remove(restored, "pg_wal/archive_status/"), after, false},
 		"restored, tablespace map": {add(restored, "tablespace_map"), after, false},
 		"replayed":                 {replayed, end, true},
 		"replayed, other version":  {replayed, func(f string) error { return checkReplayed(f, "20", 2) }, false},
@@ -151,6 +153,18 @@ func TestFiles(t *testing.T) {
 		if err := check(c.files, c.look); (err == nil) != c.good {
 			t.Errorf("%s: %v", title, err)
 		}
+	}
+}
+
+// TestRestoredLink has pg_wal as a link that leads out of the folder.
+func TestRestoredLink(t *testing.T) {
+	folder, wal := t.TempDir(), t.TempDir()
+	database(t, folder, restored)
+	if err := errors.Join(os.RemoveAll(filepath.Join(folder, walFolder)), os.Symlink(wal, filepath.Join(folder, walFolder))); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRestored(folder, "19"); reasonOf(err) != ReasonTool {
+		t.Errorf("%v", err)
 	}
 }
 

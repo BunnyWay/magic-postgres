@@ -13,6 +13,8 @@ import (
 const (
 	restoring = "INFO MP406"
 	restored  = "INFO MP407"
+	// restoredWAL is only for a backup with pg_wal as a link.
+	restoredWAL = "INFO MP421"
 )
 
 // restorer returns options for the image in an app of the platform. It restores
@@ -115,5 +117,63 @@ func TestRestoreLostVolume(t *testing.T) {
 	}
 	if got := d.Query("select substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8)"); got != "00000003" {
 		t.Errorf("the timeline is %s", got)
+	}
+}
+
+// TestRestoreLinkedWAL loses a volume with the WAL in a directory next to the
+// database. The restore gives all rows, or the rows before a time, and makes
+// pg_wal a normal directory.
+func TestRestoreLinkedWAL(t *testing.T) {
+	good := S3(t)
+	t.Parallel()
+	volume := docker.Volume(t)
+	d := Start(t, Options{Volume: volume})
+	d.Query("create table marks (n int primary key)")
+	d.Query("insert into marks select generate_series(1, 1000)")
+	d.Stop()
+	image, _ := build(t)
+	docker.Shell(t, image, volume, Root, "cd "+Root+"/19/docker && mv pg_wal ../wal && ln -s ../wal pg_wal")
+
+	d = Start(t, restorer(t, good, volume, "BACKUP_INTERVAL", "5s"))
+	waitFor(t, d, fullDone, 1, time.Minute)
+	// The tool has the end of a backup only in seconds.
+	time.Sleep(time.Second)
+	d.Query("insert into marks select generate_series(1001, 2000)")
+	moment := now(d)
+	d.Query("insert into marks select generate_series(2001, 3000)")
+	if got := root(t, d, "readlink "+Root+"/19/docker/pg_wal"); got != "../wal" {
+		t.Fatalf("pg_wal leads to %q, so this test proves nothing", got)
+	}
+	if strings.Contains(d.Logs(), restoredWAL) {
+		t.Error("a start without a restore shows the message of a restore")
+	}
+	lose(t, d)
+
+	for title, c := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"latest state":  {nil, "3000 1 3000"},
+		"recovery time": {[]string{"RESTORE_TO", moment}, "2000 1 2000"},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			d := Start(t, approved(t, restorer(t, sameS3(t, good), docker.Volume(t), append([]string{"BACKUP_INTERVAL", "5s"}, c.env...)...)))
+			waitFor(t, d, fullDone, 1, time.Minute)
+			log := d.Logs()
+			if n := strings.Count(log, restoredWAL); n != 1 {
+				t.Errorf("%s is %d times in the log", restoredWAL, n)
+			}
+			_, after, _ := strings.Cut(log, restoredWAL)
+			_, after, _ = strings.Cut(after, restored)
+			contains(t, after, "INFO MP201")
+			if got := d.Query("select concat_ws(' ', count(*), min(n), max(n)) from marks"); got != c.want {
+				t.Errorf("marks has %s, want %s", got, c.want)
+			}
+			if got := root(t, d, "cd "+Root+"/19; stat -c '%F %U %a' docker/pg_wal; find . -name wal -o -type l"); got != "directory postgres 700" {
+				t.Errorf("pg_wal, the old link target, and links:\n%s", got)
+			}
+			StandardCheck(t, d, nil)
+		})
 	}
 }

@@ -22,6 +22,7 @@ const (
 	ReasonVersion     Reason = "the backup is from a different major version"
 	ReasonIdentity    Reason = "the backup belongs to a different database"
 	ReasonTablespace  Reason = "the backup has tablespaces, and the restore does not support them"
+	ReasonLinks       Reason = "the backup has links that the restore does not support"
 	ReasonUsedPlace   Reason = "a copy needs a new place in S3, but this place is in use"
 	ReasonAutoOff     Reason = "the automatic restore is off"
 	ReasonNoApproval  Reason = "no operator approved this restore"

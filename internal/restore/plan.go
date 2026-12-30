@@ -35,6 +35,9 @@ type Plan struct {
 	GivesUp string
 	// Size is the size of the files of the backup on the volume.
 	Size int64
+	// LinkedWAL means that pg_wal was a link in the backed-up database. The
+	// restore makes a normal directory.
+	LinkedWAL bool
 	// request and approval are the names of both in the receipt.
 	request, approval string
 }

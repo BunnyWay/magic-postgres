@@ -115,6 +115,9 @@ func (s *supervisor) restore(ctx context.Context, major string) error {
 	case err != nil:
 		return notRestored(err)
 	}
+	if result.Plan.LinkedWAL {
+		s.say(message.RestoredWAL)
+	}
 	s.say(message.Restored, results(result, by.last)...)
 	s.hold(result.Status)
 	s.operations.approval(control.ApprovalUsed)

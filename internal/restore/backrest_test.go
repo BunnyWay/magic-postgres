@@ -23,6 +23,12 @@ func script(t *testing.T, body string) func(context.Context, string, ...string) 
 // the official image has it.
 const harmless = "WARN: unknown group 'root' in backup manifest mapped to current group"
 
+// Real lines of pgBackRest 2.60.2 for a link to a directory, and to a file.
+const (
+	walLine  = "WARN: contents of directory link 'pg_wal' will be restored in a directory at the same location"
+	fileLine = "WARN: file link 'pg_hba.conf' will be restored as a file at the same location"
+)
+
 // TestToolRestore has the real answers of the tool. The exit code alone proves
 // nothing.
 func TestToolRestore(t *testing.T) {
@@ -42,10 +48,36 @@ func TestToolRestore(t *testing.T) {
 		"long text":       {`i=0; while [ $i -lt 3000 ]; do echo "` + harmless + `"; i=$((i+1)); done >&2; echo "WARN: late" >&2`, false},
 		"killed":          {"kill -9 $$", false},
 	} {
-		b := Backrest{Config: "/c", Stanza: "main", Command: script(t, c.body)}
-		if err := b.Restore(t.Context(), newestPlan(), t.TempDir(), func(int64, int64) {}); (err == nil) != c.good {
-			t.Errorf("%s: %v", title, err)
-		} else if err != nil && reasonOf(err) != ReasonTool {
+		// A link in the backup changes nothing for these.
+		for _, linked := range []bool{false, true} {
+			b, p := Backrest{Config: "/c", Stanza: "main", Command: script(t, c.body)}, newestPlan()
+			p.LinkedWAL = linked
+			if err := b.Restore(t.Context(), p, t.TempDir(), func(int64, int64) {}); (err == nil) != c.good {
+				t.Errorf("%s, link %v: %v", title, linked, err)
+			} else if err != nil && reasonOf(err) != ReasonTool {
+				t.Errorf("%s, link %v: %v", title, linked, err)
+			}
+		}
+	}
+
+	for title, c := range map[string]struct {
+		lines  []string
+		linked bool
+		good   bool
+	}{
+		"pg_wal":             {[]string{walLine}, true, true},
+		"pg_wal, and a user": {[]string{harmless, walLine, harmless}, true, true},
+		"pg_wal, no link":    {[]string{walLine}, false, false},
+		"pg_wal, two times":  {[]string{walLine, walLine}, true, false},
+		"other link":         {[]string{strings.Replace(walLine, "pg_wal", "log", 1)}, true, false},
+		"file link":          {[]string{fileLine}, true, false},
+		"file link, pg_wal":  {[]string{fileLine, walLine}, true, false},
+		"pg_wal, and more":   {[]string{walLine + " x"}, true, false},
+	} {
+		b, p := Backrest{Config: "/c", Stanza: "main", Command: script(t, `echo "`+strings.Join(c.lines, "\n")+`" >&2`)}, newestPlan()
+		p.LinkedWAL = c.linked
+		err := b.Restore(t.Context(), p, t.TempDir(), func(int64, int64) {})
+		if (err == nil) != c.good || err != nil && err.Error() != string(ReasonTool)+": the backup tool gave a warning" {
 			t.Errorf("%s: %v", title, err)
 		}
 	}

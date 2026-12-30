@@ -52,9 +52,17 @@ The image shows warning `MP104` for these, and starts without them:
 
 ## Use a volume of the official image
 
-**Check `pg_wal` before you use the volume.** The official image can link it to a directory outside the database directory.
-In local tests, `19.0-v2` and a build of `19.0-v3` report `MP308` but refuse to restore this backup.
-Magic Postgres never creates this link.
+**Check `pg_wal` before you use the volume.** This directory has the write-ahead log (WAL).
+The official image can make it a link to a directory outside the database directory. Magic Postgres never creates this link.
+
+- **Keep the link target on the same volume.** If the target is outside the volume, a new container without it cannot start the database.
+  PostgreSQL reports `required WAL directory "pg_wal" does not exist`, and the log shows `MP212`. If the target is lost, you need a restore to an empty volume.
+- **A restore makes `pg_wal` a normal directory** in the database directory, and shows `MP421`. It does not create the old link target.
+  If the WAL had its own volume, it is on the database volume after the restore. Make sure that this volume has sufficient space.
+- **Avoid other links in the database directory.** The backup reports `MP308`, but the image refuses to restore it with `MP408`.
+- **`19.0-v2` and `19.0-v3` refuse to restore a backup with a linked `pg_wal`.** This is also true after a rollback to one of them.
+
+These results are from local tests, and not from Magic Containers.
 
 **Export the data with `pg_dump` first.** Stop the old container before you start this image.
 

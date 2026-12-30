@@ -8,6 +8,12 @@ Each release has the differences that you can see, and what to do before an upda
 
 ### Changes
 
+- **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
+  After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
+  If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.
+- **`19.0-v2` and `19.0-v3` refuse such a restore**, also after a rollback. For the restore, use `19.0-v4`.
+- **Other links in the database directory:** the image still refuses to restore the backup with `MP408`. The log now names the links.
+
 ## 19.0-v3
 
 See [its README](https://github.com/BunnyWay/magic-postgres/blob/67ba0a7b76c91f44af98f30e6071f6010b98498e/README.md).

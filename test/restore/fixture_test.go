@@ -144,13 +144,18 @@ type server struct {
 var archiving = []string{"-c", "archive_mode=on", "-c", "archive_timeout=2", "-c", "archive_command=pgbackrest --stanza=main archive-push %p",
 	"-c", "max_prepared_transactions=5"}
 
-// source starts a new database, and makes a full backup.
-func source(t *testing.T, s *store) *server {
+// source starts a new database that sends its change files to S3. The settings
+// are names and values.
+func source(t *testing.T, s *store, settings ...string) *server {
 	t.Helper()
+	env := map[string]string{"POSTGRES_PASSWORD": password, "POSTGRES_INITDB_ARGS": "--wal-segsize=1"}
+	for i := 0; i < len(settings); i += 2 {
+		env[settings[i]] = settings[i+1]
+	}
 	d := &server{t: t, s3: s, Container: docker.Start(t, docker.Options{Image: build(t),
 		Volumes: map[string]string{docker.Volume(t): root},
 		Files:   map[string][]byte{"/etc/s3-ca.pem": s.CA, configFile: config(s, "shop", writeKey)},
-		Env:     map[string]string{"POSTGRES_PASSWORD": password, "POSTGRES_INITDB_ARGS": "--wal-segsize=1"},
+		Env:     env,
 		// The first process also removes the ones that lost their parent.
 		Entrypoint: "bash", Args: append([]string{"-c", `install -d -o postgres -g postgres /var/lib/postgresql/spool
 			docker-entrypoint.sh "$@" & trap 'kill -INT $!; wait' TERM; wait`, "start", "postgres"}, archiving...)})}
