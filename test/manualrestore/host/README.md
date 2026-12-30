@@ -103,7 +103,7 @@ No step has a target for its speed. The limits only end a step that hangs. `plan
 ### Steps
 
 1. Deploy the source without backups. Load 95% of the data in 2 connections.
-2. Turn on the backups with `apps env push`. The platform starts the app again on the same volume, and the schedule makes the full backup.
+2. Turn on the backups with `apps env push`. The platform starts the app again on the same volume, and the schedule makes the full backup. The orders start with the new container. They do not wait until the platform shows the app as active, because a small backup can end before.
 3. During the backup: load the other 5%, read and compare all data, and send an order at each look. `journal.jsonl` on this computer has each order before it goes out, and then each answer.
 4. After the backup: send orders, prove their upload, and send more orders.
 5. Lose the volume: delete the app, and prove that the app and its volume are gone.

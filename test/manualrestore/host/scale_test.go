@@ -72,6 +72,10 @@ func TestScale(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the order is %q", got)
 	}
+	// The copy of the files needs much of a small backup.
+	if !regexp.MustCompile(`(?s)check\.sql\.b64.* -v n=\d+ .*job\.sh start tail`).MatchString(strings.Join(p.Calls(), "\n")) {
+		t.Error("no order went out during the copy of the files")
+	}
 	// Only the image itself makes the backups and the restore.
 	if count(p, "backup now")+count(p, "recover.sh")+count(p, "--read-only") > 0 {
 		t.Error("the run used a different way")
@@ -231,7 +235,7 @@ func TestScaleFast(t *testing.T) {
 }
 
 // TestScaleBusy has a platform that shows an app with new settings late as active. The first look at
-// the free space does not wait for it, but the next step does.
+// the free space and the first order do not wait for it, but the next step does.
 func TestScaleBusy(t *testing.T) {
 	host.SkipSlow(t)
 	t.Parallel()
@@ -239,19 +243,20 @@ func TestScaleBusy(t *testing.T) {
 	p.Set(func(p *fake.Platform) { p.Faults.Busy = 8 })
 	s, err := d.Run(t.Context())
 	good(t, d, s, err)
-	for _, c := range []struct{ change, id, next string }{{"apps env push", "SIM2", " -v n=1 "}, {"apps env set", "SIM3", "search=MP407"}} {
+	for _, c := range []struct{ change, id, early, next string }{{"apps env push", "SIM2", "df --output", "start tail"}, {"apps env push", "SIM2", " -v n=1 ", "start tail"},
+		{"apps env set", "SIM3", "df --output", "search=MP407"}} {
 		calls, shows, look := p.Calls(), 0, 0
 		for _, call := range calls[slices.IndexFunc(calls, func(call string) bool { return strings.Contains(call, c.change) }):] {
 			if strings.Contains(call, "apps show --id "+c.id) {
 				shows++
-			} else if look == 0 && strings.Contains(call, "df --output") {
+			} else if look == 0 && strings.Contains(call, c.early) {
 				look = shows
 			} else if strings.Contains(call, c.next) {
 				break
 			}
 		}
 		if look != 1 || shows <= 8 {
-			t.Errorf("%s: the first look came after %d answers, and the next step after %d", c.change, look, shows)
+			t.Errorf("%s: the first %q came after %d answers, and the next step after %d", c.change, c.early, look, shows)
 		}
 	}
 }

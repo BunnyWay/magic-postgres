@@ -449,7 +449,7 @@ func (l *large) put(ctx context.Context, r *Resource, names ...string) error {
 		if err := l.d.put(ctx, r, name, files[name]); err != nil {
 			return err
 		}
-		if _, err := l.room(ctx, r); err != nil { // Each copy needs many commands.
+		if err := l.beat(ctx, r); err != nil { // Each copy needs many commands.
 			return err
 		}
 	}
@@ -539,7 +539,8 @@ func (l *large) load(ctx context.Context, r *Resource) error {
 }
 
 // protect gives the S3 settings to the app. The platform then starts a new container on the
-// same volume. After an unknown answer, only the container tells if it has the settings.
+// same volume, and this container gets the first orders. After an unknown answer, only the
+// container tells if it has the settings.
 func (l *large) protect(ctx context.Context, r *Resource) error {
 	d := l.d
 	if !slices.Contains(d.book.Sent, backupsDir) {
@@ -552,6 +553,7 @@ func (l *large) protect(ctx context.Context, r *Resource) error {
 			return err
 		}
 	}
+	ordered := "" // The pod with order.sql.
 	err := d.steady(ctx, d.Time.Ready, "start with backups", func() (bool, error) {
 		r.Pod = "" // The old one can still be there.
 		if ok, err := d.running(ctx, r); err != nil || !ok {
@@ -563,6 +565,17 @@ func (l *large) protect(ctx context.Context, r *Resource) error {
 		out, err := d.inside(ctx, r, d.Time.Call, "status", statusScript)
 		// Without backups, there is no ID.
 		if m := backupID.FindStringSubmatch(out); err != nil || m == nil || m[1] != r.ID {
+			return false, err
+		}
+		// A small backup can end before the platform shows the app as active. So the orders do not wait for it.
+		if ordered != r.Pod {
+			if err := d.putOnce(ctx, r, "order.sql", []byte(scale.OrderScript())); err != nil {
+				return false, err
+			}
+			ordered = r.Pod
+			d.say("Send orders at each look, and record each answer here")
+		}
+		if err := l.send(ctx, r, 1); err != nil {
 			return false, err
 		}
 		return d.live(ctx, r)
@@ -604,23 +617,14 @@ func (l *large) sends(ctx context.Context, once string) error {
 	return l.d.book.save(l.d.Dir)
 }
 
-// tail sends the first orders, and loads the last chunks while the backup runs.
+// tail loads the last chunks while the backup runs.
 func (l *large) tail(ctx context.Context, r *Resource) error {
+	l.writing = true
 	if !slices.Contains(r.Jobs, tailJob) {
-		// The orders come first, because a small backup is fast.
-		if err := l.put(ctx, r, "order.sql"); err != nil {
-			return err
-		}
-		l.d.say("Send orders at each look, and record each answer here")
-		if err := l.send(ctx, r, 2); err != nil {
-			return err
-		}
-		l.writing = true
 		if err := l.put(ctx, r, jobName, partsName, "tail.sql", "check.sql", "archived.sql"); err != nil {
 			return err
 		}
 	}
-	l.writing = true
 	l.d.say("Load the rest of the data")
 	s, _, err := l.d.scan(ctx, r, tailJob)
 	if err != nil {
