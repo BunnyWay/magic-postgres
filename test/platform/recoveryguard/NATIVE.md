@@ -9,7 +9,7 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 | [Write load](#write-load) | Passed only with local containers |
 | Old volume, and backups without a passphrase | Passed on Magic Containers |
 | [Deletion of old backups](#deletion-of-old-backups) | **Failed** on Magic Containers with an earlier image: it deleted the first old full backup, and refused the second one with `MP318`. The image is corrected now. No live run has the correction yet. |
-| [Ambiguous backup location](#ambiguous-backup-location) | Local tests only |
+| [Ambiguous backup location](#ambiguous-backup-location) | Passed on Magic Containers |
 
 The live runs used earlier builds of the image. A new image needs its own runs.
 
