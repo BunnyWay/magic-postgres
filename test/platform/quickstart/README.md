@@ -87,7 +87,11 @@ No run starts the commands of "Deploy with a template". `TestText` only compares
 - **Shared parts:** the wait, the record on the disk, and the cleanup are in the [common base](../base/README.md). The tool has its own form of `ledger.json`.
 - **Cleanup:** it needs the recorded version of the CLI. An app with a volume that is not planned stays, and a person must look. Three looks in a row must prove the end. No list has the app or the zone, the app gives 404, its list of volumes is empty, and its public address does not answer on port 5432. The tool sends nothing to this address. Only a refused connection, no route to the host, or no answer in 5 seconds is a proof. If nobody could read the address before the deletion, this cleanup and each later one are a failure. Then a person must look.
 
-The evidence is `evidence/summary.json`, with the digest, the version of the CLI, and the SHA-256 of the text. The text is the README, the guide, the page with the settings, the templates, and `check.sh`. A change of the text during the run is a failure. `not_proven` names the open parts.
+The evidence is `evidence/summary.json`, with the digest, the version of the CLI, and the SHA-256 of the test inputs.
+The inputs include the instructions, commands, settings, templates and `check.sh`.
+The test skips prose in Features, Roadmap and A public endpoint for your app.
+These sections are outside the walkthrough. Code blocks, inline settings and tables still count.
+A change to these inputs during the run stops the test. `not_proven` names the open parts.
 
 ## After a change of the text
 

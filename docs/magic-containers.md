@@ -196,7 +196,7 @@ Keep port 5432 private if only your app needs PostgreSQL. Magic Postgres then le
 An app can have only one Anycast endpoint. If it needs public ports 5432 and 80, check [who can connect](firewall-allowed-ips.md#who-can-connect) first.
 **Clients with `sslmode=verify-full` need a matching certificate.** [Prepare your clients](lets-encrypt-certificates.md#turn-off-automatic-certificates) before you change the setting.
 Set `TLS_AUTO_CERTIFICATE=off` on the database container to leave port 80 to the web server.
-External PostgreSQL connections still require TLS. In a [Magic Containers test](test-results.md#access-from-outside), NGINX kept port 80 through a database restart.
+External PostgreSQL connections still require TLS.
 
 ## Deploy with a template
 
