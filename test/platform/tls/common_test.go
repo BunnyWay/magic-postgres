@@ -17,7 +17,7 @@ import (
 )
 
 // flows are the good runs: the two public port tests and each case of tls acme.
-var flows = []Case{"", Port6432, Staging, Domain, Production, NoPort80, Renewal, Long}
+var flows = []Case{"", Port6432, Staging, Domain, Production, NoPort80, Web, Renewal, Long}
 
 func (c Case) title() string { return "tls " + string(c) }
 
@@ -235,7 +235,7 @@ var changes = regexp.MustCompile(`^apps (deploy|undeploy|delete|restart|env push
 // before the command after it. A new process cleans up with only the folder of the dead run.
 // TestRenewalAfterKill and TestLongContinues end the two other cases at selected steps.
 func TestKilled(t *testing.T) {
-	for _, c := range []Case{"", Port6432, Staging, Domain, Production, NoPort80} {
+	for _, c := range []Case{"", Port6432, Staging, Domain, Production, NoPort80, Web} {
 		t.Run(c.title(), func(t *testing.T) {
 			t.Parallel()
 			f, d := flow(t, c)

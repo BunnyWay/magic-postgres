@@ -86,6 +86,7 @@ var notProvenACME = map[Case][]string{
 	Domain:     {notRenewed, "The production directory and its limits.", "A domain of a customer: the name is from a public name service.", notDenied},
 	Production: {notRenewed, "The access before the certificate, and a restart. The case staging proves them.", "A domain.", notDenied},
 	NoPort80:   {"A certificate of an authority.", notDenied},
+	Web:        {"An automatic certificate.", notDenied},
 	Renewal:    {"Let's Encrypt, its limits, and the real time of a renewal: the certificates of the test authority live 5 minutes.", "A domain.", notDenied},
 	Long:       {"The access before the certificate, and a restart. The case staging proves them.", "A failed renewal. The case renewal proves it.", "A domain.", notDenied},
 }
@@ -211,6 +212,11 @@ func (d *Driver) testACME(ctx context.Context) error {
 	}
 
 	switch d.Case {
+	case Web:
+		if err := d.follow([]task{deploy}); err != nil {
+			return err
+		}
+		return d.testWeb(ctx, password, restart)
 	case Staging:
 		return d.follow([]task{deploy, prepare, way,
 			{"Set staging. A client connects with the self-signed certificate, and then the one of the authority arrives", func() (map[string]string, error) {
@@ -345,17 +351,7 @@ func (d *Driver) testACME(ctx context.Context) error {
 			if err := d.address(ctx); err != nil {
 				return nil, err
 			}
-			return nil, d.until(ctx, d.Time.Ready, "access with the self-signed certificate", func() error {
-				o, trusted, shown, _ := d.sight(ctx)
-				switch {
-				case trusted:
-					return stop("the server has a certificate of an authority, but the app has no port 80")
-				case o != AsksPassword || !selfSigned(shown[0]):
-					return platform.Plain("the last answer of the address: " + string(o))
-				}
-				d.peer = d.pin(shown[0])
-				return nil
-			})
+			return nil, d.waitSelfSigned(ctx)
 		}},
 		{"No request to an authority, and port 80 is closed in the container", func() (_ map[string]string, err error) {
 			if before, err = d.settled(ctx, system); err != nil {
@@ -379,6 +375,22 @@ func (d *Driver) testACME(ctx context.Context) error {
 		}},
 		login,
 		{"Still no request after a minute", quiet},
+	})
+}
+
+func (d *Driver) waitSelfSigned(ctx context.Context) error {
+	return d.until(ctx, d.Time.Ready, "access with the self-signed certificate", func() error {
+		o, trusted, shown, _ := d.sight(ctx)
+		switch {
+		case d.Case == Web && len(shown) > 0 && !selfSigned(shown[0]):
+			return stop("the certificate is not self-signed")
+		case trusted:
+			return stop("the server has a certificate of an authority, but the app has no port 80")
+		case o != AsksPassword || !selfSigned(shown[0]):
+			return platform.Plain("the last answer of the address: " + string(o))
+		}
+		d.peer = d.pin(shown[0])
+		return nil
 	})
 }
 
@@ -503,7 +515,7 @@ func (d *Driver) look(ctx context.Context) (map[string]string, error) {
 }
 
 // settled is the state with the certificate: the one from outside, the planned rules, and
-// no port 80. Without a known database, it accepts the one that it finds.
+// the planned state of port 80. Without a known database, it accepts the one that it finds.
 func (d *Driver) settled(ctx context.Context, system string) (map[string]string, error) {
 	return d.inside(ctx, func(got map[string]string) error {
 		switch {
@@ -511,6 +523,13 @@ func (d *Driver) settled(ctx context.Context, system string) (map[string]string,
 			return stop("this is a different database")
 		case got["fingerprint"] != d.peer.Print, !maps.Equal(network(got), rules(d.allow())):
 			return platform.Plain("Postgres does not use the certificate and the list yet")
+		case d.Case == Web:
+			if got["asked"] != "never" || got["issued"] != "never" {
+				return stop("the image contacts an authority with automatic certificates off")
+			}
+			if got["port80"] != "open" {
+				return platform.Plain("the web server does not listen on port 80")
+			}
 		case got["port80"] != "closed":
 			return platform.Plain("port 80 is open in the container")
 		}
@@ -561,6 +580,9 @@ func (d *Driver) settings() map[string]any {
 	env := map[string]any{"POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD", "BACKUPS": "off"}
 	if d.Case != Production {
 		env["ALLOWED_IPS"] = d.spec.Allow
+	}
+	if d.Case == Web {
+		env["TLS_AUTO_CERTIFICATE"] = "off"
 	}
 	if d.Case != Production && d.Case != NoPort80 && d.Case != Long {
 		env["ACME_DIRECTORY"] = noDirectory

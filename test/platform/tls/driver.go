@@ -133,7 +133,7 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 		return s, err
 	}
 	if d.Case != "" && d.Case != Port6432 && notProvenACME[d.Case] == nil {
-		return s, platform.Plain("the case must be port-6432, staging, domain, production, no-port-80, renewal, or production-renewal")
+		return s, platform.Plain("the case must be port-6432, staging, domain, production, no-port-80, web, renewal, or production-renewal")
 	}
 	if d.Case == Production || d.Case == Long {
 		if err := spec.staged(d.Class); err != nil {
@@ -571,7 +571,13 @@ func (d *Driver) live(ctx context.Context, public bool) error {
 // exact proves all of live except the list and the endpoints.
 func (d *Driver) exact(ctx context.Context) error {
 	// The plan knows only private apps, so it gets the list after our own check.
-	return d.Exact(ctx, d.Book.App, []byte("[]"), d.Book.Config.target, nil)
+	return d.Exact(ctx, d.Book.App, []byte("[]"), func(r base.Resource) platform.Target {
+		target := d.Book.Config.target(r)
+		if d.Case == Web {
+			target.Containers = append(target.Containers, platform.TargetContainer{Name: webContainer, Image: webImage, Registry: d.spec.Registry})
+		}
+		return target
+	}, nil)
 }
 
 // deploy creates the app. The password and the key are only in .env, and never
@@ -597,12 +603,7 @@ func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 		return "", err
 	}
 	d.hide(password)
-	for line := range strings.Lines(p.key) {
-		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "-----") {
-			d.hide(line)
-		}
-	}
-	d.state.CA, d.state.Print = p.ca, p.print
+	d.usePair(p)
 	var settings []byte
 	if d.state.Mapped {
 		d.state.Endpoint.State, d.state.Endpoint.Began = base.Creating, time.Now().UTC()
@@ -616,6 +617,15 @@ func (d *Driver) deploy(ctx context.Context) (password string, err error) {
 	// The CLI accepts a value with several lines only between quotes.
 	env := fmt.Sprintf("SECRET_POSTGRES_PASSWORD=%s\nSECRET_TLS_CERTIFICATE=\"%s\"\nSECRET_TLS_KEY=\"%s\"\n", password, p.certificate, p.key)
 	return password, d.start(ctx, settings, env)
+}
+
+func (d *Driver) usePair(p pair) {
+	for line := range strings.Lines(p.key) {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "-----") {
+			d.hide(line)
+		}
+	}
+	d.state.CA, d.state.Print = p.ca, p.print
 }
 
 func (d *Driver) start(ctx context.Context, settings []byte, env string) error {

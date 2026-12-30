@@ -284,11 +284,15 @@ func (s Spec) settings(app, allow string, endpoints any) ([]byte, error) {
 
 func (s Spec) file(app string, endpoints any, env map[string]any) ([]byte, error) {
 	type object = map[string]any
-	return base.Settings(app, s.Region, object{database: object{
+	containers := object{database: object{
 		"image": s.Image, "registry": s.Registry, "endpoints": endpoints,
 		"env":     env,
 		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}},
-	}})
+	}}
+	if env["TLS_AUTO_CERTIFICATE"] == "off" {
+		containers[webContainer] = object{"image": webImage, "registry": s.Registry, "command": webCommand(app)}
+	}
+	return base.Settings(app, s.Region, containers)
 }
 
 // Plan returns the dry run as text. It starts nothing, writes nothing, and does not
