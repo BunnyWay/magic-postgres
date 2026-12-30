@@ -315,15 +315,41 @@ has_digest() { # tag
   [[ $tagged == "$DIGEST" ]]
 }
 
+# The ID of the folder with the workflow files. Equal IDs prove equal files.
+workflow_files() { # full name of a branch, or a commit
+  local answer
+  answer=$(github "contents/.github?ref=$1") || refuse "GitHub does not show the workflow files."
+  # The URL proves that this is the answer for this branch or commit.
+  one_answer 'map(select(.name == "workflows"))
+    | if length == 1 and .[0].type == "dir" and .[0].url == $url and (.[0].sha | test("\\A[0-9a-f]{40}\\z"))
+      then .[0].sha else error("not clear") end' \
+    --arg url "https://api.github.com/repos/$REPOSITORY/contents/.github/workflows?ref=$1" <<<"$answer" \
+    || refuse "The answer about the workflow files is not clear."
+}
+
+# GitHub can refuse the token of a workflow if the commit adds or changes workflow files
+# relative to main. Without this check, the image tags are public before that refusal.
+# Input: BY_HAND is true if a person creates the Git tag and the GitHub Release.
+need_same_workflows() {
+  local newest image
+  newest=$(workflow_files refs/heads/main) || exit 1
+  image=$(workflow_files "$COMMIT") || exit 1
+  [[ $newest != "$image" ]] || return 0
+  local message="The workflow files of the commit differ from main. GitHub can refuse the Git tag and the GitHub Release."
+  [[ ${BY_HAND:-} == true ]] || refuse "$message Read \"Different workflow files\" in docs/maintainers/publishing.md."
+  echo "::warning::$message A person must create them by hand." >&2
+}
+
 # All conditions of a release that can change after the image exists. It sets "fixed"
 # to the digest of the release tag, or to nothing if the tag is free.
-# Input: GH_TOKEN, and the values of need_release_input after their check.
+# Input: GH_TOKEN, BY_HAND, and the values of need_release_input after their check.
 need_release() {
   need_public_repository
   need_next_tag
   fixed=$(registry_digest "$TAG") || exit 1
   [[ -z $fixed || $fixed == "$DIGEST" ]] || refuse "The tag exists already, with a different digest."
   need_history
+  need_same_workflows
   need_live_results pinned
   need_full_suite
 }

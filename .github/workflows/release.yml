@@ -19,6 +19,10 @@ on:
         description: PostgreSQL version and the next release number, for example 19.0-v1.
         type: string
         required: true
+      by-hand:
+        description: Only if the workflow files of the commit differ from main. A person creates the Git tag and the GitHub Release.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -26,6 +30,7 @@ env:
   COMMIT: ${{ inputs.commit }}
   DIGEST: ${{ inputs.digest }}
   TAG: ${{ inputs.tag }}
+  BY_HAND: ${{ inputs.by-hand }}
 
 # One group with the candidates, so that the last candidate cannot change during a run.
 concurrency:

@@ -218,9 +218,8 @@ Fetch the current `main` first. Use the full image commit for `COMMIT`.
 git diff --name-status "$COMMIT" origin/main -- .github/workflows
 ```
 
-If the files differ, GitHub can refuse the Git tag or the release with HTTP 403.
-Docker Hub can already have both tags when this happens.
-Confirm who can publish the approved commit and which account appears as the author before applying any tag.
+"Check" and "Tag" make the same comparison and refuse a difference before the first image tag.
+If the files differ, read [Different workflow files](#different-workflow-files) before the approval.
 
 Check the live test list on `main` again. It can change after the image build.
 The workflow uses the list at dispatch. Each required run needs a result in the [live record](#record-the-live-results).
@@ -264,6 +263,7 @@ The conditions:
 - The number of the release is the next one.
 - The release tag does not exist, or has exactly this digest.
 - The commit is in the history of `main`, or of [the branch of the release](#the-branch-of-a-release). For `19.0-v1`, this is `release/v1`.
+- The files in `.github/workflows` at the commit equal those on `main`. The input `by-hand=true` permits [a difference](#different-workflow-files).
 - The newest `full-suite` status for this commit says `success` and comes from a listed account.
 - The record contains exactly one `pass` with cleanup proof for each required [live run](../../test/platform/live/tests).
   Each row must match the input commit and digest. Runs with a usual time over 120 minutes stay separate.
@@ -289,15 +289,99 @@ Check, Tag and GitHub Release require the same live record at that revision and 
 The image stays on Docker Hub. The workflow attaches no files.
 
 "Page" and "GitHub Release" run independently after "Verify".
-If GitHub refuses publication, check both Docker Hub tags, the Git tag and the GitHub Release first.
-Compare the image digest, source commit and notes with the output of "Check".
-Stop if any existing fixed tag or release differs.
-For manual recovery, use only the approved commit and the exact notes from "Check".
-Correct the cause before you retry.
+If GitHub refuses publication with HTTP 403, follow [Different workflow files](#different-workflow-files).
+For another failure, make [the read checks](#finish-the-release-by-hand) and correct the cause before you retry.
 Use `gh run rerun RUN_ID --failed` for a temporary failure.
 If you change the evidence on `main`, start a new run with the same inputs.
 The job reuses a matching Git tag and leaves an existing release for the same digest unchanged.
 It never moves a Git tag or edits a release.
+
+### Different workflow files
+
+**Cause:** the image commit adds or changes files in `.github/workflows` relative to `main`.
+GitHub then requires the right to change workflows for a [new release](https://docs.github.com/en/rest/releases/releases#create-a-release).
+The token of a workflow cannot get this right.
+GitHub can refuse the GitHub Release with `Resource not accessible by integration (HTTP 403)`.
+It can refuse the Git tag with the same error. Its documentation does not give the rule for Git tags.
+The workflow refuses each difference in this folder.
+
+"Check" and "Tag" refuse this difference, so no image tag exists yet.
+The owner selects one of these methods:
+
+- **Make a new candidate** from a commit with the workflow files of `main`. It needs a new full suite and new live tests.
+- **Publish the tested image**, and create the Git tag and the GitHub Release by hand.
+  First select the person who creates them. GitHub shows this account as the author of the release.
+  Then start the workflow with `by-hand=true`:
+
+  ```sh
+  gh workflow run release.yml --ref main -f commit=FULL_SHA -f digest=sha256:DIGEST -f tag=TAG -f by-hand=true
+  ```
+
+With `by-hand=true`, "Check" and "Tag" show a warning and continue. All other conditions stay the same.
+"GitHub Release" creates nothing, also if the workflow files are equal. It fails until the Git tag and the release exist.
+After the other jobs, finish the release by hand.
+The same steps apply without `by-hand` if GitHub refuses publication because `main` changed after "Tag".
+
+#### Finish the release by hand
+
+**A public image tag cannot be taken back. Never move a tag, edit a release, or start a new build here.**
+
+1. Wait until "Verify" is green and the run ends.
+2. Save the exact notes from "Check". The log of the job "GitHub Release" contains them. Read the file before you continue.
+
+   ```sh
+   job=$(gh run view RUN_ID --json jobs --jq '.jobs[] | select(.name == "GitHub Release") | .databaseId')
+   gh run view --job "$job" --log | sed -n 's/.* NOTES: //p' | base64 -d > notes.md
+   ```
+
+3. Make the read checks from a checkout of `main`. They change nothing.
+   Use an account with write access to the repository. GitHub hides drafts from other accounts.
+
+   ```sh
+   export COMMIT=FULL_SHA DIGEST=sha256:DIGEST TAG=TAG
+   bash -c 'source .github/scripts/lib.sh && need_release_tags && git_tag_state'
+   gh api --paginate "repos/BunnyWay/magic-postgres/releases?per_page=100" \
+     --jq '.[] | select(.tag_name == env.TAG) | [.html_url, .draft, .prerelease, (.assets | length)] | @tsv'
+   ```
+
+   | Answer | Meaning |
+   |---|---|
+   | An error | A Docker Hub tag has a different digest, the Git tag has a different commit, or an answer is not clear. Stop. |
+   | `free` | Both Docker Hub tags are correct. The Git tag does not exist. |
+   | `same` | Both Docker Hub tags are correct. The Git tag points to the image commit. |
+   | No line with an address | No GitHub Release and no draft exist. |
+   | A line with an address | A GitHub Release or a draft exists. Continue only if all conditions below are true. |
+
+   **Stop before step 4 if a release exists and one of these conditions is false:**
+
+   - The Git tag answer is `same`.
+   - There is exactly one line, and it ends with `false`, `false` and `0`. So it is no draft, no prerelease, and has no attached files.
+   - The text of the release equals `notes.md`.
+
+4. Create only what is missing. Use the selected account.
+   A classic token needs the scopes `repo` and `workflow`.
+   A fine-grained token needs write access to "Contents" and "Workflows", and to "Actions" for step 6.
+
+   Only if the answer is `free`, create the Git tag:
+
+   ```sh
+   gh api --method POST repos/BunnyWay/magic-postgres/git/refs -f "ref=refs/tags/$TAG" -f "sha=$COMMIT"
+   ```
+
+   Only if no GitHub Release exists, create it:
+
+   ```sh
+   gh api --method POST repos/BunnyWay/magic-postgres/releases \
+     -f "tag_name=$TAG" -f "target_commitish=$COMMIT" -f "name=$TAG" -F body=@notes.md
+   ```
+
+5. Make the read checks again. They must show `same` and one release. All conditions of step 3 must be true.
+6. Repeat only the job "GitHub Release", with its ID from step 2. It confirms the Git tag and the release, and changes nothing.
+   Do not use `--failed` here. It also repeats a failed "Page", which writes to Docker Hub.
+
+   ```sh
+   gh run rerun --job "$job"
+   ```
 
 ### The page on Docker Hub
 
@@ -350,6 +434,7 @@ The summary of "Page" links the README on GitHub at the commit of the release. A
 - The permission `contents: write` also permits other changes to the repository. Review changes to this job and its scripts.
 - A writer can change Git tags or releases outside the workflow. The job cannot lock a tag during publication.
 - GitHub and Docker Hub publish separately. A failure can leave public image tags without a GitHub Release.
+  See [Finish the release by hand](#finish-the-release-by-hand). "Check" and "Tag" find only [different workflow files](#different-workflow-files) before the tags.
 - The workflow trusts the candidate table for the run link, skipped tests, long tests and limits.
 - A person with the token, or with the right to push on Docker Hub, can push or move a tag without these workflows. The templates use only the fixed tag, so they do not notice this. The release evidence has the correct digest.
 - An administrator can change the environment `docker-hub`, or permit a different branch.
