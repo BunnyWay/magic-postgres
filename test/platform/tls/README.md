@@ -5,7 +5,9 @@ One disposable app gets a public Anycast address for a short time. The run prove
 - `tls/outside` tests `ALLOWED_IPS` on port 5432 with two computers. It also checks [certificate changes](#change-of-the-own-certificate).
   Earlier images pass this test on Magic Containers. Each new image needs its own run.
 - `tls/port-6432` checks the [default policy and a restricted list](#public-port-6432). Only stand-ins test this run so far.
-- `tls acme` proves the [automatic certificate](#automatic-certificate) in six cases. Its case `production` also proves the [default access](#default-access), without `ALLOWED_IPS`. **State: tested with stand-ins only,** and [`renewal`](#renewal) also with Docker.
+- `tls acme` checks [automatic certificates](#automatic-certificate) and [port 80 with automatic certificates off](#web-server-on-port-80).
+  The `production` case also checks [default access](#default-access) without `ALLOWED_IPS`.
+  Stand-ins test all cases. Docker also tests `renewal` and `web`.
 
 ## What it proves
 
@@ -128,6 +130,7 @@ If the run never read the public address, the cleanup stays incomplete, also wit
 | `domain` | The same, and `TLS_DOMAIN` | A client gets the certificate for the domain, and Postgres does not stop. |
 | `production` | None, and no `ALLOWED_IPS` | The app of a customer gets a certificate from the production directory. The client uses the root certificates of its system. Then the [default access](#default-access). |
 | `no-port-80` | None, and only port 5432 | Postgres uses the self-signed certificate. The log says how to add port 80. The volume shows no request to an authority. |
+| `web` | `TLS_AUTO_CERTIFICATE=off` | See [Web server on port 80](#web-server-on-port-80) |
 | `renewal` | `ACME_DIRECTORY` of a test authority, and `WEBHOOK_URL` | See [Renewal](#renewal) |
 | `production-renewal` | None | See [Renewal with Let's Encrypt](#renewal-with-lets-encrypt) |
 
@@ -155,6 +158,20 @@ The code is 0 for a pass, 3 if the second computer of `production` gave no proof
 - **Without a stop:** the start time of Postgres is before the time of the certificate file. In `staging`, it is also the same as at the login with the self-signed certificate.
 - **No request:** a request changes the time of the account folder. The run compares it after one minute, which is longer than the random delay of the image.
 - **After a failure**, do not start a new run at once. Read the reason first. The production directory gives 5 certificates for one address in 7 days, and different apps can get the same address.
+
+### Web server on port 80
+
+`certificate/web` deploys NGINX and PostgreSQL in one app. One Anycast endpoint exposes ports 80 and 5432.
+Only the test client appears in `ALLOWED_IPS`.
+
+The test starts with a self-signed certificate. Then it sets `TLS_CERTIFICATE` and `TLS_KEY`.
+For each certificate, it checks these conditions before and after one restart.
+
+- PostgreSQL shows the expected certificate, accepts a TLS login and refuses plaintext.
+- NGINX returns the app name for both `/` and the ACME challenge path for one minute.
+- The log confirms `MP615` at each start. The log and volume show no automatic request or renewal.
+
+The test checks each running instance. It cannot prove uninterrupted access during a restart.
 
 ### Default access
 
@@ -244,7 +261,7 @@ All paths are absolute. `FOLDER` is outside of each repository. `SUMMARY_OF_PERS
 - The endpoint goes first, then the app and the volume. If the first part fails, the deletion of the app follows anyway.
 - An app is gone only after the 404 of the API for its exact ID. A failed list proves nothing.
 - Secrets are only in `private`, with mode 600, until the deployment ends. `production-renewal` keeps the password and the address of this computer there until its cleanup.
-- `log_counts` has only numbers from the log, and they never decide. They mean something only if `state` is `counted`. Only `MP607` and `MP608` decide.
+- `log_counts` has only numbers from the log, and they never decide. They mean something only if `state` is `counted`. The certificate tests check message codes separately.
 
 ## Facts of the platform
 
@@ -282,6 +299,13 @@ The stand-in for the list has the recorded form.
 In both, the stand-in refuses an app with port 80 but without `ACME_DIRECTORY`, except for `production` and `production-renewal`. It also refuses an app without `ALLOWED_IPS`, except for `production`.
 `TestCommonFaults` gives the [common faults](../base/README.md#test-account) of all tools to the run with an own certificate, and to each case. `TestKilled` ends a run directly before and after each command that changes something, and a new process cleans up. It does not have the cases `renewal` and `production-renewal`. `TestRenewalAfterKill` ends `renewal` at two selected steps, and a new process cleans up. `TestLongContinues` ends `production-renewal` at selected steps, and a new process continues it. `TestOpenRuns` refuses a run next to three open ones.
 `TestShared…`, `TestChangedLedger`, and `TestLostAnswers` break the facts that the [base](../base/README.md) checks, and look at the end of the tool.
+
+`TestRealWeb` runs the web case with a local PostgreSQL image and the public NGINX image.
+Both containers share one network address. The test checks that cleanup removes both containers.
+
+```sh
+TLS_REAL_IMAGE=IMAGE go test -run TestRealWeb -v ./test/platform/tls
+```
 
 `TestRealRenewal` does the case `renewal` with real containers of one computer: complete, with a failed first request, and without a renewal. Only the CLI is a stand-in. It takes about 45 minutes, so it runs only with this variable:
 

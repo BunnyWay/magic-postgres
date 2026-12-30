@@ -1,0 +1,20 @@
+{
+  "result": "pass",
+  "class": "platform",
+  "case": "web",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "endpoint_end": "removed",
+  "passed_steps": [
+    {
+      "facts": {
+        "self_signed_restart": "pass"
+      }
+    },
+    {
+      "facts": {
+        "supplied_restart": "pass"
+      }
+    }
+  ]
+}

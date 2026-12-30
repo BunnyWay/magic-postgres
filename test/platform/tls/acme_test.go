@@ -142,6 +142,30 @@ func (f *acmeFake) start() {
 	if a.allow = list; f.Fault == "closed before" && f.asks {
 		a.allow = ""
 	}
+	if w, ok := a.Containers[webContainer]; ok {
+		if a.env()["TLS_AUTO_CERTIFICATE"] != "off" || list != first || w.Image != webImage || !slices.Equal(w.Command, webCommand(a.Name)) || len(w.Endpoints) != 0 {
+			f.t.Error("wrong web app or database settings")
+		}
+		f.door, f.listens = true, a.Name
+		f.more = append(f.more, "[magic] INFO MP615: SIMULATED", "[magic] - See MP612: SIMULATED")
+		switch f.Fault {
+		case "silent log":
+			f.more = nil
+		case "request":
+			f.more = append(f.more, "[magic] INFO MP611: SIMULATED")
+		case "renewal":
+			f.more = append(f.more, "[magic] INFO MP608: SIMULATED")
+		case "MP612":
+			f.more = append(f.more, "[magic] WARNING MP612: SIMULATED")
+		case "lost port":
+			if f.clock == 4 {
+				f.listens = ""
+			}
+		}
+		if a.certificate != "" {
+			return
+		}
+	}
 	if f.issued == 0 {
 		name := "localhost" // As the image without port 80.
 		if f.asks {
@@ -191,6 +215,10 @@ func logged(address string, lines []string) []object {
 
 // deployed starts the container of the database after each change.
 func (f *acmeFake) deployed(dir string, app, before *standin.App) {
+	var previous fakeApp
+	if a := f.inApp[app.ID]; a != nil {
+		previous = *a
+	}
 	f.fake.deployed(dir, app, before)
 	a, env := f.inApp[app.ID], app.Containers[database].Env
 	switch {
@@ -209,9 +237,8 @@ func (f *acmeFake) deployed(dir string, app, before *standin.App) {
 			a.Endpoints[0]["host"] = second + ":5432"
 		}
 		// The address leads to the old container for some time. Two looks and two logins come there.
-		now := *a
-		now.App, now.started, now.old = before, at(f.started), true
-		f.before, f.late = &now, 6
+		previous.App, previous.old = before, true
+		f.before, f.late = &previous, 6
 	}
 	f.start()
 }
@@ -268,8 +295,13 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 			return nil, refused
 		}
 		client, server := net.Pipe()
+		challenge := f.Fault == "challenge listener"
 		go func(text string) {
-			server.Read(make([]byte, 100))
+			request := make([]byte, 256)
+			n, _ := server.Read(request)
+			if challenge && strings.HasPrefix(string(request[:n]), "GET /.well-known/acme-challenge/") {
+				text = "challenge"
+			}
 			server.Write([]byte("HTTP/1.0 200 OK\r\n\r\n" + text))
 			server.Close()
 		}(f.listens)
@@ -279,7 +311,7 @@ func (f *acmeFake) dial(ctx context.Context, network, address string) (net.Conn,
 		f.Mu.Unlock()
 		return f.fake.dial(first)(ctx, network, address)
 	}
-	if f.late == 0 && (f.asks || f.app().ports == onlyPorts) {
+	if f.late == 0 && (f.asks || f.app().ports == onlyPorts || f.app().env()["TLS_AUTO_CERTIFICATE"] == "off") {
 		if f.looks++; f.looks == 1 && f.atLook != nil {
 			f.atLook()
 		}
@@ -324,6 +356,8 @@ func newACME(t *testing.T, c Case, fault string) (*acmeFake, *Driver) {
 		d.Time.Ready = 3 * time.Second
 	}
 	switch c {
+	case Web:
+		d.oneMinute = 40 * time.Millisecond
 	case Renewal:
 		withAuthority(t, f, d)
 	case Long:
