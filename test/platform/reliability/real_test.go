@@ -155,7 +155,11 @@ func TestRealImage(t *testing.T) {
 					}
 					env = append(env, fmt.Sprintf("RETENTION_LOCAL_PORT=%d", f.store.Port))
 				}
-				return gotest.Run(ctx, "../../..", d.Book.Run, "", nil, 1, 10*time.Minute, "./test/platform/retention", "^"+name+"$", append(env, "RETENTION_TEST_IMAGE="+image)...)
+				out, err := gotest.Run(ctx, "../../..", d.Book.Run, "", nil, 1, 10*time.Minute, "./test/platform/retention", "^"+name+"$", append(env, "RETENTION_TEST_IMAGE="+image)...)
+				if err != nil {
+					t.Logf("%s\n%s", name, out)
+				}
+				return out, err
 			}
 			d.Connect = func(_ base.Place, zone, key string) (*files.Zone, error) {
 				return files.Local(fmt.Sprintf("127.0.0.1:%d", f.store.Port), zone, key, s3.Region, f.store.CA)
@@ -170,10 +174,15 @@ func TestRealImage(t *testing.T) {
 			if track == Events || track == Moves || track == Soak { // The volume of the platform has 1 GB.
 				volume = docker.SmallVolume(t, image, 1024)
 			}
+			// docker1 returns only the standard output. If "run" must pull the image, Docker writes
+			// about the pull to the standard error, and only the ID to the standard output.
 			docker1 := func(args ...string) string {
-				out, err := exec.Command("docker", args...).CombinedOutput()
+				var stderr strings.Builder
+				cmd := exec.Command("docker", args...)
+				cmd.Stderr = &stderr
+				out, err := cmd.Output()
 				if err != nil {
-					t.Errorf("docker %s: %v", args[0], err)
+					t.Errorf("docker %s: %v\n%s", args[0], err, stderr.String())
 				}
 				return strings.TrimSpace(string(out))
 			}
@@ -268,7 +277,12 @@ func TestRealImage(t *testing.T) {
 				if a.bare() {
 					c = bare
 				}
-				for line := range strings.Lines(docker1("logs", "--timestamps", c.ID)) {
+				// The image writes its messages to the standard error.
+				text, err := exec.Command("docker", "logs", "--timestamps", c.ID).CombinedOutput()
+				if err != nil {
+					t.Errorf("docker logs: %v", err)
+				}
+				for line := range strings.Lines(string(text)) {
 					at, text, _ := strings.Cut(line, " ")
 					text = strings.Replace(text, "is at "+refusedFolder+".", "is at "+otherFolder+".", 1)
 					if moment, err := time.Parse(time.RFC3339, at); err == nil {

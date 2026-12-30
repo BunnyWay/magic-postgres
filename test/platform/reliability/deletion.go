@@ -57,13 +57,16 @@ var deletions = map[Case]deletion{
 func (c Config) deletes() bool { return deletions[c.Case].code != "" }
 
 // deletionCommand starts the normal program of the image as soon as the database is on the volume.
-// With a file, a second process pauses the first deletion of the backup tool, deletes the file, and
-// lets the tool continue. The dry run before the deletion does not count.
+// With a file, a script stands before the backup tool. At the first deletion, it deletes the file, and
+// then starts the tool. The dry run before the deletion does not count. The image reads the output of
+// the script, so a second process writes the mark to the log.
 func deletionCommand(file string) []string {
 	lose := ""
 	if file != "" {
-		lose = `(while :; do for p in $(pgrep -x pgbackrest); do case "$(tr '\0' ' ' </proc/$p/cmdline)" in *" --dry-run "*) ;; *" expire "*) kill -STOP $p; ` +
-			`if gosu postgres pgbackrest --config=/run/magic-postgres/backup.conf --stanza=main repo-rm ` + file + `; then echo ` + keptFileGone + `; fi; kill -CONT $p; exit;; esac; done; sleep 0.02; done) 2>/dev/null & `
+		const tool, script, gone = "/usr/bin/pgbackrest", "/usr/local/bin/pgbackrest", "/tmp/kept-file-is-gone"
+		lose = `printf '%s\n' '#!/bin/sh' 'case " $* " in *" --dry-run "*) ;; *" expire "*) [ -e ` + gone + ` ] || ` + tool + ` --config=/run/magic-postgres/backup.conf --stanza=main repo-rm ` + file +
+			` >/dev/null 2>&1 && touch ` + gone + `;; esac' 'exec ` + tool + ` "$@"' >` + script + `; chmod 755 ` + script + `; ` +
+			`(until [ -e ` + gone + ` ]; do sleep 1; done; echo ` + keptFileGone + `) & `
 	}
 	return []string{"bash", "-c", lose + `until [ -e "$PGDATA/PG_VERSION" ]; do sleep 1; done; exec tini -- magic-postgres postgres`}
 }

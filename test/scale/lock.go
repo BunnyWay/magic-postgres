@@ -44,6 +44,12 @@ func openLock(path string, how int) (*os.File, error) {
 	return f, nil
 }
 
+// closeLock releases the lock of openLock, and closes the file. A close alone is not enough: a
+// child process between fork and exec has the file too, and keeps the lock until its exec.
+func closeLock(f *os.File) error {
+	return errors.Join(lockFile(f, syscall.LOCK_UN), f.Close())
+}
+
 // syncDir makes a new or renamed file in the folder durable.
 func syncDir(path string) error {
 	d, err := os.Open(path)
