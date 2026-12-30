@@ -52,8 +52,7 @@ func refusedEverywhere(t *testing.T, o Options, texts ...string) {
 func TestFirstBackup(t *testing.T) {
 	s := S3(t)
 	t.Parallel()
-	image, _ := build(t)
-	d := Start(t, Options{Volume: docker.SmallVolume(t, image, largeVolume), S3: s})
+	d := Start(t, Options{Volume: docker.Volume(t), S3: s})
 	contains(t, d.Logs(), "Backups: on. The place in S3 is /magic-postgres/shop/repo.")
 	w := write(t, d)
 	waitFor(t, d, fullDone, 1, time.Minute)
