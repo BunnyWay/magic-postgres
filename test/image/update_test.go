@@ -101,13 +101,22 @@ func (u *update) arrives(file string) {
 // must be no second one.
 func (u *update) continues() {
 	u.t.Helper()
+	u.moreRows()
+	u.nextBackup()
+}
+
+func (u *update) moreRows() {
+	u.t.Helper()
 	waitFor(u.t, u.Database, "INFO MP201", 1, patience)
 	u.Wait()
 	u.rows()
 	u.w.MoveTo(u.Inside())
 	waitForRows(u.t, u.w, 50)
 	u.arrives(u.mark())
+}
 
+func (u *update) nextBackup() {
+	u.t.Helper()
 	before := len(labels(u.s3))
 	expect(u.t, u.Database, "backup now", patience, "INFO MP706")
 	expect(u.t, u.Database, "status", patience, "done at ", "Protected.")
@@ -198,8 +207,8 @@ func TestUpdateAfterCrash(t *testing.T) {
 	StandardCheck(t, u.Database, u.w)
 }
 
-// TestUpdateDuringBackup stops an image in the first full backup. The other one
-// makes a complete backup.
+// TestUpdateDuringBackup stops an image during the first full backup.
+// The other image completes a full backup and restores it on an empty volume.
 func TestUpdateDuringBackup(t *testing.T) {
 	first, second := updateImages(t)
 	t.Parallel()
@@ -224,9 +233,45 @@ func TestUpdateDuringBackup(t *testing.T) {
 			if got := fulls(s); len(got) != 0 {
 				t.Fatalf("the backup was not interrupted: %v", got)
 			}
+			var interrupted []string
+			for key := range s.Objects() {
+				rest, ok := strings.CutPrefix(key, place+"backup/main/")
+				if label, file, _ := strings.Cut(rest, "/"); ok && file == "backup.manifest.copy" && strings.HasSuffix(label, "F") {
+					interrupted = append(interrupted, label)
+				}
+			}
+			if len(interrupted) != 1 {
+				t.Fatalf("want one interrupted full backup, got %v", interrupted)
+			}
 			u.run(images[1])
 			waitFor(t, u.Database, fullDone, 1, patience)
-			u.continues()
+			full := fulls(s)
+			if len(full) != 1 {
+				t.Fatalf("want one complete full backup, got %v", full)
+			}
+			if full[0] == interrupted[0] {
+				t.Logf("pgBackRest resumed the first full backup %s", full[0])
+			} else {
+				t.Logf("pgBackRest started the full backup again: %s became %s", interrupted[0], full[0])
+			}
+
+			// Restore all test rows from the full backup. The next backup must
+			// end in a later second because pgBackRest records whole seconds.
+			u.moreRows()
+			u.w.Stop()
+			moment := now(u.Database)
+			time.Sleep(time.Second)
+			u.nextBackup()
+			// The standard check also commits a row after the target time.
+			StandardCheck(t, u.Database, u.w)
+			lose(t, u.Database)
+
+			u.o.Volume = docker.Volume(t)
+			u.o.Env = with(u.o.Env, "RESTORE_TO", moment)
+			u.Database = Start(t, approved(t, u.o))
+			contains(t, u.Logs(), restored, "The backup is "+full[0]+",")
+			u.rows()
+			waitFor(t, u.Database, fullDone, 1, patience)
 			StandardCheck(t, u.Database, u.w)
 		})
 	}
