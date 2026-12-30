@@ -80,7 +80,24 @@ func start(t *testing.T) (*fake.Platform, *host.Driver) {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
+	t.Cleanup(func() {
+		if t.Failed() {
+			showJobs(t, p)
+		}
+	})
 	return p, driver(p.CLI(), filepath.Join(t.TempDir(), "run"))
+}
+
+// showJobs shows the raw output of each failed job. All of its data is invented.
+func showJobs(t *testing.T, p *fake.Platform) {
+	results, _ := filepath.Glob(filepath.Join(p.Dir, "volume-*/jobs/*/result"))
+	for _, file := range results {
+		result, _ := os.ReadFile(file)
+		if !strings.Contains(string(result), "\ncode=0\n") {
+			out, _ := os.ReadFile(filepath.Join(filepath.Dir(file), "out"))
+			t.Logf("%s\n%s%.4000s", file, result, out)
+		}
+	}
 }
 
 // clean proves that only the resources of other people are left, and that no
@@ -241,6 +258,9 @@ func TestFailures(t *testing.T) {
 	always := func(f fake.Faults) func(*fake.Platform) { return func(p *fake.Platform) { p.Faults = f } }
 	once := func(call string) map[string]int { return map[string]int{call: 1} }
 	pass := "result=pass\nclass=manual-remote-storage\n"
+	after := func(text string) fake.Faults {
+		return fake.Faults{Recover: map[string]string{"after": "psql:/drill/after-backup.sql:" + text + "\n"}}
+	}
 	for name, c := range map[string]struct {
 		set    func(*fake.Platform)
 		reason string
@@ -264,8 +284,17 @@ func TestFailures(t *testing.T) {
 		"source stays attached":      {set: always(fake.Faults{Attached: true}), reason: "still attached", never: "SIM3", short: true},
 		"instance still runs":        {set: always(fake.Faults{Running: true}), reason: "can still run", never: "SIM3", short: true},
 		"failed restore":             {set: always(fake.Faults{Recover: map[string]string{"pitr": "result=fail\nreason=the volume is too small\n"}}), reason: "pitr: the job pitr failed with the code 1: the volume is too small", never: "job.sh start latest"},
-		"other class":                {set: always(fake.Faults{Recover: map[string]string{"pitr": pass}}), reason: "wrong value for", never: "job.sh start latest"},
-		"secret in the evidence":     {set: always(fake.Faults{Recover: map[string]string{"latest": "result=pass\nx=" + fake.ReadKey + "\n"}}), reason: "wrong value for"},
+		"second after-backup": {set: always(after("11: ERROR:  P0001: this step works only one time, after seed.sql\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at RAISE")),
+			reason: "the job after-backup failed with the code 3: the error of Postgres has the code P0001: this step works only one time, after seed.sql. Its command: psql ", never: "SIM3"},
+		"no change file": {set: always(after("46: ERROR:  P0001: the last change file did not arrive in 2 minutes")),
+			reason: "the error of Postgres has the code P0001: the last change file did not arrive in 2 minutes. Its command: psql ", never: "SIM3"},
+		"other text of Postgres": {set: always(after("9: ERROR:  P0001: " + fake.Hunter)), reason: "the error of Postgres has the code P0001. Its command: psql ", never: "SIM3"},
+		"error of bash": {set: always(fake.Faults{Recover: map[string]string{"pitr": "result=fail\n/x/recover.sh: line 7: gosu: command not found\n"}}),
+			reason: "the job pitr failed with the code 1: recover.sh: line 7: gosu: command not found. Its command: bash recover.sh pitr manifest"},
+		"secret in an error": {set: always(fake.Faults{Recover: map[string]string{"pitr": "result=fail\n/x/recover.sh: line 7: " + fake.ReadKey + "\n"}}),
+			reason: "the job pitr failed with the code 1: no known error is in the "},
+		"other class":            {set: always(fake.Faults{Recover: map[string]string{"pitr": pass}}), reason: "wrong value for", never: "job.sh start latest"},
+		"secret in the evidence": {set: always(fake.Faults{Recover: map[string]string{"latest": "result=pass\nx=" + fake.ReadKey + "\n"}}), reason: "wrong value for"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

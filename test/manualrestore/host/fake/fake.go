@@ -179,7 +179,7 @@ type Faults struct {
 	// MoreEnv is one more line in the .env of the credentials.
 	MoreEnv string
 	// Recover is the output of recover.sh for a mode, instead of the good one. With
-	// "hang", it does not end.
+	// "hang", it does not end. With "after", it is the error of after-backup.sql.
 	Recover map[string]string
 	// Scale breaks one part of the large run. See large.
 	Scale string
@@ -937,6 +937,9 @@ func psql(args []string) int {
 		fmt.Println("seed=done")
 	case slices.Contains([]string{"load.sql", "archived.sql", "tail.sql", "check.sql", "order.sql"}, file):
 		return large(args[len(args)-1], args)
+	case file == "after-backup.sql" && os.Getenv("FAKE_after") != "":
+		fmt.Fprint(os.Stderr, os.Getenv("FAKE_after"))
+		return 3
 	case file == "after-backup.sql" && done("backup"):
 		fmt.Print(manifest)
 	default:

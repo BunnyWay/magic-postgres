@@ -130,8 +130,8 @@ func TestJobEnd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.dir, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := "args=-X -P pager=off -U postgres -d postgres -f " + p.dir + "/after-backup.sql\n"
-	if got := p.end("after-backup"); got != fmt.Sprintf("state=ended\nend=exit\ncode=0\nbytes=%d\nsum=%x\n", len(want), sha256.Sum256([]byte(want))) {
+	want := "args=-X -P pager=off -v VERBOSITY=verbose -U postgres -d postgres -f " + p.dir + "/after-backup.sql\n"
+	if got := p.end("after-backup"); got != fmt.Sprintf("state=ended\nend=exit\ncode=0\nbytes=%d\nsum=%x\ncommand=psql -X -P pager=off -v VERBOSITY=verbose -U postgres -d postgres -f after-backup.sql\n", len(want), sha256.Sum256([]byte(want))) {
 		t.Error(got)
 	}
 	p.good("output after-backup", regexp.QuoteMeta(want))
@@ -144,6 +144,13 @@ func TestJobEnd(t *testing.T) {
 	if p.read("count") != "x\n" {
 		t.Errorf("starts: %q", p.read("count"))
 	}
+
+	p = newPod(t, "echo a; echo b >&2; exit 3")
+	p.good("start after-backup 60", "state=started\n")
+	if got := p.end("after-backup"); !strings.HasPrefix(got, "state=ended\nend=exit\ncode=3\n") {
+		t.Error(got)
+	}
+	p.good("output after-backup", "a\nb\n")
 }
 
 func TestJobRestore(t *testing.T) {
@@ -363,6 +370,31 @@ esac`)
 	p.gone("child0")
 	if p.read("last") != "" {
 		t.Error("the last step started")
+	}
+}
+
+// TestJobLastEnd gives parts.sh the race of "wait -n" in Bash 5.2 at each call: the last part
+// ends after the look for ended parts, and before the look for running ones.
+func TestJobLastEnd(t *testing.T) {
+	t.Parallel()
+	const race = `wait() {
+  if [[ $1 == -n ]]; then
+    while [[ $(jobs -r) ]]; do sleep 0.02; done
+    return 127
+  fi
+  builtin wait "$@"
+}`
+	for want, program := range []string{"true", "[[ $* != *part=5* ]]"} {
+		p := newPod(t, program)
+		file := filepath.Join(p.dir, "race")
+		if err := os.WriteFile(file, []byte(race), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/bash", filepath.Join(p.dir, "parts.sh"), "check.sql", "8")
+		cmd.Env = []string{"PATH=" + p.dir + ":/usr/bin:/bin", "BASH_ENV=" + file}
+		if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != want {
+			t.Errorf("%q: the code %d, and not %d: %s", program, cmd.ProcessState.ExitCode(), want, out)
+		}
 	}
 }
 
