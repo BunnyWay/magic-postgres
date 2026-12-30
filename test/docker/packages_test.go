@@ -13,10 +13,13 @@ import (
 
 // layered writes a Dockerfile with a package layer that no earlier run made. The function returns
 // the content of this layer, which is different in each build of it.
+//
+// No other build here starts from the Alpine image. While a different build uses a base image for
+// the first time, BuildKit can build a layer on this base again, although it is in the cache.
 func layered(t *testing.T) (folder string, layer func(image string) string) {
 	Need(t)
 	folder = t.TempDir()
-	text := "FROM postgres:19-trixie\nRUN : apt-get " + rand.Text() + "; cat /proc/sys/kernel/random/uuid >/layer\n"
+	text := "FROM postgres:19-alpine\nRUN : apt-get " + rand.Text() + "; cat /proc/sys/kernel/random/uuid >/layer\n"
 	if err := os.WriteFile(filepath.Join(folder, "Dockerfile"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}

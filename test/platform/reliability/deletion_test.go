@@ -100,7 +100,7 @@ func (f *fake) retention(d *Driver) func(context.Context, string, ...string) (st
 	}
 }
 
-var loss = regexp.MustCompile(` repo-rm (\S+);`)
+var loss = regexp.MustCompile(` repo-rm (\S+) `)
 
 // old is the start of the image on a database with old backups. It does what the image does with these
 // backups, and with a file that its command deletes. It does not know the case.

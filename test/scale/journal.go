@@ -214,7 +214,7 @@ func HoldWrites(path string) (release func() error, _ error) {
 	if err != nil {
 		return nil, err
 	}
-	return owner.Close, nil
+	return func() error { return closeLock(owner) }, nil
 }
 
 func openJournal(path string) (*journalFile, error) {
@@ -233,7 +233,7 @@ func openJournal(path string) (*journalFile, error) {
 		j.f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	}
 	if err != nil {
-		owner.Close()
+		closeLock(owner)
 		return nil, err
 	}
 	j.sync = j.f.Sync
@@ -301,7 +301,7 @@ func (f *journalFile) Close() error {
 	if f.err == nil {
 		f.err = os.ErrClosed
 	}
-	return errors.Join(f.f.Close(), f.owner.Close())
+	return errors.Join(f.f.Close(), closeLock(f.owner))
 }
 
 const (

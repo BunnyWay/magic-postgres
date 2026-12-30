@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -344,6 +345,44 @@ func TestCloseDuringSync(t *testing.T) {
 	if again.last != 2 {
 		t.Errorf("the next writer continues after order %d, want 2", again.last)
 	}
+}
+
+// TestLockBesideCommands releases the lock while other parts of the program start commands. A new
+// process has all open files for a moment, and must not keep the lock.
+func TestLockBesideCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	stop := make(chan struct{})
+	var commands sync.WaitGroup
+	for range 2 {
+		commands.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					exec.Command("true").Run()
+				}
+			}
+		})
+	}
+	for n := range 300 {
+		f, err := openJournal(path)
+		if err != nil {
+			t.Errorf("round %d, after the hold: %v", n, err)
+			break
+		}
+		f.Close()
+		release, err := HoldWrites(path)
+		if err != nil {
+			t.Errorf("round %d, after the writer: %v", n, err)
+			break
+		}
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	commands.Wait()
 }
 
 // TestCloseDuringLock closes a file while a worker waits for its lock. The
