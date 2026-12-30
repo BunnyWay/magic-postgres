@@ -4,8 +4,23 @@
   "cleanup": "complete",
   "track": "persistence",
   "ledger": {
+    "class": "platform",
+    "closed": true,
+    "app": {
+      "state": "gone",
+      "id": "a1",
+      "volume": "v1"
+    },
     "config": {
-      "image": "IMAGE"
+      "image": "IMAGE",
+      "profile": "test",
+      "registry": "REGISTRY",
+      "track": "persistence"
     }
-  }
+  },
+  "passed_steps": [
+    {
+      "name": "marker"
+    }
+  ]
 }

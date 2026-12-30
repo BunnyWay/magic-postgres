@@ -11,5 +11,17 @@
         "first_certificate_seconds": "53"
       }
     }
-  ]
+  ],
+  "ledger": {
+    "class": "platform",
+    "closed": true,
+    "app": {
+      "state": "gone"
+    },
+    "config": {
+      "image": "IMAGE",
+      "profile": "test",
+      "registry": "REGISTRY"
+    }
+  }
 }
