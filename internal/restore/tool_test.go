@@ -59,6 +59,11 @@ func TestParseContents(t *testing.T) {
 	if c, err := ParseContents([]byte(with), label); err != nil || c.Tablespaces != 1 {
 		t.Errorf("%+v %v", c, err)
 	}
+	// These are the answers for a link to a directory, and for one more to a file.
+	with = strings.Replace(good, `"link":null`, `"link":[{"destination":"../pg_hba.conf","name":"pg_hba.conf"},{"destination":"../wal","name":"pg_wal"}]`, 1)
+	if c, err := ParseContents([]byte(with), label); err != nil || !slices.Equal(c.Links, []string{"pg_hba.conf", "pg_wal"}) {
+		t.Errorf("%+v %v", c, err)
+	}
 	for title, change := range map[string][2]string{
 		"no answer":           {good, ""},
 		"no database":         {good, "[]"},
@@ -67,6 +72,9 @@ func TestParseContents(t *testing.T) {
 		"not in detail":       {`,"tablespace":null`, ""},
 		"no list of database": {`"database-ref":[{"name":"postgres","oid":5}],`, ""},
 		"wrong tablespaces":   {`"tablespace":null`, `"tablespace":{}`},
+		"no list of links":    {`"link":null,`, ""},
+		"wrong links":         {`"link":null`, `"link":{}`},
+		"link without a name": {`"link":null`, `"link":[{"destination":"../wal"}]`},
 		"damaged":             {`"error":false`, `"error":true`},
 		"no error field":      {`"error":false,`, ""},
 		"list of damage":      {`"link":null`, `"error-list":["base/1/2"],"link":null`},

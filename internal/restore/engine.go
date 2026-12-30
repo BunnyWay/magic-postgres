@@ -18,6 +18,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -242,7 +244,11 @@ func (e *Engine) plan(ctx context.Context, r Request, receipt *Receipt) (p Plan,
 	case contents.Tablespaces != 0:
 		return Plan{}, false, problem(ReasonTablespace, "")
 	}
-	p.Size = contents.Size
+	others := slices.DeleteFunc(slices.Clone(contents.Links), func(name string) bool { return name == walFolder })
+	if len(others) > 0 {
+		return Plan{}, false, problem(ReasonLinks, strings.Join(others, ", "))
+	}
+	p.Size, p.LinkedWAL = contents.Size, len(contents.Links) > 0
 	return p, consumed, ctx.Err()
 }
 

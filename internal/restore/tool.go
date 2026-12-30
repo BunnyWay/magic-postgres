@@ -69,6 +69,8 @@ type Contents struct {
 	Label string
 	// Tablespaces is the number of tablespaces.
 	Tablespaces int
+	// Links are the names of the links to directories and files.
+	Links []string
 	// Size is the size of the database on the volume.
 	Size int64
 }
@@ -88,8 +90,9 @@ func ParseContents(content []byte, label string) (Contents, error) {
 	var c Contents
 	var info struct{ Size int64 }
 	var tablespaces, databases []json.RawMessage
+	var links []struct{ Name string }
 	var damaged *bool
-	for name, v := range map[string]any{"label": &c.Label, "info": &info, "tablespace": &tablespaces, "database-ref": &databases, "error": &damaged} {
+	for name, v := range map[string]any{"label": &c.Label, "info": &info, "tablespace": &tablespaces, "link": &links, "database-ref": &databases, "error": &damaged} {
 		if b[name] == nil {
 			return wrong("the backup tool gives no complete details about the backup", nil)
 		}
@@ -102,6 +105,12 @@ func ParseContents(content []byte, label string) (Contents, error) {
 	}
 	if c.Label != label || info.Size <= 0 {
 		return wrong("the backup tool gives details about a different backup", nil)
+	}
+	for _, l := range links {
+		if l.Name == "" {
+			return wrong("the backup tool gives a link without a name", nil)
+		}
+		c.Links = append(c.Links, l.Name)
 	}
 	c.Size, c.Tablespaces = info.Size, len(tablespaces)
 	return c, nil

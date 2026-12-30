@@ -103,8 +103,12 @@ func (p Plan) reached(last string) error {
 }
 
 // checkRestored looks at the files that the backup tool wrote. Without these,
-// Postgres can start and leave the changes out.
+// Postgres can start and leave the changes out. A link instead of pg_wal would
+// lead out of the folder of the restore.
 func checkRestored(folder, major string) error {
+	if info, err := os.Lstat(filepath.Join(folder, walFolder)); err != nil || !info.IsDir() {
+		return because(ReasonTool, "pg_wal is not a normal directory", err)
+	}
 	return checkFiles(ReasonTool, folder, major,
 		[]string{"backup_label", "recovery.signal"},
 		[]string{"standby.signal", "tablespace_map", "postmaster.pid"})

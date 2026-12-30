@@ -27,16 +27,24 @@ type Backrest struct {
 	Every time.Duration
 }
 
-// mapped is the only text that a good restore can have. The image does not have
-// each user and each group of the old computer.
+// mapped is a text that each good restore can have. The image does not have each
+// user and each group of the old computer.
 var mapped = regexp.MustCompile(`^WARN: unknown (user|group)( '[^']*')? in backup manifest mapped to (current (user|group)|'[^']*')$`)
+
+const (
+	// walFolder is the only link that a restore accepts.
+	walFolder = "pg_wal"
+	// linkedWAL is the text for this link. The tool writes a normal directory. The
+	// text is good one time, and only if the details of the backup have the link.
+	linkedWAL = "WARN: contents of directory link '" + walFolder + "' will be restored in a directory at the same location"
+)
 
 // Restore writes the backup of the plan. The tool can end with 0 after a warning
 // about damaged data, so each text that is not known is an error.
 func (b Backrest) Restore(ctx context.Context, p Plan, folder string, report func(done, total int64)) error {
 	args := append([]string{"--config=" + b.Config, "--stanza=" + b.Stanza, "--log-level-console=off", "--log-level-stderr=warn"}, p.ToolArgs(folder)...)
 	cmd := b.Command(ctx, "pgbackrest", args...)
-	var text said
+	text := said{linkedWAL: p.LinkedWAL}
 	cmd.Stderr = &text
 
 	done := make(chan struct{})
@@ -74,6 +82,9 @@ func (b Backrest) Restore(ctx context.Context, p Plan, folder string, report fun
 // said reads the text of the tool, and keeps the first part that is not
 // harmless.
 type said struct {
+	// linkedWAL permits the text about pg_wal, until it arrives.
+	linkedWAL bool
+
 	rest    []byte
 	unknown string
 }
@@ -90,7 +101,11 @@ func (s *said) Write(p []byte) (int, error) {
 }
 
 func (s *said) end() {
-	if line := bytes.TrimRight(s.rest, " \r"); len(line) > 0 && !mapped.Match(line) && len(s.unknown) < maxLine {
+	line := bytes.TrimRight(s.rest, " \r")
+	switch {
+	case s.linkedWAL && string(line) == linkedWAL:
+		s.linkedWAL = false
+	case len(line) > 0 && !mapped.Match(line) && len(s.unknown) < maxLine:
 		s.unknown += string(line) + "\n"
 	}
 	s.rest = s.rest[:0]

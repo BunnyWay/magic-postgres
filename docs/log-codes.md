@@ -134,6 +134,7 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP417` | REFUSED | The approval is wrong, too old, used, or for a different app, backup ID, or volume. | Remove `RESTORE_APPROVAL`, and start again. |
 | `MP419` | REFUSED | The settings have an approval, but the backup location in S3 has no backup. | Correct `BACKUP_NAME` and the S3 settings. For a new database, remove `RESTORE_APPROVAL`. |
 | `MP420` | REFUSED | The volume is empty, and a restore needs the approval of an operator. | Attach the volume with the data. If it is lost, follow `MP416`. |
+| `MP421` | INFO | In the old database, `pg_wal` was a link. After the restore, it is a normal directory in the database directory. | If the WAL had its own volume, check the space on the database volume. See [Use a volume of the official image](magic-containers-optimizations.md#use-a-volume-of-the-official-image). |
 
 `MP301`, `MP320`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now.
 

@@ -473,6 +473,7 @@ func TestRunRefuses(t *testing.T) {
 		"copy, own not clear":  {copied, func(w *world, e *Engine) { w.own.archive = Archive{State: Unclear} }, ReasonUsedPlace},
 		"copy, own not known":  {copied, func(w *world, e *Engine) { w.own.archive = Archive{} }, ReasonUnreadable},
 		"tablespaces":          {Request{}, func(w *world, e *Engine) { w.own.contents.Tablespaces = 1 }, ReasonTablespace},
+		"other link":           {Request{}, func(w *world, e *Engine) { w.own.contents.Links = []string{"log", "pg_wal"} }, ReasonLinks},
 		"details fail":         {Request{}, func(w *world, e *Engine) { w.on["own describe"] = fails }, ReasonUnreadable},
 		"other details":        {Request{}, func(w *world, e *Engine) { w.own.contents.Label = "x" }, ReasonDamaged},
 		"no size":              {Request{}, func(w *world, e *Engine) { w.own.contents.Size = 0 }, ReasonDamaged},
