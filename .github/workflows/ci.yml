@@ -8,10 +8,10 @@ on:
 
 permissions: {}
 
-# Only the newest change runs, so a series of pushes does not use many minutes.
+# Each push needs its own group so it cannot replace a waiting run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gates:

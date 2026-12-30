@@ -424,7 +424,7 @@ If all tests pass, the step "Build as a candidate does" shows the base image and
 
 ## Costs
 
-- CI and the weekly check have no switch. Each run uses up to 60 minutes. A newer change stops the older CI run. In a public repository, GitHub does not charge for these minutes.
+- CI and the weekly check have no switch. Each run uses up to 60 minutes. Each push to `main` has an independent CI run. A pull request update cancels the previous run for that pull request. In a public repository, GitHub does not charge for these minutes.
 - A candidate uses up to 40 minutes: 5 for "Authorize", 25 for "Publish", and 10 for "Verify". Without `publish`, it is 20.
 - A release uses up to 30 minutes. "Check" has 10 minutes. "Tag", "Verify", "Page" and "GitHub Release" each have 5. The check of the token uses up to 5.
 - Candidates stay on Docker Hub. Never delete the candidates of a release before this release: they decide the next number. Never delete a release tag.
