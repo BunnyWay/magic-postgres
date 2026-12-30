@@ -56,7 +56,12 @@ Switch clients to the system roots when Let's Encrypt replaces it. [Client addre
 ## Renewal and failed requests
 
 IP certificates last about six days. The image schedules renewal about halfway through the certificate lifetime.
-Platform tests cover production IP issuance and staging domain issuance. A test authority covers renewal and expiry.
+Platform tests cover production IP issuance and staging domain issuance.
+Only a test authority covers failed renewal and expiry.
+
+In one Magic Containers test, `19.0-v1` automatically renews a Let's Encrypt certificate for a public IPv4 address.
+The test measures 79.8 hours from the first certificate to renewal. PostgreSQL keeps the same start time.
+Neither `19.0-v2` nor `19.0-v3` has a production renewal result.
 See [certificate test results](test-results.md#access-from-outside).
 
 | Condition | Server behavior | Client effect |

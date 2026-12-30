@@ -34,7 +34,7 @@ All storage zones are in DE. Timings describe individual runs.
 | Update from `19.0-v2` and rollback in ES | With backups, a second container measured 33 seconds of downtime during update and 34 seconds during rollback. Without backups, the test did not measure client downtime. |
 | Crash recovery and update in ES | After a PostgreSQL crash, downtime was about one minute each for update and rollback. During an update with S3 access blocked, the client measured 89 seconds of downtime. Both tests retained all confirmed rows. |
 | [Extensions](extensions.md#list) | In IT, all 53 passed one query each after installation, a crash and a restore. In ES, updates checked five extensions and all B-tree indexes. |
-| [External access and certificates](#access-from-outside) | In ES, tests covered IPv4 access, certificates and port 80. The second client ran in IT. Only a test authority covered renewal. |
+| [External access and certificates](#access-from-outside) | In ES, tests covered IPv4 access, certificates and port 80. The second client ran in IT. The renewal test with `19.0-v3.rc1` uses a test authority. A separate test confirms one Let's Encrypt renewal with `19.0-v1`. |
 | [Deletion of old backups](#deletion-of-old-backups) | In IT, ES and PL, the tests used backups of a simulated age. |
 | Almost full volume without backups | In IT, `MP316` appeared with 172 MB of 920 MB free. |
 | Volume from `postgres:19-trixie` | In IT, PostgreSQL kept the rows after a clean stop of the official image. |
@@ -162,7 +162,7 @@ These can work. Do not depend on them before your own test.
 | Copy of a running database | The test on the platform stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
-| Renewal with Let's Encrypt, and a domain with its production directory | Tests verified [renewal](lets-encrypt-certificates.md) only with a test authority. The domain test used staging. |
+| Failed renewal with Let's Encrypt and production issuance for a domain | Only a test authority covers failed renewal. The domain test uses staging. The [production renewal result](#access-from-outside) covers only `19.0-v1`. Neither `19.0-v2` nor `19.0-v3` has a result for this test. |
 | A chain of several certificates directly in the setting `TLS_CERTIFICATE` | No test, also no local one. The chain from files passed. |
 | The template with a public endpoint | The tests on the platform had their own configuration. |
 | The suggestions of the dashboard for this image | No test checked the dashboard. Verify the [public port and access list](firewall-allowed-ips.md#who-can-connect) before deployment. |
@@ -176,7 +176,7 @@ These can work. Do not depend on them before your own test.
 | Restore without `POSTGRES_PASSWORD` | The restore tests always set it. Set it for a restore. |
 | Many connections, long transactions, large sorts, and vacuum of large tables | The image has no own tests for them. |
 | Other regions than PL, ES, IT, DE, SE, and AMS | Use the same region for the app and its storage zone. |
-| Weeks of operation | The longest tests had 24 hours: one run of `19.0-v2.rc1` in PL, and one of `19.0-v1` in DE. No app runs all the time, and no weekly restore test exists. |
+| Weeks of operation | The [24-hour tests](#24-hours-of-operation) use `19.0-v2.rc1` in PL and `19.0-v1` in DE. No app runs all the time, and no weekly restore test exists. |
 
 ## Details of some tests
 
@@ -218,7 +218,7 @@ See [earlier measurements](restore.md#how-long-it-takes) for the 81 GB restore.
 
 ### Access from outside
 
-The apps ran in ES. The second computer ran in IT.
+The tests with `19.0-v3.rc1` use apps in ES and a second computer in IT.
 
 **[IPv4 access](firewall-allowed-ips.md).** Without a list on port 5432, both computers connected with TLS and the password.
 On public port 6432, the default refused external connections with and without TLS.
@@ -233,7 +233,8 @@ PostgreSQL loaded replacement files without a restart. A mismatched key left the
 | Public address, default settings | Let's Encrypt production | First certificate 46 seconds after deployment |
 | Public address | Let's Encrypt staging | First certificate after 141 seconds |
 | Domain | Let's Encrypt staging | First certificate after 62 seconds |
-| Renewal | Test authority with five-minute certificates | An open connection survived renewal. During an outage, the alert arrived and the certificate expired. Clients with `verify-full` refused it, even after restart. A new certificate arrived 418 seconds after the authority returned. |
+| Automatic renewal for a public IPv4 address on Magic Containers with `19.0-v1` | Let's Encrypt production | One test measures 79.8 hours from the first certificate to renewal. A client connects with `verify-full` before and after renewal. PostgreSQL reports the same start time. The test finds port 80 closed inside and outside the app after each request. It does not check the port immediately before either request. |
+| Renewal and failed renewal | Test authority with five-minute certificates | An open connection survived renewal. During an outage, the alert arrived and the certificate expired. Clients with `verify-full` refused it, even after restart. A new certificate arrived 418 seconds after the authority returned. |
 | No port 80 | None | `MP614` and no request during the test |
 | `TLS_AUTO_CERTIFICATE=off` | None | NGINX served HTTP on port 80 before and after each restart. PostgreSQL required TLS with both supplied and self-signed certificates. |
 
