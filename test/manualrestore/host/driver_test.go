@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -821,6 +822,15 @@ func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 			volume = docker.SmallVolume(t, image, d.Config.GB*1e9>>20)
 			volumes[a.ID] = volume
 		}
+		// The empty volume can refuse with MP420 before Docker sets the restart policy.
+		// Hold the S3 answer until Docker finishes the update.
+		updated := make(chan struct{})
+		store.SetFaults(s3.Fault{Match: func(*http.Request) bool {
+			<-updated
+			return false
+		}})
+		defer store.SetFaults()
+		defer close(updated)
 		containers[a.ID] = docker.Start(t, docker.Options{Image: image, Ports: []string{}, Hosts: []string{name}, Env: a.Env,
 			Volumes: map[string]string{volume: "/var/lib/postgresql"}, Files: map[string][]byte{ca: store.CA}})
 		// The platform starts a container again that ended.

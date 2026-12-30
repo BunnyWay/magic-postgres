@@ -59,14 +59,25 @@ func TestArchive(t *testing.T) {
 	if err != nil || copied.SystemID != source.SystemID || copied.Timeline <= source.Timeline {
 		t.Errorf("the restored copy is not ready: %+v, %v", copied, err)
 	}
-	// The old database can still answer, so the wait continues.
-	if _, err := ready(2*time.Second, d.DSN(), source); err == nil || !strings.Contains(err.Error(), "timeline") || !strings.Contains(err.Error(), ended) {
-		t.Errorf("the source: %v", err)
+	// Stop after two attempts. A fixed deadline can cut a new connection short
+	// and replace the timeline error with a connection error.
+	checkOldTimeline := func(dsn string, source Server) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		tries := 0
+		_, err := waitReady(ctx, dsn, source, readyLimit, func(time.Duration) {
+			tries++
+			if tries == 2 {
+				cancel()
+			}
+		})
+		if tries != 2 || err == nil || !strings.Contains(err.Error(), "timeline") || !strings.Contains(err.Error(), ended) {
+			t.Errorf("timeline %d after %d tries: %v", source.Timeline, tries, err)
+		}
 	}
-	// The source itself can come from a restore.
-	if _, err := ready(2*time.Second, dsn, copied); err == nil || !strings.Contains(err.Error(), "timeline") {
-		t.Errorf("a copy that is not newer than the source: %v", err)
-	}
+	checkOldTimeline(d.DSN(), source)
+	checkOldTimeline(dsn, copied) // The source itself can come from a restore.
 	// A wait does not help with a different database.
 	other := source
 	other.SystemID = "1"
@@ -172,7 +183,7 @@ func TestSilentServer(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if _, err := waitReady(ctx, "postgres://a:b@"+l.Addr().String()+"/c?sslmode=disable", Server{}, 200*time.Millisecond); err == nil {
+	if _, err := waitReady(ctx, "postgres://a:b@"+l.Addr().String()+"/c?sslmode=disable", Server{}, 200*time.Millisecond, time.Sleep); err == nil {
 		t.Error("a silent server is ready")
 	}
 	if n := connections.Load(); n < 3 {

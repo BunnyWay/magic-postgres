@@ -1,6 +1,7 @@
 package image
 
 import (
+	"net/url"
 	"os/exec"
 	"strings"
 	"testing"
@@ -247,7 +248,9 @@ func TestClosedDatabase(t *testing.T) {
 	StandardCheck(t, d, nil)
 
 	sql(t, d.Container, "postgres", `alter database `+quoted+` allow_connections true`)
-	sql(t, d.Container, closed, `set role postgres; set statement_timeout = 0; create index wrong on public.customers (name collate public.strange)`)
+	// The 1 ms limit can stop even the first SET. Override it only for this connection.
+	dsn := "postgresql:///" + url.PathEscape(closed) + "?options=" + url.QueryEscape("-cstatement_timeout=0")
+	sql(t, d.Container, dsn, `set role postgres; create index wrong on public.customers (name collate public.strange)`)
 	sql(t, d.Container, "postgres", `alter database `+quoted+` allow_connections false`)
 	d.Stop()
 	contains(t, refusal(t, Options{Volume: volume}), "REFUSED MP220", "Database "+closed+": the sort order public.strange has version 0", "public.wrong")
