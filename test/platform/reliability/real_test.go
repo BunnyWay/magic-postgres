@@ -298,6 +298,12 @@ func TestRealImage(t *testing.T) {
 			}
 
 			s, err := d.Run(t.Context(), root(t), c)
+			// Show the lines that the judge reads before a failure removes the evidence.
+			for _, name := range []string{eventsFile, samplesFile, archiveFile, logFile} {
+				if text, err := os.ReadFile(filepath.Join(d.dir, name)); err == nil {
+					t.Logf("%s\n%s", name, text)
+				}
+			}
 			if err != nil || s.Result != "pass" {
 				t.Fatalf("%s %v", s.Result, err)
 			}
@@ -312,11 +318,6 @@ func TestRealImage(t *testing.T) {
 					t.Errorf("the size of S3 is %q", n)
 				}
 				t.Logf("%5.1fs %s %v", step.Seconds, step.Name, step.Facts)
-			}
-			for _, name := range []string{eventsFile, samplesFile, archiveFile, logFile} {
-				if text, err := os.ReadFile(filepath.Join(d.dir, name)); err == nil {
-					t.Logf("%s\n%s", name, text)
-				}
 			}
 			clean(t, f, d)
 		})
