@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -359,36 +360,75 @@ func TestFailedScript(t *testing.T) {
 	}
 }
 
-// TestInterrupted stops the run at each command. The cleanup still removes everything.
+// The soak writes orders beside the other commands.
+// The sidecar checks a wrong password and a missing password in either order.
+// Count these commands separately so a different order does not skip an interruption.
+func outOfOrder(track Track, call string) bool {
+	return track == Soak && encoded.MatchString(call) || strings.Contains(call, "PGPASSWORD=wrong")
+}
+
+// interruption runs the same commands with and without a stop. A zero position records the commands.
+func interruption(t *testing.T, track Track, unordered bool, at int) []string {
+	c := config(track)
+	f := newFake()
+	run := func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var n atomic.Int64
+		f.Hook = func(call string) {
+			if c.deletes() && strings.Contains(call, "magic-postgres test webhook") {
+				// The log search excludes the current millisecond. Let the deletion messages become visible.
+				time.Sleep(time.Millisecond)
+			}
+			if outOfOrder(track, call) == unordered && n.Add(1) == int64(at) {
+				cancel()
+			}
+		}
+		d := driver(f)
+		// End the load as soon as both events of the outage arrive.
+		d.pace.minute = time.Millisecond
+		_, err := d.Run(ctx, root(t), c)
+		if at > 0 && ctx.Err() == nil {
+			t.Errorf("the run did not reach command %d", at)
+		}
+		clean(t, f, d)
+		if at == 0 && err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.deletes() {
+		run(t) // The S3 server uses real network connections.
+	} else {
+		synctest.Test(t, run) // Fix the number of batches and log searches.
+	}
+	return f.Calls
+}
+
+// TestInterrupted stops the run at each selected command. The cleanup still removes everything.
 func TestInterrupted(t *testing.T) {
+	const limit = 150 // Interruptions per track. Fail instead of dropping the last commands.
 	for _, track := range forms {
 		t.Run(string(track), func(t *testing.T) {
 			t.Parallel()
-			f := newFake()
-			if _, err := driver(f).Run(t.Context(), root(t), config(track)); err != nil {
-				t.Fatal(err)
-			}
-			for i := range f.Calls {
+			counts := map[bool]int{}
+			tests := 0
+			for i, call := range interruption(t, track, false, 0) {
+				unordered := outOfOrder(track, call)
+				counts[unordered]++
 				if track == Events && i > 40 && i%10 > 0 {
 					continue // These calls own the same resources, and the cleanup is the one of the soak.
 				}
 				if (track == Events+" after-interruption" || track == Events+" lost-file") && i%10 > 0 {
 					continue // These own the same resources as after-restore, with the same commands.
 				}
+				tests++
+				if tests > limit {
+					t.Fatalf("more than %d interruptions", limit)
+				}
+				at := counts[unordered]
 				t.Run("", func(t *testing.T) {
 					t.Parallel()
-					f := newFake()
-					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
-					var n atomic.Int64
-					f.Hook = func(string) {
-						if n.Add(1) == int64(i+1) {
-							cancel()
-						}
-					}
-					d := driver(f)
-					d.Run(ctx, root(t), config(track))
-					clean(t, f, d)
+					interruption(t, track, unordered, at)
 				})
 			}
 		})
