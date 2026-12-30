@@ -14,16 +14,25 @@ step() {
 }
 
 step on off off 0
+pids=()
 for ((n = 0; n < parts; n++)); do
   step off on off "$n" >"$out/$n" 2>&1 &
+  pids+=("$!")
 done
-for ((n = 0; n < parts; n++)); do
-  code=0
-  wait -n || code=$?
-  if ((code != 0)); then # The others do not go on for hours.
-    cat -- "$out"/*
-    exit "$code"
-  fi
+# "wait -n" only tells that a part ended. In Bash 5.2 its code can be 127 without an error, if
+# the last part ends during the call. "wait" with the ID returns the code of that part.
+while ((${#pids[@]} > 0)); do
+  wait -n || true
+  for n in "${!pids[@]}"; do
+    ! kill -0 "${pids[n]}" 2>/dev/null || continue
+    code=0
+    wait "${pids[n]}" || code=$?
+    unset "pids[n]"
+    if ((code != 0)); then # The others do not go on for hours.
+      cat -- "$out"/*
+      exit "$code"
+    fi
+  done
 done
 sort -t = -k 2n -- "$out"/* # The lines of the chunks, by their number.
 step off off on 0

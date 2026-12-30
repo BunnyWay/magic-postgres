@@ -47,6 +47,8 @@ type Driver struct {
 	large *large
 	// loss is nil without the crash test.
 	loss *loss
+	// raised has the texts of the errors that after-backup.sql defines.
+	raised []string
 }
 
 // RealClass is the class of a drill with a real storage zone.
@@ -211,6 +213,10 @@ func (d *Driver) files() (f drillFiles, err error) {
 		if *into, err = os.ReadFile(filepath.Join(d.Repo, "test/manualrestore", name)); err != nil {
 			return f, platform.Plain("the repository has no test/manualrestore/" + name)
 		}
+	}
+	d.raised = nil
+	for _, m := range raise.FindAllSubmatch(f.after, -1) {
+		d.raised = append(d.raised, string(m[1]))
 	}
 	return f, nil
 }

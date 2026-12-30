@@ -103,7 +103,7 @@ case $do in
     [[ $session == "$$" && -e /proc/$$/fd/9 ]] || fail 'use start'
     cd /
     case $name in
-      after-backup) command=(psql -X -P pager=off -U postgres -d postgres -f "$here/after-backup.sql") ;;
+      after-backup) command=(psql -X -P pager=off -v VERBOSITY=verbose -U postgres -d postgres -f "$here/after-backup.sql") ;;
       load | archived | tail) command=(psql -X -U postgres -d postgres -f "$here/$name.sql") ;;
       check-source) command=(psql -X -U postgres -d postgres -f "$here/check.sql") ;;
       check-copy) command=(bash "$here/copy.sh") ;;
@@ -141,8 +141,10 @@ case $do in
     finish
     code=0
     wait "$child" || code=$?
+    ((code == 0)) || cat -- "$job/err" >>"$job/out" # Only after-backup has a separate one.
     sum=$(sha256sum <"$job/out")
-    printf 'end=%s\ncode=%s\nbytes=%s\nsum=%s\n' "$end" "$code" "$(stat -c %s -- "$job/out")" "${sum%% *}" >"$job/result.new"
+    text=${command[*]}
+    printf 'end=%s\ncode=%s\nbytes=%s\nsum=%s\ncommand=%s\n' "$end" "$code" "$(stat -c %s -- "$job/out")" "${sum%% *}" "${text//"$here/"/}" >"$job/result.new"
     sync -- "$job/out" "$job/result.new"
     mv -T -- "$job/result.new" "$job/result"
     sync -- "$job"

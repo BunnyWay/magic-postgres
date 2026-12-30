@@ -48,7 +48,7 @@ go build -o "$up/drill" ./test/manualrestore/host/cmd/drill
 7. Prove the stop again before each mode. Run the job `pitr`, then `latest`, and compare the evidence with the manifest.
 8. Always clean up: destination, source, zone.
 
-If a restore fails, `evidence/MODE-failure.json` has the reason before step 8 starts. It has the exit code, the reason of `recover.sh`, and known values, but no raw line. Without a `reason`, `recover.sh` ended without one.
+If a restore fails, `evidence/MODE-failure.json` has the reason before step 8 starts. It has the command, the exit code, the reason of `recover.sh`, and known values. It has no other line of the output, except a [known error](#jobs). Without a `reason`, `recover.sh` ended without one.
 
 ## Rules
 
@@ -235,6 +235,7 @@ Three steps can be too long for one connection: `after-backup.sql`, and both res
 - **Never a second start:** the ledger, the gate, and a folder on the volume each refuse it. After a start without an answer, the driver only looks. With `absent` or `lost`, the run fails.
 - **Limits:** 4 minutes for `after-backup.sql`, and 24 for each restore. They apply in the container, also when the driver is dead.
 - **Stop:** if the driver sees no end, it stops the job first. Then the cleanup deletes the app. This is the final stop.
+- **Failed job:** the error shows the command and its exit code. It also shows the reason of `recover.sh`, or the first known error of Postgres, psql, or Bash. An error of Postgres has its code, and a text only if `after-backup.sql` defines it. The error shows no other line, and says if no error is known.
 - **Looks:** 5 failed looks one after the other end the wait.
 - **Secrets:** `recover.sh` reads them from the settings of the app. No command has one.
 

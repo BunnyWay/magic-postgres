@@ -63,11 +63,11 @@ func (c Config) limit(job string) time.Duration {
 }
 
 type jobState struct {
-	state, end, code, sum string
-	bytes                 int
+	state, end, code, sum, command string
+	bytes                          int
 }
 
-var jobAnswer = regexp.MustCompile(`^(?:state=(absent|running|lost)|state=(ended)\nend=(exit|stopped|deadline|space)\ncode=([0-9]{1,3})\nbytes=([0-9]{1,6})\nsum=([0-9a-f]{64}))\n\z`)
+var jobAnswer = regexp.MustCompile(`^(?:state=(absent|running|lost)|state=(ended)\nend=(exit|stopped|deadline|space)\ncode=([0-9]{1,3})\nbytes=([0-9]{1,6})\nsum=([0-9a-f]{64})\ncommand=([A-Za-z0-9 ./;=_-]{1,200}))\n\z`)
 
 // job runs a step to its end, and returns its complete output. It starts the step one
 // time at most: the ledger, the gate, and the folder in the container each refuse a
@@ -96,25 +96,42 @@ func (d *Driver) job(ctx context.Context, r *Resource, name string, more ...stri
 		}
 		return true, nil
 	})
-	why := d.verdict(out)
-	if m := sqlState.FindStringSubmatch(out); why == "" && m != nil {
-		why = "the error of Postgres has the code " + m[1]
-	}
-	if why != "" {
-		why = ": " + why
-	}
+	var why string
 	switch {
 	case s.end == "space":
-		err = errors.Join(platform.Plain("the volume has too little free space, so the job "+name+" ended"), err)
+		why = "the volume has too little free space, so the job " + name + " ended with the code " + s.code
 	case s.end != "exit":
-		err = errors.Join(platform.Plain("the job "+name+" did not end by itself: "+s.end), err)
+		why = "the job " + name + " did not end by itself: " + s.end + ", with the code " + s.code
 	case s.code != "0":
-		err = errors.Join(platform.Plain("the job "+name+" failed with the code "+s.code+why), err)
+		why = "the job " + name + " failed with the code " + s.code + ": " + d.cause(out)
+	}
+	if why != "" {
+		err = errors.Join(platform.Plain(why+". Its command: "+s.command), err)
 	}
 	if err != nil {
 		return "", jobError{err, s, out}
 	}
 	return out, nil
+}
+
+// cause returns the error text of a failed job. It shows only known forms, because each
+// other line can have data or a secret. Of Postgres, it shows the code, and the text only if
+// after-backup.sql has exactly this text.
+func (d *Driver) cause(out string) string {
+	if reason := d.verdict(out); reason != "" {
+		return reason
+	}
+	if m := sqlState.FindStringSubmatch(out); m != nil {
+		why := "the error of Postgres has the code " + m[1]
+		if slices.Contains(d.raised, m[2]) {
+			why += ": " + m[2]
+		}
+		return why
+	}
+	if m := programError.FindStringSubmatch(out); m != nil && !d.leaks(m[1]) {
+		return m[1]
+	}
+	return fmt.Sprintf("no known error is in the %d bytes of its output that arrived", len(out))
 }
 
 // output reads the output of a job that ended. The caller compares its sum.
@@ -136,8 +153,15 @@ func (d *Driver) output(ctx context.Context, r *Resource, name string, bytes int
 	return out.String(), nil
 }
 
-// sqlState is what psql shows of an error in the scripts of the package scale.
-var sqlState = regexp.MustCompile(`(?m)^psql:[^ ]+ (?:ERROR|FATAL|PANIC):  ([0-9A-Z]{5})$`)
+// sqlState is what psql shows of an error in a script. Only after-backup has a text.
+var sqlState = regexp.MustCompile(`(?m)^psql:[^ ]+ (?:ERROR|FATAL|PANIC):  ([0-9A-Z]{5})(?:: (.*))?$`)
+
+// raise is an error that a script of the drill defines.
+var raise = regexp.MustCompile(`raise exception '([^'%]+)';`)
+
+// programError is what Bash shows of an error in a script of the drill, and psql of an
+// error of its connection.
+var programError = regexp.MustCompile(`(?m)^(?:[^ :]*/)?((?:[a-z-]+\.sh: line [0-9]+|psql: error): [A-Za-z0-9 .,:'"/()_=-]{1,200})$`)
 
 // begin starts a job. No error means that it perhaps started.
 func (d *Driver) begin(ctx context.Context, r *Resource, name string, more ...string) error {
@@ -160,7 +184,7 @@ func (d *Driver) begin(ctx context.Context, r *Resource, name string, more ...st
 }
 
 // jobError is the failure of a job with a proven end. out is raw: only failure reads
-// it, and nothing may save or show it.
+// it, and nothing may save or show it. The error has only the known forms of cause.
 type jobError struct {
 	error
 	state jobState
@@ -204,7 +228,7 @@ func (d *Driver) look(ctx context.Context, r *Resource, name string) (s jobState
 	if n > maxJobOutput && !d.Config.full() || n > maxFullOutput {
 		return s, stop("the output of " + name + " is too long")
 	}
-	return jobState{state: m[1] + m[2], end: m[3], code: m[4], bytes: n, sum: m[6]}, nil
+	return jobState{state: m[1] + m[2], end: m[3], code: m[4], bytes: n, sum: m[6], command: m[7]}, nil
 }
 
 // halt stops a job, and waits until none of its processes runs. It also prevents a
