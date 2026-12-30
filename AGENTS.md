@@ -98,6 +98,10 @@ Run the tests of the package that you change, and these:
 
 - **Language:** Simplified Technical English in all texts, also in comments and commit messages. Short sentences, active voice, present tense, no praise. A test permits 20 words in a sentence of a message.
 - **README and guides.** Use the `open-source-docs-style` writing skill when available. Keep feature names free of links. List each guide by task in [Guides](docs/guides.md).
+- Keep **Non-goals and limits** after **Features**. Keep replicas and failover on the roadmap.
+  Explain design choices, limits and measurements in [Test results](docs/test-results.md).
+  Explain when each setting takes effect in the [deployment guide](docs/magic-containers.md).
+  Keep version comparisons and upgrade steps in the changelog.
 - **Public texts** are all Markdown files, the templates, and the texts in the code of the product. They have no commits, digests, dates of test runs, costs, or IDs of resources, and promise no support. Only `docs/maintainers` can have such facts. `test/docs/public_test.go` finds the common forms.
 - **The README, the guides, and the templates are for the release at the top of `CHANGELOG.md`.** Write each difference that a user sees there, in the same change. Docker Hub shows the README of a release.
 - **A text claims only what a test proved.** A local test is no proof for Magic Containers, and a live result counts only for its own image.

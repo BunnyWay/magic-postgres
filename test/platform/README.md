@@ -247,6 +247,16 @@ All use the image rule of this package. Each has a small limit for its own run, 
 
 The tools accept only the CLI 0.25.1. `HelpVersion` in `command.go` has the version, and a test compares it with the README of the repository. All commands in a container use `apps console`.
 
+### Check an Anycast endpoint
+
+Read the address and public port from `host` in `bunny apps endpoints list` or `publicHost` in the API.
+The address can appear before the first connection succeeds.
+Check both the address and the connection with a time limit.
+For an endpoint check alone, use a temporary listener. Keep PostgreSQL private.
+Delete the test resources and verify their removal.
+
+### Check the CLI after an update
+
 Checked in region DE, with one small app:
 
 | Subject | `apps console` of 0.25.1 | Difference from 0.22.0 with `apps exec` |

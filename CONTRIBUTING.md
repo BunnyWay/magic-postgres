@@ -66,6 +66,12 @@ The list in `test/imports/imports_test.go` says which parts can import each othe
 
 **If a part is not sure, it refuses.** The image never creates a database when a backup can exist.
 
+## Design for Magic Containers
+
+Tune PostgreSQL for the gVisor runtime. Check [volume detection](internal/tuning/README.md) before you use host measurements.
+Give operators only PostgreSQL hints they can act on in Magic Containers.
+Keep standalone deployments compatible. A restore approval permits recovery on one volume only. It never authorizes replica promotion.
+
 ## Add a setting
 
 1. Add one entry in `internal/settings`. A secret needs `Secret: true`, and never has a default. A setting only for tests needs `Test: true`. `First: true` puts it into the first table, for what people probably change.
