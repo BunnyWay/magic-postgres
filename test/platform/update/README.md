@@ -7,12 +7,12 @@ One private app with a 1 GB volume gets a new image. Most cases then deploy the 
 | `plain` | Only the database, without backups |
 | `backups` | The normal setup: encrypted backups in an own zone, and a second container in the app |
 | `legacy` | Update encrypted backups that use a secret name. Restore to a new volume. No rollback. |
-| `first-update` | The update interrupts the first full backup. No rollback. |
-| `first-rollback` | The rollback interrupts the first full backup on the target. |
+| `first-update` | The update interrupts the first full backup. Restore this backup to a new volume. No rollback. |
+| `first-rollback` | The rollback interrupts the first full backup on the target. Restore this backup to a new volume. |
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. The update from `19.0-v2` to `19.0-v3.rc1` passed the same four cases and `legacy` in ES. A new image needs its own runs.
+Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. The update from `19.0-v2` to `19.0-v3.rc1` passed the same four cases and `legacy` in ES. In these runs, `first-update` and `first-rollback` had no restore. A new image needs its own runs.
 
 ## What it proves
 
@@ -58,7 +58,19 @@ Each case starts with an empty storage zone. When pgBackRest starts a worker, th
 - `first-update` lets the target finish the full backup.
 - `first-rollback` pauses the full backup again on the target. The original image must finish the full backup after rollback.
 
-The test checks all rows after each image change. The full backup must start after the last image change. It keeps the label of the first attempt, because pgBackRest resumes the interrupted backup. The test checks that the next backup uses it as its base. It counts the write-ahead log (WAL) files in S3 from that base through a new WAL segment.
+The test checks all rows after each image change. The full backup must start after the last image change.
+
+At each pause, the test reads the label of the interrupted backup from S3. pgBackRest keeps this label only if it resumes the backup. If a later attempt or the complete backup has a different label, the case fails, because pgBackRest started a new backup. The test also checks that the next backup uses it as its base. It counts the write-ahead log (WAL) files in S3 from that base through a new WAL segment.
+
+Then the test restores the full backup with the image that completed it:
+
+1. Before the next backup, select a recovery point after the full backup and all rows.
+2. Stop the source and verify that the volume detaches.
+3. Start a second app with a new volume, the backup name of the source and `RESTORE_TO`.
+   Check `MP420`, then send the approval for this app and backup.
+4. Check `MP407`, the label of the full backup in the log, the database system identifier and all rows that the tool wrote.
+   It does not compare the rows of the second container. `first-update` has 1,000 rows, and `first-rollback` has 1,500.
+   The run removes both apps, both volumes and the zone.
 
 ### After a crash
 
@@ -90,7 +102,7 @@ To start the tool yourself, **first do a `persistence` run of [reliability](../r
 up=$HOME/.local/state/magic-postgres-update    # not in a repository, and not below a .env
 mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/legacy" "$up/first-update" "$up/first-rollback" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
-go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
+go build -o "$up/nativestart" ./test/platform/recoveryguard/cmd/nativestart
 
 initial=bunnyway/magic-postgres:PREVIOUS_TAG@sha256:PREVIOUS_DIGEST
 target=bunnyway/magic-postgres:TAG@sha256:DIGEST
@@ -117,8 +129,8 @@ for case in backups legacy first-update first-rollback outage crash; do
   "$up/update" run -case "$case" -spec "$up/spec.json" -root "$up/$case" -cli "$(command -v bunny)" -home "$HOME"
 done
 
-# If cleanup fails, run this for each RUN. For legacy, remove the restore app first.
-"$up/reliability" cleanup -dir "$up/CASE/RUN" -cli "$(command -v bunny)" -home "$HOME"
+# If cleanup fails, run this for the CASE. It removes the apps, volumes and zones of all its runs.
+"$up/nativestart" cleanup -root "$up/CASE" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
 - `minutes` is the limit of the test. The cleanup can need 60 more.
@@ -147,7 +159,7 @@ The run reads only the logs of its own apps. It keeps the number and the times o
 
 The plan and the result have the complete list for the case. The most important points are:
 
-- A restore outside `legacy`, or a rollback after a restore
+- A restore outside `legacy`, `first-update`, and `first-rollback`, or a rollback after a restore
 - Load, and the real app of a customer. A loop in the first image stands in for it.
 - A real outage of Bunny Storage, or a crash of the computer.
 

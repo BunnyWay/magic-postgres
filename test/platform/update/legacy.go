@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
@@ -14,16 +15,27 @@ import (
 
 const legacyWarning = "MP325"
 
-var legacySearches = []string{legacyWarning, "MP420", "MP407", applog.ApprovalName, "setting"}
+// backupWord finds the line with the backup of a restore.
+const backupWord = "timeline"
+
+// restoreSearches are the words that a case with a restore can look for.
+var restoreSearches = []string{legacyWarning, "MP420", "MP407", applog.ApprovalName, "setting", backupWord}
+
+var restoredFrom = regexp.MustCompile(`\[magic\] - The backup is ([0-9]{8}-[0-9]{6}F(?:_[0-9]{8}-[0-9]{6}[DI])?), `)
+
+// Recovery is the approved restore on a new volume in a second app.
+type Recovery struct {
+	Rows    int                  `json:"restored_rows"`
+	Restore *base.Ledger[Config] `json:"restore,omitempty"`
+}
 
 // LegacyResult records the repository cipher before and after the update.
 type LegacyResult struct {
-	Before  string               `json:"initial_backup"`
-	Initial string               `json:"initial_cipher"`
-	Update  string               `json:"update_cipher"`
-	Warning string               `json:"warning"`
-	Rows    int                  `json:"restored_rows"`
-	Restore *base.Ledger[Config] `json:"restore,omitempty"`
+	Before  string `json:"initial_backup"`
+	Initial string `json:"initial_cipher"`
+	Update  string `json:"update_cipher"`
+	Warning string `json:"warning"`
+	Recovery
 }
 
 func (d *Driver) encryptedBackup(ctx context.Context, values map[string]string) error {
@@ -72,19 +84,21 @@ func (d *Driver) approvalArgs() []string {
 	return []string{"apps", "env", "set", applog.ApprovalName, d.approval, "--id", d.Book.App.ID, "--container", database, "--profile", d.spec.Profile, "--output", "json"}
 }
 
-func (d *Driver) restore(ctx context.Context, now Revision) error {
+// restore uses the image that runs now. It puts the result into to.
+func (d *Driver) restore(ctx context.Context, now Revision, to *Recovery) error {
+	d.recovery = to
 	if err := d.StopApp(ctx); err != nil {
 		return err
 	}
-	c := d.spec.config(d.spec.Target)
+	c := d.spec.config(d.image)
 	c.Track = persistence // Only the source owns the zone.
 	dir, book, err := base.Reserve(filepath.Dir(d.dir), c, d.Class)
 	if err != nil {
 		return err
 	}
-	r := &Driver{CLI: d.CLI, Class: d.Class, Log: d.Log, Time: d.Time, spec: d.spec, image: d.spec.Target, unknownCLI: true}
+	r := &Driver{CLI: d.CLI, Class: d.Class, Log: d.Log, Time: d.Time, spec: d.spec, image: d.image, unknownCLI: true}
 	r.open(dir, book)
-	d.result.Legacy.Restore = book
+	to.Restore = book
 	return r.Frame(ctx, time.Duration(c.Minutes)*time.Minute, "restore.json", func(ctx context.Context) (err error) {
 		defer func() { err = errors.Join(err, r.sameCLI(ctx)) }()
 		return r.recoverRows(ctx, d, now)
@@ -93,11 +107,15 @@ func (d *Driver) restore(ctx context.Context, now Revision) error {
 
 func (d *Driver) recoverRows(ctx context.Context, source *Driver, now Revision) error {
 	app, place := d.Book.App, source.Book.App.ID
-	settings, err := d.spec.appSettings(app.Name, d.image, source.endpoint, source.Book.Zone.Name, place)
+	settings, err := d.spec.appSettings(app.Name, d.image, source.endpoint, source.Book.Zone.Name, place, source.moment)
 	if err != nil {
 		return err
 	}
-	if err = d.Private(base.AppDir, settings, []string{secretPassword, secretKey}, map[string]string{secretKey: source.key}); err != nil {
+	names := []string{secretPassword, secretKey}
+	if source.passphrase != "" {
+		names = append(names, secretPassphrase)
+	}
+	if err = d.Private(base.AppDir, settings, names, map[string]string{secretKey: source.key, secretPassphrase: source.passphrase}); err != nil {
 		return err
 	}
 	if err = d.Begin(ctx, app); err != nil {
@@ -152,11 +170,37 @@ func (d *Driver) recoverRows(ctx context.Context, source *Driver, now Revision) 
 		if err = facts.Check(got, source.Book.Run, now.Rows); err != nil {
 			return base.Fatal{Err: err}
 		}
+		if source.moment != "" {
+			return d.checkBackup(ctx, source.result.First.Backup)
+		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	source.result.Legacy.Rows = now.Rows
+	source.recovery.Rows = now.Rows
+	return nil
+}
+
+// checkBackup proves which backup the image restored.
+func (d *Driver) checkBackup(ctx context.Context, want string) error {
+	answer, err := d.log(ctx, backupWord)
+	if err != nil {
+		return err
+	}
+	found, other := false, false
+	if err = applog.Texts(answer, func(s string) {
+		for _, m := range restoredFrom.FindAllStringSubmatch(s, -1) {
+			found, other = true, other || m[1] != want
+		}
+	}); err != nil {
+		return err
+	}
+	if other {
+		return base.Stop("the image did not restore the first full backup")
+	}
+	if !found {
+		return platform.Plain("the log does not name the restored backup")
+	}
 	return nil
 }
 

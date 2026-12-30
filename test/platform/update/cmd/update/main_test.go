@@ -22,7 +22,7 @@ func TestCommand(t *testing.T) {
 		want string
 	}{
 		{nil, 2, "update plan"},
-		{[]string{"cleanup"}, 2, "reliability cleanup"},
+		{[]string{"cleanup"}, 2, "nativestart cleanup"},
 		{[]string{"plan"}, 1, "not readable"},
 		{[]string{"plan", "-spec", file(`{"password": "hunter2"}`)}, 1, "not readable"},
 		{[]string{"plan", "-spec", file(`{}`)}, 1, "rollback"},

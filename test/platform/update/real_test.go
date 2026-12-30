@@ -66,6 +66,8 @@ type realPlatform struct {
 	*fake
 	all   []*docker.Container // The databases, the running one is the last.
 	store *s3.Server
+	// stops is for a case that stops the source before a restore.
+	stops bool
 }
 
 func (p *realPlatform) db() *docker.Container { return p.all[len(p.all)-1] }
@@ -124,7 +126,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 	}
 	p.Ended = func(a *standin.App) {
 		env := a.Containers[database].Env
-		if a.Stopped && a.ID == current && env["BACKUP_PASSPHRASE"] == secretPassphrase && env["BACKUP_NAME"] == "" {
+		if p.stops && a.Stopped && a.ID == current && env["BACKUP_NAME"] == "" {
 			p.db().Stop()
 		}
 	}
@@ -176,6 +178,7 @@ func TestRealImages(t *testing.T) {
 			from = "bunnyway/magic-postgres:19.0-v2@sha256:16f40cdcd0e8e118b7c31c499a3996f2560fad2ad0a8a0713b080f763a8c00d3"
 		}
 		p := newRealPlatform(t, map[string]string{c.Initial.Name: from, c.Target.Name: target})
+		p.stops = c.restores()
 		d := p.driver(t)
 		s, err := d.Run(t.Context(), root(t), c)
 		if err != nil || s.Result != "pass" {
@@ -199,6 +202,7 @@ func TestRealImages(t *testing.T) {
 		}
 		if c.interrupt() {
 			checkFirstBackup(t, s)
+			t.Logf("restored %d rows from %s, interrupted as %s, at %s", s.First.Rows, s.First.Backup, s.First.Interrupted, s.First.Moment)
 		}
 		if len(s.Changes)+len(s.Crashes) < len(want)-1 || !slices.Equal(s.Logs, want) {
 			t.Errorf("log: %+v", s.Logs)

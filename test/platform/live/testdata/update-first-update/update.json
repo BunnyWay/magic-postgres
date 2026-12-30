@@ -5,5 +5,14 @@
   "initial": "PREVIOUS",
   "target": "IMAGE",
   "rollback": "",
+  "first_backup": {
+    "restored_rows": 1000,
+    "restore": {
+      "config": {
+        "image": "IMAGE"
+      },
+      "closed": true
+    }
+  },
   "cleanup": "complete"
 }

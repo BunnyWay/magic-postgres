@@ -25,8 +25,8 @@ update run  [-case CASE] -spec FILE -root FOLDER -cli /PATH/bunny -home /HOME
       CASE is plain, backups, legacy, outage, crash, first-update, or first-rollback.
       All except plain, the default, have a zone and an app in the same pod.
       The cases legacy, outage and first-update stop without a rollback.
-      The legacy case restores to a second app. Use nativestart cleanup -root FOLDER for both apps.
-After a dead run, also for its zone: reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME
+      The cases legacy, first-update and first-rollback restore to a second app.
+After a dead run, for all apps and zones: nativestart cleanup -root FOLDER -cli /PATH/bunny -home /HOME
 `
 
 func main() {

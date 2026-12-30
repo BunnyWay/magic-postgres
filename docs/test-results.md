@@ -158,7 +158,7 @@ These can work. Do not depend on them before your own test.
 | Deletion of old backups after 14 real days | Check the log for `MP317` and `MP318`, and check the size of the storage zone. |
 | Larger volume for an existing database | Make a backup first, and wait for `MP308`. |
 | Restore of more than 81 GB, and point-in-time recovery or a copy of a large database | The restore of 81 GB used `19.0-v1`. The largest restore with `19.0-v3.rc1` covered 10 GB. The tests of point-in-time recovery and of a copy had some MB of data. |
-| Restore from a resumed full backup on Magic Containers | Platform tests verify completion and the next incremental backup. Only [Docker tests](#platform-and-local-tests-by-feature) verify the restore. |
+| Restore from a resumed full backup on Magic Containers | Platform tests with `19.0-v3.rc1` verify completion and the next incremental backup, but no restore. Only [Docker tests](#platform-and-local-tests-by-feature) verify the restore. |
 | Copy of a running database | The test on the platform stopped the original first. |
 | Drivers for Node.js, Python, PHP, Ruby, and Java | The tests use only `psql` and the Go driver `pgx`. |
 | Import from a managed service | Its extensions, users, and rights can be different. Try the import with a copy. |
