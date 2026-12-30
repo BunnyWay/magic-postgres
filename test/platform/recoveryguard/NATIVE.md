@@ -80,7 +80,11 @@ The run does the steps of [docs/restore.md](../../../docs/restore.md). Only the 
 - **The container has the setting:** `magic-postgres status` shows `Approval used at this start`. After a restart it shows `without an effect`.
 - **One restore:** the log has `MP407` one time. The interrupted restore has two or more `MP406`.
 - **Old volume:** the new log lines of the source have `MP409` with the correct reason: first the open restore, then the older volume. They never have `MP201`, `MP202`, or `MP406`. S3 does not change. Only one of the two apps runs at a time.
-- **Passphrase:** the first bytes of `backup.info` show if the backup is encrypted.
+- **Passphrase:** The first bytes of `backup.info` show if pgBackRest encrypts the backup.
+  In `lost`, the source uses a passphrase and must not log `MP324`.
+  In `interrupted`, the source references `SECRET_BACKUP_PASSPHRASE` in `bunny.jsonc` but omits the secret from `.env`.
+  Its log must show `MP324` and name the missing secret.
+  The second app restores without `BACKUP_PASSPHRASE` and must also log `MP324`.
 - **S3:** the run lists the zone from this computer. It compares the name, size, time, and sum of each file.
 - **Times:** from the deploy, and from the approval, to the first query. The run looks each 5 seconds, so they are upper limits. The time from the deploy includes the looks before the approval.
 

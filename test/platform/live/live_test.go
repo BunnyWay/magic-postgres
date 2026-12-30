@@ -41,7 +41,7 @@ func TestList(t *testing.T) {
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/10gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/image", "retention/after-restore", "retention/after-interruption", "retention/default-days", "soak/24h",
 		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "certificate/web", "certificate/renewal", "tls/outside", "tls/port-6432",
-		"update/plain", "update/backups", "update/first-update", "update/first-rollback", "long-outage/update-and-crash", "crash-restart/update-and-rollback", "events/all", "events/deletion-wrong", "moves/all"} {
+		"update/plain", "update/backups", "update/legacy", "update/first-update", "update/first-rollback", "long-outage/update-and-crash", "crash-restart/update-and-rollback", "events/all", "events/deletion-wrong", "moves/all"} {
 		if !known[key] {
 			t.Errorf("%s is not in the list", key)
 		}

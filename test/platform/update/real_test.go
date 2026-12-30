@@ -1,8 +1,8 @@
 package update
 
 import (
-	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,8 +72,8 @@ func (p *realPlatform) db() *docker.Container { return p.all[len(p.all)-1] }
 
 func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 	p := &realPlatform{fake: newFake()}
-	volume, app := docker.Volume(t), ""
-	var secrets []byte
+	var volume, app, current string
+	var firstPod int
 	p.Hook = func(call string) {
 		if words := strings.Fields(call); strings.HasPrefix(call, "storage zones create") {
 			var err error
@@ -87,32 +87,11 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 	}
 	p.started = func(dir string, a *fakeApp) {
 		a.old = 0
-		var file struct {
-			App struct {
-				Containers map[string]struct {
-					Env     map[string]string `json:"env"`
-					Command []string          `json:"command"`
-				} `json:"containers"`
-			} `json:"app"`
-		}
-		settings, _ := os.ReadFile(filepath.Join(dir, "bunny.jsonc"))
-		if err := json.Unmarshal(settings, &file); err != nil {
-			t.Error(err)
-		}
-		// The platform keeps the values of the first deployment.
-		if len(p.all) == 0 {
-			secrets, _ = os.ReadFile(filepath.Join(dir, ".env"))
-		} else if _, err := os.Stat(filepath.Join(dir, ".env")); err == nil {
-			t.Error("a change of the image has the file with the secrets")
-		}
-		for line := range strings.Lines(string(secrets)) {
-			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-			for _, c := range file.App.Containers {
-				for k, v := range c.Env {
-					if v == name {
-						c.Env[k] = value
-					}
-				}
+		if current != a.ID {
+			current, volume, firstPod = a.ID, docker.Volume(t), len(p.all)
+		} else if dir != "" {
+			if _, err := os.Stat(filepath.Join(dir, ".env")); err == nil {
+				t.Error("a change of the image has the file with the secrets")
 			}
 		}
 		// The platform replaces the complete pod.
@@ -121,10 +100,11 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 		}
 		if app != "" {
 			dockerDo(t, "rm", "-f", app)
+			app = ""
 		}
-		o := docker.Options{Image: images[a.image(database)], Env: file.App.Containers[database].Env, Ports: []string{},
+		o := docker.Options{Image: images[a.image(database)], Env: maps.Clone(a.Containers[database].Env), Ports: []string{},
 			Volumes: map[string]string{volume: "/var/lib/postgresql"}}
-		if command := file.App.Containers[database].Command; len(command) > 0 {
+		if command := a.Containers[database].Command; len(command) > 0 {
 			o.Entrypoint, o.Args = command[0], command[1:]
 		}
 		if p.store != nil {
@@ -132,7 +112,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 			o.Hosts, o.Files = []string{platform.Regions[0].Zone.S3Host()}, map[string][]byte{caFile: p.store.CA}
 		}
 		p.all = append(p.all, docker.Start(t, o))
-		if side, ok := file.App.Containers[client]; ok {
+		if side, ok := a.Containers[client]; ok {
 			args := []string{"run", "-d", "--network", "container:" + p.db().ID, "--entrypoint", side.Command[0]}
 			for k, v := range side.Env {
 				args = append(args, "-e", k+"="+v)
@@ -140,6 +120,12 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 			app = dockerDo(t, append(append(args, images[a.image(client)]), side.Command[1:]...)...)
 			id := app
 			t.Cleanup(func() { exec.Command("docker", "rm", "-f", "-v", id).Run() })
+		}
+	}
+	p.Ended = func(a *standin.App) {
+		env := a.Containers[database].Env
+		if a.Stopped && a.ID == current && env["BACKUP_PASSPHRASE"] == secretPassphrase && env["BACKUP_NAME"] == "" {
+			p.db().Stop()
 		}
 	}
 	p.exec = func(container, script string) (string, int) {
@@ -157,7 +143,7 @@ func newRealPlatform(t *testing.T, images map[string]string) *realPlatform {
 		return out, code
 	}
 	p.log = func() (pods []string) {
-		for _, c := range p.all {
+		for _, c := range p.all[firstPod:] {
 			pods = append(pods, c.Logs())
 		}
 		return pods
@@ -184,7 +170,12 @@ func TestRealImages(t *testing.T) {
 	t.Logf("%s -> %s", initial, target)
 	cases(t, func(t *testing.T, c Spec) {
 		t.Parallel()
-		p := newRealPlatform(t, map[string]string{c.Initial.Name: initial, c.Target.Name: target})
+		from := initial
+		if c.Case == Legacy {
+			// Only the old image encrypts a new repository with the name.
+			from = "bunnyway/magic-postgres:19.0-v2@sha256:16f40cdcd0e8e118b7c31c499a3996f2560fad2ad0a8a0713b080f763a8c00d3"
+		}
+		p := newRealPlatform(t, map[string]string{c.Initial.Name: from, c.Target.Name: target})
 		d := p.driver(t)
 		s, err := d.Run(t.Context(), root(t), c)
 		if err != nil || s.Result != "pass" {
@@ -196,6 +187,9 @@ func TestRealImages(t *testing.T) {
 		case Backups:
 			checkClientTLS(t, s)
 			t.Logf("client TLS: %v", s.ClientTLS)
+		case Legacy:
+			checkLegacy(t, s)
+			want = want[:2]
 		case FirstUpdate:
 			want = want[:2]
 		case Outages:

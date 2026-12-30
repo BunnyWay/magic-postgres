@@ -43,6 +43,7 @@ type Restore struct {
 	zoneFiles map[string]files.Entry
 	times     map[string]string
 	encrypted bool
+	warnings  backupWarnings
 	// app is a copy for the looks of the group "load", because a restart can change the pod during a look.
 	app atomic.Pointer[base.Resource]
 }
@@ -82,6 +83,7 @@ const (
 	approvalName = applog.ApprovalName
 	momentName   = "RESTORE_TO"
 
+	codePlain    = "MP324"
 	codeRestored = "MP407"
 	codeHeld     = "MP411"
 	codeStopped  = "MP412"
@@ -118,7 +120,7 @@ func filesScript(n int) string {
 
 // restoreSearches are more words that the restore cases can look for. "setting" is
 // for a search that does not know a word with a "_".
-var restoreSearches = []string{codeWrong, codeUnclear, codeRestored, codeHeld, codeStopped, codeOld, wordOpen, wordOlder,
+var restoreSearches = []string{codePlain, "sent", codeWrong, codeUnclear, codeRestored, codeHeld, codeStopped, codeOld, wordOpen, wordOlder,
 	codeDeleted, codeKept, codeDamaged, wordReason, approvalName, "setting", wordStarts, wordAsked, wordEnded, wordCut}
 
 // The reasons of the image for MP409, and one word of each for the search.
@@ -148,6 +150,12 @@ var RestoreNotProven = []string{
 	"The steps in the dashboard. The run uses the CLI.",
 }
 
+type backupWarnings struct {
+	Source  string `json:"source_warning,omitempty"`
+	Missing string `json:"missing_secret,omitempty"`
+	Restore string `json:"restore_warning,omitempty"`
+}
+
 // RestoreSummary is the result of one group. It has no secret and no line of a log.
 type RestoreSummary struct {
 	Result string `json:"result"`
@@ -156,6 +164,7 @@ type RestoreSummary struct {
 	Image  string `json:"image"`
 	// Encrypted is what a file of the backups shows, and not the setting.
 	Encrypted bool `json:"encrypted"`
+	backupWarnings
 	// Times has the seconds from the deploy, and from the approval, to the first query.
 	Times     map[string]string      `json:"times"`
 	Takeover  string                 `json:"automatic_takeover"`
@@ -175,7 +184,7 @@ func (r *Restore) Run(ctx context.Context, root string, c Config) (s RestoreSumm
 		return s, platform.Plain(fmt.Sprintf("the group must be one of %v, and it needs change files", GroupNames))
 	}
 	err = r.session(ctx, root, c, apps, RestoreResultFile, r.test, func(end outcome) any {
-		s = RestoreSummary{Result: end.result, Class: r.Class, Group: r.Group, Image: c.Image, Encrypted: r.encrypted, Times: r.times, Takeover: "not-tested",
+		s = RestoreSummary{Result: end.result, Class: r.Class, Group: r.Group, Image: c.Image, Encrypted: r.encrypted, backupWarnings: r.warnings, Times: r.times, Takeover: "not-tested",
 			Fencing: "not-claimed", Passed: r.source.Passed, NotProven: notProven(r.Group), Cleanup: end.cleanup, Problems: end.problems, Ended: end.ended}
 		for _, u := range r.units {
 			s.Apps = append(s.Apps, u.Book)
@@ -234,6 +243,10 @@ func (r *Restore) test(ctx context.Context) error {
 	}
 	r.plain = r.Group == groupInterrupted
 	r.source.env = map[string]string{} // So the ID of the app is the backup name.
+	if r.plain {
+		// Only the source has the reference in bunny.jsonc. Neither app has the secret in .env.
+		r.source.env["BACKUP_PASSPHRASE"] = secretNames[1]
+	}
 	parts := []part{
 		{"Create one zone without a pull zone", func() (map[string]string, error) { return r.zone(ctx) }},
 		{"Start the source without a backup name, and wait for its first backup", func() (map[string]string, error) { return r.fill(ctx) }},
@@ -300,7 +313,11 @@ func (r *Restore) test(ctx context.Context) error {
 				if err := r.again(ctx, u); err != nil {
 					return nil, err
 				}
-				return r.finish(ctx, u, rows, "on", 2)
+				facts, err := r.finish(ctx, u, rows, "on", 2)
+				if err == nil {
+					err = r.checkWarning(ctx, u)
+				}
+				return facts, err
 			}}, again("Interrupted restore", u),
 			part{"Stop the restored app", func() (map[string]string, error) { return nil, r.stopUnit(ctx, u) }},
 			part{"Old volume: it refuses after the restore", func() (map[string]string, error) {
@@ -425,8 +442,68 @@ func (r *Restore) manyFiles(ctx context.Context) (map[string]string, error) {
 	return map[string]string{"files": strconv.Itoa(r.Files)}, nil
 }
 
+// Wait for the start message before accepting a log without MP324.
+func (r *Restore) checkWarning(ctx context.Context, u *unit) error {
+	return u.until(ctx, r.Time.Ready, "backup warning check", func() error {
+		ready, err := r.search(ctx, u, codeReady)
+		if err != nil {
+			return err
+		}
+		if ready[codeReady] == 0 {
+			return platform.Plain("the log has no MP201 yet")
+		}
+		answer, err := r.logs(ctx, u, codePlain)
+		if err != nil {
+			return err
+		}
+		codes, err := applog.Codes(answer, codePlain)
+		if err != nil {
+			return err
+		}
+		if !r.plain {
+			if codes[codePlain] != 0 {
+				return stop("MP324 with a real passphrase")
+			}
+			r.warnings.Source = "none"
+			return nil
+		}
+		found := false
+		if err := applog.Texts(answer, func(s string) { found = found || strings.Contains(s, "[magic] WARNING MP324:") }); err != nil {
+			return err
+		}
+		if !found {
+			return platform.Plain("the log has no warning MP324 yet")
+		}
+		if u != r.source {
+			r.warnings.Restore = codePlain
+			return nil
+		}
+		// The log can have the detail on a separate line.
+		detail, err := r.logs(ctx, u, "sent")
+		if err != nil {
+			return err
+		}
+		named := false
+		if err := applog.Texts(detail, func(s string) {
+			named = named || strings.Contains(s, ".env did not have "+secretNames[1]+" when the CLI sent")
+		}); err != nil {
+			return err
+		}
+		if !named {
+			return platform.Plain("MP324 does not name the missing secret")
+		}
+		r.warnings.Source, r.warnings.Missing = codePlain, secretNames[1]
+		return nil
+	})
+}
+
 // lose stops the source, and saves the state of the zone. Its volume is not used again.
 func (r *Restore) lose(ctx context.Context) (map[string]string, error) {
+	if r.Group == groupLost || r.Group == groupInterrupted {
+		if err := r.checkWarning(ctx, r.source); err != nil {
+			return nil, err
+		}
+	}
 	if err := r.stopUnit(ctx, r.source); err != nil {
 		return nil, err
 	}
@@ -892,7 +969,7 @@ func RestorePlan(c Config, groups []string) (string, error) {
 		}
 	}
 	if slices.Contains(groups, groupInterrupted) {
-		fmt.Fprintf(&b, "\nThe group %s has no BACKUP_PASSPHRASE. It also starts the source again two times, and the image must refuse.\n", groupInterrupted)
+		fmt.Fprintf(&b, "\nIn %s, the source lacks the secret in .env. The restore omits BACKUP_PASSPHRASE. It also starts the source again two times, and the image must refuse.\n", groupInterrupted)
 	}
 	text, err := c.settings("NAME", zone.S3Host(), "ZONE", map[string]string{"BACKUP_NAME": "ID1"}, nil)
 	var missing []string

@@ -3,7 +3,7 @@
  "class": "platform",
  "cleanup": "complete",
  "image": "IMAGE",
- "group": "lost",
+ "group": "lost", "source_warning": "none",
  "encrypted": "true",
  "times": {
   "lost_volume_approval_to_first_query": "49.6",

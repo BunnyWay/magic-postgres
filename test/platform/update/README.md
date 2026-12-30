@@ -6,6 +6,7 @@ One private app with a 1 GB volume gets a new image. Most cases then deploy the 
 |---|---|
 | `plain` | Only the database, without backups |
 | `backups` | The normal setup: encrypted backups in an own zone, and a second container in the app |
+| `legacy` | Update encrypted backups that use a secret name. Restore to a new volume. No rollback. |
 | `first-update` | The update interrupts the first full backup. No rollback. |
 | `first-rollback` | The rollback interrupts the first full backup on the target. |
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
@@ -25,14 +26,30 @@ Earlier builds passed `outage` and `crash` on Magic Containers. The update from 
 
 The `backups` case records `client_tls` at three stages in `update.json`. The client uses `sslmode=prefer` and reads its own TCP connection from `pg_stat_ssl`. Without public port 5432, `initial`, `update`, and `rollback` must each show `false`.
 
-Each case with backups checks these conditions after each start, except during an interrupted backup:
+Each source with backups checks these conditions after each start, except during an interrupted backup.
 
 - The second container of the app writes rows with the password.
 - A new change file is in S3: Postgres names it as archived.
 - A new backup is complete.
 - The status shows `Protected`, no late change files, and no gap.
 
-It has no `BACKUP_NAME`, like a customer. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It records each downtime, and has no limit for it. It never restores: after a restore, an older image can refuse the volume with `MP409`.
+The source has no `BACKUP_NAME`. The run deletes `.env` after the first deployment, as the [guide](../../../docs/magic-containers.md#the-image) says. It records each downtime, and has no limit for it.
+
+### Backups that use a secret name
+
+The `legacy` case needs `19.0-v2` as the initial image.
+The source references `SECRET_BACKUP_PASSPHRASE` in `bunny.jsonc` but omits it from `.env`.
+The CLI sends the name as the passphrase.
+
+1. Write 500 rows and make a backup.
+2. Update the image, write 500 more rows and make another backup.
+   Check that pgBackRest reports encryption both times and that the second backup uses the first.
+   The new instance must log `MP325`.
+3. Stop the source and verify that the volume detaches.
+4. Start a second app with a new volume and the backup name of the source.
+   Check `MP420`, then send the approval for this app and backup.
+5. Check `MP407`, the database system identifier and all 1,000 rows.
+   The run removes both apps, both volumes and the zone.
 
 ### During the first full backup
 
@@ -71,7 +88,7 @@ To start the tool yourself, **first do a `persistence` run of [reliability](../r
 
 ```sh
 up=$HOME/.local/state/magic-postgres-update    # not in a repository, and not below a .env
-mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/first-update" "$up/first-rollback" "$up/outage" "$up/crash"
+mkdir -p -m 700 "$up" "$up/plain" "$up/backups" "$up/legacy" "$up/first-update" "$up/first-rollback" "$up/outage" "$up/crash"
 go build -o "$up/update" ./test/platform/update/cmd/update
 go build -o "$up/reliability" ./test/platform/reliability/cmd/reliability
 
@@ -96,11 +113,11 @@ Write the specification `$up/spec.json`. The function `image_of` and the part `u
 
 # These create resources that cost money. They can run at the same time.
 "$up/update" run -spec "$up/spec.json" -root "$up/plain" -cli "$(command -v bunny)" -home "$HOME"
-for case in backups first-update first-rollback outage crash; do
+for case in backups legacy first-update first-rollback outage crash; do
   "$up/update" run -case "$case" -spec "$up/spec.json" -root "$up/$case" -cli "$(command -v bunny)" -home "$HOME"
 done
 
-# Only if a run died, or its cleanup is incomplete. It also removes the zone. CASE is the name of the case.
+# If cleanup fails, run this for each RUN. For legacy, remove the restore app first.
 "$up/reliability" cleanup -dir "$up/CASE/RUN" -cli "$(command -v bunny)" -home "$HOME"
 ```
 
@@ -122,7 +139,7 @@ done
 
 ## Counts from the log
 
-The run asks only for the log of its own app. It keeps the number and the times of starts (`MP201`), clean stops (`MP215`), unclean stops, and refused starts (`MP208`). They never decide about the result.
+The run reads only the logs of its own apps. It keeps the number and the times of starts (`MP201`), clean stops (`MP215`), unclean stops, and refused starts (`MP208`). They never decide about the result.
 
 `state` is `counted` only if the log has exactly the expected starts. With each other state, the numbers mean nothing.
 
@@ -130,7 +147,7 @@ The run asks only for the log of its own app. It keeps the number and the times 
 
 The plan and the result have the complete list for the case. The most important points are:
 
-- A restore from these backups, and a rollback after a restore
+- A restore outside `legacy`, or a rollback after a restore
 - Load, and the real app of a customer. A loop in the first image stands in for it.
 - A real outage of Bunny Storage, or a crash of the computer.
 
@@ -158,7 +175,8 @@ go test -short -race ./test/platform/update/...    # 1 minute, no Docker, no net
 
 # With Docker, 5 minutes: all cases with two images, a lost row, a stop of the backups,
 # and damage that the facts must find.
-# It pulls neither image. Without the variable, it builds the project.
+# The legacy case always uses the pinned 19.0-v2 image as its initial image.
+# Without the variable, the test builds the project.
 # Without a second name, the target is the first image with a changed program.
 UPDATE_TEST_IMAGES="INITIAL TARGET" go test -run TestReal -v ./test/platform/update
 ```

@@ -53,6 +53,7 @@ type Spec struct {
 const (
 	Plain   = "plain"
 	Backups = "backups"
+	Legacy  = "legacy"
 	// Outages has an update during an outage of S3, and then a crash during a long one.
 	Outages = "outage"
 	// Crashes has an update and a rollback of a database that crashed, and a restart after a crash.
@@ -62,7 +63,9 @@ const (
 )
 
 // Cases has all cases.
-var Cases = []string{Plain, Backups, Outages, Crashes, FirstUpdate, FirstRollback}
+var Cases = []string{Plain, Backups, Legacy, Outages, Crashes, FirstUpdate, FirstRollback}
+
+func (s Spec) rollback() bool { return s.Case != Outages && s.Case != FirstUpdate && s.Case != Legacy }
 
 func (s Spec) interrupt() bool { return s.Case == FirstUpdate || s.Case == FirstRollback }
 
@@ -220,14 +223,26 @@ const (
 // settings returns bunny.jsonc. The app in the same pod is a loop in the initial image,
 // because its digest is proven. An update never changes it.
 func (s Spec) settings(l *base.Ledger[Config], i Image, endpoint string) ([]byte, error) {
+	zone := ""
+	if l.Zone != nil {
+		zone = l.Zone.Name
+	}
+	return s.appSettings(l.App.Name, i, endpoint, zone, "")
+}
+
+func (s Spec) appSettings(app string, i Image, endpoint, zone, place string) ([]byte, error) {
 	type object = map[string]any
 	env := object{"POSTGRES_PASSWORD": secretPassword, "BACKUPS": "off"}
 	containers := object{database: object{"image": i.Name, "registry": s.Registry, "endpoints": []string{}, "env": env,
 		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": volumeGB}}}}
 	if s.backups() {
-		// Like a customer, the run gives no BACKUP_NAME.
+		// Only the restore app needs the name of the source.
 		env["BACKUPS"], env["BACKUP_PASSPHRASE"] = "on", secretPassphrase
-		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, l.Zone.Name, secretKey
+		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, zone, secretKey
+		if place != "" {
+			env["BACKUP_NAME"] = place
+			return base.Settings(app, s.Region, containers)
+		}
 		containers[client] = object{"image": s.Initial.Name, "registry": s.Registry, "endpoints": []string{},
 			"command": []string{"tini", "--", "bash", "-c", beatScript},
 			"env":     object{"PGHOST": "localhost", "PGSSLMODE": "prefer", "PGUSER": "postgres", "PGDATABASE": "postgres", "PGPASSWORD": secretPassword, "PGCONNECT_TIMEOUT": "2"}}
@@ -238,13 +253,14 @@ func (s Spec) settings(l *base.Ledger[Config], i Image, endpoint string) ([]byte
 	if s.Case == Outages {
 		containers[database].(object)["command"] = outageCommand(endpoint)
 	}
-	return base.Settings(l.App.Name, s.Region, containers)
+	return base.Settings(app, s.Region, containers)
 }
 
 // containers are the exact containers that must run with this image of the database.
-func (s Spec) containers(i Image) []platform.TargetContainer {
+func (d *Driver) containers() []platform.TargetContainer {
+	s, i := d.spec, d.image
 	list := []platform.TargetContainer{{Name: database, Image: i.Name, Registry: s.Registry}}
-	if s.backups() {
+	if d.Book.Zone != nil {
 		list = append(list, platform.TargetContainer{Name: client, Image: s.Initial.Name, Registry: s.Registry})
 	}
 	return list
@@ -260,7 +276,11 @@ func (s Spec) Plan(now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	last := s.Rollback
+	if s.Case == Legacy {
+		last = "Stop the source. Restore with approval on a new volume in a second app."
+	}
 	return fmt.Sprintf("Dry run of the case "+s.Case+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",
-		s.Initial.Name, s.Target.Name, s.Rollback, s.Minutes, s.Allowance, text, strings.Join(s.notProven(), "\n- ")), nil
+		s.Initial.Name, s.Target.Name, last, s.Minutes, s.Allowance, text, strings.Join(s.notProven(), "\n- ")), nil
 }
