@@ -12,7 +12,7 @@ One private app with a 1 GB volume gets a new image. Most cases then deploy the 
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. A new image needs its own runs.
+Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. The update from `19.0-v2` to `19.0-v3.rc1` passed the same four cases and `legacy` in ES. A new image needs its own runs.
 
 ## What it proves
 
