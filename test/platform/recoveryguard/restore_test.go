@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	recovery "github.com/BunnyWay/magic-postgres/internal/restore"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/facts"
@@ -412,10 +413,37 @@ func (f *restoreFake) load(d *disk, script string) (string, int) {
 
 var batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) n order`)
 
-// zone answers the list of S3, one file on each page.
+// zone answers file requests and lists one file on each page.
 func (f *restoreFake) zone(r *http.Request) (*http.Response, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/restore.json") {
+		bucket, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		place := strings.TrimSuffix(strings.TrimPrefix(key, objects), "/restore.json")
+		d := f.disks[f.owner[place]]
+		if d == nil || f.broken == "missing receipt" {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
+		a, _ := recovery.ParseApproval(d.approval)
+		digest := approvalDigest(bucket, a)
+		receipt := recovery.Receipt{Version: 1, Place: bucket + "/" + place}
+		if f.done[place] {
+			receipt.Done = &recovery.Done{Approval: digest}
+		} else {
+			receipt.Open = &recovery.Attempt{ID: a.ID, Approval: digest, Request: digest, Kind: recovery.Recovery, Source: receipt.Place}
+			switch f.broken {
+			case "other receipt":
+				a.App = "other"
+				receipt.Open.Approval = approvalDigest(bucket, a)
+			case "failed receipt":
+				receipt.Open.Failed = true
+			case "ends after the read":
+				d.log += message.Restored.Text() + "\n"
+			}
+		}
+		data, _ := json.Marshal(receipt)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	}
 	if strings.HasSuffix(r.URL.Path, listFile) {
 		text := cipherMark + "x"
 		if (f.passphrase == "" || f.passphrase == secretNames[1]) != (f.broken == "other encryption") {
@@ -513,6 +541,10 @@ func TestRestoreFaults(t *testing.T) {
 		"original changes":               {groupCopy, "ORIGINAL CHANGED"},
 		"later rows":                     {groupCopy, "ROWS ARE LOST"},
 		"too fast":                       {groupInterrupted, "ended before the stop"},
+		"ends after the read":            {groupInterrupted, "ended before the stop"},
+		"missing receipt":                {groupInterrupted, "no receipt for the open restore"},
+		"other receipt":                  {groupInterrupted, "receipt does not show an open restore for this approval"},
+		"failed receipt":                 {groupInterrupted, "receipt does not show an open restore for this approval"},
 		"lost order":                     {groupLoad, "ROWS ARE LOST"},
 		"lost unknown order":             {groupLoad, "ROWS ARE LOST: the source had"},
 		"lost bulk row":                  {groupLoad, "ROWS ARE LOST"},
@@ -538,7 +570,7 @@ func TestRestoreFaults(t *testing.T) {
 			t.Parallel()
 			f := newRestoreFake(broken)
 			r := restore(f, x[0])
-			if slices.Contains([]string{"missing source warning", "missing restore warning", "warning without name", "setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart", "wrong reason"}, broken) {
+			if slices.Contains([]string{"missing source warning", "missing restore warning", "warning without name", "setting is lost", "no new backup", "no stop", "stop without an end", "writer ends before the restart", "wrong reason", "missing receipt"}, broken) {
 				r.Time.Ready = short
 			}
 			s, err := r.Run(t.Context(), root(t), config())

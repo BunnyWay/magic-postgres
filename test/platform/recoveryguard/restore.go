@@ -2,6 +2,8 @@ package recoveryguard
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	recovery "github.com/BunnyWay/magic-postgres/internal/restore"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
@@ -832,9 +835,21 @@ func different(before, now map[string]files.Entry) []string {
 	return slices.Sorted(maps.Keys(names))
 }
 
-// interrupt sets the approval, and stops the app after the begin of the restore. So the
-// restore stays open, and nothing runs. finish proves with a second begin that it did not end.
+// approvalDigest follows the version 1 receipt format in internal/restore/approval.go.
+func approvalDigest(bucket string, a recovery.Approval) string {
+	data, _ := json.Marshal([]any{1, recovery.Recovery, bucket, a.Name, a.App, a.ID})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+// interrupt stops the app only after S3 has the open restore. MP406 only announces the plan.
 func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, error) {
+	const ended = "the restore ended before the stop, so this case is not proven. Use more change files"
+	a, err := recovery.ParseApproval(u.approval)
+	if err != nil {
+		return nil, err
+	}
+	place := recovery.Place{Bucket: r.source.Book.Zone.Name, Name: r.place}
+	want := approvalDigest(place.Bucket, a)
 	slow := u.Time.Poll
 	defer func() { u.Time.Poll = slow }()
 	u.Time.Poll = min(slow, time.Second) // Each second counts here.
@@ -843,12 +858,32 @@ func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, er
 		found, err := r.search(ctx, u, code)
 		return found[code], err
 	}
-	if err := u.until(ctx, r.Time.Ready, "begin of the restore", func() error {
+	if err := u.until(ctx, r.Time.Ready, "receipt for the open restore", func() error {
 		begins, err := count(codeRestores)
-		if err == nil && begins == 0 {
-			err = platform.Plain("the log does not show " + codeRestores + " yet")
+		if err != nil {
+			return err
 		}
-		return err
+		if begins == 0 {
+			return platform.Plain("the log does not show " + codeRestores + " yet")
+		}
+		ctx, cancel := context.WithTimeout(ctx, r.Time.Call)
+		defer cancel()
+		data, err := r.store.Read(ctx, strings.TrimPrefix(place.Receipt(), "/"))
+		if err != nil {
+			return err
+		}
+		var receipt recovery.Receipt
+		if json.Unmarshal(data, &receipt) != nil || receipt.Version != 1 || receipt.Place != place.String() {
+			return stop("S3 has an invalid restore receipt or the receipt of another place")
+		}
+		if receipt.Done != nil {
+			return stop(ended)
+		}
+		if o := receipt.Open; o == nil || o.Failed || o.ID == "" || o.Kind != recovery.Recovery ||
+			o.Source != place.String() || o.Approval != want || o.Request != want {
+			return stop("the receipt does not show an open restore for this approval")
+		}
+		return nil
 	}); err != nil {
 		return nil, errors.Join(err, sent)
 	}
@@ -862,7 +897,7 @@ func (r *Restore) interrupt(ctx context.Context, u *unit) (map[string]string, er
 			return err
 		}
 		if done > 0 {
-			return stop("the restore ended before the stop, so this case is not proven. Use more change files")
+			return stop(ended)
 		}
 		stopped, err := count(codeStopped)
 		facts[codeStopped] = strconv.Itoa(stopped) // Only a fact: the last lines of a container can be lost.
