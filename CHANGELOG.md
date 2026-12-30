@@ -4,6 +4,8 @@ Each release has the differences that you can see, and what to do before an upda
 
 ## 19.0-v3
 
+See [its README](https://github.com/BunnyWay/magic-postgres/blob/67ba0a7b76c91f44af98f30e6071f6010b98498e/README.md).
+
 ### Before you update from 19.0-v2
 
 **Look at the value of `BACKUP_PASSPHRASE`.** If it is the name of a secret, for example `SECRET_BACKUP_PASSPHRASE`, `19.0-v2` encrypted the backups with this name.
