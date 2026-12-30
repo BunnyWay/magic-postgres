@@ -35,7 +35,7 @@ func TestList(t *testing.T) {
 		known[r.Key] = true
 	}
 	// Without one of these, a release passes without its proof.
-	for _, key := range []string{"basic/sidecar", "basic/sidecar-public-port", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/no-volume",
+	for _, key := range []string{"basic/sidecar", "basic/sidecar-public-port", "basic/s3-outage", "basic/guard", "basic/native-guard", "basic/unclear-place", "basic/no-volume",
 		"basic/wrong-folder", "basic/wrong-folder-database", "basic/wrong-folder-files",
 		"crash/slow", "crash/slow-later", "crash/fast", "load/load-and-replay", "quick-start/readme", "quick-start/secret-name",
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/10gb", "restore-size/80gb",
@@ -145,6 +145,11 @@ func TestComplete(t *testing.T) {
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
 	must(0, os.Remove(old))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
+	must(0, os.WriteFile(old, evidence, 0o600))
+	old = must(filepath.Glob(filepath.Join(r.Root, "basic-unclear-place", "*", "runs", "unclear", "*", "evidence", "restore.json")))[0]
+	evidence = must(os.ReadFile(old))
+	must(0, os.WriteFile(old, []byte(strings.Replace(string(evidence), `"files_unchanged"`, `"other"`, 1)), 0o600))
+	r.want(must(r.Table(must(List()))), "open", map[string]string{"basic/unclear-place": "missing", "basic/native-guard": passed})
 	must(0, os.WriteFile(old, evidence, 0o600))
 	old = must(filepath.Glob(filepath.Join(r.Root, "certificate-production", "*", "runs", "*", "evidence", "acme.json")))[0]
 	evidence = must(os.ReadFile(old))

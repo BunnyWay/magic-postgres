@@ -56,8 +56,11 @@ var DeletionNotProven = []string{
 }
 
 func notProven(group string) []string {
-	if group == groupDeletion {
+	switch group {
+	case groupDeletion:
 		return DeletionNotProven
+	case groupUnclear:
+		return UnclearNotProven
 	}
 	return RestoreNotProven
 }

@@ -54,13 +54,14 @@ const (
 	groupInterrupted = "interrupted"
 	groupLoad        = "load"
 	groupDeletion    = "deletion"
+	groupUnclear     = "unclear"
 )
 
 // Groups has all groups with the number of their apps.
-var Groups = map[string]int{groupLost: 3, groupCopy: 3, groupInterrupted: 2, groupLoad: 2, groupDeletion: 1}
+var Groups = map[string]int{groupLost: 3, groupCopy: 3, groupInterrupted: 2, groupLoad: 2, groupDeletion: 1, groupUnclear: 1}
 
 // GroupNames has the groups in a fixed order.
-var GroupNames = []string{groupLost, groupCopy, groupInterrupted, groupLoad, groupDeletion}
+var GroupNames = []string{groupLost, groupCopy, groupInterrupted, groupLoad, groupDeletion, groupUnclear}
 
 func groupDirs(root string) (dirs []string) {
 	for _, name := range GroupNames {
@@ -117,7 +118,7 @@ func filesScript(n int) string {
 
 // restoreSearches are more words that the restore cases can look for. "setting" is
 // for a search that does not know a word with a "_".
-var restoreSearches = []string{codeWrong, codeRestored, codeHeld, codeStopped, codeOld, wordOpen, wordOlder,
+var restoreSearches = []string{codeWrong, codeUnclear, codeRestored, codeHeld, codeStopped, codeOld, wordOpen, wordOlder,
 	codeDeleted, codeKept, codeDamaged, wordReason, approvalName, "setting", wordStarts, wordAsked, wordEnded, wordCut}
 
 // The reasons of the image for MP409, and one word of each for the search.
@@ -225,8 +226,11 @@ func (r *Restore) test(ctx context.Context) error {
 	if err := r.source.Version(ctx); err != nil {
 		return err
 	}
-	if r.Group == groupDeletion {
+	switch r.Group {
+	case groupDeletion:
 		return r.deletion(ctx)
+	case groupUnclear:
+		return r.unclear(ctx)
 	}
 	r.plain = r.Group == groupInterrupted
 	r.source.env = map[string]string{} // So the ID of the app is the backup name.
@@ -476,6 +480,14 @@ func (r *Restore) refused(ctx context.Context, u *unit, code string, looks int, 
 	if err != nil {
 		return nil, err
 	}
+	facts, err := r.startRefused(ctx, u, code, looks)
+	if err != nil {
+		return nil, err
+	}
+	return facts, r.checkFiles(ctx, prefix, before, facts)
+}
+
+func (r *Restore) startRefused(ctx context.Context, u *unit, code string, looks int) (map[string]string, error) {
 	facts, err := r.start(ctx, u)
 	if err != nil {
 		return nil, err
@@ -485,12 +497,19 @@ func (r *Restore) refused(ctx context.Context, u *unit, code string, looks int, 
 		return nil, err
 	}
 	maps.Copy(facts, got)
+	return facts, nil
+}
+
+func (r *Restore) checkFiles(ctx context.Context, prefix string, before map[string]files.Entry, facts map[string]string) error {
 	after, err := r.stored(ctx, prefix)
-	if err == nil && !maps.Equal(before, after) {
-		err = stop("S3 CHANGED DURING THE REFUSAL")
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(before, after) {
+		return stop("S3 CHANGED DURING THE REFUSAL")
 	}
 	facts["files_unchanged"] = strconv.Itoa(len(after))
-	return facts, err
+	return nil
 }
 
 func (r *Restore) offered(ctx context.Context, u *unit) (map[string]string, error) {
@@ -851,6 +870,12 @@ func RestorePlan(c Config, groups []string) (string, error) {
 		fmt.Fprintf(&b, "\nGroup %s, in the folder %[1]s of the root folder:\n- zone %s in %s\n", group, d.source.Book.Zone.Name, zone)
 		if group == groupDeletion {
 			fmt.Fprintf(&b, "- app  %s: the backup name of the invented backups, no passphrase, and a program that waits for the database\n", d.source.Book.App.Name)
+			continue
+		}
+		if group == groupUnclear {
+			place := placeName(d.source.Book.Run)
+			fmt.Fprintf(&b, "- file %s, before the app exists\n- app  %s: %v, no passphrase, and the image must refuse with %s\n",
+				unclearFile(place), d.source.Book.App.Name, named(place), codeUnclear)
 			continue
 		}
 		for i, u := range d.units {

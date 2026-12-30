@@ -1,4 +1,4 @@
-{"name": "basic", "gate": 3, "about": "Sidecar, outage of S3, guard of an empty volume, warning about a missing volume, volume in a wrong folder, TLS in the app", "runs": [
+{"name": "basic", "gate": 3, "about": "Sidecar, outage of S3, guard of an empty volume, ambiguous backup location, warning about a missing volume, volume in a wrong folder, TLS in the app", "runs": [
   {"name": "sidecar", "cases": ["MC-SIDECAR"], "minutes": 2, "usd": 2,
    "region_in": ["ledger.config.region"],
    "command": "{bin}/reliability run -track sidecar {common} -minutes 45 -root {runs} {program}",
@@ -29,6 +29,12 @@
    "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
    "file": "*/evidence/nativestart.json",
    "expect": {"result": "pass", "class": "platform", "native_refusal": "MP420", "image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "unclear-place", "cases": ["MC-UNCLEAR-PLACE"], "minutes": 5, "usd": 1,
+   "region_in": ["apps.*.config.region"],
+   "command": "{bin}/nativestart restore -group unclear {common} -minutes 30 -root {runs} {program}",
+   "cleanup": "{bin}/nativestart cleanup -root {runs} {program}",
+   "file": "unclear/*/evidence/restore.json",
+   "expect": {"result": "pass", "class": "platform", "group": "unclear", "passed_steps.*.facts.refused": "MP307", "passed_steps.*.facts.files_unchanged": "8", "image": "{image}", "cleanup": "complete"}, "gone": "cleanup"},
   {"name": "no-volume", "cases": ["MC-NO-VOLUME-WARNING"], "minutes": 4, "usd": 1,
    "region_in": ["ledger.config.region"],
    "command": "{bin}/reliability run -track no-volume {common} -minutes 45 -root {runs} {program}",

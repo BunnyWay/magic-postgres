@@ -9,6 +9,7 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 | [Write load](#write-load) | Passed only with local containers |
 | Old volume, and backups without a passphrase | Passed on Magic Containers |
 | [Deletion of old backups](#deletion-of-old-backups) | **Failed** on Magic Containers with an earlier image: it deleted the first old full backup, and refused the second one with `MP318`. The image is corrected now. No live run has the correction yet. |
+| [Ambiguous backup location](#ambiguous-backup-location) | Local tests only |
 
 The live runs used earlier builds of the image. A new image needs its own runs.
 
@@ -58,7 +59,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 
 ## Restore with an approval
 
-The run does the steps of [docs/restore.md](../../../docs/restore.md). Only the app of the group `deletion` has a command. The source of the other groups has no `BACKUP_NAME`, so its app ID is the name. Five groups run at the same time, each one with its own zone:
+The run does the steps of [docs/restore.md](../../../docs/restore.md). Only the app of the group `deletion` has a command. In `lost`, `copy`, `interrupted` and `load`, the source uses its app ID as the backup name. Six groups run at the same time. Each group uses a separate zone.
 
 | Group | Apps | Cases |
 |---|---|---|
@@ -67,6 +68,7 @@ The run does the steps of [docs/restore.md](../../../docs/restore.md). Only the 
 | `interrupted` | 2 | **Interrupted restore:** a stop after `MP406`, then the same approval on the same volume. **Old volume:** the source starts again while the restore is open, and after it. **No passphrase:** a backup, and a restore from it. |
 | `load` | 2 | **Write load:** writes, a restart during writes, and a restore. No confirmed row is missing. |
 | `deletion` | 1 | **Old backups:** the normal program of the image deletes them. See [below](#deletion-of-old-backups). |
+| `unclear` | 1 | The image refuses an [ambiguous backup location](#ambiguous-backup-location) with `MP307`. |
 
 `lost`, `copy`, and `load` have a passphrase. The other groups have none.
 
@@ -95,7 +97,7 @@ options=(-profile default -registry REGISTRY_ID -region REGION -image "$image" -
 
 "$up/nativestart" restore-plan "${options[@]}"    # starts nothing
 
-# This creates resources that cost money: 5 zones and 11 apps.
+# This command creates 6 zones and 12 apps. These resources cost money.
 "$up/nativestart" restore "${options[@]}" -minutes 45 -root "$up/restore" -cli "$(command -v bunny)" -home "$HOME"
 
 # Only if it died, or ended with an incomplete cleanup. This removes what all dead runs below the folder left.
@@ -157,6 +159,19 @@ The backups must be older than 14 days, but no app is that old. So a local conta
 `-repo` is this repository. The default is the current folder. The logs of the two tests are in `evidence`.
 
 Not proven: the age of the backups, a deletion after 14 real days, an interrupted deletion, and a restore by the image. The command [retention run](../retention/README.md) interrupts the deletion.
+
+## Ambiguous backup location
+
+Use `nativestart restore` with `-group unclear` to run only `basic/unclear-place`. The test simulates an incomplete backup.
+
+1. The tool writes one data file without backup metadata to a new zone. It switches to read-only access and verifies the listing.
+2. Magic Containers starts one app with an empty volume and the same backup name. The app has no `command` or restore approval.
+3. Six consecutive log checks must find `MP307`. Each check fails if it finds `MP202`, `MP201` or `MP406`.
+4. The tool stops the app and compares the entire zone, including other backup locations.
+   Each entry must keep its name, size, modification time and ETag. No entry can appear or disappear.
+
+The live gate requires `MP307` and `files_unchanged` equal to 8. The listing includes one file and seven folder markers.
+The test does not inspect the volume after the refusal or interrupt a real backup.
 
 ## What the interrupted restore needs from the platform
 

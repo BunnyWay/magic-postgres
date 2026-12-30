@@ -28,6 +28,7 @@ func TestCommand(t *testing.T) {
 		{append([]string{"cleanup", "-root", "/nowhere"}, nowhere...), 1, "root folder"},
 		{append([]string{"restore-plan"}, good...), 0, "apps env set RESTORE_APPROVAL ID2/db-RANDOM/APPROVAL --id ID2"},
 		{append([]string{"restore-plan", "-group", "lost"}, good...), 0, "for each of 1 groups"},
+		{append([]string{"restore-plan", "-group", "unclear"}, good...), 0, "must refuse with MP307"},
 		{append([]string{"restore-plan", "-group", "other"}, good...), 1, "-group must be"},
 		{append(append([]string{"restore"}, good...), nowhere...), 1, "root folder"},
 		{append([]string{"plan"}, good...), 0, "logs?search=MP401"},

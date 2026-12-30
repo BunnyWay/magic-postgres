@@ -69,7 +69,11 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 - Automatic takeover and fencing: the stopped source only keeps S3 quiet
 - A volume that lost its data
 - A real outage of Bunny Storage: the run closes the name of S3 only in its own container
-- A place in S3 with files, but without a complete backup (`MP307`). **No live run has this case.** A new live case can use cloud resources only in PL, ES, and IT. The CLI creates a zone of the SSD tier with S3 only in DE. The local test `TestUnclearPlace` in `test/image` has four such states, each with an empty volume and with a database. It compares the log, the volume, and all files of a local S3 service. It does not prove the answers of Bunny Storage, or the start by the platform.
+- An ambiguous backup location (`MP307`). The live case [`basic/unclear-place`](NATIVE.md#ambiguous-backup-location) checks this refusal on an empty volume with one incomplete backup.
+  It stops the app and compares the entire Bunny Storage zone.
+  Until the first live run, [`testdata`](../live/testdata/nativestart-unclear/restore.json) contains simulated evidence.
+  Only `TestUnclearPlace` in `test/image` checks four S3 states on both empty and existing database volumes.
+  It also checks the volume contents after each refusal.
 
 ## Tests
 
