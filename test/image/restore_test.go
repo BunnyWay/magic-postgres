@@ -120,28 +120,71 @@ func TestRestoreLostVolume(t *testing.T) {
 	}
 }
 
-// TestRestoreLinkedWAL loses a volume with the WAL in a directory next to the
-// database. The restore gives all rows, or the rows before a time, and makes
-// pg_wal a normal directory.
+const (
+	release3  = "bunnyway/magic-postgres:19.0-v3@sha256:d5c5aae567d353c637acbfd189c28ea270c84119451b439495ca0bb18b39866f"
+	secondWAL = "/data/wal"
+)
+
+// TestRestoreLinkedWAL loses the database and its WAL. The restore puts pg_wal
+// in the database directory, even when the link leads to a second volume.
 func TestRestoreLinkedWAL(t *testing.T) {
-	good := S3(t)
+	image, _ := build(t)
 	t.Parallel()
+	good, moment := linkedBackup(t, image, "../wal")
+	t.Run("latest state", func(t *testing.T) {
+		t.Parallel()
+		restoreLinkedWAL(t, sameS3(t, good), "3000 1 3000")
+	})
+	t.Run("recovery time", func(t *testing.T) {
+		t.Parallel()
+		restoreLinkedWAL(t, sameS3(t, good), "2000 1 2000", "RESTORE_TO", moment)
+	})
+	t.Run("second volume", func(t *testing.T) {
+		t.Parallel()
+		s, _ := linkedBackup(t, image, secondWAL)
+		d := restoreLinkedWAL(t, s, "3000 1 3000")
+		root(t, d, "test ! -e "+secondWAL+" && test ! -L "+secondWAL)
+	})
+	t.Run("backup from 19.0-v3", func(t *testing.T) {
+		t.Parallel()
+		s, _ := linkedBackup(t, release3, "../wal")
+		restoreLinkedWAL(t, s, "3000 1 3000")
+	})
+}
+
+// linkedBackup writes rows before and after the backup. It then loses the
+// volume. It returns the time after the first 2000 rows.
+func linkedBackup(t *testing.T, image, target string) (*s3.Server, string) {
+	t.Helper()
+	good := S3(t)
 	volume := docker.Volume(t)
-	d := Start(t, Options{Volume: volume})
+	d := Start(t, Options{Image: image, Volume: volume})
 	d.Query("create table marks (n int primary key)")
 	d.Query("insert into marks select generate_series(1, 1000)")
 	d.Stop()
-	image, _ := build(t)
-	docker.Shell(t, image, volume, Root, "cd "+Root+"/19/docker && mv pg_wal ../wal && ln -s ../wal pg_wal")
+	o := restorer(t, good, volume, "BACKUP_INTERVAL", "5s")
+	o.Image = image
+	volumes := map[string]string{volume: Root}
+	if target == secondWAL {
+		o.Second = docker.Volume(t)
+		volumes[o.Second] = "/data"
+	}
+	link := docker.Start(t, docker.Options{
+		Image: image, Volumes: volumes, Entrypoint: "bash",
+		Args: []string{"-ec", "cd " + Root + "/19/docker && mv pg_wal " + target + " && ln -s " + target + " pg_wal"},
+	})
+	if code := link.Wait(30 * time.Second); code != 0 {
+		t.Fatalf("cannot link pg_wal to %s: exit code %d", target, code)
+	}
 
-	d = Start(t, restorer(t, good, volume, "BACKUP_INTERVAL", "5s"))
+	d = Start(t, o)
 	waitFor(t, d, fullDone, 1, time.Minute)
 	// The tool has the end of a backup only in seconds.
 	time.Sleep(time.Second)
 	d.Query("insert into marks select generate_series(1001, 2000)")
 	moment := now(d)
 	d.Query("insert into marks select generate_series(2001, 3000)")
-	if got := root(t, d, "readlink "+Root+"/19/docker/pg_wal"); got != "../wal" {
+	if got := root(t, d, "readlink "+Root+"/19/docker/pg_wal"); got != target {
 		t.Fatalf("pg_wal leads to %q, so this test proves nothing", got)
 	}
 	if strings.Contains(d.Logs(), restoredWAL) {
@@ -149,31 +192,27 @@ func TestRestoreLinkedWAL(t *testing.T) {
 	}
 	lose(t, d)
 
-	for title, c := range map[string]struct {
-		env  []string
-		want string
-	}{
-		"latest state":  {nil, "3000 1 3000"},
-		"recovery time": {[]string{"RESTORE_TO", moment}, "2000 1 2000"},
-	} {
-		t.Run(title, func(t *testing.T) {
-			t.Parallel()
-			d := Start(t, approved(t, restorer(t, sameS3(t, good), docker.Volume(t), append([]string{"BACKUP_INTERVAL", "5s"}, c.env...)...)))
-			waitFor(t, d, fullDone, 1, time.Minute)
-			log := d.Logs()
-			if n := strings.Count(log, restoredWAL); n != 1 {
-				t.Errorf("%s is %d times in the log", restoredWAL, n)
-			}
-			_, after, _ := strings.Cut(log, restoredWAL)
-			_, after, _ = strings.Cut(after, restored)
-			contains(t, after, "INFO MP201")
-			if got := d.Query("select concat_ws(' ', count(*), min(n), max(n)) from marks"); got != c.want {
-				t.Errorf("marks has %s, want %s", got, c.want)
-			}
-			if got := root(t, d, "cd "+Root+"/19; stat -c '%F %U %a' docker/pg_wal; find . -name wal -o -type l"); got != "directory postgres 700" {
-				t.Errorf("pg_wal, the old link target, and links:\n%s", got)
-			}
-			StandardCheck(t, d, nil)
-		})
+	return good, moment
+}
+
+func restoreLinkedWAL(t *testing.T, s *s3.Server, want string, env ...string) *Database {
+	t.Helper()
+	o := restorer(t, s, docker.Volume(t), append([]string{"BACKUP_INTERVAL", "5s"}, env...)...)
+	d := Start(t, approved(t, o))
+	waitFor(t, d, fullDone, 1, time.Minute)
+	log := d.Logs()
+	if n := strings.Count(log, restoredWAL); n != 1 {
+		t.Errorf("%s is %d times in the log", restoredWAL, n)
 	}
+	_, after, _ := strings.Cut(log, restoredWAL)
+	_, after, _ = strings.Cut(after, restored)
+	contains(t, after, "INFO MP201")
+	if got := d.Query("select concat_ws(' ', count(*), min(n), max(n)) from marks"); got != want {
+		t.Errorf("marks has %s, want %s", got, want)
+	}
+	if got := root(t, d, "cd "+Root+"/19; stat -c '%F %U %a' docker/pg_wal; find . -name wal -o -type l"); got != "directory postgres 700" {
+		t.Errorf("pg_wal, the old link target, and links:\n%s", got)
+	}
+	StandardCheck(t, d, nil)
+	return d
 }
