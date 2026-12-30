@@ -245,7 +245,7 @@ func TestPass(t *testing.T) {
 	}
 	if s.Result != "pass" || s.Cleanup != "complete" || s.Image != r.Image || s.CLI != fakeVersion || s.Sum != must(guides.Sum(r.Repo)) || side.Result != "pass" || alone.Result != "pass" ||
 		side.FirstQuery <= 0 || side.FirstBackup < side.FirstQuery || side.OwnComputer != "" || alone.Days != "14" || len(s.Resources) != 4 ||
-		alone.FirstQuery <= 0 || alone.OwnComputer != "pass" || alone.OwnComputerTime < alone.FirstQuery || alone.FirstBackup < alone.OwnComputerTime {
+		alone.FirstQuery <= 0 || alone.OwnComputer != "pass" || alone.TLSWrite != "pass" || alone.OwnComputerTime < alone.FirstQuery || alone.FirstBackup < alone.OwnComputerTime {
 		t.Errorf("got %+v", s)
 	}
 	addresses := map[string]string{}
@@ -261,7 +261,7 @@ func TestPass(t *testing.T) {
 		t.Error("nobody looked at the public address after the deletion")
 	}
 	// The live list reads its stand-in for this evidence, so both must have the same names.
-	for _, name := range []string{"quickstart", "quickstart-standalone"} {
+	for _, name := range []string{"quickstart", "quickstart-standalone", "quickstart-secret-name"} {
 		must(0, json.Unmarshal(must(os.ReadFile("../live/testdata/"+name+"/summary.json")), &Summary{}, json.RejectUnknownMembers(true)))
 	}
 	// Exactly the commands of the text, and only the name of the zone is different.
@@ -308,7 +308,7 @@ func TestSetting(t *testing.T) {
 	t.Cleanup(func() { platform.Regions = old })
 	platform.Regions = []platform.Region{{Apps: "XA", Zone: "XB"}}
 	r := serial(t, "")
-	r.Templates = []string{Standalone}
+	r.Templates = []string{Standalone, SecretName}
 	apps := map[string]bool{}
 	r.Log = watch{r.out, func() {
 		for _, app := range r.account().Apps {
@@ -577,8 +577,41 @@ func paste(t *testing.T, block string) {
 	}
 }
 
+func TestSecretName(t *testing.T) {
+	r := newRig(t, "")
+	r.Templates = []string{SecretName}
+	if _, err := Run(t.Context(), r.Config); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	r.clean()
+	s := r.summary()
+	a := s.Apps[SecretName]
+	if s.Result != "pass" || s.Cleanup != "complete" || a.Result != "pass" || a.Refusal != "MP105" ||
+		len(s.Resources) != 1 || s.Resources[0].Address != "none" || s.Resources[0].State != base.Gone {
+		t.Errorf("got %+v", s)
+	}
+	if err := Cleanup(t.Context(), r.Config); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFailure(t *testing.T) {
 	for _, c := range []struct{ name, mode, template, problem string }{
+		{"wrong image", "wrong digest", Standalone, "does not match the requested digest"},
+		{"no TLS", "no TLS", Standalone, "does not show TLS"},
+		{"create fails", "no table", Standalone, "cannot create a table"},
+		{"wrong insert result", "wrong row", Standalone, "did not return the inserted row"},
+		{"secret name changed", "other password", SecretName, "does not have the secret name"},
+		{"public refusal", "public", SecretName, "no proof that the app has no endpoint"},
+		{"missing refusal", "no MP105", SecretName, "must show REFUSED MP105"},
+		{"no exit", "no exit", SecretName, "must show REFUSED MP105"},
+		{"server starts", "postgres starts", SecretName, "PostgreSQL accepts connections"},
+		{"database starts", "MP201", SecretName, "log shows MP201"},
+		{"database creation", "MP202", SecretName, "log shows MP202"},
+		{"password generation", "MP601", SecretName, "log shows MP601"},
+		{"password in log", "value in log", SecretName, "log shows a password"},
+		{"connection in log", "connection in log", SecretName, "log shows a password"},
+		{"full log", "full log", SecretName, "answer is full"},
 		{"dry run", "fail:apps deploy --dry-run", Sidecar, `"bunny apps deploy --dry-run" ended with the code 1`},
 		{"no end of the dry run", "no-dry-run", Sidecar, `does not show "Dry run complete"`},
 		{"deploy", "fail:apps deploy", Standalone, `"bunny apps deploy" ended with the code 1`},
@@ -608,11 +641,18 @@ func TestFailure(t *testing.T) {
 			} else if c.mode == "slow" {
 				r.Time.Query = 2 * time.Second
 			}
-			if slices.Contains([]string{"backups before", "data lost", "no instance", "no location", "volume without a location"}, c.mode) {
+			if slices.Contains([]string{"no MP105", "no exit", "full log", "backups before", "data lost", "no instance", "no location", "volume without a location"}, c.mode) {
 				r.Time.Ready = 2 * time.Second
 			}
 			if _, err := Run(t.Context(), r.Config); err == nil || !strings.Contains(err.Error(), c.problem) {
 				t.Errorf("got %v\n%s", err, r.out)
+			}
+			if c.template == SecretName {
+				for _, value := range []string{"SECRET_POSTGRES_PASSWORD", "postgres://postgres:unexpected"} {
+					if strings.Contains(r.out.String()+string(must(json.Marshal(r.summary()))), value) {
+						t.Error("the log or evidence shows the password")
+					}
+				}
 			}
 			if s := r.summary(); s.Result != "fail" || s.Cleanup != "complete" || s.Apps[c.template].Result != "fail" {
 				t.Errorf("got %+v", s)

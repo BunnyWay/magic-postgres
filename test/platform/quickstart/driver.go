@@ -123,6 +123,8 @@ type App struct {
 	// The connection from this computer, through the public address. Only the standalone app has it.
 	OwnComputer     string  `json:"own_computer,omitzero"`
 	OwnComputerTime float64 `json:"own_computer_s,omitzero"`
+	TLSWrite        string  `json:"tls_write,omitzero"`
+	Refusal         string  `json:"refusal,omitzero"`
 	// Deletion is the line of the status before each change of a setting.
 	Deletion string `json:"deletion,omitzero"`
 	Days     string `json:"deletion_days,omitzero"`
@@ -179,7 +181,7 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 		return s, err
 	}
 	for _, name := range c.Templates {
-		if startParts[name] == nil {
+		if startParts[name] == nil && name != SecretName {
 			return s, fmt.Errorf("the template %q is unknown", name)
 		}
 	}
@@ -219,6 +221,9 @@ func Run(ctx context.Context, c Config) (s Summary, err error) {
 		// Only below the lock: a cleanup at this time must not find a ledger that is free.
 		if err := errors.Join(r.Save(), r.command(), r.client(ctx)); err != nil {
 			return err
+		}
+		if slices.Contains(c.Templates, SecretName) {
+			r.hide(passwordName)
 		}
 		var problems []error
 		for _, name := range c.Templates {
@@ -323,6 +328,9 @@ func (r *run) permit(_ string, args []string) error {
 		if x.Kind == platform.Zone {
 			ok = ok || closing && is("storage zones delete", x.ID, "--force")
 			continue
+		}
+		if !closing && x.Name == r.book.name(SecretName) {
+			ok = ok || slices.Equal(args, r.session().LogArgs(&x.Resource, refusalLog))
 		}
 		ok = ok || is("apps show --id", x.ID) || is("apps volumes list --id", x.ID) || is("apps endpoints list --id", x.ID) || is("api GET", "/mc/apps/"+x.ID) || closing && is("apps delete --id", x.ID, "--force")
 	}
@@ -535,6 +543,7 @@ func (p *person) try(ctx context.Context, line string, limit time.Duration, hidd
 }
 
 func (p *person) passed(line string) {
+	line = p.redact(line)
 	if !slices.Contains(p.app.Commands, line) {
 		p.app.Commands = append(p.app.Commands, line)
 	}
@@ -575,7 +584,7 @@ func (r *run) begin(ctx context.Context, kind platform.Kind, name string) (*Reso
 }
 
 // created waits for the ID, and for the volume of an app. The platform must show that the app runs in
-// the region of the run, and that its volume is there. It comes after the first good query.
+// the region of the run, and that its volume is there.
 func (r *run) created(ctx context.Context, x *Resource) error {
 	s := r.session()
 	return s.Until(ctx, s.Time.Ready, "sign of "+x.Name, func() (bool, error) {
@@ -602,12 +611,33 @@ func (r *run) created(ctx context.Context, x *Resource) error {
 			return false, err
 		}
 		var app struct {
+			Containers []struct {
+				Name   string `json:"name"`
+				Image  string `json:"image"`
+				Digest string `json:"imageDigest"`
+				Env    []struct {
+					Name  string `json:"name"`
+					Value string `json:"value"`
+				} `json:"environmentVariables"`
+			} `json:"containerTemplates"`
 			Pods []struct {
 				ID string `json:"podId"`
 			} `json:"containerInstances"`
 		}
 		if json.Unmarshal(show.Out, &app) != nil || len(app.Pods) == 0 || app.Pods[0].ID == "" {
 			return false, platform.Plain("the platform shows no instance of the app yet")
+		}
+		if x.Name != r.book.name(Sidecar) {
+			if len(app.Containers) != 1 || app.Containers[0].Name != "db" || app.Containers[0].Image != platform.Shown(r.Image) ||
+				app.Containers[0].Digest != (platform.Spec{Image: r.Image}).Digest() {
+				return false, base.Stop("the database image does not match the requested digest")
+			}
+			if x.Name == r.book.name(SecretName) {
+				env := app.Containers[0].Env
+				if len(env) != 1 || env[0].Name != "POSTGRES_PASSWORD" || env[0].Value != passwordName {
+					return false, base.Stop("the app does not have the secret name as the password")
+				}
+			}
 		}
 		return true, base.Proves(r.Region, show.Out, app.Pods[0].ID)
 	})
@@ -620,6 +650,13 @@ func (r *run) template(ctx context.Context, name string, a *App) error {
 		return err
 	}
 	resource := r.book.name(name)
+	if name == SecretName {
+		x, _, err := p.deploy(ctx, name, resource, "", nil)
+		if err != nil {
+			return err
+		}
+		return p.refused(ctx, x)
+	}
 	if name == Standalone {
 		return p.standalone(ctx, resource)
 	}
@@ -655,15 +692,20 @@ func (p *person) standalone(ctx context.Context, resource string) error {
 	if err != nil {
 		return err
 	}
-	password := secrets["SECRET_POSTGRES_PASSWORD"]
-	err = p.ownComputer(ctx, x, password)
-	p.app.OwnComputer, p.app.OwnComputerTime = "pass", seconds(began)
+	password := secrets[passwordName]
+	n, err := strconv.ParseUint(p.book.Run, 16, 32)
 	if err != nil {
-		p.app.OwnComputer = "fail"
+		return err
+	}
+	row := strconv.FormatUint(1<<32+n, 10)
+	if err := p.ownComputer(ctx, x, password, row, began); err != nil {
+		p.app.OwnComputer, p.app.OwnComputerTime = "fail", seconds(began)
 		return fmt.Errorf("%s, %q: %w", readme, computerPart.section, err)
 	}
-	row, err := p.before(ctx)
-	if err != nil {
+	if err := p.until(ctx, p.Time.Ready, "status without backups", func() (bool, error) {
+		got, err := p.try(ctx, p.text.check[0], p.Time.Call, false)
+		return err == nil && got.code == 0 && backupsOff.MatchString(got.out), err
+	}); err != nil {
 		return err
 	}
 	folder := p.dir
@@ -686,7 +728,11 @@ func (p *person) standalone(ctx context.Context, resource string) error {
 	if err := p.protected(ctx, began); err != nil {
 		return err
 	}
-	if err := p.sql(ctx, "row from before the backups", "select run from before_backups", row); err != nil {
+	line := strings.Replace(p.text.query[0], "select version()", "select run from before_backups", 1)
+	if err := p.until(ctx, p.Time.Ready, "row from before the backups", func() (bool, error) {
+		got, err := p.try(ctx, line, p.Time.Call, false)
+		return err == nil && got.code == 0 && slices.Contains(strings.Fields(got.out), row), err
+	}); err != nil {
 		return err
 	}
 	p.app.Proofs = append(p.app.Proofs, "The status showed first that backups are off. After the steps of the guide, there is a backup, and a row from before is still there.")
@@ -696,37 +742,11 @@ func (p *person) standalone(ctx context.Context, resource string) error {
 // The status of a database without backups.
 var backupsOff = regexp.MustCompile(`(?m)^Protection\s+Backups are off\.`)
 
-// before proves that the database has no backups, and writes a row. An empty new database cannot
-// have this row after the change.
-func (p *person) before(ctx context.Context) (row string, err error) {
-	if err := p.until(ctx, p.Time.Ready, "status without backups", func() (bool, error) {
-		got, err := p.try(ctx, p.text.check[0], p.Time.Call, false)
-		return err == nil && got.code == 0 && backupsOff.MatchString(got.out), err
-	}); err != nil {
-		return "", err
-	}
-	n, err := strconv.ParseUint(p.book.Run, 16, 32)
-	if err != nil {
-		return "", err
-	}
-	row = strconv.FormatUint(1<<32+n, 10)
-	return row, p.sql(ctx, "row before the backups", "create table if not exists before_backups as select "+row+" as run", "")
-}
-
-// sql is not from the text: it is the first query of the README with different SQL.
-func (p *person) sql(ctx context.Context, what, sql, want string) error {
-	line := strings.Replace(p.text.query[0], "select version()", sql, 1)
-	return p.until(ctx, p.Time.Ready, what, func() (bool, error) {
-		got, err := p.try(ctx, line, p.Time.Call, false)
-		return err == nil && got.code == 0 && strings.Contains(got.out, want), err
-	})
-}
-
 var publicAddress = regexp.MustCompile(`\b((?:[0-9]{1,3}\.){3}[0-9]{1,3}):5432\b`)
 
 // ownComputer connects from this computer to the public address, with the address and the
 // password from the app folder, and does the first query of the README there.
-func (p *person) ownComputer(ctx context.Context, x *Resource, password string) error {
+func (p *person) ownComputer(ctx context.Context, x *Resource, password, row string, began time.Time) error {
 	list, connect := p.text.computer[0], p.text.computer[1]
 	if err := p.until(ctx, p.Time.Ready, "public address with the port 5432", func() (bool, error) {
 		got, err := p.try(ctx, list, p.Time.Call, false)
@@ -750,7 +770,11 @@ func (p *person) ownComputer(ctx context.Context, x *Resource, password string) 
 			}
 			text, _, err := t.expect(psqlPrompt)
 			ok = strings.Contains(text, "PostgreSQL "+p.text.Postgres)
-			return err
+			if err != nil || !ok {
+				return err
+			}
+			p.app.OwnComputerTime = seconds(began)
+			return t.writeOverTLS(row)
 		})
 		return ok && err == nil, err
 	}); err != nil {
@@ -758,6 +782,7 @@ func (p *person) ownComputer(ctx context.Context, x *Resource, password string) 
 	}
 	p.passed(connect)
 	p.passed(p.text.First)
+	p.app.OwnComputer, p.app.TLSWrite = "pass", "pass"
 	return nil
 }
 
@@ -842,9 +867,12 @@ func onlyMine(path string) error {
 	return nil
 }
 
-// deploy does the steps to write the files and to deploy, and then the first query. It returns the
-// secrets of .env.
+// deploy writes the files and starts the app. Only the refusal skips the first query.
 func (p *person) deploy(ctx context.Context, name, resource, query string, values map[string]string) (*Resource, map[string]string, error) {
+	refusal := name == SecretName
+	if refusal {
+		name = Standalone
+	}
 	lines := p.text.start[name]
 	deploy := slices.IndexFunc(lines, func(s string) bool {
 		return strings.HasPrefix(s, "bunny apps deploy") && !strings.Contains(s, "--dry-run")
@@ -910,12 +938,20 @@ func (p *person) deploy(ctx context.Context, name, resource, query string, value
 	if err := fresh(p.dir, folder); err != nil {
 		return nil, nil, err
 	}
+	if refusal {
+		if err := omitPassword(env, config); err != nil {
+			return nil, nil, err
+		}
+	}
 	x, err := p.begin(ctx, platform.App, resource)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := p.all(ctx, lines[deploy]); err != nil {
 		return nil, nil, err
+	}
+	if refusal {
+		return x, nil, p.created(ctx, x)
 	}
 	if err := p.until(ctx, p.Time.Query, "good query", func() (bool, error) {
 		got, err := p.try(ctx, query, p.Time.Call, false)
@@ -1160,7 +1196,8 @@ func (l *Ledger) check() error {
 	}
 	seen := map[string]bool{}
 	for _, x := range l.Resources {
-		if x == nil || x.Kind != platform.App && x.Kind != platform.Zone || x.Name != l.name(Sidecar) && x.Name != l.name(Standalone) ||
+		if x == nil || x.Kind != platform.App && x.Kind != platform.Zone ||
+			x.Name != l.name(Sidecar) && x.Name != l.name(Standalone) && !(x.Kind == platform.App && x.Name == l.name(SecretName)) ||
 			seen[string(x.Kind)+x.Name] || x.Began.IsZero() || x.ID != "" && !identity.MatchString(x.ID) ||
 			x.Address != "" && x.Address != "none" && !publicAddress.MatchString(x.Address+":5432") {
 			return errors.New("the ledger has a resource that this run did not make. Nothing is deleted")

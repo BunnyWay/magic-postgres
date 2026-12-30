@@ -17,8 +17,8 @@ import (
 )
 
 const usage = `quickstart run -dir FOLDER -cli /PATH/bunny -home /HOME -profile P -image NAME:TAG@sha256:DIGEST
-               -public-registry ID -region R [-template sidecar|standalone] [-repo .]
-      Creates one zone and one app for each template, and removes them. This costs money.
+               -public-registry ID -region R [-template sidecar|standalone|secret-name] [-repo .]
+      Creates and removes one app per template. Only secret-name needs no zone. This costs money.
 quickstart cleanup -dir FOLDER -cli /PATH/bunny -home /HOME -profile P
       Removes what a dead run left. It creates nothing.
 -public-registry is Docker Hub without a login. R is one region of the setting in test/platform/region.go.

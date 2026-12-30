@@ -1,0 +1,32 @@
+{
+ "result": "pass",
+ "image": "IMAGE",
+ "cli_version": "0.25.1",
+ "readme_cli_version": "0.25.1",
+ "text_sha256": "README_SUM",
+ "revision": "0000000000000000000000000000000000000000",
+ "uncommitted_changes": false,
+ "began": "2026-12-29T21:19:56.572989673Z",
+ "ended": "2026-12-29T21:19:57.750315281Z",
+ "apps": {
+  "secret-name": {
+   "result": "pass",
+   "refusal": "MP105",
+   "commands": [
+    "bunny apps deploy"
+   ],
+   "proofs": [
+    "The image exits with code 1. The log shows no database creation, start or password."
+   ]
+  }
+ },
+ "cleanup": "complete",
+ "resources": [],
+ "not_proven": [
+  "The time of a person who reads the text, and fills in the values of the guide.",
+  "The steps to install the CLI and psql, and to add a registry.",
+  "The sections \"The image\" and \"The volume\" of the guide, and the steps with a copied template.",
+  "A restore of the backup of the standalone app. The row from before is only read in the running database.",
+  "The registry that the CLI selects for the standalone app. Only the sidecar names the public one."
+ ]
+}

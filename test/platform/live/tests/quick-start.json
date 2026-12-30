@@ -4,8 +4,15 @@
    "command": "{bin}/quickstart run -dir {runs}/run {readme}",
    "cleanup": "{bin}/quickstart cleanup -dir {dir} -cli {cli} -home {home} -profile {profile}",
    "file": "run/evidence/summary.json",
-   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.sidecar.result": "pass", "apps.standalone.result": "pass", "apps.standalone.own_computer": "pass"}, "gone": "cleanup",
+   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.sidecar.result": "pass", "apps.standalone.result": "pass", "apps.standalone.own_computer": "pass", "apps.standalone.tls_write": "pass"}, "gone": "cleanup",
    "values": [
      {"name": "sidecar_first_query_s", "path": "apps.sidecar.first_query_s"}, {"name": "sidecar_first_backup_s", "path": "apps.sidecar.first_backup_s"},
-     {"name": "standalone_first_query_s", "path": "apps.standalone.first_query_s"}, {"name": "standalone_own_computer_s", "path": "apps.standalone.own_computer_s"}, {"name": "standalone_first_backup_s", "path": "apps.standalone.first_backup_s"}]}
+     {"name": "standalone_first_query_s", "path": "apps.standalone.first_query_s"}, {"name": "standalone_own_computer_s", "path": "apps.standalone.own_computer_s"}, {"name": "standalone_first_backup_s", "path": "apps.standalone.first_backup_s"}]},
+  {"name": "secret-name", "cases": ["SECRET-NAME-REFUSED"], "minutes": 5, "usd": 1,
+   "about": "The image refuses the secret name as the password on an empty volume",
+   "region_in": ["region"],
+   "command": "{bin}/quickstart run -template secret-name -dir {runs}/run {readme}",
+   "cleanup": "{bin}/quickstart cleanup -dir {dir} -cli {cli} -home {home} -profile {profile}",
+   "file": "run/evidence/summary.json",
+   "expect": {"result": "pass", "text_sha256": "{text}", "uncommitted_changes": "false", "image": "{image}", "cleanup": "complete", "apps.secret-name.result": "pass", "apps.secret-name.refusal": "MP105"}, "gone": "cleanup"}
 ]}
