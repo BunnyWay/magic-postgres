@@ -22,7 +22,32 @@ const (
 fi
 exec magic-postgres postgres`
 	pausedScript = `pid=$(` + fullPID + `); echo "state=$(ps -o state= -p "$pid")"`
+	// interruptedScript gives the labels of all full backups that pgBackRest can resume.
+	interruptedScript = `list=$(` + pgBackRest + ` repo-ls --recurse backup/main); ` +
+		`labels=$(sed -nE 's|^([0-9]{8}-[0-9]{6}F)/backup\.manifest\.copy$|\1|p' <<<"$list" | paste -sd .); echo "interrupted=${labels:-none}"`
 )
+
+// momentScript gives the recovery point. pgBackRest records whole seconds, so the
+// next backup must end in a later second.
+const momentScript = query + ` -c "select 'moment=' || to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"; sleep 1`
+
+var moment = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z\z`)
+
+// FirstResult is the restore of the first full backup. Moment is after this backup and
+// all rows, and before the next backup. So the image must select the full backup.
+// Interrupted is the label at each pause, and Backup the one of the complete backup.
+// pgBackRest keeps the label only if it resumes the backup, so they must be equal.
+type FirstResult struct {
+	Interrupted string `json:"interrupted_backup"`
+	Backup      string `json:"backup"`
+	Moment      string `json:"restore_to"`
+	Recovery
+}
+
+var fullLabel = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}F\z`)
+
+// errStartedAgain is final: without a resumed backup, a restore proves nothing about one.
+var errStartedAgain = base.Stop("pgBackRest did not resume the interrupted full backup, and started a new one")
 
 var noBackup = regexp.MustCompile(`(?m)^Last backup +none$`)
 
@@ -42,6 +67,25 @@ func (d *Driver) paused(ctx context.Context, last bool) (map[string]string, erro
 			return false, base.Stop("the status does not confirm an empty backup list")
 		}
 		return true, nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := d.until(ctx, d.Time.Ready, "label of the interrupted backup", func() error {
+		got, err := db.Values(ctx, "interrupted backup", interruptedScript)
+		if err != nil {
+			return err
+		}
+		label, first := got["interrupted"], d.result.First
+		switch {
+		case label == "none":
+			return platform.Plain("S3 has no interrupted full backup")
+		case !fullLabel.MatchString(label):
+			return base.Stop("S3 does not have exactly one interrupted full backup")
+		case first.Interrupted != "" && first.Interrupted != label:
+			return errStartedAgain
+		}
+		first.Interrupted = label
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -92,6 +136,9 @@ func (d *Driver) archiveBase(ctx context.Context, now Revision, values map[strin
 		full.Timestamp.Start < now.Started/1e6 || !outage.WALFile.MatchString(full.Archive.Start) {
 		return base.Stop("the replacement image has no new full backup")
 	}
+	if full.Label != d.result.First.Interrupted {
+		return errStartedAgain
+	}
 	if next.Error == nil || *next.Error || next.Label != values["backup"] || next.Prior != full.Label {
 		return base.Stop("the next backup does not use the new full backup")
 	}
@@ -99,6 +146,7 @@ func (d *Driver) archiveBase(ctx context.Context, now Revision, values map[strin
 	if err != nil {
 		return err
 	}
+	d.result.First.Backup = full.Label
 	values["archive_base"], values["first_wal"], values["files_in_s3"] = full.Label, full.Archive.Start, files
 	return nil
 }

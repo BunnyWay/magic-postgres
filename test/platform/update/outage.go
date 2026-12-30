@@ -153,6 +153,16 @@ func (d *Driver) protected(ctx context.Context) (map[string]string, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if d.spec.interrupt() {
+		got, err := db.Repeat(ctx, "recovery point", momentScript)
+		if err != nil {
+			return nil, err
+		}
+		if !moment.MatchString(got["moment"]) {
+			return nil, base.Stop("the recovery point has an unknown form")
+		}
+		d.moment, d.result.First.Moment = got["moment"], got["moment"]
+	}
 	wal, err := db.EndFile(ctx)
 	if err != nil {
 		return nil, err

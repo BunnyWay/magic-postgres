@@ -38,6 +38,7 @@ type fakeApp struct {
 	paused         bool
 	allowed        bool
 	waits          bool // The image waits for S3 before it starts Postgres.
+	moment         string
 }
 
 func (a *fakeApp) image(container string) string { return a.Containers[container].Image }
@@ -73,7 +74,7 @@ func (f *fake) start(a *fakeApp) {
 	env := a.Containers[database].Env
 	if place := env["BACKUP_NAME"]; place != "" {
 		source := f.inApp[place]
-		if source == nil || !source.Stopped || env["BACKUP_PASSPHRASE"] != secretPassphrase {
+		if source == nil || !source.Stopped || env["BACKUP_PASSPHRASE"] != source.Containers[database].Env["BACKUP_PASSPHRASE"] {
 			return
 		}
 		if f.Broken("source volume") {
@@ -99,6 +100,13 @@ func (f *fake) start(a *fakeApp) {
 		}
 		if !f.Broken("no restore") {
 			a.say("[magic] INFO MP407: Restore complete.")
+		}
+		label := "20261225-100000F"
+		if env["RESTORE_TO"] != source.moment || source.moment == "" || f.Broken("other restored backup") {
+			label += "_20261225-100100I"
+		}
+		if !f.Broken("no restored backup") {
+			a.say("[magic] - The backup is " + label + ", and the last change file is 000000010000000000000004. The new timeline is 2.")
 		}
 	} else if env["BACKUP_PASSPHRASE"] == secretPassphrase && a.starts == 2 && !f.Broken("missing MP325") {
 		pod := a.Pods
@@ -208,6 +216,23 @@ var wrote = regexp.MustCompile(`md5\('([0-9a-f]{8}):' .*generate_series\(([0-9]+
 func (f *fake) backups(a *fakeApp, script string) (string, int) {
 	out, stopped := "", f.Broken("backups stop")
 	switch is := func(s string) bool { return strings.Contains(script, s) }; {
+	case is(momentScript):
+		if a.asked == 0 { // Later, the next backup is before this moment.
+			a.moment = "2026-12-25T10:00:30.000001Z"
+		}
+		out = "moment=" + map[bool]string{true: "none", false: "2026-12-25T10:00:30.000001Z"}[f.Broken("no moment")] + "\n"
+	case is(interruptedScript):
+		label := "20261225-100000F"
+		switch {
+		// The target starts a new backup, and this one is complete at the end.
+		case f.Broken("started again at the end"), f.Broken("started again on the target") && a.starts == 1:
+			label = "20261225-095900F"
+		case f.Broken("no interrupted backup"):
+			label = "none"
+		case f.Broken("two interrupted backups"):
+			label += ".20261225-100030F"
+		}
+		out = "interrupted=" + label + "\n"
 	case is("touch " + allowBackup):
 		a.allowed = true
 	case is(infoScript):

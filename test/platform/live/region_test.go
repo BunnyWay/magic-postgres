@@ -279,7 +279,7 @@ func TestOldRound(t *testing.T) {
 
 			// A new run with evidence from DE has no region before the person selects one for both.
 			r.Only = []string{"update"}
-			r.refused("from DE, and a new run is only in PL, ES, IT. Start it with -only update/backups and one region")
+			r.refused("from DE, and a new run is only in PL, ES, IT. Start it with -only update/first-rollback and one region")
 			r.Only, r.Regions = []string{"update/backups"}, []platform.Place{"IT"}
 			r.want(r.start(t.Context()), "open", map[string]string{"update/backups": passed})
 			if a := r.last("update/persistence"); a.Region != "IT" {

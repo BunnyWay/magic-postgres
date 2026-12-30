@@ -69,6 +69,9 @@ func (s Spec) rollback() bool { return s.Case != Outages && s.Case != FirstUpdat
 
 func (s Spec) interrupt() bool { return s.Case == FirstUpdate || s.Case == FirstRollback }
 
+// restores tells if the case ends with a restore in a second app.
+func (s Spec) restores() bool { return s.Case == Legacy || s.interrupt() }
+
 func (s Spec) backups() bool { return s.Case != Plain }
 
 // Image is one image with its own proofs.
@@ -227,10 +230,11 @@ func (s Spec) settings(l *base.Ledger[Config], i Image, endpoint string) ([]byte
 	if l.Zone != nil {
 		zone = l.Zone.Name
 	}
-	return s.appSettings(l.App.Name, i, endpoint, zone, "")
+	return s.appSettings(l.App.Name, i, endpoint, zone, "", "")
 }
 
-func (s Spec) appSettings(app string, i Image, endpoint, zone, place string) ([]byte, error) {
+// place and moment are only for a restore. Without a moment, it restores the latest data.
+func (s Spec) appSettings(app string, i Image, endpoint, zone, place, moment string) ([]byte, error) {
 	type object = map[string]any
 	env := object{"POSTGRES_PASSWORD": secretPassword, "BACKUPS": "off"}
 	containers := object{database: object{"image": i.Name, "registry": s.Registry, "endpoints": []string{}, "env": env,
@@ -241,6 +245,9 @@ func (s Spec) appSettings(app string, i Image, endpoint, zone, place string) ([]
 		env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_SECRET_KEY"] = endpoint, zone, secretKey
 		if place != "" {
 			env["BACKUP_NAME"] = place
+			if moment != "" {
+				env["RESTORE_TO"] = moment
+			}
 			return base.Settings(app, s.Region, containers)
 		}
 		containers[client] = object{"image": s.Initial.Name, "registry": s.Registry, "endpoints": []string{},
@@ -266,6 +273,8 @@ func (d *Driver) containers() []platform.TargetContainer {
 	return list
 }
 
+const restoreFirst = "Stop the source. Restore the first full backup with approval on a new volume in a second app."
+
 // Plan returns the dry run as text. It starts nothing, and writes nothing.
 func (s Spec) Plan(now time.Time) (string, error) {
 	if err := s.Check(base.ClassPlatform, now); err != nil {
@@ -277,8 +286,13 @@ func (s Spec) Plan(now time.Time) (string, error) {
 		return "", err
 	}
 	last := s.Rollback
-	if s.Case == Legacy {
+	switch s.Case {
+	case Legacy:
 		last = "Stop the source. Restore with approval on a new volume in a second app."
+	case FirstUpdate:
+		last = restoreFirst
+	case FirstRollback:
+		last += "\n4. " + restoreFirst
 	}
 	return fmt.Sprintf("Dry run of the case "+s.Case+". Nothing starts, and nothing is saved. RUN is a random text.\n\n1. %s\n2. %s\n3. %s\n\n"+
 		"Limits: %d minutes, then the cleanup. %.2f USD for this run.\n\nbunny.jsonc:\n%s\n\nNot proven by a pass:\n- %s\n",

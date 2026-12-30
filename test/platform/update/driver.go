@@ -34,9 +34,10 @@ func (s Spec) notProven() []string {
 	if s.Case == Legacy {
 		return append(list, "A rollback, an outage of S3, or a crash.")
 	}
-	list = append(list, "A restore from these backups, and a rollback after a restore.")
-	if !s.interrupt() {
-		list = append(list, "An update during a backup.")
+	if s.interrupt() {
+		list = append(list, "A restore of the latest data or of the next incremental backup, and a rollback after a restore.")
+	} else {
+		list = append(list, "A restore from these backups, and a rollback after a restore.", "An update during a backup.")
 	}
 	switch s.Case {
 	case FirstUpdate:
@@ -66,8 +67,11 @@ type Driver struct {
 	result *Summary
 	// endpoint and key are for the zone of the run.
 	endpoint, key string
-	approval      string // Only the second app can receive its own approval.
-	starts        int    // How many times the database started until now.
+	passphrase    string    // The one of the backups. Legacy has none.
+	approval      string    // Only the second app can receive its own approval.
+	moment        string    // The recovery point, only for the first full backup.
+	recovery      *Recovery // From the begin of the restore, only in the source.
+	starts        int       // How many times the database started until now.
 	// unknownCLI is true from the begin of a run until the CLI has the known version after the
 	// test. Until then, the cleanup sends no command to the cloud.
 	unknownCLI bool
@@ -101,6 +105,7 @@ type Summary struct {
 	Target    string               `json:"target"`
 	Rollback  string               `json:"rollback"`
 	Legacy    *LegacyResult        `json:"legacy,omitempty"`
+	First     *FirstResult         `json:"first_backup,omitempty"`
 	ClientTLS map[string]bool      `json:"client_tls,omitempty"`
 	Passed    []base.Step          `json:"passed_steps"`
 	Changes   []Change             `json:"changes"`
@@ -150,17 +155,13 @@ func (d *Driver) Run(ctx context.Context, root string, spec Spec) (s Summary, er
 	}, func(end base.End) any {
 		s.Result, s.Cleanup, s.Problems, s.Ended = end.Result, end.Cleanup, end.Problems, end.At
 		s.Passed, s.Ledger = d.Passed, d.Book
-		if s.Legacy != nil && s.Legacy.Restore != nil && !s.Legacy.Restore.Closed {
+		if d.recovery != nil && d.recovery.Restore != nil && !d.recovery.Restore.Closed {
 			s.Cleanup = "incomplete"
 		}
 		return s
 	})
 	if s.Cleanup == "incomplete" {
-		if spec.Case == Legacy {
-			err = errors.Join(err, platform.Plain("the cleanup has no proof. Use nativestart cleanup -root "+root))
-		} else {
-			err = errors.Join(err, platform.Plain("the cleanup has no proof. Use reliability cleanup -dir "+d.dir))
-		}
+		err = errors.Join(err, platform.Plain("the cleanup has no proof. Use nativestart cleanup -root "+root))
 	}
 	if err != nil {
 		s.Result = "fail"
@@ -272,6 +273,10 @@ func (d *Driver) test(ctx context.Context) error {
 		}}
 	}
 
+	restoreFull := step{"Stop the source and restore the first full backup with approval", func() error {
+		return d.restore(ctx, now, &d.result.First.Recovery)
+	}}
+
 	var outage *closing
 	var last string // The last change file of the outage.
 	closeS3 := func(name string) step {
@@ -303,12 +308,14 @@ func (d *Driver) test(ctx context.Context) error {
 	case Legacy:
 		d.result.Legacy = &LegacyResult{}
 		steps = []step{zone, deploy, fill, protected("initial image"), update, more("with the target"), protected("target"),
-			{"Stop the source and restore both sets of rows with approval", func() error { return d.restore(ctx, now) }}}
+			{"Stop the source and restore both sets of rows with approval", func() error { return d.restore(ctx, now, &d.result.Legacy.Recovery) }}}
 	case FirstUpdate:
-		steps = []step{zone, deploy, fill, paused(true), update, more("with the target"), protected("target")}
+		d.result.First = &FirstResult{}
+		steps = []step{zone, deploy, fill, paused(true), update, more("with the target"), protected("target"), restoreFull}
 	case FirstRollback:
+		d.result.First = &FirstResult{}
 		steps = []step{zone, deploy, fill, paused(false), update, more("with the target"),
-			paused(true), rollback, more("after the rollback"), protected("initial image after the rollback")}
+			paused(true), rollback, more("after the rollback"), protected("initial image after the rollback"), restoreFull}
 	case Outages:
 		steps = []step{zone, deploy, fill, protected("initial image"),
 			closeS3("initial image"), more("during the outage"),
@@ -438,14 +445,14 @@ func (d *Driver) permitted(dir string, args []string) bool {
 	if dir != base.EmptyDir || app.State != base.Owned {
 		return false
 	}
-	if d.spec.Case == Legacy {
-		if zone != nil && d.image == d.spec.Target && is(base.EmptyDir, "apps undeploy --id", app.ID, "--force") {
+	if d.spec.restores() {
+		if zone != nil && d.recovery != nil && is(base.EmptyDir, "apps undeploy --id", app.ID, "--force") {
 			return true
 		}
 		if zone == nil && d.approval != "" && slices.Equal(args, d.approvalArgs()) {
 			return true
 		}
-		for _, word := range legacySearches {
+		for _, word := range restoreSearches {
 			if slices.Equal(args, d.logArgs(word)) {
 				return true
 			}
@@ -494,10 +501,10 @@ func (d *Driver) deploy(ctx context.Context) error {
 	if d.spec.backups() {
 		names = append(names, secretKey)
 		if d.spec.Case != Legacy {
-			names = append(names, secretPassphrase)
+			names, d.passphrase = append(names, secretPassphrase), base.RandomHex(24)
 		}
 	}
-	if err := d.Private(base.AppDir, settings, names, map[string]string{secretKey: d.key}); err != nil {
+	if err := d.Private(base.AppDir, settings, names, map[string]string{secretKey: d.key, secretPassphrase: d.passphrase}); err != nil {
 		return err
 	}
 	// Create of the base looks one more time before the first proof. The proof of the exact app is enough.

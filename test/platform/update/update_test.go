@@ -182,6 +182,11 @@ func updateAndRollback(t *testing.T, c Spec) {
 	}
 	if c.interrupt() {
 		checkFirstBackup(t, s)
+		for _, a := range f.inApp {
+			if a.Containers[database].Env["BACKUP_NAME"] != "" && a.image(database) != s.First.Restore.Config.Image {
+				t.Errorf("%s restored the backup, and not the image in the result", a.image(database))
+			}
+		}
 		return
 	}
 	if len(s.Changes) != 2 || len(s.Passed) != steps {
@@ -249,9 +254,14 @@ func checkFirstBackup(t *testing.T, s Summary) {
 	if paused != changes || last.After.Digest != (Image{Name: want}).digest() || last.After.Rows != rowsEach*changes {
 		t.Errorf("%d paused backups, last change %+v", paused, last)
 	}
-	got := s.Passed[len(s.Passed)-1].Facts
+	got := s.Passed[len(s.Passed)-2].Facts
 	if got["archive_base"] == "" || got["archive_base"] != got["backup_before"] || got["files_in_s3"] == "" {
 		t.Errorf("archive after the change: %v", got)
+	}
+	r := s.First
+	if r == nil || r.Restore == nil || !r.Restore.Closed || r.Restore.Config.Image != want || r.Restore.App.Volume == s.Ledger.App.Volume ||
+		r.Backup != got["archive_base"] || r.Interrupted != r.Backup || !moment.MatchString(r.Moment) || r.Rows != rowsEach*(changes+1) {
+		t.Errorf("restore of the first full backup: %+v", r)
 	}
 }
 
@@ -318,12 +328,19 @@ func faults(t *testing.T, c Spec) {
 		{"wrong approval", 2, "different app"},
 		{"lost on restore", 2, "ROWS ARE LOST"},
 		{"no restore", 2, "no MP407"},
+		{"no moment", 2, "recovery point"},
+		{"no restored backup", 2, "does not name the restored backup"},
+		{"other restored backup", 2, "did not restore the first full backup"},
 		{"no TLS state", 1, "no TLS state"},
 		{"wrong start", 2, "no TLS state"},
 		{"unexpected TLS", 2, "private client uses TLS"},
 		{"unexpected TLS", 3, "private client uses TLS"},
 		{"not paused", 1, "not paused"},
 		{"already complete", 1, "empty backup list"},
+		{"started again at the end", 1, "started a new one"},
+		{"started again on the target", 1, "started a new one"},
+		{"no interrupted backup", 1, "no interrupted full backup"},
+		{"two interrupted backups", 1, "exactly one interrupted full backup"},
 		{"no new backup", 2, "first backup"},
 		{"missing full", 2, "two completed backups"},
 		{"failed full", 2, "no new full backup"},
@@ -435,8 +452,8 @@ func commonFaults(t *testing.T, c Spec) {
 			t.Fatal("a test of the tool must plant exactly the faults that the account cannot plant")
 		case x.Own:
 			t.Skip("a different test of this tool has it")
-		case x.Name == "volume stays attached" && c.Case != Legacy:
-			t.Skip("only legacy stops the app before a restore")
+		case x.Name == "volume stays attached" && !c.restores():
+			t.Skip("this case does not stop the app before a restore")
 		case x.Zone && !c.backups():
 			t.Skip("this case has no zone")
 		}
@@ -497,11 +514,14 @@ func commonFaults(t *testing.T, c Spec) {
 var onlyIn = func() map[string][]string {
 	m := map[string][]string{"same content": {Plain, Backups, Crashes}, "no new start": {Crashes}, "lost in the crash": {Outages, Crashes}, "lost confirmed row": {Outages, Crashes}, "other row for a lost one": {Outages, Crashes}, "no crash": {Outages, Crashes},
 		"no wait": {Outages}, "open again": {Outages}, "file missing": {Outages, FirstUpdate, FirstRollback},
-		"wrong start": {Backups}, "no TLS state": {Backups}, "unexpected TLS": {Backups}}
-	for _, name := range []string{"source volume", "wrong restore database", "different chain", "early restore", "no refusal", "old MP325", "plain repository", "broken chain", "missing MP325", "wrong approval", "lost on restore", "no restore"} {
+		"wrong start": {Backups}, "started again on the target": {FirstRollback}, "no TLS state": {Backups}, "unexpected TLS": {Backups}}
+	for _, name := range []string{"different chain", "old MP325", "plain repository", "broken chain", "missing MP325"} {
 		m[name] = []string{Legacy}
 	}
-	for _, name := range []string{"not paused", "already complete", "no new backup", "missing full", "failed full", "stale full", "not full", "other base"} {
+	for _, name := range []string{"source volume", "wrong restore database", "early restore", "no refusal", "wrong approval", "lost on restore", "no restore"} {
+		m[name] = []string{Legacy, FirstUpdate, FirstRollback}
+	}
+	for _, name := range []string{"not paused", "already complete", "no new backup", "missing full", "failed full", "stale full", "not full", "other base", "no moment", "no restored backup", "other restored backup", "started again at the end", "no interrupted backup", "two interrupted backups"} {
 		m[name] = []string{FirstUpdate, FirstRollback}
 	}
 	for _, name := range []string{"backups stop", "backup fails", "old backup", "at risk", "gap", "silent app", "no app after the change"} {
@@ -541,6 +561,35 @@ func TestNotProvenCleanup(t *testing.T) {
 			safe(t, f, d)
 		})
 	}
+}
+
+// TestRestoreAppStays has a restore app that stays, but the source is gone. The result
+// must show the incomplete cleanup and the command for both apps.
+func TestRestoreAppStays(t *testing.T) {
+	cases(t, func(t *testing.T, c Spec) {
+		if !c.restores() {
+			t.Skip("this case has no restore app")
+		}
+		f := newFake()
+		d := driver(f)
+		d.Time.Gone = time.Second
+		f.Hook = func(call string) {
+			if strings.HasPrefix(call, "apps delete ") {
+				f.Fault = "app stays"
+				if strings.Contains(call, "--id "+d.Book.App.ID+" ") {
+					f.Fault = ""
+				}
+			}
+		}
+		s, err := d.Run(t.Context(), root(t), c)
+		if err == nil || s.Result != "fail" || s.Cleanup != "incomplete" || !strings.Contains(err.Error(), "nativestart cleanup") {
+			t.Errorf("%s, cleanup %s: %v", s.Result, s.Cleanup, err)
+		}
+		if !s.Ledger.Closed || d.recovery.Restore.Closed {
+			t.Error("the source must be gone, and the restore app must stay")
+		}
+		safe(t, f, d)
+	})
 }
 
 // TestLogsNeverDecide has logs that nobody can use. The run still passes, and says so.
