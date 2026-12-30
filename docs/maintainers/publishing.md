@@ -76,7 +76,7 @@ It pushes nothing, and changes nothing.
    ```
 
    **Do not use `make test` here.** Go can then show old results from its cache, and write no [package list](#the-packages-of-the-full-suite). `gates.sh` runs each test again, with `-count=1`.
-2. Use an account in `SUITE_AUTHORS` in [the release scripts](../../.github/scripts/lib.sh) on `main`.
+2. Use an account in the repository variable `SUITE_AUTHORS`.
    The list pairs each GitHub login with its account ID. Both must match.
    Write the result on the exact commit. For a failure, use `state=failure` and change the description.
 
@@ -88,6 +88,7 @@ It pushes nothing, and changes nothing.
 3. Check the result from a checkout of `main`. Exit code 0 permits the next step.
 
    ```sh
+   export SUITE_AUTHORS=$(gh variable get SUITE_AUTHORS)
    COMMIT=FULL_SHA bash -c 'source .github/scripts/lib.sh && need_full_suite'
    ```
 
@@ -375,6 +376,21 @@ A repository administrator does these steps.
    gh secret set DOCKERHUB_USERNAME --env docker-hub
    gh secret set DOCKERHUB_TOKEN --env docker-hub
    ```
+
+   **Before publication**, the owner verifies each login and numeric ID with `gh api users/LOGIN`.
+   Set the repository variable `SUITE_AUTHORS` to a JSON list of these pairs, such as `[["suite-example",1234]]`.
+   This variable has no credentials. Keep the list out of source code.
+   The owner approves the exact list in the protected environment. Restrict changes to that environment to the owner.
+   Read the list back and check it before you approve it.
+
+   ```sh
+   authors=$(gh variable get SUITE_AUTHORS) && printf '%s\n' "$authors"
+   # Only after the owner checks the list
+   printf '%s' "$authors" | sha256sum | cut -d' ' -f1 | gh secret set SUITE_APPROVAL --env docker-hub
+   ```
+
+   Each change requires fresh approval. Both publication steps refuse a missing or different approval.
+   Stop pending publication runs before you change the list.
 
 3. **Default token of the workflows:** it can only read, and workflows cannot approve pull requests.
 

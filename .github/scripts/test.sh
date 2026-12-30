@@ -137,8 +137,8 @@ compare() { # status, ahead, behind, merge base, newest commit of the branch
 }
 ahead=$(compare ahead 2 0 "$sha")
 status() { # ID, state, context, commit, author ID
-  printf '{"id":%s,"state":"%s","context":"%s","creator":{"login":"bogdan-at-bunny","id":%s},"url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
-    "$1" "$2" "${3:-full-suite}" "${5:-185778277}" "${4:-$sha}"
+  printf '{"id":%s,"state":"%s","context":"%s","creator":{"login":"suite-example","id":%s},"url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
+    "$1" "$2" "${3:-full-suite}" "${5:-1234}" "${4:-$sha}"
 }
 green=$(status 5 success)
 echo "[$(status 6 failure),$green]" >"$work/red"
@@ -215,7 +215,10 @@ source_files "$work/source"
 source_for() { source_files "$work/source-$1" "$1" && printf 'SOURCE=%s' "$work/source-$1"; } # tag of a release
 
 # The good state. Each case changes one thing.
+authors='[["suite-example",1234]]'
+approval=$(printf '%s' "$authors" | sha256sum)
 good=(
+  "SUITE_AUTHORS=$authors" "SUITE_APPROVAL=${approval%% *}"
   "PATH=$work/bin:$PATH" "CALLS=$work/calls" "HOME=$work" "TMPDIR=$work"
   GITHUB_REPOSITORY=BunnyWay/magic-postgres GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
   "GITHUB_SHA=$scripts_sha" GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1 GH_TOKEN=github-for-tests
@@ -577,9 +580,13 @@ live_state() { # script
 
   SUITE_NOW="[$(status 7 failure other/check),$green,$(status 4 failure)]" accepts "$script: green after a failure" "$script"
   SUITE_NOW='[]' refuses "$script: no status" "$none" "$script"
+  if [[ $script == authorize ]]; then
+    each_form authorize "account list" "account list is invalid" SUITE_AUTHORS = "" "{}" null '[]' "$authors$authors" \
+      '[["suite-example",1234],null]' '[["suite-example",1234],["other",1234]]' '[["suite-example","1234"]]'
+  fi
   local untrusted="author of the full suite is not trusted"
   SUITE_NOW="[$(status 6 success '' '' 42),$green]" refuses "$script: new author after green" "$untrusted" "$script"
-  SUITE_NOW="[${green/bogdan-at-bunny/other}]" refuses "$script: other login" "$untrusted" "$script"
+  SUITE_NOW="[${green/suite-example/other}]" refuses "$script: other login" "$untrusted" "$script"
   SUITE_NOW="[${green/creator/other}]" refuses "$script: no author" "about the full suite is not clear" "$script"
   SUITE_NOW="[$(status 5 success '' "$other")]" refuses "$script: wrong commit" "status is for a different commit" "$script"
   # Only the exact name counts.
@@ -622,6 +629,10 @@ release_history() { # script, changes for a tag of the second release
 
 remote=docker.io/bunnyway/magic-postgres
 
+if [[ $group == publish || $group == release-tag ]]; then
+  refuses "missing approval" "account list needs approval" "$group" SUITE_APPROVAL=
+  refuses "changed accounts" "account list needs approval" "$group" 'SUITE_AUTHORS=[["suite-example",1234],["other",5678]]'
+fi
 case $group in
   authorize)
     starts authorize
@@ -974,8 +985,10 @@ $always -H @- $hub/namespaces/bunnyway/repositories/magic-postgres" ]] || { fail
 docker-hub-check.yml: docker-hub: .github/scripts/hub-check.sh
 release.yml: docker-hub: .github/scripts/release-tag.sh
 release.yml: docker-hub: .github/scripts/release-page.sh" ]] || fail "a different step can read a secret"
-    if grep -nHE 'secrets|DOCKERHUB' ./*.yml | grep -vE ':[0-9]+:#|:          (DOCKERHUB_(USERNAME|TOKEN)): \$\{\{ secrets\.\1 \}\}$'; then fail "a secret has a different name or a different place"; fi
-    [[ $(cat ./*.yml | grep -c 'secrets\.') == 8 && $(cat ./*.yml | grep -c 'environment:') == 4 ]] || fail "not exactly four steps with the two secrets"
+    if grep -nHE 'secrets|DOCKERHUB' ./*.yml | grep -vE ':[0-9]+:#|:          (DOCKERHUB_(USERNAME|TOKEN)|SUITE_APPROVAL): \$\{\{ secrets\.\1 \}\}$'; then fail "a secret has a different name or a different place"; fi
+    [[ $(cat ./*.yml | grep -c 'secrets\.') == 10 && $(cat ./*.yml | grep -c 'environment:') == 4 ]] || fail "unexpected deployment secrets"
+    [[ $(grep -hFc 'SUITE_APPROVAL: ${{ secrets.SUITE_APPROVAL }}' candidate.yml release.yml) == $'1\n1' ]] || fail "missing account approval"
+    [[ $(grep -hFc 'SUITE_AUTHORS: ${{ vars.SUITE_AUTHORS }}' candidate.yml release.yml) == $'2\n3' ]] || fail "missing suite accounts"
     forbid "a workflow uses the packages of GitHub" 'packages:|ghcr'
     [[ $(awk '
       /^  [a-zA-Z0-9_-]+:/ {job = $1}

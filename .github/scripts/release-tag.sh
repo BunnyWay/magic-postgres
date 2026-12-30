@@ -13,6 +13,7 @@ write_tag() { # tag
 }
 
 need_release_input
+need_approved_authors
 login
 # The last checks before the tags. Keep nothing between these lines.
 need_release

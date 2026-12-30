@@ -11,6 +11,7 @@ need_candidate_input
 candidate=$LOCAL:$COMMIT
 need_image "$candidate"
 
+need_approved_authors
 login
 # A new attempt refuses the tag of an earlier push, so no push can move a tag.
 need_next_tag

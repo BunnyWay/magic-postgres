@@ -52,6 +52,7 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/authorize.sh
         env:
+          SUITE_AUTHORS: ${{ vars.SUITE_AUTHORS }}
           PUBLISH: ${{ inputs.publish }}
           TAG: ${{ inputs.tag }}
           BRANCH: ${{ inputs.branch }}
@@ -115,6 +116,8 @@ jobs:
       - id: publish
         run: bash .github/scripts/publish.sh
         env:
+          SUITE_AUTHORS: ${{ vars.SUITE_AUTHORS }}
+          SUITE_APPROVAL: ${{ secrets.SUITE_APPROVAL }}
           TAG: ${{ inputs.tag }}
           IMAGE_ID: ${{ steps.build.outputs.image-id }}
           GH_TOKEN: ${{ github.token }}
