@@ -1,11 +1,210 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "image": "IMAGE",
- "group": "interrupted", "source_warning": "MP324", "missing_secret": "SECRET_BACKUP_PASSPHRASE", "restore_warning": "MP324",
- "encrypted": "false",
- "times": {
-  "poll_seconds": "5.0"
- }
+  "result": "pass",
+  "class": "platform",
+  "group": "interrupted",
+  "image": "IMAGE",
+  "encrypted": false,
+  "source_warning": "MP324",
+  "missing_secret": "SECRET_BACKUP_PASSPHRASE",
+  "restore_warning": "MP324",
+  "times": {
+    "poll_seconds": "5.0"
+  },
+  "automatic_takeover": "not-tested",
+  "fencing": "not-claimed",
+  "passed_steps": [
+    {
+      "name": "Create one zone without a pull zone",
+      "ended_at": "2026-12-30T03:02:18.078653713Z",
+      "seconds": 5.452968172
+    },
+    {
+      "name": "Start the source without a backup name, and wait for its first backup",
+      "ended_at": "2026-12-30T03:02:51.918134433Z",
+      "seconds": 33.839467976
+    },
+    {
+      "name": "Write rows, indexes, extensions, and a job, and then make a backup",
+      "ended_at": "2026-12-30T03:03:21.184348745Z",
+      "seconds": 29.266184987,
+      "facts": {
+        "backup": "20261230-030237F_20261230-030310I"
+      }
+    },
+    {
+      "name": "Write rows after the backup, before and after a moment",
+      "ended_at": "2026-12-30T03:03:50.122122117Z",
+      "seconds": 28.937748479,
+      "facts": {
+        "extensions": "5",
+        "indexes": "177",
+        "moment": "2026-12-30T03:03:28Z",
+        "rows": "1500",
+        "started": "1798599756041601"
+      }
+    },
+    {
+      "name": "Write many change files",
+      "ended_at": "2026-12-30T03:06:02.558433301Z",
+      "seconds": 132.435695197,
+      "facts": {
+        "files": "900"
+      }
+    },
+    {
+      "name": "Stop the source",
+      "ended_at": "2026-12-30T03:06:54.02127366Z",
+      "seconds": 51.46280418,
+      "facts": {
+        "encrypted": "false",
+        "files": "962"
+      }
+    },
+    {
+      "name": "Interrupted restore: the empty volume refuses, and shows the approval",
+      "ended_at": "2026-12-30T03:07:21.295438179Z",
+      "seconds": 27.274148884,
+      "facts": {
+        "approval": "for this app and this backup name",
+        "deploy_answer": "success",
+        "files_unchanged": "962",
+        "instances": "1",
+        "lines": "1",
+        "other_refusals": "none",
+        "quiet_looks": "2",
+        "refused": "MP420",
+        "seconds_to_first_line": "15",
+        "status": "active"
+      }
+    },
+    {
+      "name": "Interrupted restore: stop the container during the restore",
+      "ended_at": "2026-12-30T03:08:54.025285504Z",
+      "seconds": 92.729830746,
+      "facts": {
+        "MP412": "1"
+      }
+    },
+    {
+      "name": "Old volume: it refuses while the restore is open",
+      "ended_at": "2026-12-30T03:10:10.627424682Z",
+      "seconds": 76.602120664,
+      "facts": {
+        "files_unchanged": "963",
+        "instances": "1",
+        "lines": "1",
+        "other_refusals": "none",
+        "quiet_looks": "6",
+        "reason": "an earlier restore did not end: a restore to a different volume",
+        "refused": "MP409",
+        "seconds_to_first_line": "8",
+        "status": "active"
+      }
+    },
+    {
+      "name": "Interrupted restore: the same approval continues on the same volume",
+      "ended_at": "2026-12-30T03:14:18.346113723Z",
+      "seconds": 247.718666246,
+      "facts": {
+        "MP406": "2",
+        "MP407": "1",
+        "extensions": "5",
+        "first_query": "2026-12-30T03:14:03.5269845Z",
+        "indexes": "177",
+        "jobs": "on",
+        "rows": "1500",
+        "started": "1798600439586243"
+      }
+    },
+    {
+      "name": "Interrupted restore: a new full backup follows",
+      "ended_at": "2026-12-30T03:14:20.075160047Z",
+      "seconds": 1.7290289159999999,
+      "facts": {
+        "backup": "20261230-031401F"
+      }
+    },
+    {
+      "name": "Stop the restored app",
+      "ended_at": "2026-12-30T03:15:04.489473034Z",
+      "seconds": 44.414293047
+    },
+    {
+      "name": "Old volume: it refuses after the restore",
+      "ended_at": "2026-12-30T03:16:24.894172185Z",
+      "seconds": 80.404655746,
+      "facts": {
+        "files_unchanged": "984",
+        "instances": "1",
+        "lines": "1",
+        "other_refusals": "none",
+        "quiet_looks": "6",
+        "reason": "this volume is older than the last restore",
+        "refused": "MP409",
+        "seconds_to_first_line": "15",
+        "status": "progressing"
+      }
+    }
+  ],
+  "not_proven": [
+    "The state of the old volume after its refusal. Its app ends again and again, so only the log and S3 show it.",
+    "A sudden loss of the source. It stops cleanly, so all its changes are in S3.",
+    "A new volume in the same app. Each empty volume is in a new app, so the used approval is also from a different app. Only a local test has the same app: TestApproval in test/image.",
+    "Fencing. The run itself makes sure that only one volume restores.",
+    "The exact time to the first query. The number is an upper limit, because the run looks only each poll_seconds.",
+    "Large data. The database has some MB, and about 150 MB in the group load.",
+    "The steps in the dashboard. The run uses the CLI."
+  ],
+  "cleanup": "complete",
+  "apps": [
+    {
+      "class": "platform",
+      "config": {
+        "track": "s3-outage",
+        "profile": "default",
+        "image": "IMAGE",
+        "registry": "REGISTRY",
+        "region": "ES",
+        "minutes": 45,
+        "allowance_usd": 1
+      },
+      "began": "2026-12-30T03:02:12.187628351Z",
+      "app": {
+        "kind": "app",
+        "state": "gone",
+        "began": "2026-12-30T03:02:18.527803814Z"
+      },
+      "zone": {
+        "kind": "zone",
+        "region": "DE",
+        "state": "gone",
+        "began": "2026-12-30T03:02:13.294055917Z"
+      },
+      "start_asked": "2026-12-30T03:15:06.274068981Z",
+      "started": true,
+      "closed": true
+    },
+    {
+      "class": "platform",
+      "config": {
+        "track": "persistence",
+        "profile": "default",
+        "image": "IMAGE",
+        "registry": "REGISTRY",
+        "region": "ES",
+        "minutes": 45,
+        "allowance_usd": 1
+      },
+      "began": "2026-12-30T03:02:12.195784404Z",
+      "app": {
+        "kind": "app",
+        "state": "gone",
+        "began": "2026-12-30T03:06:54.507034753Z"
+      },
+      "start_asked": "2026-12-30T03:10:11.974452792Z",
+      "started": true,
+      "closed": true
+    }
+  ],
+  "ended_at": "2026-12-30T03:17:11.256838873Z"
 }

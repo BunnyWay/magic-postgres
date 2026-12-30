@@ -4,7 +4,7 @@
 
 The case [`renewal`](../README.md#renewal) of the live tests uses it. The program also receives the webhook of the database.
 
-**State:** the tool started this app on Magic Containers in DE, read the directory, closed and opened it, and removed the app. The complete case passed only on one computer with Docker. The facts below are from runs by hand with an earlier candidate.
+**State:** the tool started this app on Magic Containers in DE, read the directory, closed and opened it, and removed the app. The complete case passed on Magic Containers with the image `19.0-v3.rc1`. The facts below are from runs by hand with an earlier candidate.
 
 ## Facts
 

@@ -1,28 +1,255 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "case": "backups",
- "initial": "PREVIOUS",
- "target": "IMAGE",
- "rollback": "PREVIOUS",
- "client_tls": {"initial": false, "rollback": false, "update": false},
- "changes": [
-  {
-   "name": "update",
-   "command_seconds": 1.5630814750000002,
-   "proven_seconds": 68.559572037,
-   "poll_seconds": 10,
-   "downtime_seconds": 33.790114,
-   "start_seconds": 2.247345419
+  "result": "pass",
+  "case": "backups",
+  "class": "platform",
+  "initial": "PREVIOUS",
+  "target": "IMAGE",
+  "rollback": "PREVIOUS",
+  "client_tls": {
+    "initial": false,
+    "rollback": false,
+    "update": false
   },
-  {
-   "name": "rollback",
-   "command_seconds": 1.721676233,
-   "proven_seconds": 79.741488012,
-   "poll_seconds": 10,
-   "downtime_seconds": 35.413162,
-   "start_seconds": 3.449033015
-  }
- ]
+  "passed_steps": [
+    {
+      "name": "Create one zone without a pull zone",
+      "ended_at": "2026-12-30T03:31:33.31780293Z",
+      "seconds": 3.488177231
+    },
+    {
+      "name": "Deploy the initial image with an empty volume",
+      "ended_at": "2026-12-30T03:31:51.346677762Z",
+      "seconds": 18.028848712
+    },
+    {
+      "name": "Write rows, and use extensions",
+      "ended_at": "2026-12-30T03:32:04.006988847Z",
+      "seconds": 12.660289789
+    },
+    {
+      "name": "Prove the app and the backups with the initial image",
+      "ended_at": "2026-12-30T03:32:29.405611622Z",
+      "seconds": 25.398604236,
+      "facts": {
+        "archived": "000000010000000000000016",
+        "backup": "20261230-033150F_20261230-033212I",
+        "backup_before": "20261230-033150F",
+        "wal": "000000010000000000000016"
+      }
+    },
+    {
+      "name": "Update to the target",
+      "ended_at": "2026-12-30T03:33:58.974446446Z",
+      "seconds": 89.5688018
+    },
+    {
+      "name": "Write rows with the target",
+      "ended_at": "2026-12-30T03:34:24.465069272Z",
+      "seconds": 25.490606325
+    },
+    {
+      "name": "Prove the app and the backups with the target",
+      "ended_at": "2026-12-30T03:35:43.423131247Z",
+      "seconds": 78.958042707,
+      "facts": {
+        "archived": "000000010000000000000025",
+        "backup": "20261230-033150F_20261230-033457I",
+        "backup_before": "20261230-033150F_20261230-033212I",
+        "wal": "000000010000000000000025"
+      }
+    },
+    {
+      "name": "Go back to the initial image",
+      "ended_at": "2026-12-30T03:37:09.858744002Z",
+      "seconds": 86.435592629
+    },
+    {
+      "name": "Write rows after the rollback",
+      "ended_at": "2026-12-30T03:37:18.907519043Z",
+      "seconds": 9.048756115
+    },
+    {
+      "name": "Prove the app and the backups with the initial image after the rollback",
+      "ended_at": "2026-12-30T03:37:54.537959776Z",
+      "seconds": 35.63042091,
+      "facts": {
+        "archived": "00000001000000000000002D",
+        "backup": "20261230-033150F_20261230-033732I",
+        "backup_before": "20261230-033150F_20261230-033457I",
+        "wal": "00000001000000000000002D"
+      }
+    }
+  ],
+  "changes": [
+    {
+      "name": "update",
+      "asked_at": "2026-12-30T03:32:31.396149417Z",
+      "command_seconds": 1.6740960280000001,
+      "proven_seconds": 84.65212699,
+      "poll_seconds": 10,
+      "downtime_seconds": 32.863828,
+      "start_seconds": 2.487227723,
+      "before": {
+        "server_version_num": "190000",
+        "catalog_version": "202610061",
+        "started_us": 1798601509691402,
+        "container_started": 1798601503,
+        "rows": 500,
+        "extensions": {
+          "amcheck": "1.5",
+          "hstore": "1.8",
+          "pg_trgm": "1.6",
+          "postgis": "3.7.1",
+          "vector": "1.0.0"
+        }
+      },
+      "after": {
+        "server_version_num": "190000",
+        "catalog_version": "202610061",
+        "started_us": 1798601612385070,
+        "container_started": 1798601610,
+        "rows": 500,
+        "extensions": {
+          "amcheck": "1.5",
+          "hstore": "1.8",
+          "pg_trgm": "1.6",
+          "postgis": "3.7.1",
+          "vector": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "rollback",
+      "asked_at": "2026-12-30T03:35:49.657005099Z",
+      "command_seconds": 2.5068610700000002,
+      "proven_seconds": 77.451266604,
+      "poll_seconds": 10,
+      "downtime_seconds": 33.75521,
+      "start_seconds": 2.689936379,
+      "before": {
+        "server_version_num": "190000",
+        "catalog_version": "202610061",
+        "started_us": 1798601612385070,
+        "container_started": 1798601610,
+        "rows": 1000,
+        "extensions": {
+          "amcheck": "1.5",
+          "hstore": "1.8",
+          "pg_trgm": "1.6",
+          "postgis": "3.7.1",
+          "vector": "1.0.0"
+        }
+      },
+      "after": {
+        "server_version_num": "190000",
+        "catalog_version": "202610061",
+        "started_us": 1798601805587325,
+        "container_started": 1798601803,
+        "rows": 1000,
+        "extensions": {
+          "amcheck": "1.5",
+          "hstore": "1.8",
+          "pg_trgm": "1.6",
+          "postgis": "3.7.1",
+          "vector": "1.0.0"
+        }
+      }
+    }
+  ],
+  "log_counts": [
+    {
+      "after": "initial",
+      "state": "counted",
+      "expected_starts": 1,
+      "starts": 1,
+      "clean_stops": 0,
+      "unclean_stops": 0,
+      "refused_starts": 0
+    },
+    {
+      "after": "update",
+      "state": "counted",
+      "expected_starts": 2,
+      "starts": 2,
+      "clean_stops": 1,
+      "unclean_stops": 0,
+      "refused_starts": 0
+    },
+    {
+      "after": "rollback",
+      "state": "counted",
+      "expected_starts": 3,
+      "starts": 3,
+      "clean_stops": 2,
+      "unclean_stops": 0,
+      "refused_starts": 0
+    }
+  ],
+  "log_events": [
+    {
+      "at": "2026-12-30T03:31:49.792715726Z",
+      "late_seconds": 0.147284274,
+      "what": "MP201"
+    },
+    {
+      "at": "2026-12-30T03:33:00.918388698Z",
+      "late_seconds": 0.063611302,
+      "what": "MP215"
+    },
+    {
+      "at": "2026-12-30T03:33:32.487227723Z",
+      "late_seconds": 1.6307722770000002,
+      "what": "MP201"
+    },
+    {
+      "at": "2026-12-30T03:36:14.536682003Z",
+      "late_seconds": 1.5883179969999999,
+      "what": "MP215"
+    },
+    {
+      "at": "2026-12-30T03:36:45.689936379Z",
+      "late_seconds": 1.5130636210000001,
+      "what": "MP201"
+    }
+  ],
+  "not_proven": [
+    "An update to a different major version, or a changed catalog: the run refuses both.",
+    "A rollback after ALTER EXTENSION UPDATE, or after a change of the settings.",
+    "A clean stop. The counts from the log are only a hint.",
+    "Automatic takeover and fencing.",
+    "Load, and public access. The app in the same pod writes only two rows each second.",
+    "The app of a customer. A loop in the initial image stands in for it, and its own image never changes.",
+    "A restore from these backups, and a rollback after a restore.",
+    "An update during a backup.",
+    "An update during an outage of S3, or after a crash."
+  ],
+  "cleanup": "complete",
+  "ledger": {
+    "class": "platform",
+    "config": {
+      "track": "s3-outage",
+      "profile": "default",
+      "image": "PREVIOUS",
+      "registry": "REGISTRY",
+      "region": "ES",
+      "minutes": 60,
+      "allowance_usd": 2
+    },
+    "began": "2026-12-30T03:31:29.534603159Z",
+    "app": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-30T03:31:33.685645724Z"
+    },
+    "zone": {
+      "kind": "zone",
+      "region": "DE",
+      "state": "gone",
+      "began": "2026-12-30T03:31:30.234921202Z"
+    },
+    "start_asked": "2026-12-30T03:35:49.657005099Z",
+    "started": true,
+    "closed": true
+  },
+  "ended_at": "2026-12-30T03:38:51.75289909Z"
 }

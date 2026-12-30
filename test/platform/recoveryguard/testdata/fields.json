@@ -20,7 +20,7 @@
   "passed_steps.Stop the source": "ended_at name seconds"
  },
  "nativestart-lost": {
-  "": "apps automatic_takeover class cleanup encrypted ended_at fencing group image not_proven passed_steps result times.lost_volume_approval_to_first_query times.lost_volume_deploy_to_first_query times.poll_seconds",
+  "": "apps automatic_takeover class cleanup encrypted ended_at fencing group image not_proven passed_steps result source_warning times.lost_volume_approval_to_first_query times.lost_volume_deploy_to_first_query times.poll_seconds",
   "apps.0": "app.began app.id app.kind app.name app.pod app.state app.volume began class closed config.allowance_usd config.image config.minutes config.profile config.registry config.track run started zone.began zone.id zone.kind zone.name zone.state",
   "apps.1": "app.began app.id app.kind app.name app.pod app.state app.volume began class closed config.allowance_usd config.image config.minutes config.profile config.registry config.track run started",
   "apps.2": "app.began app.id app.kind app.name app.state app.volume began class closed config.allowance_usd config.image config.minutes config.profile config.registry config.track run started",
@@ -59,7 +59,7 @@
   "passed_steps.Write rows, indexes, extensions, and a job, and then make a backup": "ended_at facts.backup facts.place name seconds"
  },
  "nativestart-interrupted": {
-  "": "apps automatic_takeover class cleanup encrypted ended_at fencing group image not_proven passed_steps result times.poll_seconds",
+  "": "apps automatic_takeover class cleanup encrypted ended_at fencing group image missing_secret not_proven passed_steps restore_warning result source_warning times.poll_seconds",
   "apps.0": "app.began app.id app.kind app.name app.pod app.state app.volume began class closed config.allowance_usd config.image config.minutes config.profile config.registry config.track run start_asked started zone.began zone.id zone.kind zone.name zone.state",
   "apps.1": "app.began app.id app.kind app.name app.pod app.state app.volume began class closed config.allowance_usd config.image config.minutes config.profile config.registry config.track run start_asked started",
   "passed_steps.Create one zone without a pull zone": "ended_at facts.zone name seconds",

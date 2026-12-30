@@ -70,5 +70,20 @@
   "passed_steps.The authority stops. The renewal fails, and the alert arrives at the webhook": "ended_at facts.event name seconds",
   "passed_steps.The certificate renews. Postgres does not stop, and a connection from before continues": "ended_at facts.address_seen_by_server facts.connection_from_before facts.fingerprint facts.issuer facts.postgres_start facts.renewal_not_before facts.seconds facts.system_id facts.tls facts.valid_hours name seconds",
   "passed_steps.The same after a restart": "ended_at facts.address_seen_by_server facts.fingerprint facts.postgres_start facts.system_id facts.tls name seconds"
+ },
+ "tls-port-6432": {
+  "": "case class cleanup default_closed denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started listed_tls_login log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.Add the first computer to ALLOWED_IPS and log in with TLS": "ended_at facts.address_seen_by_server facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Deploy one app with public port 6432 and container port 5432": "ended_at name seconds",
+  "passed_steps.The default policy refuses external connections": "ended_at facts.listen facts.system_id name seconds",
+  "passed_steps.The list refuses the second computer": "ended_at facts.outcome name seconds"
+ },
+ "tls-web": {
+  "": "case class cleanup denial_from_second_computer ended_at endpoint_end image ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started log_counts.access_closed_mp606 log_counts.access_open_mp605 log_counts.refused_by_list_or_without_tls log_counts.state log_counts.wrong_password missing_inputs not_proven passed_steps result source_ip_preserved",
+  "passed_steps.Check HTTP and PostgreSQL with the self-signed certificate": "ended_at facts.address_seen_by_server facts.fingerprint facts.plaintext facts.port_80 facts.postgres_start facts.system_id facts.tls name seconds",
+  "passed_steps.Deploy the app with its endpoint": "ended_at name seconds",
+  "passed_steps.Restart and check the self-signed certificate again": "ended_at facts.address_seen_by_server facts.fingerprint facts.plaintext facts.port_80 facts.postgres_start facts.self_signed_restart facts.system_id facts.tls name seconds",
+  "passed_steps.Restart and check the supplied certificate again": "ended_at facts.address_seen_by_server facts.fingerprint facts.plaintext facts.port_80 facts.postgres_start facts.supplied_restart facts.system_id facts.tls name seconds",
+  "passed_steps.Supply a certificate and check HTTP and PostgreSQL": "ended_at facts.address_seen_by_server facts.fingerprint facts.plaintext facts.port_80 facts.postgres_start facts.system_id facts.tls name seconds"
  }
 }

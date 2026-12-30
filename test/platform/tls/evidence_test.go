@@ -108,18 +108,19 @@ func TestEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The empty case is the run of the own certificate.
-	for _, is := range []Case{"", Staging, Domain, Production, NoPort80, Renewal} {
+	for _, is := range []Case{"", Port6432, Staging, Domain, Production, NoPort80, Web, Renewal} {
 		folder, file := "tls-"+string(is), ACMEResultFile
-		if is == "" {
+		switch is {
+		case "":
 			folder, file = "tls", ResultFile
+		case Port6432:
+			file = ResultFile
 		}
 		t.Run(folder, func(t *testing.T) {
 			t.Parallel()
 			var d *Driver
-			if is == "" {
-				f := newFake()
-				d = driver(f)
-				helper(t, f, d, second, nil)
+			if file == ResultFile {
+				_, d = flow(t, is)
 			} else {
 				var f *acmeFake
 				f, d = newACME(t, is, "")
@@ -139,7 +140,7 @@ func TestEvidence(t *testing.T) {
 			for entry, names := range live[folder] {
 				want[entry] = strings.Fields(names)
 			}
-			want[""] = append(want[""], "ledger.config.region") // The recorded runs did not select a region.
+			want[""] = append(want[""], "ledger.config.region") // Most recorded runs did not select a region.
 			if is == Renewal {
 				want[""] = append(want[""], "authority.config.region")
 			}

@@ -109,16 +109,10 @@ func TestEvidence(t *testing.T) {
 		}
 		got, want := fieldsOf(result), map[string][]string{}
 		absent(t, "missing for the live list", fieldsOf(recorded[c.Case]), got)
-		if (c.interrupt() || c.Case == Legacy) && live[c.Case] == nil {
-			return // No recorded platform runs yet.
-		}
-		if c.Case == Backups {
-			want[""] = []string{"client_tls.initial", "client_tls.update", "client_tls.rollback"}
-		}
 		for entry, names := range live[c.Case] {
-			want[entry] = append(want[entry], strings.Fields(names)...)
+			want[entry] = strings.Fields(names)
 		}
-		want[""] = append(want[""], "ledger.config.region") // The recorded runs did not select a region.
+		want[""] = append(want[""], "ledger.config.region") // Most recorded runs did not select a region.
 		if c.backups() {
 			want[""] = append(want[""], "ledger.zone.region")
 		}

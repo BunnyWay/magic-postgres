@@ -1,16 +1,130 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "track": "events",
- "case": "after-interruption",
- "ledger": {
-  "config": {
-   "track": "events",
-   "image": "IMAGE",
-   "minutes": 45,
-   "allowance_usd": 2,
-   "public_registry": "{-public-registry}"
-  }
- }
+  "result": "pass",
+  "track": "events",
+  "case": "after-interruption",
+  "class": "platform",
+  "automatic_takeover": "not-implemented: a start with an empty volume refuses, and this run does not test it",
+  "fencing": "not-claimed",
+  "product_refusal": "not-tested",
+  "passed_steps": [
+    {
+      "name": "Make backups from past days, and their database, on this computer",
+      "ended_at": "2026-12-30T02:29:26.385432825Z",
+      "seconds": 96.268225661,
+      "facts": {
+        "backups": "13",
+        "days": "14",
+        "first_timeline": "00000001",
+        "its_timeline": "00000001",
+        "must_go": "0",
+        "must_stay": "113",
+        "oldest_that_stays": "20261212-022834F"
+      }
+    },
+    {
+      "name": "Create one zone without a pull zone",
+      "ended_at": "2026-12-30T02:29:37.922018116Z",
+      "seconds": 11.536273747
+    },
+    {
+      "name": "Upload the backups, and compare them",
+      "ended_at": "2026-12-30T02:30:27.329485139Z",
+      "seconds": 49.407456083,
+      "facts": {
+        "files": "113"
+      }
+    },
+    {
+      "name": "Start the receiver of the webhook",
+      "ended_at": "2026-12-30T02:30:52.58353892Z",
+      "seconds": 25.254033961
+    },
+    {
+      "name": "Give the database to a new app, which then starts the normal program",
+      "ended_at": "2026-12-30T02:31:39.145165811Z",
+      "seconds": 46.561614548
+    },
+    {
+      "name": "The receiver gets the test of the webhook",
+      "ended_at": "2026-12-30T02:31:45.464671687Z",
+      "seconds": 6.319484026,
+      "facts": {
+        "event": "webhook_test"
+      }
+    },
+    {
+      "name": "The log of the image has the only correct result of the deletion",
+      "ended_at": "2026-12-30T02:33:23.866134708Z",
+      "seconds": 98.401450283,
+      "facts": {
+        "app_MP201": "1",
+        "app_MP317": "0",
+        "app_MP318": "1",
+        "app_MP319": "0"
+      }
+    },
+    {
+      "name": "The receiver gets backups_kept with its reason",
+      "ended_at": "2026-12-30T02:33:25.147432267Z",
+      "seconds": 1.281282367,
+      "facts": {
+        "backups_kept": "MP318",
+        "reason": "the backup tool wants to delete something different"
+      }
+    },
+    {
+      "name": "Stop the app. No other event of a deletion arrived",
+      "ended_at": "2026-12-30T02:34:29.567182084Z",
+      "seconds": 64.419737818
+    },
+    {
+      "name": "Compare all files with the rule of the guide",
+      "ended_at": "2026-12-30T02:34:34.621489543Z",
+      "seconds": 5.054288121,
+      "facts": {
+        "old_files": "0",
+        "same_files": "113"
+      }
+    }
+  ],
+  "not_proven": [
+    "The age of the backups. A local container made them with a wrong clock. Only the deletion has the correct clock.",
+    "A deletion after 14 real days, with constant writes, or with many files.",
+    "The interruption on the platform. The image died in the local container, in the middle of its deletion.",
+    "The deletion after the next backup. TestProduct in test/platform/retention has it, with a stand-in for S3."
+  ],
+  "cleanup": "complete",
+  "ledger": {
+    "class": "platform",
+    "config": {
+      "track": "events",
+      "profile": "default",
+      "image": "IMAGE",
+      "registry": "REGISTRY",
+      "public_registry": "{-public-registry}",
+      "region": "IT",
+      "minutes": 45,
+      "allowance_usd": 2
+    },
+    "began": "2026-12-30T02:27:47.772092769Z",
+    "app": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-30T02:30:53.542515811Z"
+    },
+    "zone": {
+      "kind": "zone",
+      "region": "DE",
+      "state": "gone",
+      "began": "2026-12-30T02:29:27.457467903Z"
+    },
+    "hook": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-30T02:30:30.086210194Z"
+    },
+    "started": false,
+    "closed": true
+  },
+  "ended_at": "2026-12-30T02:36:01.261575861Z"
 }
