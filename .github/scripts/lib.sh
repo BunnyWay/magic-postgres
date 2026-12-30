@@ -20,7 +20,12 @@ SCRIPTS=$(dirname "${BASH_SOURCE[0]}")
 readonly SCRIPTS
 readonly SUITE=full-suite
 # Require both fields. A new owner of the same login has a different account ID.
-readonly SUITE_AUTHORS='[["bogdan-at-bunny",185778277]]'
+# Only the protected publication jobs have the owner's approval for this exact list.
+need_approved_authors() {
+  local sum
+  sum=$(printf '%s' "${SUITE_AUTHORS:-}" | sha256sum) || refuse "Cannot check the approved accounts."
+  [[ ${sum%% *} == "${SUITE_APPROVAL:-}" ]] || refuse "The suite account list needs approval."
+}
 
 # The tags of docs/maintainers/versioning.md: 19.0-v2 is a release, and 19.0-v2.rc1 is its first candidate.
 readonly RELEASE_TAG='[1-9][0-9]*\.[0-9]+-v[1-9][0-9]*'
@@ -155,6 +160,13 @@ need_history() {
 # gives the newest first. A new status gets a higher ID, so the ID proves the order.
 need_full_suite() {
   local answer
+  one_answer 'type == "array" and length > 0 and
+    all(.[]; type == "array" and length == 2 and
+      (.[0] | type == "string" and test("^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$") and (test("[^a-zA-Z0-9-]") | not)) and
+      (.[1] | type == "number" and . > 0 and . < 9007199254740992 and . == floor)) and
+    (length == (map(.[0] | ascii_downcase) | unique | length)) and
+    (length == (map(.[1]) | unique | length))' <<<"${SUITE_AUTHORS:-}" >/dev/null \
+    || refuse "The suite account list is invalid."
   answer=$(github "commits/$COMMIT/statuses?per_page=100") \
     || refuse "GitHub does not show the statuses of the commit."
   answer=$(one_answer 'if type == "array" and all(.[]; (.url | type == "string") and (.context | type == "string")) then . else error("not clear") end

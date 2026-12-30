@@ -55,6 +55,7 @@ jobs:
       - id: check
         run: bash .github/scripts/release-check.sh
         env:
+          SUITE_AUTHORS: ${{ vars.SUITE_AUTHORS }}
           SOURCE: source
           GH_TOKEN: ${{ github.token }}
 
@@ -74,6 +75,8 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/release-tag.sh
         env:
+          SUITE_AUTHORS: ${{ vars.SUITE_AUTHORS }}
+          SUITE_APPROVAL: ${{ secrets.SUITE_APPROVAL }}
           GH_TOKEN: ${{ github.token }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -134,5 +137,6 @@ jobs:
           persist-credentials: false
       - run: bash .github/scripts/release-github.sh
         env:
+          SUITE_AUTHORS: ${{ vars.SUITE_AUTHORS }}
           NOTES: ${{ needs.check.outputs.notes }}
           GH_TOKEN: ${{ github.token }}
