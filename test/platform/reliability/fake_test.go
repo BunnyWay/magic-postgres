@@ -39,6 +39,7 @@ type fakeApp struct {
 	rows, looks    int
 	run            string
 	closed, backup bool
+	waits          bool // The event changes_wait went out in this outage.
 
 	orders int64
 	events []string // the list of the receiver
@@ -346,6 +347,14 @@ func (f *fake) event(name, code string) {
 	}
 }
 
+// late sends one event for each outage, also if more change files wait.
+func (f *fake) late(a *fakeApp) {
+	if !a.waits && f.Fault != "no wait" {
+		a.waits = true
+		f.event("changes_wait", "MP311")
+	}
+}
+
 var (
 	encoded = regexp.MustCompile(`^.*echo ([A-Za-z0-9+/=]+) \| base64 -d \| gzip -d`)
 	batched = regexp.MustCompile(`generate_series\(([0-9]+)::bigint, ([0-9]+)\) n order`)
@@ -389,6 +398,9 @@ func (f *fake) scripts(a *fakeApp, script string) string {
 			out += fmt.Sprintf("confirmed=%d\n", n)
 		}
 		a.orders = last
+		if a.closed { // With new rows, archive_timeout of the image ends the change file.
+			f.late(a)
+		}
 		return out
 	}
 	first := 1
@@ -560,7 +572,7 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 			out = "s3=closed\n"
 		}
 	case is("hosts=closed"):
-		a.closed, a.looks = f.Fault != "hosts", 0
+		a.closed, a.looks, a.waits = f.Fault != "hosts", 0, false
 		a.write("[magic] WARNING MP311: Some changes wait too long for S3.")
 		if f.Fault == "error in the log" {
 			a.write("2026-12-25 10:00:00.000 UTC [7] ERROR:  simulated")
@@ -578,9 +590,7 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		a.closed, out = false, "hosts=normal\n"
 	case is("pg_switch_wal"):
 		out = "wal=000000010000000000000005\nswitched=true\n"
-		if f.Fault != "no wait" {
-			f.event("changes_wait", "MP311")
-		}
+		f.late(a)
 		if strings.Contains(a.seen, "MP314") && !a.closed {
 			f.does(a, "runs MP313:changes_missing MP308:backup_done MP315:gap_closed")
 		}

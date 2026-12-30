@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/scale"
@@ -15,8 +16,11 @@ import (
 
 // TestSoakContinues loses many answers from the first sample to the end, also of the
 // stop, the start, and the cleanup. A stop and a deletion need 9 good answers in a row.
-// The orders stay, and only the start that nobody planned fails the run.
-func TestSoakContinues(t *testing.T) {
+// The orders stay, and only the start that nobody planned fails the run. The clock is simulated,
+// so the speed of the host does not change the number of turns in the load.
+func TestSoakContinues(t *testing.T) { synctest.Test(t, soakContinues) }
+
+func soakContinues(t *testing.T) {
 	f := newFake()
 	begun, n, restarted := false, 0, false
 	f.drop = func(call string) bool {
@@ -34,7 +38,8 @@ func TestSoakContinues(t *testing.T) {
 		return n > 0 && n%11 == 0
 	}
 	d := driver(f)
-	d.pace.minute = 300 * time.Millisecond
+	// The simulated clock stands still while the host works, so these limits can be short.
+	d.pace.minute, d.pace.event, d.Time.Ready = 100*time.Millisecond, time.Second, short
 	s, err := d.Run(t.Context(), root(t), config(Soak))
 	const want = "the log has 2 starts before the planned stop, and 1 after it, and not 1 and 1; the samples have 2 start times of Postgres, and not 1"
 	if err == nil || !strings.HasSuffix(err.Error(), "NOT GOOD: "+want) || s.Cleanup != "complete" {
@@ -63,6 +68,26 @@ func TestSoakContinues(t *testing.T) {
 	if unknown == 0 || unknown == len(j.Orders) {
 		t.Errorf("%d of %d orders are unknown", unknown, len(j.Orders))
 	}
+}
+
+// TestSoakLostClose loses the answer of the command that closes S3. S3 is closed then, so the tool
+// does not end the change file itself. The image does it, and the run passes.
+func TestSoakLostClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		lost := false
+		f.drop = func(call string) bool {
+			first := !lost && strings.Contains(call, "hosts=closed")
+			lost = lost || first
+			return first
+		}
+		d := driver(f)
+		d.pace.event = time.Second
+		if _, err := d.Run(t.Context(), root(t), config(Soak)); err != nil || !lost {
+			t.Errorf("lost %v: %v", lost, err)
+		}
+		clean(t, f, d)
+	})
 }
 
 // TestSoakOpensS3 has no event before the limit. S3 is open again in the rest of the load.
