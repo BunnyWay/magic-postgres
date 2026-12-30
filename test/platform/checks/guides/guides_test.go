@@ -32,3 +32,24 @@ func TestOlderCheckout(t *testing.T) {
 	}
 	want("8aac60afb9776cc97235b61fc0c2d348b0dc71897ecc18581ea970236466efa8")
 }
+
+func TestInputs(t *testing.T) {
+	const prefix = "### A public endpoint for your app\n```sh\nbunny apps endpoints add\n```\n"
+	before := prefix + "External connections require TLS. The Magic Containers test for this setting is pending.\n"
+	after := prefix + "External connections require TLS. In a [Magic Containers test](test-results.md#access-from-outside), NGINX kept port 80 through a database restart.\n"
+	if inputs(before) != inputs(after) {
+		t.Fatal("report invalidated the walkthrough")
+	}
+	if inputs(before) != inputs(prefix+"External connections require TLS.\n") {
+		t.Fatal("removing a report invalidated the walkthrough")
+	}
+	const command = "### Check that it works\n"
+	if inputs(command+"Expect a refusal.\n") == inputs(command+"Expect a connection.\n") {
+		t.Fatal("ignored a changed check")
+	}
+	for _, change := range []string{"    bunny apps deploy", "`TLS_AUTO_CERTIFICATE=off`", "```sh\nbunny apps deploy\n```", "## Unknown\nNew requirement", "### Check that it works\nExpect a refusal", "| setting | value |"} {
+		if inputs(before) == inputs(before+change+"\n") {
+			t.Errorf("ignored %q", change)
+		}
+	}
+}
