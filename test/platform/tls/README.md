@@ -10,6 +10,7 @@ One disposable app gets a public Anycast address for a short time. The run prove
   The `production` case also checks [default access](#default-access) without `ALLOWED_IPS`.
   Stand-ins test all cases. Docker also tests `renewal` and `web`.
   All cases except `production-renewal` passed on Magic Containers with `19.0-v3.rc1`.
+  Only `19.0-v1` has a passing result there for `production-renewal`.
 
 ## What it proves
 
@@ -153,7 +154,7 @@ The first three cases also prove:
 
 The code is 0 for a pass, 3 if the second computer of `production` gave no proof, and 1 for a failure. The result is `evidence/acme.json`, and the public certificates are in `evidence/chain.pem`. `failed_requests` shows each reason of the image. After an interruption, the tool removes the endpoint and the app. After a dead run, use the same command again.
 
-- **The image accepts the terms of Let's Encrypt.** Only `production` contacts the production directory.
+- **The image accepts the terms of Let's Encrypt.** `production` and `production-renewal` contact the production directory.
 - **The start with staging:** `ACME_DIRECTORY` first leads to nobody. In this time, the run writes the staging roots to the volume, and a random answer proves the way from port 80 to this container. So `failed_requests` can have one reason from this time.
 - **The roots:** the image checks a new certificate with the authorities of the system, and staging is not one of them. `SSL_CERT_DIR` adds the four staging roots. The [list of Let's Encrypt](https://letsencrypt.org/docs/staging-environment/) is the source of `staging/roots.pem`.
 - **The domain** is from the public name service `sslip.io`: `192-0-2-1.sslip.io` leads to `192.0.2.1`. If this service has a problem, the case fails.
@@ -210,7 +211,7 @@ With Let's Encrypt, a renewal comes after about 80 hours, and no setting makes t
 - **After a failure,** the tool saves three files before the cleanup: `evidence/plans.txt`, `evidence/image-log.json` with all lines of the image and of Postgres, and `evidence/authority-log.txt`. They have no key, no password, and no address of this computer.
 - **Two apps, two ledgers:** `authority` in the result is the ledger of the second app. Its ports are 14000 and 14001. The cleanup removes both apps, and proves that nobody answers on these ports.
 
-**Not proven:** the real time of a renewal with Let's Encrypt.
+Only [`production-renewal`](#renewal-with-lets-encrypt) measures the time to renewal with Let's Encrypt.
 
 ### Renewal with Let's Encrypt
 
@@ -238,7 +239,7 @@ test/platform/live/start.sh acme case=production-renewal folder=FOLDER bin=FOLDE
 
 All paths are absolute. `FOLDER` is outside of each repository. `SUMMARY_OF_PERSISTENCE` is the file from [Inputs](#inputs), number 3. `RESULT_OF_STAGING` is `evidence/acme.json` of a passed case `staging` with the same image.
 
-- **The normal time** is 80 to 88 hours: half of the life of the certificate, and a random part.
+- **The expected time** is about 80 to 88 hours. The image adds a random delay to half the certificate lifetime. One test on Magic Containers with `19.0-v1` measures 79.8 hours from the first IPv4 certificate to renewal.
 - **The limit** is about 148 hours after the first certificate. After a failed request, Let's Encrypt can ask for a pause, and the image accepts up to 60 hours with its random part. The certificate ends after 160 hours. A renewal after the limit is a failure. Give the command 152 hours.
 - **A failed look is no failure.** The run logs it, and looks again after 10 minutes. This is also so after the renewal, where one try has about a minute. Only the limit or a wrong fact ends the run: a new start of Postgres, a different database, or no app in three looks.
 - **If the tool stops,** also after Ctrl-C or SIGTERM, **the app stays, and its ports stay open.** The same command continues with the same app. A second process with the same folder refuses to start.
@@ -284,7 +285,11 @@ Three different apps got the same address, one after the other. So an address do
 
 ## What a pass does not prove
 
-A renewal with Let's Encrypt, except for `production-renewal`, a domain of a customer, CDN endpoints, other regions, load, and attacks.
+The `production-renewal` result applies only to `19.0-v1`. Neither `19.0-v2` nor `19.0-v3` has a result for this case.
+The test checks port 80 after each request. It does not check the port immediately before either request.
+Only the test authority covers failed renewal.
+
+The tests do not cover a customer domain, CDN endpoints, other regions, load or attacks.
 
 ## Tests
 

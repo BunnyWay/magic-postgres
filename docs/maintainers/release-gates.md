@@ -45,8 +45,8 @@ The owner approved the release of this digest. See [Publication](#publication) f
 | Extensions | pg_cron 1.6.8, pgvector 1.0.0, PostGIS 3.7.1 |
 | Image for rollback | [`19.0-v2`](#release-190-v2), `sha256:16f40cdcd0e8e118b7c31c499a3996f2560fad2ad0a8a0713b080f763a8c00d3` |
 | Skipped tests | `restore-size/80gb`. No material change affects this test since the last pass on `19.0-v1.rc1`. |
-| Long tests without results | `soak/24h` is running. `production-renewal` uses an earlier image. |
-| Known limits | All 246 packages match the local suite. Only a test authority verified renewal. Backup ages are simulated. No test restores a resumed full backup. Local tests show restore failures when `pg_wal` links outside the database directory. A new `BACKUP_NAME` after a restore on `19.0-v2` leaves a backup location without the required timeline history file. |
+| Long tests without results | `soak/24h` is running. `production-renewal` runs on `19.0-v3` and has no result yet. |
+| Known limits | All 246 packages match the local suite. The only renewal result for this image uses a test authority. Backup ages are simulated. No test restores a resumed full backup. Local tests show restore failures when `pg_wal` links outside the database directory. A new `BACKUP_NAME` after a restore on `19.0-v2` leaves a backup location without the required timeline history file. |
 
 ### Required results
 
@@ -89,7 +89,7 @@ Regions give the app first and the storage zone second. The second computer for 
 | 5 | Address and domain | `certificate/staging`, `certificate/domain` | ES / none | pass | Let's Encrypt staging, 141 s and 62 s. No production domain test. |
 | 5 | Missing port 80 | `certificate/no-port-80` | ES / none | pass | `MP614`, no request during the test. |
 | 5 | Automatic certificates off | `certificate/web` | ES / none | pass | NGINX kept port 80 through restarts. PostgreSQL required TLS with supplied and self-signed certificates. |
-| 5 | Renewal, outage and recovery | `certificate/renewal` | ES / none | pass | Test authority, five-minute certificates. An alert arrived. Renewal succeeded 418 s after the authority returned. |
+| 5 | Renewal, outage and recovery | `certificate/renewal` | ES / none | pass | Test authority, five-minute certificates. An alert arrived. Renewal succeeded 418 s after the authority returned. Only [`19.0-v1`](#release-190-v1) has a renewal result with Let's Encrypt. |
 | 5 | Webhook delivery and secret checks | `events/all`, `retention/after-interruption`, `events/deletion-wrong` | IT, IT, PL / DE | pass | All 23 events arrived. The tests did not compare every fact. |
 | 5 | Default retention | `retention/default-days` | PL / DE | pass | Status showed 14 days. No test waited 14 real days. |
 | 5 | Normal deletion and deletion after recovery | `retention/image`, `retention/after-restore` | IT / DE, ES / DE | pass | `MP317`. Removed 24 and 28 files, kept 88 and 89 unchanged. Local containers prepared the history and checked three recovery targets. |
@@ -143,7 +143,7 @@ These runs do not affect the verdict or the live record.
 | `restore-size/10gb` | PL / DE | pass | A separate 2 GB run passed first. Backup of 10.13 GB took 376 s during writes. First query after 24.5 minutes from approval and 27.3 minutes from the delete command. All 31 confirmed orders survived. Both runs verified cleanup. |
 | `restore-size/80gb` | None | not run | No material change since `19.0-v1.rc1` in the base image, PostgreSQL, pgBackRest, recovery, WAL limits, disk I/O or layout. The test uses a real passphrase and one backup location for a new database. Neither backup change affects it. No resources created. |
 | `soak/24h` | ES / DE | running | No result or cleanup proof yet. |
-| `production-renewal` | None | no result | The active Let's Encrypt renewal test uses an earlier image. |
+| `production-renewal` | — | running | No result yet for `19.0-v3`. The pass for [`19.0-v1`](#release-190-v1) applies only to that image. |
 
 ## History of older images
 
@@ -252,7 +252,7 @@ The live tool compares the complete text of the README, the guide for deploys, a
 | 5 | First certificate of Let's Encrypt | `certificate/production` | ES / none | pass | 33 s after the deploy, with the first request |
 | 5 | The same with staging, for the address and for a domain | `certificate/staging`, `certificate/domain` | ES / none | pass | 134 s and 56 s after the change of the setting. The address had one failed check of port 80. **Gap: a domain with the production directory.** |
 | 5 | No request without port 80 | `certificate/no-port-80` | ES / none | pass | `MP614`, and no request in a minute |
-| 5 | Renewal, failed renewal, and the way back | `certificate/renewal` | ES / none | pass | Test authority, certificates of 5 minutes. New certificate 701 s after the authority was back. After the end of the old certificate, a client that ignored the end connected, and `verify-full` refused, also after a restart. **Gap: a renewal with Let's Encrypt.** |
+| 5 | Renewal, failed renewal, and the way back | `certificate/renewal` | ES / none | pass | Test authority, certificates of 5 minutes. New certificate 701 s after the authority was back. After the end of the old certificate, a client that ignored the end connected, and `verify-full` refused, also after a restart. Only [`19.0-v1`](#release-190-v1) has a renewal result with Let's Encrypt. |
 | 5 | Webhook: delivery, and no secret in a call | `events/all`, `certificate/renewal` | IT / DE, ES / none | pass | 21 events. The run saves the facts in each call, but does not compare them. **Gap: `backups_kept` and `deletion_wrong`.** |
 | 5 | Deletion of old backups by the image | `retention/image` | IT / DE | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
 | 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | Local / DE | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
@@ -264,7 +264,7 @@ The [README](../../README.md#non-goals-and-limits) links to [test results and de
 
 ### Release `19.0-v1`
 
-Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests passed. The owner accepted this image as the release. The tag `19.0-v1` gives the digest below. The guides still use its values where the candidate has no newer ones. For the restores, the lost writes, and the archive delay, they show the values of both images.
+Each gate has evidence in the table, with its limits and gaps. All short tests and both long tests for the release pass. The owner accepted this image as the release. The tag `19.0-v1` gives the digest below. The guides still use its values where the candidate has no newer ones. For the restores, the lost writes, and the archive delay, they show the values of both images.
 
 | Value | Release |
 |---|---|
@@ -280,6 +280,8 @@ Each gate has evidence in the table, with its limits and gaps. All short tests a
 | Extensions | pg_cron 1.6.8-2.pgdg13+1, pgvector 1.0.0-1.pgdg13+1, PostGIS 3.7.1+dfsg-1.pgdg13+1 |
 | Commit of the live test tools | `8bf825a96f0a6034a9e0f589819b7dcaae462847` |
 | Image for a rollback | The earlier private build from commit `10e3089`, `sha256:f9a7b1613b1c483dd578d8f3cb18cb260881dbe36522299f93100e69b11af120`. No release exists before `v1`. |
+
+The following summary excludes the separate `production-renewal` test. Its row gives the times and cleanup result.
 
 The live runs were on Magic Containers in DE. The short ones ran on 27 December 2026, between 06:11 and 08:41 UTC. The restore of 80 GB ended on 28 December at 01:34 UTC, and the soak at 07:06 UTC. The quick start with the public tag ran after the release. Only `retention/plain` and `retention/passphrase` ran on a local computer, with zones in DE. Each run passed in its first attempt, and its resources are gone. A name such as `basic/guard` is a run of the [live list](../../test/platform/live/tests). Its evidence is in the folder of this run, in the private state root of the runner.
 
@@ -319,7 +321,8 @@ The live runs were on Magic Containers in DE. The short ones ran on 27 December 
 | 5 | First certificate of Let's Encrypt | `certificate/production` | pass | 144 s after the deploy, after one failed check of port 80 |
 | 5 | The same with staging, for the address and for a domain | `certificate/staging`, `certificate/domain` | pass | 55 s and 166 s after the change of the setting. The domain also had one failed check of port 80. **Gap: a domain with the production directory.** |
 | 5 | No request without port 80 | `certificate/no-port-80` | pass | `MP614`, and no request in more than a minute |
-| 5 | Renewal, failed renewal, and the way back | `certificate/renewal` | pass | Test authority, certificates of 5 minutes. New certificate 786 s after the authority was back. **Gap: a renewal with Let's Encrypt.** |
+| 5 | Renewal, failed renewal, and the way back | `certificate/renewal` | pass | Test authority, certificates of 5 minutes. New certificate 786 s after the authority was back. The next row has the renewal with Let's Encrypt. |
+| 5 | Automatic renewal with Let's Encrypt on Magic Containers | `production-renewal`, a separate long run | pass | One public IPv4 certificate on `19.0-v1`. First certificate on 27 December 2026 at 10:15:51 UTC. Renewal on 30 December 2026 at 18:06:14 UTC. This gives one measurement of 79.8 hours. A client logs in with `verify-full` and the password before and after renewal. PostgreSQL reports the same start time and database system identifier. The log shows no failed request. Two of 478 monitoring checks fail. The test finds port 80 closed inside and outside the app after each request. It does not check port 80 immediately before either request. It does not test failed renewal or a domain. Cleanup removes the app, volume and endpoint. |
 | 5 | Webhook: delivery, and no secret in a call | `events/all`, `certificate/renewal` | pass | 21 events. The run saves the facts in each call, but does not compare them. **Gap: `backups_kept` and `deletion_wrong`.** |
 | 5 | Deletion of old backups by the image | `retention/image` | pass | 24 of 24 old files are gone, 88 of 88 others are the same, no `MP318`. Three moments restored in local containers. The age of the backups is invented. |
 | 5 | Interrupted deletion | `retention/plain`, `retention/passphrase` | pass | The code ran on a local computer, with real Bunny Storage. After the early interruption, the next deletion refuses with `MP318`, and 22 of 24 old files stay. |
