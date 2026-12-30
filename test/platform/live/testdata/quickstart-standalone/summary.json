@@ -1,67 +1,12 @@
 {
   "result": "pass",
   "image": "IMAGE",
-  "region": "PL",
-  "cli_version": "0.25.1",
-  "readme_cli_version": "0.25.1",
   "text_sha256": "README_SUM",
-  "revision": "0000000000000000000000000000000000000000",
   "uncommitted_changes": false,
-  "began": "2026-12-30T03:23:18.825866922Z",
-  "ended": "2026-12-30T03:26:49.453969532Z",
   "apps": {
     "standalone": {
-      "result": "pass",
-      "first_query_s": 20.69,
-      "first_backup_s": 82.88,
-      "own_computer": "pass",
-      "own_computer_s": 36.49,
-      "tls_write": "pass",
-      "deletion": "on, for backups older than BACKUP_DAYS (14). MP318 in the log tells if old ones stay.",
-      "deletion_days": "14",
-      "commands": [
-        "mkdir -m 700 ~/my-db && cd ~/my-db &&\nmkdir .bunny && echo '{}' > .bunny/app.json &&\npassword=$(openssl rand -hex 24) &&\n(umask 077 && echo \"SECRET_POSTGRES_PASSWORD=$password\" > .env)",
-        "bunny apps deploy",
-        "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'",
-        "bunny apps endpoints list",
-        "psql \"host=ADDRESS user=postgres dbname=postgres sslmode=require\"",
-        "SELECT version();",
-        "bunny storage zones create mpg-qs-example-standalone --region DE --tier hdd --s3 --force",
-        "bunny storage zones credentials mpg-qs-example-standalone --connection s3 --show-secret",
-        "install -m 600 /dev/null changed.env && cat > changed.env <<END\nBACKUPS=on\nS3_ENDPOINT=REPLACE_S3_ENDPOINT\nS3_BUCKET=REPLACE_STORAGE_ZONE\nS3_SECRET_KEY=REPLACE_S3_SECRET_KEY\nBACKUP_PASSPHRASE=$(openssl rand -hex 24)\nEND",
-        "bunny apps env push changed.env --container db",
-        "bunny apps console --container db -- magic-postgres status",
-        "bunny apps env set BACKUP_DAYS 30 --container db",
-        "bunny apps env remove BACKUP_DAYS --container db",
-        "install -m 600 /dev/null changed.env",
-        "bunny apps env push changed.env --container db --dry-run"
-      ],
-      "proofs": [
-        "The status shows the default days of the backups, and no file has the setting.",
-        "The status showed first that backups are off. After the steps of the guide, there is a backup, and a row from before is still there.",
-        "The commands for a setting change the days in the status, and then bring the default back.",
-        "The user postgres logs in with the new password, and not with the old one."
-      ]
+      "deletion_days": "14"
     }
   },
-  "cleanup": "complete",
-  "resources": [
-    {
-      "kind": "app",
-      "began": "2026-12-30T03:23:20.960067566Z",
-      "gone": true
-    },
-    {
-      "kind": "zone",
-      "began": "2026-12-30T03:23:59.916140656Z",
-      "gone": true
-    }
-  ],
-  "not_proven": [
-    "The time of a person who reads the text, and fills in the values of the guide.",
-    "The steps to install the CLI and psql, and to add a registry.",
-    "The sections \"The image\" and \"The volume\" of the guide, and the steps with a copied template.",
-    "A restore of the backup of the standalone app. The row from before is only read in the running database.",
-    "The registry that the CLI selects for the standalone app. Only the sidecar names the public one."
-  ]
+  "cleanup": "complete"
 }

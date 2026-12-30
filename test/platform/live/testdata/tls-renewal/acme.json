@@ -1,39 +1,11 @@
 {
- "result": "pass",
- "class": "platform",
- "case": "renewal",
- "cleanup": "complete",
- "image": "IMAGE",
- "denial_from_second_computer": "not-tested",
- "endpoint_end": "removed",
- "passed_steps": [
-  {
-   "facts": {
-    "first_certificate_seconds": "53",
-    "event": "certificate_failed_MP612"
-   }
-  }
- ],
- "ledger": {
+  "result": "pass",
   "class": "platform",
-  "closed": true,
-  "app": {
-   "kind": "app",
-   "state": "gone",
-   "id": "a1",
-   "volume": "v1"
-  },
-  "config": {
-   "track": "persistence",
-   "profile": "test",
-   "image": "IMAGE",
-   "registry": "REGISTRY",
-   "minutes": 45,
-   "allowance_usd": 1
+  "case": "renewal",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "endpoint_end": "removed",
+  "authority": {
+    "closed": true
   }
- },
- "authority": {
-  "class": "platform",
-  "closed": true
- }
 }

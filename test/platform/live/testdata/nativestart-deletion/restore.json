@@ -1,11 +1,8 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "image": "IMAGE",
- "group": "deletion",
- "encrypted": "false",
- "times": {
-  "poll_seconds": "5.0"
- }
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "group": "deletion",
+  "encrypted": "false"
 }

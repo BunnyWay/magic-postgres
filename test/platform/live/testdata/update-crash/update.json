@@ -1,47 +1,9 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "case": "crash",
- "initial": "PREVIOUS",
- "target": "IMAGE",
- "rollback": "PREVIOUS",
- "changes": [
-  {
-   "name": "update",
-   "command_seconds": 2.029754191,
-   "proven_seconds": 82.126605274,
-   "poll_seconds": 10,
-   "downtime_seconds": 62.855399,
-   "start_seconds": 2.756053355
-  },
-  {
-   "name": "rollback",
-   "command_seconds": 2.781673583,
-   "proven_seconds": 85.534399132,
-   "poll_seconds": 10,
-   "downtime_seconds": 72.637201,
-   "start_seconds": 2.953517278
-  }
- ],
- "crashes": [
-  {
-   "name": "crash before the update",
-   "cluster": "in_production",
-   "confirmed": 104,
-   "kept": 104
-  },
-  {
-   "name": "crash of the target",
-   "cluster": "in_production",
-   "confirmed": 112,
-   "kept": 112
-  },
-  {
-   "name": "crash before the rollback",
-   "cluster": "in_production",
-   "confirmed": 163,
-   "kept": 163
-  }
- ]
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "case": "crash",
+  "initial": "PREVIOUS",
+  "target": "IMAGE",
+  "rollback": "PREVIOUS"
 }

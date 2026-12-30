@@ -5,96 +5,18 @@
   "image": "IMAGE",
   "passed_steps": [
     {
-      "name": "Deploy the app with its endpoint",
-      "ended_at": "2026-12-30T01:32:53.2888359Z",
-      "seconds": 29.189585345
+      "facts": {
+        "self_signed_restart": "pass"
+      },
+      "name": "Restart and check the self-signed certificate again"
     },
     {
-      "name": "Check HTTP and PostgreSQL with the self-signed certificate",
-      "ended_at": "2026-12-30T01:34:03.606837594Z",
-      "seconds": 70.317986192,
       "facts": {
-        "address_seen_by_server": "exactly the one on the list",
-        "plaintext": "refused",
-        "port_80": "web",
-        "postgres_start": "1798594357.299964",
-        "tls": "TLSv1.3"
-      }
-    },
-    {
-      "name": "Restart and check the self-signed certificate again",
-      "ended_at": "2026-12-30T01:36:13.940523411Z",
-      "seconds": 130.333669927,
-      "facts": {
-        "address_seen_by_server": "exactly the one on the list",
-        "plaintext": "refused",
-        "port_80": "web",
-        "postgres_start": "1798594479.501615",
-        "self_signed_restart": "pass",
-        "tls": "TLSv1.3"
-      }
-    },
-    {
-      "name": "Supply a certificate and check HTTP and PostgreSQL",
-      "ended_at": "2026-12-30T01:38:01.73520949Z",
-      "seconds": 107.794672681,
-      "facts": {
-        "address_seen_by_server": "exactly the one on the list",
-        "plaintext": "refused",
-        "port_80": "web",
-        "postgres_start": "1798594599.908950",
-        "tls": "TLSv1.3"
-      }
-    },
-    {
-      "name": "Restart and check the supplied certificate again",
-      "ended_at": "2026-12-30T01:39:58.239813467Z",
-      "seconds": 116.504587949,
-      "facts": {
-        "address_seen_by_server": "exactly the one on the list",
-        "plaintext": "refused",
-        "port_80": "web",
-        "postgres_start": "1798594708.197524",
-        "supplied_restart": "pass",
-        "tls": "TLSv1.3"
-      }
+        "supplied_restart": "pass"
+      },
+      "name": "Restart and check the supplied certificate again"
     }
   ],
-  "denial_from_second_computer": "not-tested",
-  "source_ip_preserved": "not-claimed",
-  "missing_inputs": [],
-  "log_counts": {
-    "state": "not read",
-    "access_open_mp605": 0,
-    "access_closed_mp606": 0,
-    "refused_by_list_or_without_tls": 0,
-    "wrong_password": 0
-  },
-  "not_proven": [
-    "An automatic certificate.",
-    "The refusal of a second computer. The command run of this package proves it."
-  ],
   "endpoint_end": "removed",
-  "cleanup": "complete",
-  "ledger": {
-    "class": "platform",
-    "config": {
-      "track": "persistence",
-      "profile": "default",
-      "image": "IMAGE",
-      "registry": "REGISTRY",
-      "region": "ES",
-      "minutes": 45,
-      "allowance_usd": 1
-    },
-    "began": "2026-12-30T01:32:23.79386652Z",
-    "app": {
-      "kind": "app",
-      "state": "gone",
-      "began": "2026-12-30T01:32:24.43570425Z"
-    },
-    "started": false,
-    "closed": true
-  },
-  "ended_at": "2026-12-30T01:41:17.833584396Z"
+  "cleanup": "complete"
 }

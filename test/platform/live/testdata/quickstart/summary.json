@@ -1,45 +1,13 @@
 {
   "result": "pass",
   "image": "IMAGE",
-  "region": "PL",
-  "cli_version": "0.25.1",
-  "readme_cli_version": "0.25.1",
   "text_sha256": "README_SUM",
-  "revision": "0000000000000000000000000000000000000000",
   "uncommitted_changes": false,
-  "began": "2026-12-30T01:32:23.061447284Z",
-  "ended": "2026-12-30T01:41:15.273175779Z",
   "apps": {
     "sidecar": {
       "result": "pass",
       "first_query_s": 26.96,
-      "first_backup_s": 39.95,
-      "deletion": "on, for backups older than BACKUP_DAYS (14). MP318 in the log tells if old ones stay.",
-      "deletion_days": "14",
-      "commands": [
-        "bunny storage zones create mpg-qs-example-sidecar --region DE --tier hdd --s3 --force",
-        "bunny storage zones credentials mpg-qs-example-sidecar --connection s3 --show-secret",
-        "mkdir -m 700 ~/my-db && cd ~/my-db && mkdir .bunny && echo '{}' > .bunny/app.json &&\ninstall -m 600 /dev/null .env && cat > .env <<END\nSECRET_POSTGRES_PASSWORD=$(openssl rand -hex 24)\nSECRET_BACKUP_PASSPHRASE=$(openssl rand -hex 24)\nSECRET_S3_SECRET_KEY=REPLACE_S3_SECRET_KEY\nSECRET_DATABASE_URL=postgres://app:$(openssl rand -hex 24)@localhost:5432/app\nEND",
-        "grep REPLACE_ bunny.jsonc .env",
-        "for n in $(grep -oE '\"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -d '\"'); do grep -qE \"^$n=[A-Za-z0-9:/@._+=-]+$\" .env || echo \"WRONG: $n\"; done",
-        "bunny apps deploy --dry-run",
-        "bunny apps deploy --container db",
-        "bunny apps console --container db -- bash -c \"psql -U postgres -P pager=off -c 'select version()'\"",
-        "bunny apps console --container db -- magic-postgres status",
-        "bunny apps console --container db",
-        "psql -U postgres",
-        "create role app login;",
-        "\\password app",
-        "create database app owner app;",
-        "install -m 600 /dev/null changed.env",
-        "bunny apps env push changed.env --container app --dry-run",
-        "bunny apps env push changed.env --container app"
-      ],
-      "proofs": [
-        "The status shows the default days of the backups, and no file has the setting.",
-        "The container of the app connects with its DATABASE_URL.",
-        "The user app logs in with the new password, and not with the old one."
-      ]
+      "first_backup_s": 39.95
     },
     "standalone": {
       "result": "pass",
@@ -47,63 +15,8 @@
       "first_backup_s": 74.76,
       "own_computer": "pass",
       "own_computer_s": 28.45,
-      "tls_write": "pass",
-      "deletion": "on, for backups older than BACKUP_DAYS (14). MP318 in the log tells if old ones stay.",
-      "deletion_days": "14",
-      "commands": [
-        "mkdir -m 700 ~/my-db && cd ~/my-db &&\nmkdir .bunny && echo '{}' > .bunny/app.json &&\npassword=$(openssl rand -hex 24) &&\n(umask 077 && echo \"SECRET_POSTGRES_PASSWORD=$password\" > .env)",
-        "bunny apps deploy",
-        "bunny apps console -- psql -U postgres -P pager=off -c 'select version()'",
-        "bunny apps endpoints list",
-        "psql \"host=ADDRESS user=postgres dbname=postgres sslmode=require\"",
-        "SELECT version();",
-        "bunny storage zones create mpg-qs-example-standalone --region DE --tier hdd --s3 --force",
-        "bunny storage zones credentials mpg-qs-example-standalone --connection s3 --show-secret",
-        "install -m 600 /dev/null changed.env && cat > changed.env <<END\nBACKUPS=on\nS3_ENDPOINT=REPLACE_S3_ENDPOINT\nS3_BUCKET=REPLACE_STORAGE_ZONE\nS3_SECRET_KEY=REPLACE_S3_SECRET_KEY\nBACKUP_PASSPHRASE=$(openssl rand -hex 24)\nEND",
-        "bunny apps env push changed.env --container db",
-        "bunny apps console --container db -- magic-postgres status",
-        "bunny apps env set BACKUP_DAYS 30 --container db",
-        "bunny apps env remove BACKUP_DAYS --container db",
-        "install -m 600 /dev/null changed.env",
-        "bunny apps env push changed.env --container db --dry-run"
-      ],
-      "proofs": [
-        "The status shows the default days of the backups, and no file has the setting.",
-        "The status showed first that backups are off. After the steps of the guide, there is a backup, and a row from before is still there.",
-        "The commands for a setting change the days in the status, and then bring the default back.",
-        "The user postgres logs in with the new password, and not with the old one."
-      ]
+      "tls_write": "pass"
     }
   },
-  "cleanup": "complete",
-  "resources": [
-    {
-      "kind": "zone",
-      "began": "2026-12-30T01:32:25.239114814Z",
-      "gone": true
-    },
-    {
-      "kind": "app",
-      "began": "2026-12-30T01:32:29.603261066Z",
-      "address": "none",
-      "gone": true
-    },
-    {
-      "kind": "app",
-      "began": "2026-12-30T01:35:47.105737722Z",
-      "gone": true
-    },
-    {
-      "kind": "zone",
-      "began": "2026-12-30T01:36:18.017518388Z",
-      "gone": true
-    }
-  ],
-  "not_proven": [
-    "The time of a person who reads the text, and fills in the values of the guide.",
-    "The steps to install the CLI and psql, and to add a registry.",
-    "The sections \"The image\" and \"The volume\" of the guide, and the steps with a copied template.",
-    "A restore of the backup of the standalone app. The row from before is only read in the running database.",
-    "The registry that the CLI selects for the standalone app. Only the sidecar names the public one."
-  ]
+  "cleanup": "complete"
 }

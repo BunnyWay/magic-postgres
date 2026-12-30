@@ -3,88 +3,14 @@
   "track": "sidecar",
   "case": "public-port",
   "class": "platform",
-  "automatic_takeover": "not-implemented: a start with an empty volume refuses, and this run does not test it",
-  "fencing": "not-claimed",
-  "product_refusal": "not-tested",
   "tls_in_app": {
     "disable": "server-needs-tls",
     "require": "tls"
   },
-  "passed_steps": [
-    {
-      "name": "Deploy one private app with two containers",
-      "ended_at": "2026-12-30T01:13:46.412553426Z",
-      "seconds": 24.154662736
-    },
-    {
-      "name": "Write rows",
-      "ended_at": "2026-12-30T01:13:49.637407772Z",
-      "seconds": 3.2248352000000002,
-      "facts": {
-        "rows": "500",
-        "started": "1798593216636738"
-      }
-    },
-    {
-      "name": "The second container logs in with the password",
-      "ended_at": "2026-12-30T01:13:50.967880791Z",
-      "seconds": 1.330456302
-    },
-    {
-      "name": "A wrong password and no password are refused",
-      "ended_at": "2026-12-30T01:13:53.997603205Z",
-      "seconds": 3.029700465,
-      "facts": {
-        "login": "denied"
-      }
-    },
-    {
-      "name": "The state of TLS in the app is the planned one",
-      "ended_at": "2026-12-30T01:13:56.456875957Z",
-      "seconds": 2.459254295,
-      "facts": {
-        "sslmode_disable": "server-needs-tls",
-        "sslmode_require": "tls"
-      }
-    },
-    {
-      "name": "Still only port 5432 is public",
-      "ended_at": "2026-12-30T01:13:58.630911392Z",
-      "seconds": 2.174015554,
-      "facts": {
-        "checked_at": "2026-12-30T01:13:56Z",
-        "endpoints": "1"
-      }
-    }
-  ],
-  "not_proven": [
-    "Automatic takeover: the image does not have it. An empty volume with a backup refuses to start without the approval of an operator.",
-    "Fencing: a stopped app and a free volume do not prove that no old writer exists.",
-    "A sudden loss of the container, the volume, or the computer.",
-    "A clean stop: MP215 is only in the log, and the test does not read the log.",
-    "The app of a customer. The same image stands in for it.",
-    "Access from other apps, and a connection from outside."
-  ],
   "cleanup": "complete",
   "ledger": {
-    "class": "platform",
     "config": {
-      "track": "sidecar",
-      "profile": "default",
-      "image": "IMAGE",
-      "registry": "REGISTRY",
-      "region": "IT",
-      "minutes": 45,
-      "allowance_usd": 2
-    },
-    "began": "2026-12-30T01:13:21.463942308Z",
-    "app": {
-      "kind": "app",
-      "state": "gone",
-      "began": "2026-12-30T01:13:23.085623901Z"
-    },
-    "started": false,
-    "closed": true
-  },
-  "ended_at": "2026-12-30T01:14:25.776530213Z"
+      "image": "IMAGE"
+    }
+  }
 }

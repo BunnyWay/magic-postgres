@@ -23,11 +23,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
 )
 
-// The stand-ins are this test program with a different name. A tool gives the evidence in
-// testdata, with the image that it got. Evidence with the times of its steps is from a live run,
-// without IDs and names of resources. Shorter evidence has only some fields, and some of its values
-// are invented. The evidence of the track no-volume is simulated.
-
+// The stand-ins return minimal test inputs. Only the live tools produce release evidence.
 func TestMain(m *testing.M) {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	switch {

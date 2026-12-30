@@ -1,7 +1,7 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "image": "IMAGE",
- "refusal": "MP420"
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "refusal": "MP420"
 }
