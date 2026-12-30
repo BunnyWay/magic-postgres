@@ -1046,6 +1046,11 @@ weekly.yml: schedule workflow_dispatch: contents:read" ]] || fail "a workflow ha
       [[ $(grep -c 'runs-on:' "$file") == $(grep -c 'timeout-minutes:' "$file") ]] || fail "$file: a job has no time limit"
     done
     [[ $(grep -lE '^  schedule:' ./*.yml) == ./weekly.yml ]] || fail "a different workflow has a schedule"
+    [[ $(grep -HE '^ *(concurrency|group):' ci.yml gates.yml) == 'ci.yml:concurrency:
+ci.yml:  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}' ]] \
+      || fail "CI needs one group per push and one per pull request"
+    [[ $(grep -E '^ *cancel-in-progress:' ci.yml) == "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" ]] \
+      || fail "only a pull request update must cancel the previous CI run"
     if grep -nE '^ *(- )?if:|vars\.' ci.yml gates.yml weekly.yml; then fail "CI or the weekly check has a condition, so a result can be missing"; fi
     if grep -nE '^ *(export|environment):' weekly.yml ci.yml; then fail "a check can export or publish"; fi
     ;;
