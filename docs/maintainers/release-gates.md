@@ -1,6 +1,6 @@
 # Release gates and test evidence
 
-This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The [history](#history-of-older-images) includes releases `19.0-v1` and `19.0-v2`.
+This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The newest release is `19.0-v3`, from the [candidate below](#evidence-of-the-candidate). The [history](#history-of-older-images) includes releases `19.0-v1` and `19.0-v2`.
 
 ## What must pass
 
@@ -26,9 +26,9 @@ Scheduled checks must never publish an image or leave resources running indefini
 
 ## Evidence of the candidate
 
-**No release blocker for `19.0-v3.rc1`.**
+**State: `19.0-v3.rc1` is released, as `19.0-v3` and `19`.**
 The full suite, build and all 46 required runs pass for the source and image below.
-The owner decides whether to promote this digest. Checks of the release tags and Docker Hub page follow promotion.
+The owner approved the release of this digest. See [Publication](#publication) for the checks after it.
 
 | Value | Candidate |
 |---|---|
@@ -36,6 +36,10 @@ The owner decides whether to promote this digest. Checks of the release tags and
 | Commit | `67ba0a7b76c91f44af98f30e6071f6010b98498e` |
 | Digest | `sha256:d5c5aae567d353c637acbfd189c28ea270c84119451b439495ca0bb18b39866f` |
 | GitHub run | [52640893412](https://github.com/BunnyWay/magic-postgres/actions/runs/52640893412) |
+| Release tags | `bunnyway/magic-postgres:19.0-v3` and `bunnyway/magic-postgres:19`, both with the digest above |
+| Release run | [52734637942](https://github.com/BunnyWay/magic-postgres/actions/runs/52734637942) |
+| Git tag | `19.0-v3`, points to the commit above |
+| GitHub Release | [19.0-v3](https://github.com/BunnyWay/magic-postgres/releases/tag/19.0-v3) |
 | Base image | `postgres@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
 | PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
 | Extensions | pg_cron 1.6.8, pgvector 1.0.0, PostGIS 3.7.1 |
@@ -94,6 +98,22 @@ Regions give the app first and the storage zone second. The second computer for 
 | 5 | Interrupted deletion with and without encryption | `retention/passphrase`, `retention/plain`, attempt 2 | Local / DE | pass | Local containers with Bunny Storage. Three recovery targets passed after each interruption and retry. |
 | 6 | Update, rollback and approved recovery | [Upgrade steps](../../CHANGELOG.md#before-you-update-from-190-v2), [restore](../restore.md), [limits](../test-results.md#operating-limits) | ES / DE | pass | Rollback to `19.0-v2` on the same volume. No automatic takeover. Promotion needs the owner's decision. |
 
+### Publication
+
+All reads used no login. The workflow built nothing.
+
+| Check | Result | Scope and limit |
+|---|---|---|
+| Release run | pass, attempt 3 | Check, Tag, Verify and Page passed on attempt 1. GitHub Release failed on attempts 1 and 2. |
+| Docker Hub tags | pass | `19.0-v3` and `19` have the digest above. `19.0-v2` and `19.0-v1` keep their digests. No tag `latest` exists. |
+| Git tag and GitHub Release | pass, created by hand | One release without attached files. Its text equals the notes from Check. All ten links open. |
+| Docker Hub page | pass | Both texts equal the output of `page-text.sh` for the image commit. Both settings tables and the project status appear. All 11 links open. Links to repository files use the image commit. |
+
+The workflow token received HTTP 403 for the Git tag on attempt 1, and for the GitHub Release on attempt 2.
+The workflow files on `main` differ from those at the image commit.
+[GitHub does not permit](https://docs.github.com/en/rest/releases/releases#create-a-release) this token to create a release for such a commit.
+A maintainer created both by hand, with the notes from the run. Attempt 3 then confirmed them.
+
 ### Failed attempts and scope
 
 - `restore-size/2gb`, attempt 1 in PL. The test waited for the platform to show an active app.
@@ -102,10 +122,11 @@ Regions give the app first and the storage zone second. The second computer for 
   Bunny Storage returned HTTP 404 or 500 for verified uploads before any deletion request.
   The image refused with `MP318` and deleted nothing. Both second attempts passed.
 - The live record keeps the results for the README, deployment guide and templates at the image commit.
-  The deployment guide on `main` now also reports the port 80 result. The commands are unchanged.
   Three more runs used the text at `786644b22564bddcded2568217004cb1112973e3` with the same image digest.
   Each passed on its first attempt with cleanup proof on 30 December 2026 UTC. The results count only for that text.
   They are in `19.0-v3.rc1-main-text`, outside the live record.
+  The deployment guide at that revision also reports the port 80 result. The commands are unchanged.
+  The guide on `main` no longer has this sentence. The [test results](../test-results.md#access-from-outside) give the outcome.
 
   | Entry | App / zone | Result | Scope and limit |
   |---|---|---|---|
