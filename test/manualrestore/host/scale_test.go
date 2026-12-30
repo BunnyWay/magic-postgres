@@ -3,6 +3,7 @@ package host_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -146,16 +147,19 @@ func TestScaleFailures(t *testing.T) {
 			if c.full {
 				spec = fake.Full()
 			}
-			if name == "no next backup" {
-				spec.MaxHours, spec.VolumeSpeed = 25.0/3600, 1e9 // The image does not report an error, so only the time ends the run.
-			}
 			p, d := startLarge(t, spec)
 			p.Set(func(p *fake.Platform) {
 				if p.Faults.Scale = name; c.set != nil {
 					c.set(&p.Faults)
 				}
 			})
-			s, err := d.Run(t.Context())
+			var s host.Summary
+			var err error
+			if name == "no next backup" {
+				s, err = noNextBackup(t, d)
+			} else {
+				s, err = d.Run(t.Context())
+			}
 			if err == nil || !strings.Contains(err.Error(), c.reason) || s.Result != "fail" || s.Cleanup != "complete" ||
 				s.Scale == nil || s.Scale.Integrity != "not-proven" || s.Scale.RPO != "not-measured" {
 				t.Errorf("%+v\n%v", s.Scale, err)
@@ -169,6 +173,37 @@ func TestScaleFailures(t *testing.T) {
 			clean(t, p, d.Dir)
 		})
 	}
+}
+
+// noNextBackup stops the wait only after the driver rejects the old backup.
+func noNextBackup(t *testing.T, d *host.Driver) (host.Summary, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// A longer command limit lets us check the deadline of the run on the status command.
+	d.Time.Call = 2 * time.Hour
+	looks := 0
+	d.CLI = watchCLI{d.CLI, func(ctx context.Context, call string) {
+		if !strings.Contains(call, "--id SIM3 ") || !strings.Contains(call, "magic-postgres status") {
+			return
+		}
+		looks++
+		if looks == 2 {
+			report, err := scale.OpenReport(filepath.Join(d.Dir, "evidence"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end, _ := ctx.Deadline(); !end.Equal(report.Expires) {
+				t.Errorf("status has the wrong deadline: %v, want %v", end, report.Expires)
+			}
+			cancel()
+		}
+	}}
+	s, err := d.Run(ctx)
+	if looks != 2 || !errors.Is(err, context.Canceled) {
+		t.Errorf("the driver did not wait for a new backup: %d status commands, %v", looks, err)
+	}
+	return s, err
 }
 
 // TestScaleUnknown loses answers. An order is then uncertain, and not missing. The

@@ -54,6 +54,17 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// watchCLI sees each command and its deadline in the driver before the stand-in starts.
+type watchCLI struct {
+	host.CLI
+	before func(context.Context, string)
+}
+
+func (c watchCLI) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+	c.before(ctx, strings.Join(args, " "))
+	return c.CLI.Run(ctx, dir, args)
+}
+
 func driver(cli host.CLI, dir string) *host.Driver {
 	t := host.Normal
 	t.Poll, t.Late, t.Ready, t.Gone = time.Millisecond, 20*time.Second, 30*time.Second, 30*time.Second

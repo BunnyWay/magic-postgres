@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
@@ -531,33 +532,41 @@ func TestContinueLimits(t *testing.T) {
 func TestContinueDeadline(t *testing.T) {
 	host.SkipSlow(t)
 	t.Parallel()
-	for name, rest := range map[string]time.Duration{"over": -100 * time.Millisecond, "nearly over": 700 * time.Millisecond} {
+	for name, at := range map[string]string{"over": "apps list", "nearly over": loading} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			spec := fake.Large()
-			spec.MaxHours, spec.VolumeSpeed = 12.0/3600, 1e9
-			p, d := startLarge(t, spec)
+			p, d := startLarge(t, fake.Large())
 			die(t, p, d, false, "", loading, kill, nil)
 			report, err := scale.OpenReport(filepath.Join(d.Dir, "evidence"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			var once sync.Once
-			var late []string
 			starts := regexp.MustCompile("apps env|apps deploy|zones create|job.sh start")
-			p.Set(func(p *fake.Platform) {
-				p.Hook = func(call string) {
-					if strings.HasPrefix(call, "apps list") {
-						once.Do(func() { time.Sleep(time.Until(report.Expires) - rest) })
+			before := len(p.Calls())
+			var s host.Summary
+			synctest.Test(t, func(t *testing.T) {
+				// Only the driver uses this clock. End the run during the proofs or the first load check.
+				time.Sleep(time.Until(report.Expires) - time.Second)
+				expired := false
+				d.CLI = watchCLI{p.CLI(), func(ctx context.Context, call string) {
+					if !time.Now().Before(report.Expires) && starts.MatchString(call) {
+						t.Errorf("after the limit: %s", starts.FindString(call))
 					}
-					if time.Now().After(report.Expires) && starts.MatchString(call) {
-						p.Set(func(*fake.Platform) { late = append(late, call) })
+					if !expired && strings.Contains(call, at) {
+						if end, _ := ctx.Deadline(); !end.Equal(report.Expires) {
+							t.Errorf("%s has the wrong deadline: %v, want %v", at, end, report.Expires)
+						}
+						expired = true
+						time.Sleep(time.Until(report.Expires) + time.Nanosecond)
 					}
+				}}
+				s, err = d.Continue(t.Context())
+				if !expired {
+					t.Error("the driver did not reach the command at the time limit")
 				}
 			})
-			before := len(p.Calls())
-			s, err := d.Continue(t.Context())
-			if rest < 0 {
+			d.CLI = p.CLI()
+			if name == "over" {
 				if err == nil || !strings.Contains(err.Error(), "the time limit of the run is over") || s.Result != "" || slices.ContainsFunc(p.Calls()[before:], changes) {
 					t.Errorf("%+v %v", s, err)
 				}
@@ -566,9 +575,6 @@ func TestContinueDeadline(t *testing.T) {
 				}
 			} else if !errors.Is(err, context.DeadlineExceeded) || s.Result != "fail" {
 				t.Errorf("%+v %v", s, err)
-			}
-			if len(late) > 0 {
-				t.Errorf("after the limit: %q", late)
 			}
 			clean(t, p, d.Dir)
 		})
