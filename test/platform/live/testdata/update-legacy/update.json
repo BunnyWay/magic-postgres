@@ -1,16 +1,203 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "case": "legacy",
- "initial": "PREVIOUS",
- "target": "IMAGE",
- "rollback": "",
- "legacy": {
-  "initial_cipher": "aes-256-cbc",
-  "update_cipher": "aes-256-cbc",
-  "warning": "MP325",
-  "restored_rows": 1000,
-  "restore": {"config": {"image": "IMAGE"}, "closed": true}
- }
+  "result": "pass",
+  "case": "legacy",
+  "class": "platform",
+  "initial": "PREVIOUS",
+  "target": "IMAGE",
+  "rollback": "",
+  "legacy": {
+    "initial_backup": "20261230-030239F_20261230-030325I",
+    "initial_cipher": "aes-256-cbc",
+    "update_cipher": "aes-256-cbc",
+    "warning": "MP325",
+    "restored_rows": 1000,
+    "restore": {
+      "class": "platform",
+      "config": {
+        "track": "persistence",
+        "profile": "default",
+        "image": "IMAGE",
+        "registry": "REGISTRY",
+        "region": "ES",
+        "minutes": 60,
+        "allowance_usd": 2
+      },
+      "began": "2026-12-30T03:06:53.321423479Z",
+      "app": {
+        "kind": "app",
+        "state": "gone",
+        "began": "2026-12-30T03:06:53.740483923Z"
+      },
+      "started": false,
+      "closed": true
+    }
+  },
+  "passed_steps": [
+    {
+      "name": "Create one zone without a pull zone",
+      "ended_at": "2026-12-30T03:02:21.382227466Z",
+      "seconds": 7.267530237
+    },
+    {
+      "name": "Deploy the initial image with an empty volume",
+      "ended_at": "2026-12-30T03:02:46.449344317Z",
+      "seconds": 25.067105633
+    },
+    {
+      "name": "Write rows, and use extensions",
+      "ended_at": "2026-12-30T03:03:12.112987713Z",
+      "seconds": 25.663630783
+    },
+    {
+      "name": "Prove the app and the backups with the initial image",
+      "ended_at": "2026-12-30T03:03:48.531539442Z",
+      "seconds": 36.418532453,
+      "facts": {
+        "archived": "000000010000000000000016",
+        "backup": "20261230-030239F_20261230-030325I",
+        "backup_before": "20261230-030239F",
+        "wal": "000000010000000000000016"
+      }
+    },
+    {
+      "name": "Update to the target",
+      "ended_at": "2026-12-30T03:05:03.950099376Z",
+      "seconds": 75.418544583
+    },
+    {
+      "name": "Write rows with the target",
+      "ended_at": "2026-12-30T03:05:09.337016019Z",
+      "seconds": 5.386898063
+    },
+    {
+      "name": "Prove the app and the backups with the target",
+      "ended_at": "2026-12-30T03:05:35.796182704Z",
+      "seconds": 26.459134241,
+      "facts": {
+        "archived": "000000010000000000000023",
+        "backup": "20261230-030239F_20261230-030517I",
+        "backup_before": "20261230-030239F_20261230-030325I",
+        "wal": "000000010000000000000023"
+      }
+    },
+    {
+      "name": "Stop the source and restore both sets of rows with approval",
+      "ended_at": "2026-12-30T03:08:59.121397576Z",
+      "seconds": 203.325199634
+    }
+  ],
+  "changes": [
+    {
+      "name": "update",
+      "asked_at": "2026-12-30T03:03:51.5542239Z",
+      "command_seconds": 1.947169731,
+      "proven_seconds": 71.010046355,
+      "poll_seconds": 10,
+      "downtime_seconds": 34.16888,
+      "start_seconds": 2.392506137,
+      "before": {
+        "server_version_num": "190000",
+        "catalog_version": "202610061",
+        "started_us": 1798599757883236,
+        "container_started": 1798599751,
+        "rows": 500,
+        "extensions": {
+          "amcheck": "1.5",
+          "hstore": "1.8",
+          "pg_trgm": "1.6",
+          "postgis": "3.7.1",
+          "vector": "1.0.0"
+        }
+      },
+      "after": {
+        "server_version_num": "190000",
+        "catalog_version": "202610061",
+        "started_us": 1798599887292954,
+        "container_started": 1798599885,
+        "rows": 500,
+        "extensions": {
+          "amcheck": "1.5",
+          "hstore": "1.8",
+          "pg_trgm": "1.6",
+          "postgis": "3.7.1",
+          "vector": "1.0.0"
+        }
+      }
+    }
+  ],
+  "log_counts": [
+    {
+      "after": "initial",
+      "state": "counted",
+      "expected_starts": 1,
+      "starts": 1,
+      "clean_stops": 0,
+      "unclean_stops": 0,
+      "refused_starts": 0
+    },
+    {
+      "after": "update",
+      "state": "counted",
+      "expected_starts": 2,
+      "starts": 2,
+      "clean_stops": 1,
+      "unclean_stops": 0,
+      "refused_starts": 0
+    }
+  ],
+  "log_events": [
+    {
+      "at": "2026-12-30T03:02:37.937075367Z",
+      "late_seconds": 0.496924633,
+      "what": "MP201"
+    },
+    {
+      "at": "2026-12-30T03:04:14.994850991Z",
+      "late_seconds": 2.441149009,
+      "what": "MP215"
+    },
+    {
+      "at": "2026-12-30T03:04:47.392506137Z",
+      "late_seconds": 1.322493863,
+      "what": "MP201"
+    }
+  ],
+  "not_proven": [
+    "An update to a different major version, or a changed catalog: the run refuses both.",
+    "A rollback after ALTER EXTENSION UPDATE, or after a change of the settings.",
+    "A clean stop. The counts from the log are only a hint.",
+    "Automatic takeover and fencing.",
+    "Load, and public access. The app in the same pod writes only two rows each second.",
+    "The app of a customer. A loop in the initial image stands in for it, and its own image never changes.",
+    "A rollback, an outage of S3, or a crash."
+  ],
+  "cleanup": "complete",
+  "ledger": {
+    "class": "platform",
+    "config": {
+      "track": "s3-outage",
+      "profile": "default",
+      "image": "PREVIOUS",
+      "registry": "REGISTRY",
+      "region": "ES",
+      "minutes": 60,
+      "allowance_usd": 2
+    },
+    "began": "2026-12-30T03:02:13.454054326Z",
+    "app": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-30T03:02:21.903096353Z"
+    },
+    "zone": {
+      "kind": "zone",
+      "region": "DE",
+      "state": "gone",
+      "began": "2026-12-30T03:02:14.860621831Z"
+    },
+    "start_asked": "2026-12-30T03:03:51.5542239Z",
+    "started": true,
+    "closed": true
+  },
+  "ended_at": "2026-12-30T03:09:49.397992993Z"
 }

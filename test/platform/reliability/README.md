@@ -72,7 +72,7 @@ The three cases of `events` have their own steps, and none of the normal ones.
 4. The run reads the log and the webhook, and stops the app. Then it compares all files with the rule of the documentation. For `lost-file`, this is only the first deletion.
 5. If containers of the run stay on this computer, the run fails, and its cleanup is `incomplete`.
 
-For `lost-file`, the command of the container puts a script before the backup tool. When the image starts the first deletion, the script deletes one change file, and then starts the tool. The file is between two backups, because the image gives a different reason for a file that a backup itself needs. Bunny Storage has no fault.
+For `lost-file`, the command of the container puts a script before the backup tool. When the image starts the first deletion, the script deletes one change file, and then starts the tool. The file is between two backups, because the image gives a different reason for a file that a backup itself needs. Bunny Storage has no fault. The run with `19.0-v3.rc1` used an earlier form that paused the backup tool; the present form has no run on Magic Containers.
 
 `moves` changes the registry in `.bunny/app.json`. **The CLI 0.25.1 ignores a new registry in `bunny.jsonc` and in `--registry`** when it deploys a ready image to an existing app. Then the platform looks for the new image in the old registry, and the app stays in `progressing`. With the same registry, for example from Docker Hub to Docker Hub, this is no problem.
 

@@ -24,8 +24,9 @@ import (
 )
 
 // The stand-ins are this test program with a different name. A tool gives the evidence in
-// testdata, with the image that it got. It is from the last live run of this tool.
-// Only the evidence of the track no-volume is simulated.
+// testdata, with the image that it got. Evidence with the times of its steps is from a live run,
+// without IDs and names of resources. Shorter evidence has only some fields, and some of its values
+// are invented. The evidence of the track no-volume is simulated.
 
 func TestMain(m *testing.M) {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]

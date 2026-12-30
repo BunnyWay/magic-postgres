@@ -1,16 +1,64 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "track": "wrong-folder",
- "case": "files",
- "product_warning": "MP206: a volume with other files outside the database folder",
- "ledger": {
-  "config": {
-   "track": "wrong-folder",
-   "image": "IMAGE",
-   "minutes": 45,
-   "allowance_usd": 1
-  }
- }
+  "result": "pass",
+  "track": "wrong-folder",
+  "case": "files",
+  "class": "platform",
+  "automatic_takeover": "not-implemented: a start with an empty volume refuses, and this run does not test it",
+  "fencing": "not-claimed",
+  "product_refusal": "not-tested",
+  "product_warning": "MP206: a volume with other files outside the database folder",
+  "passed_steps": [
+    {
+      "name": "Deploy one private app with a volume only at /data",
+      "ended_at": "2026-12-30T01:12:12.180363767Z",
+      "seconds": 12.140276646
+    },
+    {
+      "name": "The image warns about the volume with other files, names its folder, and starts",
+      "ended_at": "2026-12-30T01:13:21.875549618Z",
+      "seconds": 69.695170218,
+      "facts": {
+        "folder": "/data",
+        "only_other_MP201": "1",
+        "only_other_MP206": "1",
+        "only_other_MP207": "0",
+        "only_other_MP223": "0",
+        "only_other_VolumeHasFiles": "1",
+        "warned": "MP206"
+      }
+    }
+  ],
+  "not_proven": [
+    "Automatic takeover: the image does not have it. An empty volume with a backup refuses to start without the approval of an operator.",
+    "Fencing: a stopped app and a free volume do not prove that no old writer exists.",
+    "A sudden loss of the container, the volume, or the computer.",
+    "The correction of the folder in the dashboard.",
+    "Files that a customer wrote: a command in the container fills the volume before the image starts."
+  ],
+  "cleanup": "complete",
+  "ledger": {
+    "class": "platform",
+    "config": {
+      "track": "wrong-folder",
+      "profile": "default",
+      "image": "IMAGE",
+      "registry": "REGISTRY",
+      "region": "ES",
+      "minutes": 45,
+      "allowance_usd": 1
+    },
+    "began": "2026-12-30T01:11:59.343367366Z",
+    "app": {
+      "kind": "app",
+      "state": "planned"
+    },
+    "bare": {
+      "kind": "app",
+      "state": "gone",
+      "began": "2026-12-30T01:12:00.863314134Z"
+    },
+    "started": false,
+    "closed": true
+  },
+  "ended_at": "2026-12-30T01:13:53.353885694Z"
 }

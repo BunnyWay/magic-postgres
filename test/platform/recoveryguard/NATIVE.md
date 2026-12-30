@@ -6,12 +6,12 @@ Does the image refuse an empty volume with an existing backup when Magic Contain
 |---|---|
 | [Refusal](#refusal) | Passed on Magic Containers |
 | [Restore with an approval](#restore-with-an-approval) | Passed on Magic Containers |
-| [Write load](#write-load) | Passed only with local containers |
+| [Write load](#write-load) | Passed on Magic Containers with the image `19.0-v3.rc1` |
 | Old volume, and backups without a passphrase | Passed on Magic Containers |
 | [Deletion of old backups](#deletion-of-old-backups) | Passed on Magic Containers with the image `19.0-v3.rc1` |
 | [Ambiguous backup location](#ambiguous-backup-location) | Passed on Magic Containers |
 
-The live runs used earlier builds of the image. A new image needs its own runs.
+All these runs passed with the image `19.0-v3.rc1`. A new image needs its own runs.
 
 ## Refusal
 

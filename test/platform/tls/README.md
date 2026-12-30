@@ -3,12 +3,13 @@
 One disposable app gets a public Anycast address for a short time. The run proves who can connect, and removes everything.
 
 - `tls/outside` tests `ALLOWED_IPS` on port 5432 with two computers. It also checks [certificate changes](#change-of-the-own-certificate).
-  Earlier images pass this test on Magic Containers. Each new image needs its own run.
+  `19.0-v3.rc1` passed this test on Magic Containers. Each new image needs its own run.
 - `tls/port-6432` checks the [default policy and a restricted list](#public-port-6432).
-  `19.0-v2` passed this test on Magic Containers. Each new image needs its own run.
+  `19.0-v2` and `19.0-v3.rc1` passed this test on Magic Containers. Each new image needs its own run.
 - `tls acme` checks [automatic certificates](#automatic-certificate) and [port 80 with automatic certificates off](#web-server-on-port-80).
   The `production` case also checks [default access](#default-access) without `ALLOWED_IPS`.
   Stand-ins test all cases. Docker also tests `renewal` and `web`.
+  All cases except `production-renewal` passed on Magic Containers with `19.0-v3.rc1`.
 
 ## What it proves
 

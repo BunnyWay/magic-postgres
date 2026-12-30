@@ -141,7 +141,7 @@ func TestComplete(t *testing.T) {
 	// The list now wants a proof that an old pass does not have.
 	old := must(filepath.Glob(filepath.Join(r.Root, "restore-interrupted", "*", "runs", "interrupted", "*", "evidence", "restore.json")))[0]
 	evidence := must(os.ReadFile(old))
-	must(0, os.WriteFile(old, []byte(strings.Replace(string(evidence), `"encrypted"`, `"other"`, 1)), 0o600))
+	must(0, os.WriteFile(old, []byte(strings.ReplaceAll(string(evidence), `"encrypted"`, `"other"`)), 0o600))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})
 	must(0, os.Remove(old))
 	r.want(must(r.Table(must(List()))), "open", map[string]string{"restore/interrupted": "missing", "restore/lost": passed})

@@ -127,12 +127,6 @@ func TestEvidence(t *testing.T) {
 					}
 				}
 			}
-			switch folder {
-			case "nativestart-lost":
-				want[""] = append(want[""], "source_warning")
-			case "nativestart-interrupted":
-				want[""] = append(want[""], "source_warning", "missing_secret", "restore_warning")
-			}
 			absent(t, "missing", want, got)
 			absent(t, "extra", got, want)
 			absent(t, "missing for the live list", fieldsOf(t, filepath.Join("../live/testdata", folder, filepath.Base(x.file))), got)
