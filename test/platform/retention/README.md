@@ -98,7 +98,7 @@ These runs use the backups of this folder. The image on the platform does the de
 | `retention/after-interruption` | `TestInterruptedHistory`: death of the container before the new `backup.info` | `MP318` and `backups_kept`, and all files stay |
 | `events/deletion-wrong` | `TestHistory` | `MP319` and `deletion_wrong`, after the loss of a kept file |
 
-The first one is in [nativestart](../recoveryguard/NATIVE.md#deletion-of-old-backups), and the others are in [reliability](../reliability/README.md#deletion-of-old-backups). **The last three have no live run yet.** They passed with the real image on a local computer and the S3 stand-in.
+The first one is in [nativestart](../recoveryguard/NATIVE.md#deletion-of-old-backups), and the others are in [reliability](../reliability/README.md#deletion-of-old-backups). **The last three passed on Magic Containers with the image `19.0-v3.rc1`,** one time each. The restore and the interruption before the deletion were on a local computer.
 
 ## Dry run
 
