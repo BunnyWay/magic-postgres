@@ -33,12 +33,15 @@ const (
 var built struct {
 	sync.Once
 	image, pod string
+	// by is the test that builds. Only its output has the reason of a failure.
+	by string
 }
 
 func build(t *testing.T) (image, pod string) {
 	t.Helper()
 	docker.Need(t)
 	built.Do(func() {
+		built.by = t.Name()
 		_, file, _, _ := runtime.Caller(0)
 		here := filepath.Dir(file)
 		var both sync.WaitGroup
@@ -47,7 +50,7 @@ func build(t *testing.T) (image, pod string) {
 		both.Wait()
 	})
 	if built.image == "" || built.pod == "" {
-		t.Fatal("the image does not build")
+		t.Fatalf("the image does not build: the first failure is in the output of %s", built.by)
 	}
 	return built.image, built.pod
 }

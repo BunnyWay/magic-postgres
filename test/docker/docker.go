@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -59,7 +60,20 @@ func BuildOn(t *testing.T, image, commands string) string {
 	// The tag stays. The removal of the last tag deletes the image, and other tests need it.
 	base := label + ":" + strings.TrimPrefix(must(t, nil, "image", "inspect", "-f", "{{.Id}}", image), "sha256:")
 	must(t, nil, "tag", image, base)
-	return must(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "build", "-q", "--label", label, "-")
+	return buildImage(t, strings.NewReader("FROM "+base+"\n"+commands+"\n"), "-")
+}
+
+// buildImage runs one build and returns the ID of the image. A failure has the output of each step:
+// "docker build -q" leaves it out, also the name of a test that fails inside the build.
+func buildImage(t *testing.T, stdin io.Reader, args ...string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "image")
+	must(t, stdin, append([]string{"build", "--iidfile", file, "--label", label}, args...)...)
+	id, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(id))
 }
 
 // Volume creates an empty volume on disk for the duration of the test.

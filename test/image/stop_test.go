@@ -148,7 +148,12 @@ func moments(t *testing.T, test func(t *testing.T, after time.Duration)) {
 func TestKillDuringCreation(t *testing.T) {
 	var interrupted atomic.Int32
 	t.Cleanup(func() {
-		if n := interrupted.Load(); !t.Skipped() && n < 2 {
+		n := interrupted.Load()
+		switch {
+		case t.Skipped() || n >= 2:
+		case t.Failed():
+			t.Logf("only %d creations were interrupted, but this test already failed: read its first failure", n)
+		default:
 			t.Errorf("only %d creations were interrupted, so this test proves nothing", n)
 		}
 	})
