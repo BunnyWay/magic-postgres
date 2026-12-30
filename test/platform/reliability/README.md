@@ -6,7 +6,7 @@ Seven small, isolated tests, and one soak of up to 24 hours. Each run creates it
 
 **With the image `19.0-v2`,** `sidecar` passed in PL with the state of TLS in the app. Its case `public-port` passed in IT. The cases `database` and `files` of `wrong-folder` passed in PL and ES.
 
-**No live run yet:** the cases `after-restore`, `after-interruption`, and `lost-file` of `events`. Their recorded examples are from the stand-in.
+**With the image `19.0-v3.rc1`,** the cases `after-restore`, `after-interruption`, and `lost-file` of `events` passed in ES, IT, and PL. Their storage zones were in DE.
 
 | Track | What it does | Own resources |
 |---|---|---|
