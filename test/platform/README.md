@@ -4,7 +4,12 @@ One command does all live tests of a release on one image. It starts the tools o
 
 ## Live tests of a release
 
-**State: tested with stand-ins only.** Each tool ran live alone, but nobody ran the complete command yet. The script for the second computer of `tls/outside` and `certificate/production` is new too.
+**State: all runs of the release list except `restore-size` passed with this command, in several starts and one root folder.** They tested the image `19.0-v3.rc1` on Magic Containers, with these exceptions:
+
+- `retention/plain` and `retention/passphrase` ran the image in local containers, with a real zone of Bunny Storage.
+- `update/persistence-previous` tested `19.0-v2`, the initial image of the updates.
+
+A new image needs its own runs.
 
 [`live/tests`](live/tests) is the list. Each test is one file, with its runs, gate, command, needs, usual time, and cost. **The tests check the logic, and not the speed.**
 
