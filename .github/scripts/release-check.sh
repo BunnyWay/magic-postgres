@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The first job of a release. It compares the tag with the content of the image. It
 # has no login at Docker Hub.
-# Input: COMMIT, DIGEST, TAG, SOURCE (a checkout of COMMIT), GH_TOKEN.
+# Input: COMMIT, DIGEST, TAG, SOURCE (a checkout of COMMIT), BY_HAND, GH_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_release_input

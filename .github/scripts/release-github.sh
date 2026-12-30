@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Publish the notes from Check only after Verify. Never update a ref or an existing release.
+# If BY_HAND is true, a person publishes, and this script only confirms the result.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need_release_input
@@ -25,6 +26,8 @@ if [[ $state == published ]]; then
   [[ $tag == same ]] || refuse "The GitHub Release has no Git tag."
   exit 0
 fi
+[[ ${BY_HAND:-} != true ]] \
+  || refuse "A person must create the Git tag and the GitHub Release. Read \"Finish the release by hand\" in docs/maintainers/publishing.md."
 if [[ $tag == free ]]; then
   gh api --method POST "repos/$REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" >/dev/null \
     || refuse "GitHub does not confirm the Git tag."

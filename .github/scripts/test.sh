@@ -32,6 +32,8 @@ case "$*" in
     path=docs/maintainers/live-$TAG.tsv
     jq -n --arg url "https://api.github.com/${4%main}$LIVE_REF" --arg path "$path" --arg content "$(printf "%s\n" "$LIVE" | base64)" \
       "{type: \"file\", path: \$path, url: \$url, encoding: \"base64\", content: \$content}" ;;
+  "api --method GET repos/BunnyWay/magic-postgres/contents/.github?ref=refs/heads/main") [[ $MAIN_WORKFLOWS != fails ]] && printf "%s" "$MAIN_WORKFLOWS" ;;
+  "api --method GET repos/BunnyWay/magic-postgres/contents/.github?ref=$COMMIT") [[ $IMAGE_WORKFLOWS != fails ]] && printf "%s" "$IMAGE_WORKFLOWS" ;;
   "api --method GET repos/BunnyWay/magic-postgres/git/matching-refs/tags/$TAG")
     if [[ -f $HOME/ref ]]; then cat "$HOME/ref"; else echo "[]"; fi ;;
   "api --paginate repos/BunnyWay/magic-postgres/releases?per_page=100")
@@ -141,6 +143,11 @@ status() { # ID, state, context, commit, author ID
   printf '{"id":%s,"state":"%s","context":"%s","creator":{"login":"suite-example","id":%s},"url":"https://api.github.com/repos/BunnyWay/magic-postgres/statuses/%s"}' \
     "$1" "$2" "${3:-full-suite}" "${5:-1234}" "${4:-$sha}"
 }
+workflow_folder() { # branch or commit, ID of the folder
+  printf '[{"name":"scripts","type":"dir","sha":"%s"},{"name":"workflows","type":"dir","sha":"%s","url":"https://api.github.com/repos/BunnyWay/magic-postgres/contents/.github/workflows?ref=%s"}]' \
+    "$(repeat 7 40)" "$2" "$1"
+}
+main_workflows=$(workflow_folder refs/heads/main "$(repeat 5 40)")
 green=$(status 5 success)
 echo "[$(status 6 failure),$green]" >"$work/red"
 rows='| PostgreSQL | postgres (PostgreSQL) 19.0 (Debian 19.0-2.pgdg13+1) |
@@ -232,6 +239,7 @@ good=(
   # The branch release/v1 exists, without the commit. No other branch of a release exists.
   "RELEASE=$(branch_is release/v1 "$release_next")" "RELEASE_NEXT=$release_next" BRANCH=
   "RELEASE_COMPARE=$(compare diverged 3 1 "$(repeat d 40)" "$release_next")"
+  "MAIN_WORKFLOWS=$main_workflows" "IMAGE_WORKFLOWS=$(workflow_folder "$sha" "$(repeat 5 40)")" BY_HAND=false
   "STATUSES=$work/statuses" "RED=$work/red" STATUSES_FAIL=no SUITE_FAILS_AT=never "SOURCE_COMMIT=$sha" "SOURCE=$work/source"
   CREATED=2026-12-25T11:14:05.123456789Z "VERSION_ROWS=$rows" RUN_FAILS=no
   "INSTALLED=$installed" LIST_FAILS=no "PACKAGES=$packages"$'\n' # The file ends with a new line.
@@ -440,6 +448,21 @@ live_results() {
   refuses "$script: other digest" "live result is for a different digest" "$script" "LIVE=${record/$digest/$wrong}"
   refuses "$script: failed" "live run did not pass" "$script" "LIVE=${record/$'\tpass\t'/$'\tfail\t'}"
   refuses "$script: no cleanup" "cleanup" "$script" "LIVE=${record/evidence/unknown}"
+}
+
+# GitHub refuses the Git tag and the release later, if the workflow files are different.
+same_workflows() { # script
+  local script=$1 differ="workflow files of the commit differ from main" changed
+  changed="IMAGE_WORKFLOWS=$(workflow_folder "$sha" "$(repeat 6 40)")"
+  accepts "$script: equal workflow files" "$script"
+  [[ $(<"$work/log") != *::warning::* ]] || fail "$script: a warning about equal workflow files"
+  refuses "$script: different workflow files" "::error::The $differ" "$script" "$changed"
+  accepts "$script: different workflow files, by hand" "$script" "$changed" BY_HAND=true
+  [[ $(<"$work/log") == *"::warning::The $differ"* ]] || fail "$script: no warning about different workflow files"
+  refuses "$script: no workflow files of main" "does not show the workflow files" "$script" MAIN_WORKFLOWS=fails BY_HAND=true
+  refuses "$script: no workflow files of the commit" "does not show the workflow files" "$script" IMAGE_WORKFLOWS=fails BY_HAND=true
+  each_form release-check "workflow files" "about the workflow files is not clear" BY_HAND=true MAIN_WORKFLOWS = "" "{" null "[]" "$main_workflows$main_workflows" '{"message":"Not Found"}' \
+    "$(workflow_folder "$sha" "$(repeat 5 40)")" "$(workflow_folder refs/heads/main short)" "${main_workflows/\"workflows\",\"type\":\"dir\"/\"workflows\",\"type\":\"file\"}"
 }
 
 # Both jobs refuse a wrong input, a wrong number, and each digest that is not the last candidate in the lists.
@@ -773,6 +796,7 @@ digest=$digest" ]] || fail "wrong result"
     only_public_repository release-check
     live_state release-check
     live_results release-check
+    same_workflows release-check
     release_history release-check "$second" TAG=19.0-v2
     release_tags release-check
     bad_facts release-check
@@ -795,6 +819,7 @@ digest=$digest" ]] || fail "wrong result"
     only_public_repository release-tag
     live_state release-tag
     live_results release-tag
+    same_workflows release-tag
     release_history release-tag "$second" TAG=19.0-v2
     release_tags release-tag
     refuses "release: wrong login" "refuses the login" release-tag LOGIN_FAILS=yes
@@ -862,6 +887,13 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     refuses "GitHub: unclear release list" "clear release state" release-github
     rm "$work/releases"
 
+    # The selected person is the author, so the job never publishes, also with equal workflow files.
+    by_hand="A person must create the Git tag and the GitHub Release"
+    refuses "GitHub: by hand, nothing exists" "$by_hand" release-github BY_HAND=true
+    echo "[{\"ref\":\"refs/tags/$release\",\"object\":{\"type\":\"commit\",\"sha\":\"$sha\"}}]" >"$work/ref"
+    refuses "GitHub: by hand, only the Git tag exists" "$by_hand" release-github BY_HAND=true
+    rm "$work/ref"
+
     accepts "publish GitHub Release" release-github
     [[ $(grep -c 'gh api --method POST' "$work/calls") == 2 ]] || fail "GitHub: expected one tag and one release"
     body=$(jq -r '.[0].body' "$work/releases")
@@ -875,6 +907,7 @@ gh api --method GET repos/BunnyWay/magic-postgres/commits/$sha/statuses?per_page
     [[ $body != *"Old steps"* && $body != *"Other changes"* ]] || fail "GitHub: the notes include unrelated text"
     accepts "repeat GitHub Release" release-github GITHUB_RUN_ID=8
     if grep -q 'gh api --method POST' "$work/calls"; then fail "GitHub: writes again"; fi
+    accepts "GitHub: confirm the release by hand" release-github BY_HAND=true
     rm "$work/releases"
     accepts "resume after the Git tag" release-github
     [[ $(grep -c 'gh api --method POST' "$work/calls") == 1 && -s $work/releases ]] || fail "GitHub: cannot resume"
@@ -1034,10 +1067,11 @@ weekly.yml: schedule workflow_dispatch: contents:read" ]] || fail "a workflow ha
     # All scripts of a workflow get the same inputs, and no step changes them.
     [[ $(sed -n '/^env:/,/^$/p' candidate.yml; grep -E '^ {3,}COMMIT:' candidate.yml) == 'env:
   COMMIT: ${{ inputs.commit }}' ]] || fail "a candidate script does not get the input commit"
-    [[ $(sed -n '/^env:/,/^$/p' release.yml; grep -E '^ {3,}(COMMIT|DIGEST|TAG):' release.yml) == 'env:
+    [[ $(sed -n '/^env:/,/^$/p' release.yml; grep -E '^ {3,}(COMMIT|DIGEST|TAG|BY_HAND):' release.yml) == 'env:
   COMMIT: ${{ inputs.commit }}
   DIGEST: ${{ inputs.digest }}
-  TAG: ${{ inputs.tag }}' ]] || fail "a release script does not get the inputs"
+  TAG: ${{ inputs.tag }}
+  BY_HAND: ${{ inputs.by-hand }}' ]] || fail "a release script does not get the inputs"
     if grep -nE '(gates|build)\.(sh|yml)|setup-go|go (test|run|vet)' candidate.yml release.yml | grep -v '^candidate.yml:.* run: bash .github/scripts/build.sh$'; then fail "a candidate or a release runs the tests again, or a release builds"; fi
     [[ $(grep -c '^          TAG: ${{ inputs.tag }}$' candidate.yml) == 3 ]] || fail "a candidate script does not get the tag"
     [[ $(grep -c '^          PACKAGES: ${{ inputs.package-list }}$' candidate.yml) == 2 ]] || fail "a build does not get the package list of the full suite"

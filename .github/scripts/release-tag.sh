@@ -2,7 +2,7 @@
 # Gives the checked digest its release tag, and then the moving tag of the major
 # version. It builds nothing, and runs no code of the image.
 # If a run stopped between the two tags, a new run writes only the moving tag.
-# Input: COMMIT, DIGEST, TAG, GH_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
+# Input: COMMIT, DIGEST, TAG, BY_HAND, GH_TOKEN, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 write_tag() { # tag
