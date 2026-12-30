@@ -48,6 +48,31 @@ func (r *rehearsal) left() (old int) {
 	return old
 }
 
+// interrupt starts the image, and kills it at the third request of its deletion. Two files of the
+// incremental backup are then gone, and the full one is alone.
+func (r *rehearsal) interrupt() *docker.Container {
+	r.t.Helper()
+	var c *docker.Container
+	deletions := 0
+	w := &changes{next: r.store, root: r.fixture.Root()}
+	w.refuse = func(method, _ string) bool {
+		if method != http.MethodDelete || deletions > 2 {
+			return false
+		}
+		if deletions++; deletions == 3 {
+			c.Kill()
+			return true
+		}
+		return false
+	}
+	c = r.product(w)
+	c.Wait(2 * time.Minute)
+	if left := r.left(); left != len(r.selection.Delete)-2 {
+		r.t.Fatalf("%d of %d old files stay after the death", left, len(r.selection.Delete))
+	}
+	return c
+}
+
 // firstKept is a moment in the first hour of the kept days. "at" is the backup of the first
 // kept day.
 func firstKept(t *testing.T, f Fixture, at int, rows string) Moment {
@@ -84,25 +109,7 @@ func TestProduct(t *testing.T) {
 
 	t.Run("interrupted", func(t *testing.T) {
 		r := base.copy(t, content)
-		// Two files of the incremental backup are gone at the death. The full one is then alone.
-		var c *docker.Container
-		deletions := 0
-		w := &changes{next: r.store, root: r.fixture.Root()}
-		w.refuse = func(method, _ string) bool {
-			if method != http.MethodDelete || deletions > 2 {
-				return false
-			}
-			if deletions++; deletions == 3 {
-				c.Kill()
-				return true
-			}
-			return false
-		}
-		c = r.product(w)
-		c.Wait(2 * time.Minute)
-		if left := r.left(); left != len(r.selection.Delete)-2 {
-			t.Fatalf("%d of %d old files stay after the death", left, len(r.selection.Delete))
-		}
+		c := r.interrupt()
 		r.restores()
 
 		c.Restart()

@@ -6,6 +6,7 @@
 package reliability
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -44,9 +45,14 @@ const (
 	// WithDatabase and WithFiles fill the volume of WrongFolder before the image starts.
 	WithDatabase Case = "database"
 	WithFiles    Case = "files"
+	// The other cases replace the parts of Events by one deletion of old backups. deletions has what each one expects.
+	AfterRestore      Case = "after-restore"
+	AfterInterruption Case = "after-interruption"
+	LostFile          Case = "lost-file"
 )
 
-var cases = map[Case]Track{PublicPort: Sidecar, WithDatabase: WrongFolder, WithFiles: WrongFolder}
+var cases = map[Case]Track{PublicPort: Sidecar, WithDatabase: WrongFolder, WithFiles: WrongFolder,
+	AfterRestore: Events, AfterInterruption: Events, LostFile: Events}
 
 // Config is what the operator selects. It has no field for a secret.
 type Config struct {
@@ -71,6 +77,10 @@ type Config struct {
 	// Outside is only in older ledgers and results. Without it, one closed run stops all new
 	// runs in its folder. Nothing reads the value.
 	Outside *float64 `json:"outside_usd,omitzero"`
+
+	// past is the name of the backups from past days, and lost is their file that LostFile deletes. The
+	// run knows them only after it made the backups.
+	past, lost string
 }
 
 const (
@@ -96,7 +106,7 @@ func (c Config) Check() error {
 	case !slices.Contains(Tracks, c.Track):
 		return platform.Plain(fmt.Sprintf("the track must be one of %v", Tracks))
 	case c.Case != "" && cases[c.Case] != c.Track:
-		return platform.Plain("the case public-port is only for the track sidecar, and the cases database and files are only for wrong-folder")
+		return platform.Plain("the case public-port is only for the track sidecar, the cases database and files are only for wrong-folder, and the cases after-restore, after-interruption, and lost-file are only for events")
 	case c.Track == Soak && (c.Load < 1 || c.Load > maxLoad || c.Minutes <= c.Load || c.Minutes > maxSoak):
 		return platform.Plain(fmt.Sprintf("the soak needs 1 to %d minutes of load, and a longer limit for the test, up to %d minutes", maxLoad, maxSoak))
 	case c.Track != Soak && c.Load != 0:
@@ -137,7 +147,7 @@ func (c Config) target(r Resource, ours bool) platform.Target {
 	if c.Track == Sidecar {
 		t.Containers = append(t.Containers, platform.TargetContainer{Name: client, Image: c.Image, Registry: c.Registry})
 	}
-	if c.Track == Events {
+	if c.Track == Events && !c.deletes() {
 		t.Containers = append(t.Containers, platform.TargetContainer{Name: alpine19, Image: alpine, Registry: c.PublicRegistry})
 	}
 	if c.Track == Moves {
@@ -226,14 +236,24 @@ func settings(l *Ledger, endpoint string) ([]byte, []string, error) {
 	want := target(l, Resource{}).Containers
 	containers := object{database: object{"image": want[0].Image, "registry": want[0].Registry, "env": env, "endpoints": []string{},
 		"volumes": []object{{"name": volumeName, "mount": "/var/lib/postgresql", "size": c.volumeGB()}}}}
-	switch c.Track {
-	case Events:
+	switch {
+	case c.deletes():
+		// The backups have no passphrase, and all settings of the image are the normal ones.
+		delete(env, "BACKUP_PASSPHRASE")
+		secrets = slices.DeleteFunc(secrets, func(name string) bool { return name == "SECRET_BACKUP_PASSPHRASE" })
+		env["BACKUP_NAME"] = cmp.Or(c.past, "retention-ID") // A dry run has no backups.
+		file := ""
+		if c.Case == LostFile {
+			file = cmp.Or(c.lost, "FILE")
+		}
+		containers[database].(object)["command"] = deletionCommand(file)
+	case c.Track == Events:
 		env["BACKUP_INTERVAL"] = "5s"
 		containers[database].(object)["command"] = eventsCommand(endpoint)
 		containers[alpine19] = object{"image": want[1].Image, "registry": want[1].Registry, "endpoints": []string{},
 			"env": map[string]string{"POSTGRES_PASSWORD": "SECRET_OWN_PASSWORD", "PGPORT": alpinePort}}
 		secrets = append(secrets, "SECRET_OWN_PASSWORD")
-	case Moves:
+	case c.Track == Moves:
 		env["POSTGRES_CONFIG"] = "work_mem = '9MB'"
 		for i, x := range want[1:] {
 			containers[x.Name] = object{"image": x.Image, "registry": x.Registry, "endpoints": []string{},

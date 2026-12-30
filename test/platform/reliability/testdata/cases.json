@@ -1,4 +1,32 @@
 {
+ "after-interruption": {
+  "": "automatic_takeover case class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.public_registry ledger.config.region ledger.config.registry ledger.config.track ledger.hook.began ledger.hook.id ledger.hook.kind ledger.hook.name ledger.hook.pod ledger.hook.state ledger.run ledger.started ledger.zone.began ledger.zone.id ledger.zone.kind ledger.zone.name ledger.zone.region ledger.zone.state not_proven passed_steps product_refusal result track",
+  "events.jsonl": "body code event id received time",
+  "passed_steps.Compare all files with the rule of the guide": "ended_at facts.old_files facts.same_files name seconds",
+  "passed_steps.Create one zone without a pull zone": "ended_at facts.zone name seconds",
+  "passed_steps.Give the database to a new app, which then starts the normal program": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.Make backups from past days, and their database, on this computer": "ended_at facts.backups facts.days facts.first_timeline facts.its_timeline facts.must_go facts.must_stay facts.oldest_that_stays name seconds",
+  "passed_steps.Start the receiver of the webhook": "ended_at facts.app name seconds",
+  "passed_steps.Stop the app. No other event of a deletion arrived": "ended_at name seconds",
+  "passed_steps.The log of the image has the only correct result of the deletion": "ended_at facts.app_MP201 facts.app_MP317 facts.app_MP318 facts.app_MP319 name seconds",
+  "passed_steps.The receiver gets backups_kept with its reason": "ended_at facts.backups_kept facts.reason name seconds",
+  "passed_steps.The receiver gets the test of the webhook": "ended_at facts.event name seconds",
+  "passed_steps.Upload the backups, and compare them": "ended_at facts.files name seconds"
+ },
+ "after-restore": {
+  "": "automatic_takeover case class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.public_registry ledger.config.region ledger.config.registry ledger.config.track ledger.hook.began ledger.hook.id ledger.hook.kind ledger.hook.name ledger.hook.pod ledger.hook.state ledger.run ledger.started ledger.zone.began ledger.zone.id ledger.zone.kind ledger.zone.name ledger.zone.region ledger.zone.state not_proven passed_steps product_refusal result track",
+  "events.jsonl": "body code event id received time",
+  "passed_steps.Compare all files with the rule of the guide": "ended_at facts.old_files facts.same_files name seconds",
+  "passed_steps.Create one zone without a pull zone": "ended_at facts.zone name seconds",
+  "passed_steps.Give the database to a new app, which then starts the normal program": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.Make backups from past days, and their database, on this computer": "ended_at facts.backups facts.days facts.first_timeline facts.its_timeline facts.must_go facts.must_stay facts.oldest_that_stays name seconds",
+  "passed_steps.Restore the oldest, the first kept, and the newest moment": "ended_at facts.first_kept facts.newest facts.oldest name seconds",
+  "passed_steps.Start the receiver of the webhook": "ended_at facts.app name seconds",
+  "passed_steps.Stop the app. No other event of a deletion arrived": "ended_at name seconds",
+  "passed_steps.The log of the image has the only correct result of the deletion": "ended_at facts.app_MP201 facts.app_MP317 facts.app_MP318 facts.app_MP319 name seconds",
+  "passed_steps.The receiver gets the test of the webhook": "ended_at facts.event name seconds",
+  "passed_steps.Upload the backups, and compare them": "ended_at facts.files name seconds"
+ },
  "database": {
   "": "automatic_takeover case class cleanup ended_at fencing ledger.app.kind ledger.app.name ledger.app.state ledger.bare.began ledger.bare.id ledger.bare.kind ledger.bare.name ledger.bare.other_volume ledger.bare.state ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal result track",
   "passed_steps.Deploy one private app with a volume only at /data": "ended_at facts.app facts.volume name seconds",
@@ -8,6 +36,20 @@
   "": "automatic_takeover case class cleanup ended_at fencing ledger.app.kind ledger.app.name ledger.app.state ledger.bare.began ledger.bare.id ledger.bare.kind ledger.bare.name ledger.bare.other_volume ledger.bare.state ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal product_warning result track",
   "passed_steps.Deploy one private app with a volume only at /data": "ended_at facts.app facts.volume name seconds",
   "passed_steps.The image warns about the volume with other files, names its folder, and starts": "ended_at facts.folder facts.only_other_MP201 facts.only_other_MP206 facts.only_other_MP207 facts.only_other_MP223 facts.only_other_VolumeHasFiles facts.warned name seconds"
+ },
+ "lost-file": {
+  "": "automatic_takeover case class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.public_registry ledger.config.region ledger.config.registry ledger.config.track ledger.hook.began ledger.hook.id ledger.hook.kind ledger.hook.name ledger.hook.pod ledger.hook.state ledger.run ledger.started ledger.zone.began ledger.zone.id ledger.zone.kind ledger.zone.name ledger.zone.region ledger.zone.state not_proven passed_steps product_refusal result track",
+  "events.jsonl": "body code event id received time",
+  "passed_steps.Compare all files with the rule of the guide": "ended_at facts.old_files facts.same_files name seconds",
+  "passed_steps.Create one zone without a pull zone": "ended_at facts.zone name seconds",
+  "passed_steps.Give the database to a new app, which then starts the normal program": "ended_at facts.app facts.volume name seconds",
+  "passed_steps.Make backups from past days, and their database, on this computer": "ended_at facts.backups facts.days facts.first_timeline facts.its_timeline facts.must_go facts.must_stay facts.oldest_that_stays name seconds",
+  "passed_steps.Start the receiver of the webhook": "ended_at facts.app name seconds",
+  "passed_steps.Stop the app. No other event of a deletion arrived": "ended_at name seconds",
+  "passed_steps.The log of the image has the only correct result of the deletion": "ended_at facts.app_KeptFileIsGone facts.app_MP201 facts.app_MP317 facts.app_MP318 facts.app_MP319 name seconds",
+  "passed_steps.The receiver gets deletion_wrong with its reason": "ended_at facts.deletion_wrong facts.reason name seconds",
+  "passed_steps.The receiver gets the test of the webhook": "ended_at facts.event name seconds",
+  "passed_steps.Upload the backups, and compare them": "ended_at facts.files name seconds"
  },
  "public-port": {
   "": "automatic_takeover case class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.pod ledger.app.state ledger.app.volume ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal result tls_in_app.disable tls_in_app.require track",

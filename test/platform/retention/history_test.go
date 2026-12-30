@@ -16,7 +16,8 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
-// These two tests are parts of the group deletion of nativestart, which gives them their folder.
+// These tests are parts of the group deletion of nativestart, and of the cases of the deletion in the tool
+// reliability. The tool gives them their folder.
 
 // localImage returns the ID of the image. It loads the image if this computer does not have it.
 func localImage(t *testing.T) string {
@@ -39,15 +40,58 @@ func localImage(t *testing.T) string {
 	return found
 }
 
+// history34 has the days of the backups that the image on the platform deletes from. With 14 days, the
+// full backup of the day -18 is the oldest one that stays.
+var history34 = []int{-34, -30, -26, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0}
+
 // TestHistory makes the fixture of TestLive, and saves it together with the volume of its database.
 func TestHistory(t *testing.T) {
-	dir := os.Getenv("RETENTION_HISTORY_OUT")
-	if dir == "" {
-		t.Skip("nativestart starts it")
+	r, content := past(t)
+	r.save(content)
+}
+
+// TestRestoredHistory is TestHistory with a lost volume directly before the oldest backup that stays. The
+// normal program of the image restores it with an approval. So all backups that stay have a new timeline.
+func TestRestoredHistory(t *testing.T) {
+	r, content := past(t, -18)
+	for i, b := range r.fixture.Backups {
+		if want := map[bool]string{true: "00000002", false: "00000001"}[i >= 3]; b.First[:8] != want {
+			t.Fatalf("the backup %s has the timeline %s, want %s", b.Label, b.First[:8], want)
+		}
 	}
-	image, volume := localImage(t), docker.Volume(t)
-	history := []int{-34, -30, -26, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0}
-	f, content := makeHistory(t, newAuthority(t), image, program(t), volume, history, 14, -18, "")
+	r.save(content)
+}
+
+// TestInterruptedHistory is TestHistory after the death of the normal program of the image in the middle of
+// its deletion. The fixture has only the files that are left, and the volume is the one after the death.
+func TestInterruptedHistory(t *testing.T) {
+	r, content := past(t)
+	r.upload(content)
+	r.interrupt()
+	content = r.content()
+	r.fixture.Objects = nil
+	for key, now := range content {
+		r.fixture.Objects = append(r.fixture.Objects, object(key, now))
+	}
+	r.save(content)
+}
+
+// past makes the history for one of the tests above. lost is like in makeHistory.
+func past(t *testing.T, lost ...int) (rehearsal, map[string][]byte) {
+	t.Helper()
+	if os.Getenv("RETENTION_HISTORY_OUT") == "" {
+		t.Skip("a live tool starts it")
+	}
+	a, image, inside, volume := newAuthority(t), localImage(t), program(t), docker.Volume(t)
+	f, content := makeHistory(t, a, image, inside, volume, history34, 14, -18, "", lost...)
+	s := selectedNow(t, f)
+	return rehearsal{t, a, image, inside, f, s, nil, nil, volume}, content
+}
+
+// save checks the fixture, and writes it with the volume into the folder of the live tool.
+func (r *rehearsal) save(content map[string][]byte) {
+	t, f, dir := r.t, r.fixture, os.Getenv("RETENTION_HISTORY_OUT")
+	t.Helper()
 	if err := f.Check(time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +103,7 @@ func TestHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pack := exec.Command("docker", "run", "--rm", "--label", "magic-postgres-test", "--label", docker.RunVariable+"="+os.Getenv(docker.RunVariable), "-v", volume+":/from:ro", "--entrypoint", "tar", image,
+	pack := exec.Command("docker", "run", "--rm", "--label", "magic-postgres-test", "--label", docker.RunVariable+"="+os.Getenv(docker.RunVariable), "-v", r.volume+":/from:ro", "--entrypoint", "tar", r.image,
 		"-cz", "--numeric-owner", "-C", "/from", "19")
 	pack.Stdout = out
 	if err := pack.Run(); err != nil {
@@ -125,7 +169,7 @@ func TestKilledHistory(t *testing.T) {
 func TestMoments(t *testing.T) {
 	dir := os.Getenv("RETENTION_FIXTURE")
 	if dir == "" {
-		t.Skip("nativestart starts it")
+		t.Skip("a live tool starts it")
 	}
 	f, _, err := Load(dir)
 	if err != nil {
