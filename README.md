@@ -47,7 +47,7 @@ The app, volume, and address incur charges.
 Use Bunny CLI 0.25.1 (`npm install -g @bunny.net/cli@0.25.1`), `openssl`, and [psql](https://www.postgresql.org/download/).
 Sign in with `bunny login`. Use the same terminal for setup and deployment.
 
-These instructions use `bunnyway/magic-postgres:19.0-v3`. Until that tag appears, follow the [published release instructions on Docker Hub](https://hub.docker.com/r/bunnyway/magic-postgres).
+These instructions use `bunnyway/magic-postgres:19.0-v4`. Until that tag appears, follow the [published release instructions on Docker Hub](https://hub.docker.com/r/bunnyway/magic-postgres).
 
 ### Configure the database
 
@@ -73,7 +73,7 @@ password=$(openssl rand -hex 24) &&
     "scaling": { "min": 1, "max": 1 },
     "containers": {
       "db": {
-        "image": "bunnyway/magic-postgres:19.0-v3",
+        "image": "bunnyway/magic-postgres:19.0-v4",
         "env": { "POSTGRES_PASSWORD": "SECRET_POSTGRES_PASSWORD" },
         "endpoints": [
           {
@@ -162,7 +162,7 @@ See [when settings take effect](docs/magic-containers.md#when-settings-take-effe
 You need only Docker. This database makes no backups. **Use it only for evaluation: `docker stop` deletes the container and its data.**
 
 ```sh
-demo=$(docker run --rm -d --platform linux/amd64 -e POSTGRES_PASSWORD=local-only bunnyway/magic-postgres:19.0-v3)
+demo=$(docker run --rm -d --platform linux/amd64 -e POSTGRES_PASSWORD=local-only bunnyway/magic-postgres:19.0-v4)
 docker exec "$demo" magic-postgres status
 docker exec -it "$demo" psql -U postgres
 docker stop "$demo"
