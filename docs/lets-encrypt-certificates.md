@@ -39,7 +39,8 @@ To resume, free port 80 for the database and remove any supplied certificate and
 Remove `TLS_AUTO_CERTIFICATE` and start the container again. The image reuses a matching stored certificate and resumes renewal.
 Check `MP605` or `MP608` before you restore the [client settings](#verify-the-server).
 
-Docker tests cover this setting. The [Magic Containers test](test-results.md#platform-and-local-tests-by-feature) is pending.
+In a [Magic Containers test](test-results.md#access-from-outside), NGINX kept port 80 through restarts.
+PostgreSQL accepted TLS and refused plaintext with both self-signed and supplied certificates.
 
 ## Verify the server
 

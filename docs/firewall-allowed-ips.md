@@ -9,7 +9,7 @@ Magic Postgres applies the list through PostgreSQL access rules. The setting con
 |---|---|---|---|
 | Present | Default | Any IPv4 address | Password and TLS |
 | Present | Specific addresses or networks | Listed addresses only | Password and TLS |
-| Absent | Default | No external connections | Password |
+| Absent | Default | No external connections | Password, TLS off |
 | Absent | Specific addresses or networks | Listed addresses through a reachable endpoint | Password and TLS |
 
 Every external connection requires TLS and a database password.
@@ -39,7 +39,12 @@ See [TLS certificate verification](lets-encrypt-certificates.md#verify-the-serve
 
 To restrict access to the app, remove public port 5432 and clear any custom list.
 After restart, the default configuration accepts connections only through `localhost`.
-If the database has TLS disabled, remove TLS requirements from local clients or set `sslmode=disable`.
+With the default list and no public port 5432, PostgreSQL disables TLS. Use `sslmode=disable` inside the app.
+With public port 5432, use `sslmode=require` inside the app.
+
+[Magic Containers tests](test-results.md#platform-and-local-tests-by-feature) confirm both settings on `19.0-v2` and `19.0-v3.rc1`.
+Without the public port, a client with `sslmode=prefer` used no TLS before the update, after it and after rollback.
+The tests with the public port used separate apps for each version.
 
 ## Limits
 
@@ -48,4 +53,7 @@ This also applies to a published Docker port or a different public port.
 To permit all IPv4 addresses on such a port, set `0.0.0.0/1,128.0.0.0/1`.
 
 [Magic Containers tests](test-results.md#access-from-outside) cover port 5432 with the default policy and a restricted list.
-A [Docker test](test-results.md#platform-and-local-tests-by-feature) simulates port 6432. The platform tests did not cover that port.
+On Magic Containers, public port 6432 mapped to container port 5432.
+With the default list, PostgreSQL refused external connections with and without TLS.
+With a restricted list, the listed client verified the certificate and connected with TLS.
+PostgreSQL refused the unlisted client before it requested a password.

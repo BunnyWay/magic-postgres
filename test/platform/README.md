@@ -4,10 +4,16 @@ One command does all live tests of a release on one image. It starts the tools o
 
 ## Live tests of a release
 
-**State: all runs of the release list except `restore-size` passed with this command, in several starts and one root folder.** They tested the image `19.0-v3.rc1` on Magic Containers, with these exceptions:
+**All 46 required runs passed.** The command ran 45 tests in four parts with `-only` and one root folder.
+The `restore-size/2gb` run used a second folder. No single start ran the whole list.
+The runs tested `19.0-v3.rc1` on Magic Containers with two exceptions.
 
 - `retention/plain` and `retention/passphrase` ran the image in local containers, with a real zone of Bunny Storage.
 - `update/persistence-previous` tested `19.0-v2`, the initial image of the updates.
+
+Three runs used an app in ES and a second computer in IT.
+In `tls/outside` and `tls/port-6432`, the list blocked the second computer on ports 5432 and 6432 respectively.
+In `certificate/production`, both computers logged in with TLS and a password under the default policy.
 
 A new image needs its own runs.
 
@@ -60,13 +66,16 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 - **One run has one region,** from its first deploy to its cleanup. A run that uses the evidence of a different run has its region.
 - **All regions have the same steps and the same pass criteria.** The evidence must name the region of the run.
 - **A new attempt starts only in a region of the setting.** All else is refused before the first cost.
-- **The second computer** of `tls/outside` and `certificate/production` is in the next region of the setting. With only one region, both are in the same one. The platform must show it there, or the run fails.
+- **The second computer** of `tls/outside`, `tls/port-6432` and `certificate/production` is in the next region of the setting. With only one region, both are in the same one. The platform must show it there, or the run fails.
 - **`quick-start/readme` and `retention/default-days`** put the region of the run in the place of the region in the text. All else of the text stays the same.
 - **`retention/plain` and `retention/passphrase` have only a zone.** Their containers run on your computer. The region of the run selects the region of the zone.
 - **The root folder keeps the regions.** A later start needs no option. It refuses a different list: use a new root folder.
 - **An older run keeps its recorded region,** also if the setting does not have it. So it can continue, and its checks and its cleanup work. A record without a region is in `DE`. A new attempt uses the setting.
 
-**Tried on the platform,** with an earlier image: short runs in each region of the setting, a second computer in the next region, and an attached volume of 100 GB in each region. **Not tried in these regions:** the restores of 10 GB and 80 GB, the soak of 24 hours, and the quick start after its login from the own computer.
+Earlier tests covered short runs and a 100 GB volume in each region.
+With `19.0-v2.rc1`, the 10 GB restore passed in ES and the 24-hour soak passed in PL.
+With `19.0-v3.rc1`, the 10 GB restore and quick start with an external login passed in PL.
+No test has restored 80 GB in PL, ES or IT.
 
 **If the platform refuses a deploy,** no tool waits or changes the region. Start a new attempt of this run in a different region:
 
@@ -161,7 +170,8 @@ The column `gone` names the source of the cleanup proof.
 ### Continue
 
 - **After an interruption,** use the same command. A test that passed for this digest does not run again. A run of `restore-size` [continues](#after-a-restart-of-the-computer). For each other run, the command first cleans up, and then starts it again.
-- **After a change of the README, its guide, the page with the settings, or the templates,** `quick-start/readme` and `retention/default-days` run again, also with the same digest. Their old results do not count.
+- **After a change to the README, deployment guide or templates,** repeat `quick-start/readme`, `quick-start/secret-name` and `retention/default-days`.
+  The earlier results apply only to the original text, even with the same image digest.
 - **After a failure,** read the log first. Then start this run alone: `-only basic/guard`. The table shows the number of attempts.
 - **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
 - **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works. A run of `restore-size` that can continue does so instead.
@@ -188,7 +198,10 @@ The run keeps its folder, its number, and its cost. The load does not start agai
 
 ### Certificates
 
-`certificate` has five runs: `staging`, `domain`, `production`, `no-port-80`, and `renewal`. No extra option is necessary. `production` starts only after `staging` passed. It also proves the access without `ALLOWED_IPS`, so its port is open to everybody with the password for some minutes. The case `production-renewal` of the tool takes 4 days, and is not in the list. See [tls](tls/README.md#automatic-certificate).
+The six `certificate` runs are `staging`, `domain`, `production`, `no-port-80`, `web` and `renewal`.
+They need no extra option. `production` starts only after `staging` passes.
+It checks default access without `ALLOWED_IPS`. Anyone with the password can connect over TLS for a few minutes.
+The separate [`production-renewal` test](tls/README.md#automatic-certificate) takes four days.
 
 ### By hand
 

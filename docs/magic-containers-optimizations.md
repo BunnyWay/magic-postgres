@@ -52,6 +52,10 @@ The image shows warning `MP104` for these, and starts without them:
 
 ## Use a volume of the official image
 
+**Check `pg_wal` before you use the volume.** The official image can link it to a directory outside the database directory.
+In local tests, `19.0-v2` and a build of `19.0-v3` report `MP308` but refuse to restore this backup.
+Magic Postgres never creates this link.
+
 **Export the data with `pg_dump` first.** Stop the old container before you start this image.
 
 - **`postgres:19-trixie`:** works, also after a crash. The database keeps its 16 MB WAL segments, and the log shows `MP217`.
