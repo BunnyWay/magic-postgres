@@ -1,26 +1,8 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "case": "outage",
- "initial": "PREVIOUS",
- "target": "IMAGE",
- "changes": [
-  {
-   "name": "update",
-   "command_seconds": 1.869309414,
-   "proven_seconds": 124.16927956399999,
-   "poll_seconds": 10,
-   "downtime_seconds": 89.499027,
-   "start_seconds": 57.976338634
-  }
- ],
- "crashes": [
-  {
-   "name": "crash in the outage",
-   "cluster": "in_production",
-   "confirmed": 382,
-   "kept": 382
-  }
- ]
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "case": "outage",
+  "initial": "PREVIOUS",
+  "target": "IMAGE"
 }

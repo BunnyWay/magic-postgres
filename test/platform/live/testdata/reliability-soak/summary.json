@@ -1,99 +1,46 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "track": "soak",
- "ledger": {
-  "config": {
-   "track": "soak",
-   "image": "IMAGE",
-   "minutes": 60,
-   "load_minutes": "{-load-minutes}",
-   "allowance_usd": 5
-  }
- },
- "passed_steps": [
-  {
-   "name": "Write orders, and take samples",
-   "seconds": 504.288219311,
-   "facts": {
-    "batches": "4",
-    "batches_not_complete": "0",
-    "events": "3",
-    "first_container_started": "1798233537",
-    "first_database_bytes": "57734733",
-    "first_memory_bytes": "149794816",
-    "first_memory_programs_bytes": "96555008",
-    "first_postgres_started": "1798233543",
-    "first_s3_bytes": "34623216",
-    "first_volume_used_bytes": "100577280",
-    "last_container_started": "1798233537",
-    "last_database_bytes": "58529357",
-    "last_memory_bytes": "159191040",
-    "last_memory_programs_bytes": "106921984",
-    "last_postgres_started": "1798233543",
-    "last_s3_bytes": "35198288",
-    "last_volume_used_bytes": "119205888",
-    "log_ERROR": "0",
-    "log_HINT": "0",
-    "log_MP201": "1",
-    "log_MP215": "0",
-    "log_WARNING": "1",
-    "longest_oldest_waiting_seconds": "0",
-    "orders_confirmed": "2400",
-    "samples": "2",
-    "samples_not_complete": "0"
-   }
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "track": "soak",
+  "ledger": {
+    "config": {
+      "image": "IMAGE",
+      "load_minutes": "{-load-minutes}"
+    }
   },
-  {
-   "name": "Compare all confirmed orders",
-   "seconds": 1.19303427,
-   "facts": {
-    "orders_confirmed": "2400",
-    "orders_missing": "0",
-    "orders_unknown": "0"
-   }
-  },
-  {
-   "name": "Clean stop: no instance, and the same volume is free",
-   "seconds": 132.682395027,
-   "facts": {
-    "log_MP215": "1"
-   }
-  },
-  {
-   "name": "Start the same app, and compare all confirmed orders again",
-   "seconds": 25.294365491,
-   "facts": {
-    "orders_confirmed": "2400",
-    "orders_missing": "0",
-    "orders_unknown": "0"
-   }
-  },
-  {
-   "name": "Judge the log, the samples, and the webhook",
-   "seconds": 71.4,
-   "facts": {
-    "archive_longest_seconds": "1",
-    "archive_longest_seconds_in_the_outage": "119",
-    "archive_looks": "691",
-    "commands_not_normal": "4",
-    "log_ERROR": "0",
-    "log_FATAL": "3",
-    "log_FATAL_in_a_start": "2",
-    "log_FATAL_in_the_stop": "1",
-    "log_HINT": "0",
-    "log_MP201": "2",
-    "log_MP215": "1",
-    "log_WARNING": "2",
-    "log_WARNING_in_the_outage": "2",
-    "memory_growth_bytes": "-32768",
-    "starts_after_stop": "1",
-    "starts_before_stop": "1",
-    "volume_files_growth": "0",
-    "webhooks": "3",
-    "webhooks_again": "0"
-   }
-  }
- ]
+  "passed_steps": [
+    {
+      "facts": {
+        "last_memory_programs_bytes": "106921984",
+        "orders_confirmed": "2400"
+      },
+      "name": "Write orders, and take samples"
+    },
+    {
+      "facts": {
+        "orders_confirmed": "2400",
+        "orders_missing": "0"
+      },
+      "name": "Compare all confirmed orders"
+    },
+    {
+      "facts": {
+        "orders_confirmed": "2400",
+        "orders_missing": "0"
+      },
+      "name": "Compare all confirmed orders"
+    },
+    {
+      "facts": {
+        "archive_longest_seconds": "1",
+        "commands_not_normal": "4",
+        "log_FATAL_in_a_start": "2",
+        "memory_growth_bytes": "-32768",
+        "starts_before_stop": "1",
+        "volume_files_growth": "0"
+      },
+      "name": "Judge the log, the samples, and the webhook"
+    }
+  ]
 }

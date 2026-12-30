@@ -1,15 +1,11 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "track": "moves",
- "ledger": {
-  "config": {
-   "track": "moves",
-   "image": "IMAGE",
-   "minutes": 45,
-   "allowance_usd": 2,
-   "public_registry": "{-public-registry}"
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "track": "moves",
+  "ledger": {
+    "config": {
+      "image": "IMAGE"
+    }
   }
- }
 }

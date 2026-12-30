@@ -1,30 +1,28 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "image": "IMAGE",
- "group": "load",
- "passed_steps": [
-  {
-   "name": "Load: write orders and bulk rows in two sessions",
-   "facts": {
-    "archive_seconds": "11.9",
-    "orders_confirmed": "600"
-   }
-  },
-  {
-   "name": "Load: restart the source during the writes",
-   "facts": {
-    "archive_seconds": "14.2",
-    "stop_seconds": "0.9"
-   }
-  },
-  {
-   "name": "Load: compare all rows after the restore",
-   "facts": {
-    "orders_confirmed": "859",
-    "orders_missing": "0"
-   }
-  }
- ]
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "group": "load",
+  "passed_steps": [
+    {
+      "facts": {
+        "archive_seconds": "11.9"
+      },
+      "name": "Load: write orders and bulk rows in two sessions"
+    },
+    {
+      "facts": {
+        "archive_seconds": "14.2",
+        "stop_seconds": "0.9"
+      },
+      "name": "Load: restart the source during the writes"
+    },
+    {
+      "facts": {
+        "orders_missing": "0"
+      },
+      "name": "Load: compare all rows after the restore"
+    }
+  ]
 }

@@ -1,63 +1,16 @@
 {
- "result": "pass",
- "class": "image-remote-storage",
- "cleanup": "complete",
- "ledger": {
-  "config": {
-   "image": "IMAGE"
+  "result": "pass",
+  "class": "image-remote-storage",
+  "cleanup": "complete",
+  "ledger": {
+    "config": {
+      "image": "IMAGE"
+    }
+  },
+  "scale": {
+    "target": "SIZE",
+    "writes_during_backup": true,
+    "orders_missing": 0,
+    "integrity": "good"
   }
- },
- "scale": {
-  "report": "scale-20260101-000000-abcdef",
-  "target": "SIZE",
-  "data": "2012953119B",
-  "backup_label": "20261226-210104F",
-  "next_backup_label": "20261226-211042F",
-  "needs": "3369260856B",
-  "source_volume": {
-   "volume": "9738051584B",
-   "first_used": "32845824B",
-   "most_used": "2983313408B",
-   "least_free": "6237962240B",
-   "looks": 428,
-   "longest_pause_seconds": 69,
-   "began": "2026-12-26T20:48:21Z",
-   "ended": "2026-12-26T21:03:50Z"
-  },
-  "destination_volume": {
-   "volume": "9738051584B",
-   "first_used": "269680640B",
-   "most_used": "2143989760B",
-   "least_free": "7077285888B",
-   "looks": 178,
-   "longest_pause_seconds": 70,
-   "began": "2026-12-26T21:05:49.880186802Z",
-   "ended": "2026-12-26T21:12:55Z"
-  },
-  "wal_of_last_chunks": "106672792B",
-  "seconds": {
-   "load": 692.874,
-   "backup": 75,
-   "load_during_backup": 12.889,
-   "check_source": 2.315,
-   "restore": 304.543860164,
-   "ready_after_loss": 422.981057893,
-   "check_copy": 39.055,
-   "next_backup": 74,
-   "all": 1522.077047177
-  },
-  "orders_confirmed": 24,
-  "orders_uncertain": 1,
-  "orders_during_backup": 3,
-  "writes_during_backup": true,
-  "orders_before_last_upload": 12,
-  "orders_missing": 0,
-  "later_orders_missing": 0,
-  "integrity": "good",
-  "rpo": "not-measured",
-  "rpo_reason": "the platform stops the source before it deletes it. A measurement needs a writer that runs until a sudden loss",
-  "not_proven": [
-   "the loss of writes is not measured"
-  ]
- }
 }

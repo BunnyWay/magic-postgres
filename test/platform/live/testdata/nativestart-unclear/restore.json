@@ -3,83 +3,19 @@
   "class": "platform",
   "group": "unclear",
   "image": "IMAGE",
-  "encrypted": false,
-  "times": {
-    "poll_seconds": "5.0"
-  },
-  "automatic_takeover": "not-tested",
-  "fencing": "not-claimed",
   "passed_steps": [
     {
-      "name": "Create one zone without a pull zone",
-      "ended_at": "2026-12-30T01:32:27.429189926Z",
-      "seconds": 4.068046922
-    },
-    {
-      "name": "Write a part of a backup into the zone",
-      "ended_at": "2026-12-30T01:32:48.037419943Z",
-      "seconds": 20.608220804,
       "facts": {
-        "files": "8"
-      }
+        "refused": "MP307"
+      },
+      "name": "Check that the image refuses the ambiguous backup location"
     },
     {
-      "name": "Check that the image refuses the ambiguous backup location",
-      "ended_at": "2026-12-30T01:33:41.485090528Z",
-      "seconds": 53.447651221,
-      "facts": {
-        "deploy_answer": "success",
-        "instances": "1",
-        "lines": "2",
-        "other_refusals": "none",
-        "quiet_looks": "6",
-        "refused": "MP307",
-        "seconds_to_first_line": "15",
-        "status": "progressing"
-      }
-    },
-    {
-      "name": "Stop the app, and compare all files of the zone",
-      "ended_at": "2026-12-30T01:34:07.5486625Z",
-      "seconds": 26.06353901,
       "facts": {
         "files_unchanged": "8"
-      }
+      },
+      "name": "Stop the app, and compare all files of the zone"
     }
   ],
-  "not_proven": [
-    "The state of the volume after the refusal. The run checks only the log and S3.",
-    "An interrupted first backup. The run writes one file that such a backup can leave.",
-    "Other ambiguous backup locations and a volume with a database. TestUnclearPlace in test/image checks these cases."
-  ],
-  "cleanup": "complete",
-  "apps": [
-    {
-      "class": "platform",
-      "config": {
-        "track": "s3-outage",
-        "profile": "default",
-        "image": "IMAGE",
-        "registry": "REGISTRY",
-        "region": "ES",
-        "minutes": 30,
-        "allowance_usd": 1
-      },
-      "began": "2026-12-30T01:32:23.040806982Z",
-      "app": {
-        "kind": "app",
-        "state": "gone",
-        "began": "2026-12-30T01:32:48.503262036Z"
-      },
-      "zone": {
-        "kind": "zone",
-        "region": "DE",
-        "state": "gone",
-        "began": "2026-12-30T01:32:23.767404542Z"
-      },
-      "started": false,
-      "closed": true
-    }
-  ],
-  "ended_at": "2026-12-30T01:34:37.549946801Z"
+  "cleanup": "complete"
 }

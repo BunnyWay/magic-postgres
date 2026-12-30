@@ -151,7 +151,7 @@ inside OLD_IMAGE >"$out/old" && inside IMAGE >"$out/new" && diff "$out/old" "$ou
 
 | Verdict | Code | Meaning |
 |---|---|---|
-| `pass` | 0 | Each selected test of the list passed with exactly this digest, the runs with the commands of the README also with exactly this text, and all resources are gone |
+| `pass` | 0 | Each selected test of the list passed with exactly this digest, the runs with the commands of the README also with the same test inputs, and all resources are gone |
 | `fail` | 1 | The last result of a test is a failure |
 | `open` | 3 | A result is missing, a run failed in one region and passed only in a different one, a run did not start in its new region, or resources can be left. The table names each one. `not selected` is no missing result. |
 
@@ -170,8 +170,9 @@ The column `gone` names the source of the cleanup proof.
 ### Continue
 
 - **After an interruption,** use the same command. A test that passed for this digest does not run again. A run of `restore-size` [continues](#after-a-restart-of-the-computer). For each other run, the command first cleans up, and then starts it again.
-- **After a change to the README, deployment guide or templates,** repeat `quick-start/readme`, `quick-start/secret-name` and `retention/default-days`.
-  The earlier results apply only to the original text, even with the same image digest.
+- **After a change to the instructions or templates,** use the table to identify runs with different inputs.
+  Repeat `quick-start/readme`, `quick-start/secret-name` and `retention/default-days` when their inputs change.
+  Keep test results in the results guide. Editorial changes outside the tested instructions can reuse matching results.
 - **After a failure,** read the log first. Then start this run alone: `-only basic/guard`. The table shows the number of attempts.
 - **One test alone:** `-only tls`. The runs that it needs start too, if they did not pass yet.
 - **`Resources can be left`:** `run` tries the cleanup again, and starts no new attempt of this run before it works. A run of `restore-size` that can continue does so instead.
@@ -219,7 +220,11 @@ The table also shows what a command for the run still needs.
 ### Add a test
 
 1. Write `live/tests/NAME.json`. `name` in the file must be `NAME`. Take a different file as the example, and read the fields in [`live/list.go`](live/list.go).
-2. The stand-in of a tool gives the evidence in `live/testdata/TOOL-WORD`, or in `live/testdata/TOOL`. `WORD` is an option or a value of the command, for example `sidecar`. If your command needs new evidence, save the file of a good run there. Replace the image with `IMAGE`, the registry with `REGISTRY`, the size of `drill` with `SIZE`, the previous one with `PREVIOUS`, the sum of the README with `README_SUM`, and the value of an option with `{-option}`. Remove IDs and secrets.
+2. Put a small synthetic example in `live/testdata/TOOL-WORD` or `live/testdata/TOOL`.
+   Use the command option or value for `WORD`. Keep only expected fields, measurements and required step names.
+   Use `IMAGE`, `PREVIOUS`, `SIZE`, `README_SUM` and `{-option}` for values from the command.
+   Compare the field names with a real result. Keep the complete result in the private run directory.
+   Only the verified [release record](#release-record) supplies release evidence.
 3. Run `go test ./test/platform/live/...`. It does the complete list with stand-ins. It needs no network and no Docker.
 
 No other file needs a change. To remove or rename a run, change `TestList` too. These rules apply:

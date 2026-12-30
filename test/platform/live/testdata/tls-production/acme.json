@@ -1,17 +1,16 @@
 {
- "result": "pass",
- "class": "platform",
- "case": "production",
- "cleanup": "complete",
- "image": "IMAGE",
- "default_access": "proven",
- "denial_from_second_computer": "not-tested",
- "endpoint_end": "removed",
- "passed_steps": [
-  {
-   "facts": {
-    "first_certificate_seconds": "53"
-   }
-  }
- ]
+  "result": "pass",
+  "class": "platform",
+  "case": "production",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "default_access": "proven",
+  "endpoint_end": "removed",
+  "passed_steps": [
+    {
+      "facts": {
+        "first_certificate_seconds": "53"
+      }
+    }
+  ]
 }

@@ -1,25 +1,9 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "case": "plain",
- "initial": "PREVIOUS",
- "target": "IMAGE",
- "rollback": "PREVIOUS",
- "changes": [
-  {
-   "name": "update",
-   "command_seconds": 1.650172012,
-   "proven_seconds": 41.442404637,
-   "poll_seconds": 10,
-   "start_seconds": 2.286386283
-  },
-  {
-   "name": "rollback",
-   "command_seconds": 1.478155573,
-   "proven_seconds": 89.194116001,
-   "poll_seconds": 10,
-   "start_seconds": 1.377699233
-  }
- ]
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "case": "plain",
+  "initial": "PREVIOUS",
+  "target": "IMAGE",
+  "rollback": "PREVIOUS"
 }

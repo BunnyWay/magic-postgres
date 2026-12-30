@@ -2,96 +2,14 @@
   "result": "pass",
   "track": "sidecar",
   "class": "platform",
-  "automatic_takeover": "not-implemented: a start with an empty volume refuses, and this run does not test it",
-  "fencing": "not-claimed",
-  "product_refusal": "not-tested",
   "tls_in_app": {
     "disable": "no-tls",
     "require": "server-has-no-tls"
   },
-  "passed_steps": [
-    {
-      "name": "Deploy one private app with two containers",
-      "ended_at": "2026-12-30T01:14:05.869952344Z",
-      "seconds": 20.902548363
-    },
-    {
-      "name": "Write rows",
-      "ended_at": "2026-12-30T01:14:08.416792239Z",
-      "seconds": 2.546819708,
-      "facts": {
-        "rows": "500",
-        "started": "1798593238075450"
-      }
-    },
-    {
-      "name": "The second container logs in with the password",
-      "ended_at": "2026-12-30T01:14:09.839129442Z",
-      "seconds": 1.422318401
-    },
-    {
-      "name": "A wrong password and no password are refused",
-      "ended_at": "2026-12-30T01:14:12.650646605Z",
-      "seconds": 2.811498267,
-      "facts": {
-        "login": "denied"
-      }
-    },
-    {
-      "name": "The state of TLS in the app is the planned one",
-      "ended_at": "2026-12-30T01:14:15.552666012Z",
-      "seconds": 2.902004183,
-      "facts": {
-        "sslmode_disable": "no-tls",
-        "sslmode_require": "server-has-no-tls"
-      }
-    },
-    {
-      "name": "Postgres does not listen on the address of the pod",
-      "ended_at": "2026-12-30T01:14:17.0575444Z",
-      "seconds": 1.504852422,
-      "facts": {
-        "address": "closed"
-      }
-    },
-    {
-      "name": "The app still has no public endpoint",
-      "ended_at": "2026-12-30T01:14:19.795664669Z",
-      "seconds": 2.737935734,
-      "facts": {
-        "checked_at": "2026-12-30T01:14:17Z",
-        "endpoints": "0"
-      }
-    }
-  ],
-  "not_proven": [
-    "Automatic takeover: the image does not have it. An empty volume with a backup refuses to start without the approval of an operator.",
-    "Fencing: a stopped app and a free volume do not prove that no old writer exists.",
-    "A sudden loss of the container, the volume, or the computer.",
-    "A clean stop: MP215 is only in the log, and the test does not read the log.",
-    "The app of a customer. The same image stands in for it.",
-    "Access from other apps, and a connection from outside."
-  ],
   "cleanup": "complete",
   "ledger": {
-    "class": "platform",
     "config": {
-      "track": "sidecar",
-      "profile": "default",
-      "image": "IMAGE",
-      "registry": "REGISTRY",
-      "region": "PL",
-      "minutes": 45,
-      "allowance_usd": 2
-    },
-    "began": "2026-12-30T01:13:44.523974651Z",
-    "app": {
-      "kind": "app",
-      "state": "gone",
-      "began": "2026-12-30T01:13:45.685962593Z"
-    },
-    "started": false,
-    "closed": true
-  },
-  "ended_at": "2026-12-30T01:14:48.095876126Z"
+      "image": "IMAGE"
+    }
+  }
 }

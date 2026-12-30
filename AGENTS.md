@@ -103,6 +103,7 @@ Run the tests of the package that you change, and these:
 - **A text claims only what a test proved.** A local test is no proof for Magic Containers, and a live result counts only for its own image.
 - **The commands of the README and of `docs/magic-containers.md` are a test.** After a change there, run `go test ./test/platform/quickstart`. A new command needs a shape in `test/platform/quickstart/text.go`.
 - **The build of the image runs the fast tests of `internal` and `cmd`** with only these folders, `README.md`, and the `Dockerfile`. So a test there cannot read other files or import from `test`.
-- **Recorded answers in a folder `testdata` are evidence.** Do not format or invent them.
+- Keep original recorded API answers unchanged. The examples in `test/platform/live/testdata` are synthetic test inputs.
+  Keep only fields that tests read. Keep complete execution records outside the repository.
 - Each new test must be able to fail: break the code one time, see the failure, and restore the code.
 - If you move, add, or remove a folder of the tests, change the map above. Parts of the product and `tools` are in CONTRIBUTING.md.

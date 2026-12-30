@@ -1,14 +1,11 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "track": "s3-outage",
- "ledger": {
-  "config": {
-   "track": "s3-outage",
-   "image": "IMAGE",
-   "minutes": 45,
-   "allowance_usd": 2
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "track": "s3-outage",
+  "ledger": {
+    "config": {
+      "image": "IMAGE"
+    }
   }
- }
 }

@@ -1,16 +1,15 @@
 {
- "result": "pass",
- "class": "platform",
- "case": "domain",
- "cleanup": "complete",
- "image": "IMAGE",
- "denial_from_second_computer": "not-tested",
- "endpoint_end": "removed",
- "passed_steps": [
-  {
-   "facts": {
-    "first_certificate_seconds": "53"
-   }
-  }
- ]
+  "result": "pass",
+  "class": "platform",
+  "case": "domain",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "endpoint_end": "removed",
+  "passed_steps": [
+    {
+      "facts": {
+        "first_certificate_seconds": "53"
+      }
+    }
+  ]
 }

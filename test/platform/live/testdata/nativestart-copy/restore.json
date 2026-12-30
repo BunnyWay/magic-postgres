@@ -1,15 +1,8 @@
 {
- "result": "pass",
- "class": "platform",
- "cleanup": "complete",
- "image": "IMAGE",
- "group": "copy",
- "encrypted": "true",
- "times": {
-  "copy_approval_to_first_query": "65.2",
-  "copy_deploy_to_first_query": "104.4",
-  "moment_approval_to_first_query": "70.1",
-  "moment_deploy_to_first_query": "99.8",
-  "poll_seconds": "5.0"
- }
+  "result": "pass",
+  "class": "platform",
+  "cleanup": "complete",
+  "image": "IMAGE",
+  "group": "copy",
+  "encrypted": "true"
 }
