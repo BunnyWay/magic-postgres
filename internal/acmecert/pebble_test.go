@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -40,8 +42,7 @@ const (
 type pebble struct {
 	*httptest.Server
 	directory string
-	// door is the port that the authority checks. It is open from the start, so
-	// that no other test can take it.
+	// door is the port that the authority checks. It is open from the start.
 	door net.Listener
 	// issuers are the roots of its certificates, and not of its own server.
 	issuers *x509.CertPool
@@ -68,8 +69,14 @@ func TestMain(m *testing.M) {
 // is the Retry-After of an order in progress, in seconds.
 func newPebble(t testing.TB, door string, busy int) *pebble {
 	t.Helper()
-	l, err := net.Listen("tcp", door)
-	check(t, err)
+	var l net.Listener
+	if door == anyPort {
+		l = ownPort(t)
+	} else {
+		var err error
+		l, err = net.Listen("tcp", door)
+		check(t, err)
+	}
 	t.Cleanup(func() { l.Close() })
 	quiet := log.New(io.Discard, "", 0)
 	store := db.NewMemoryStore()
@@ -85,6 +92,30 @@ func newPebble(t testing.TB, door string, busy int) *pebble {
 	p.directory = p.URL + "/" + rand.Text() + wfe.DirectoryPath
 	t.Cleanup(p.Close)
 	return p
+}
+
+// ownPort opens a port that a test can close and open again. The usual free ports
+// are not safe for this: a different test, or Docker, can get the port in between.
+// By default, they start at 32768 on Linux, and at 49152 on macOS. This port is below. The next
+// port stays open until the end of the test, and keeps other runs of ownPort away.
+func ownPort(t testing.TB) net.Listener {
+	t.Helper()
+	for range 100 {
+		port := 20000 + 2*mathrand.IntN(5000)
+		guard, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port+1))
+		if err != nil {
+			continue
+		}
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			guard.Close()
+			continue
+		}
+		t.Cleanup(func() { guard.Close() })
+		return l
+	}
+	t.Fatal("there is no free port between 20000 and 30000")
+	return nil
 }
 
 func (p *pebble) wrap(real http.Handler) http.Handler {
@@ -172,7 +203,7 @@ func (p *pebble) bridge(t testing.TB, a *Account) *ACME {
 	return bridge
 }
 
-// issuer opens the port itself.
+// issuer opens the port itself. Nobody else takes it in the meantime: see ownPort.
 func (p *pebble) issuer(t testing.TB, n tlsconfig.Names, a Authority) *Issuer {
 	t.Helper()
 	p.door.Close()
@@ -252,7 +283,7 @@ func TestPebbleController(t *testing.T) {
 		select {
 		case e := <-events:
 			if e.Kind == Failed {
-				t.Fatalf("got %v", e.Err)
+				t.Fatalf("got %v: %v", e.Err, errors.Unwrap(e.Err))
 			}
 			if e.Kind != Renewed {
 				continue

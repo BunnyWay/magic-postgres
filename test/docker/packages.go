@@ -70,8 +70,8 @@ func buildSince(t *testing.T, folder string, oldest time.Time) string {
 	t.Helper()
 	oldest = oldest.Truncate(time.Second) // Docker shows full seconds.
 	start := time.Now().Truncate(time.Second)
-	args := []string{"build", "-q", "--label", label, folder}
-	image := must(t, nil, args...)
+	args := []string{folder}
+	image := buildImage(t, nil, args...)
 	made, found := packageLayer(t, image)
 	if !found || !made.Before(oldest) && made.Before(start) {
 		return image
@@ -81,7 +81,7 @@ func buildSince(t *testing.T, folder string, oldest time.Time) string {
 	if made.Before(oldest) {
 		args = append(args, "--no-cache")
 	}
-	image = must(t, nil, args...)
+	image = buildImage(t, nil, args...)
 	if made, _ = packageLayer(t, image); made.Before(oldest) {
 		t.Fatalf("the package layer of %s is still old after a new build", folder)
 	}
