@@ -1,7 +1,7 @@
 # Webhook alerts
 
-Configure an HTTPS endpoint to receive backup, recovery, and TLS certificate events. The [platform test](test-results.md#platform-and-local-tests-by-feature) verified delivery of 21 events.
-Local tests covered the other two, `backups_kept` and `deletion_wrong`.
+Configure an HTTPS endpoint to receive backup, recovery, and TLS certificate events.
+[Magic Containers tests](test-results.md#platform-and-local-tests-by-feature) verified delivery of all 23 events, including `backups_kept` and `deletion_wrong`.
 
 ## Set it up
 

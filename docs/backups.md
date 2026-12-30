@@ -8,7 +8,9 @@ PostgreSQL records changes in its write-ahead log (WAL), except writes to unlogg
 
 **Set a real [`BACKUP_PASSPHRASE`](#encryption) before the first start.** Without one, the backups are not encrypted, and the log shows `MP324`.
 
-**In tests, WAL segments reached S3 within seconds.** With the test image `19.0-v2.rc1` in IT and the storage zone in DE, the longest measured delay was 12.1 seconds during a load of about 150 MB. A different test wrote small orders for 24 hours. Every 2 minutes, it checked the age of the oldest WAL segment that waited for upload. While S3 was open, this age was at most 1 second with this image. The app was in PL, and the storage zone in a different region, DE. With `19.0-v1`, and both in DE, it was at most 19 seconds. This test did not time each upload, so it can miss a longer delay in the 2 minutes between checks. An earlier build in SE had 13.4 seconds during a large load, and 8.7 seconds in 30 minutes with 50 updates each second.
+**In tests, WAL segments reached S3 within seconds.** With `19.0-v3.rc1` in IT and storage in DE, the longest measured delay was 10.3 seconds.
+The test wrote about 153 MB. A different test with `19.0-v2.rc1` wrote small orders for 24 hours. Every 2 minutes, it checked the age of the oldest WAL segment that waited for upload. While S3 was open, this age was at most 1 second with this image. The app was in PL, and the storage zone in a different region, DE. With `19.0-v1`, and both in DE, it was at most 19 seconds. This test did not time each upload, so it can miss a longer delay in the 2 minutes between checks. An earlier build in SE had a delay of 13.4 seconds during a large load.
+With 50 updates per second for 30 minutes, the delay reached 8.7 seconds.
 
 ## Is my data safe now?
 
@@ -70,7 +72,21 @@ The image encrypts the backups only with a real `BACKUP_PASSPHRASE`. It never ma
 
 The CLI sends the name of a secret if `.env` does not have its value.
 
+[Magic Containers tests](test-results.md#platform-and-local-tests-by-feature) restored encrypted backups with a real passphrase.
+With a missing secret, the image reported `MP324` and restored an unencrypted backup.
+After an update from `19.0-v2` with a secret name, the backups stayed encrypted.
+The image reported `MP325` and restored all 1,000 rows to a new volume.
+
 **The setting must fit the existing backups.** With a wrong or missing passphrase, the image refuses with `MP304`. It also refuses a new passphrase for backups without encryption. It never encrypts existing backups again.
+
+### New backup location after a restore
+
+**If you changed `BACKUP_NAME` after a restore on `19.0-v2`, keep the volume.**
+That backup location lacks the timeline history file from the restore.
+The image gives no warning and refuses to restore from that location.
+After the update, set `BACKUP_NAME` to another [random ID](backup-identity.md#make-a-random-backup-id) and wait for `MP308`.
+From `19.0-v3`, the image copies timeline history files to a new backup location.
+Only local tests cover this change.
 
 ### Encrypt the backups of an existing database
 
@@ -180,7 +196,9 @@ The backup location is the folder in S3 for the backups and WAL segments of one 
 
 **After you delete all files of a backup location, `MP307` can stay.** Bunny Storage keeps the folder of a deleted file. The image starts if `archive/main` and `backup/main` are empty. It refuses with `MP307` if one of them still has an entry, also if this is only an empty folder. Then use a random ID, as in step 2.
 
-A [local S3 test](test-results.md#platform-and-local-tests-by-feature) simulates these responses. The tests on Bunny Storage did not cover these cases.
+A [local S3 test](test-results.md#platform-and-local-tests-by-feature) simulates these folder responses.
+On Bunny Storage, the test used an incomplete backup and an empty volume.
+The image refused to start with `MP307` and left all eight entries unchanged.
 
 ## Events for programs
 
