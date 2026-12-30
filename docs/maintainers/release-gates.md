@@ -101,9 +101,17 @@ Regions give the app first and the storage zone second. The second computer for 
 - `retention/plain` and `retention/passphrase`, attempt 1 in local containers with zones in DE.
   Bunny Storage returned HTTP 404 or 500 for verified uploads before any deletion request.
   The image refused with `MP318` and deleted nothing. Both second attempts passed.
-- The record uses the README, deployment guide and templates at the image commit.
-  The deployment guide now reports the port 80 result. Commands are unchanged, but the checksum differs.
-  Repeat `quick-start/readme`, `quick-start/secret-name` and `retention/default-days` before counting the revised text.
+- The live record keeps the results for the README, deployment guide and templates at the image commit.
+  The deployment guide on `main` now also reports the port 80 result. The commands are unchanged.
+  Three more runs used the text at `786644b22564bddcded2568217004cb1112973e3` with the same image digest.
+  Each passed on its first attempt with cleanup proof on 30 December 2026 UTC. The results count only for that text.
+  They are in `19.0-v3.rc1-main-text`, outside the live record.
+
+  | Entry | App / zone | Result | Scope and limit |
+  |---|---|---|---|
+  | `quick-start/readme` | PL / DE | pass | Standalone: first query after 14.3 s and first backup after 81.7 s. Six external `psql` attempts failed with `No route to host`. The next one logged in 23 s after the first attempt, 38.5 s after the first command. Sidecar: 16.1 s and 25.4 s. Automated commands, no manual timing. |
+  | `quick-start/secret-name` | ES / none | pass | `MP105` on an empty volume only. |
+  | `retention/default-days` | PL / DE | pass | Status showed 14 days. No test waited 14 real days. |
 
 ### Separate long tests for this digest
 
