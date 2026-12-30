@@ -23,14 +23,14 @@ const (
 // The old database can still answer too. Its timeline shows that, so the wait
 // continues.
 func WaitReady(ctx context.Context, dsn string, source Server) (Server, error) {
-	return waitReady(ctx, dsn, source, readyLimit)
+	return waitReady(ctx, dsn, source, readyLimit, time.Sleep)
 }
 
-func waitReady(ctx context.Context, dsn string, source Server, limit time.Duration) (server Server, _ error) {
+func waitReady(ctx context.Context, dsn string, source Server, limit time.Duration, pause func(time.Duration)) (server Server, _ error) {
 	s := &session{dsn: dsn}
 	defer s.close()
 	last := errors.New("no answer")
-	for {
+	for ctx.Err() == nil {
 		recovery := true
 		trying, cancel := context.WithTimeout(ctx, limit)
 		err := s.try(trying, func(c *pgx.Conn) (err error) {
@@ -51,17 +51,18 @@ func waitReady(ctx context.Context, dsn string, source Server, limit time.Durati
 				return server, err // No wait changes this.
 			}
 		}
-		switch {
-		case ctx.Err() != nil:
-			return server, errors.Join(errors.New("the database is not ready"), last)
-		case err != nil:
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
 			last = err
 			s.close()
-		default:
+		} else {
 			last = errors.New("the restore is not complete")
 		}
-		time.Sleep(200 * time.Millisecond)
+		pause(200 * time.Millisecond)
 	}
+	return server, errors.Join(errors.New("the database is not ready"), last)
 }
 
 // archived is the condition that this change file is in the archive. The newest entry
