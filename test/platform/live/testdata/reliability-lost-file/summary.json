@@ -1,0 +1,16 @@
+{
+ "result": "pass",
+ "class": "platform",
+ "cleanup": "complete",
+ "track": "events",
+ "case": "lost-file",
+ "ledger": {
+  "config": {
+   "track": "events",
+   "image": "IMAGE",
+   "minutes": 45,
+   "allowance_usd": 2,
+   "public_registry": "{-public-registry}"
+  }
+ }
+}

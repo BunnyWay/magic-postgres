@@ -22,7 +22,8 @@ import (
 )
 
 // forms has all tracks, and then each case after the name of its track.
-var forms = append(slices.Clone(Tracks), Sidecar+" public-port", WrongFolder+" database", WrongFolder+" files")
+var forms = append(slices.Clone(Tracks), Sidecar+" public-port", WrongFolder+" database", WrongFolder+" files",
+	Events+" after-restore", Events+" after-interruption", Events+" lost-file")
 
 // config takes a name of forms.
 func config(t Track) Config {
@@ -53,9 +54,12 @@ func root(t *testing.T) string {
 func driver(f *fake) *Driver {
 	fast := base.Normal
 	fast.Poll, fast.Late, fast.Ready, fast.Gone = time.Millisecond, 100*time.Millisecond, 2*time.Minute, 2*time.Minute
-	return &Driver{CLI: f, Class: "simulated", Time: fast, Shape: base.Recorded, Log: func(string) {},
+	d := &Driver{CLI: f, Class: "simulated", Time: fast, Shape: base.Recorded, Log: func(string) {},
+		Repo: "simulated", Connect: f.connect, RemoveDocker: func(string) error { return nil },
 		// A batch has 3 orders, and the stand-in needs some milliseconds for it.
 		pace: pace{minute: 50 * time.Millisecond, batch: 3 * orderPause, sample: 30 * time.Millisecond, event: 2 * time.Minute, settle: time.Millisecond}}
+	d.Test = f.retention(d)
+	return d
 }
 
 const short = 2 * time.Second
@@ -87,6 +91,9 @@ func safe(t *testing.T, f *fake, d *Driver) {
 
 func clean(t *testing.T, f *fake, d *Driver) {
 	t.Helper()
+	if f.store != nil {
+		f.store.Close()
+	}
 	if own, gone := f.Left(); len(own)+len(gone) > 0 {
 		t.Errorf("left: %q, foreign and gone: %q", own, gone)
 	}
@@ -201,6 +208,33 @@ func TestFaults(t *testing.T) {
 		{Events, "no gap_closed", "gap_closed MP315"},
 		{Events, "no restore_failed", "restore_failed MP408"},
 		{Events, "open password", "generated password"},
+		{Events + " after-restore", "kept file changed", "has a different content"},
+		{Events + " after-restore", "kept file gone", "is gone, but it must stay"},
+		{Events + " after-restore", "old file stays", "1 old files are still there"},
+		{Events + " after-restore", "old backup returns", "nobody knows the file"},
+		{Events + " after-restore", "refusal", "with the old backups shows MP318"},
+		{Events + " after-restore", "one message missing", "the log shows 1 of 2 deletions"},
+		{Events + " after-restore", "event of a deletion", "the receiver got deletion_wrong"},
+		{Events + " after-restore", "moment missing", "nobody restored the moment: oldest"},
+		{Events + " after-restore", "volume cut", "fill the volume: the command failed"},
+		{Events + " after-interruption", "no MP318", "does not show MP318"},
+		{Events + " after-interruption", "no backups_kept", "did not arrive yet: backups_kept MP318"},
+		{Events + " after-interruption", "other reason", "backups_kept has a different reason"},
+		{Events + " after-interruption", "deletion in spite of the refusal", "is gone, but it must stay"},
+		{Events + " after-interruption", "catalog changed", "backup.info has a different content"},
+		{Events + " after-interruption", "copy of the catalog changed", "backup.info.copy has a different content"},
+		{Events + " after-interruption", "kept file changed", "has a different content"},
+		{Events + " after-interruption", "kept file gone", "is gone, but it must stay"},
+		{Events + " lost-file", "no MP319", "does not show MP319"},
+		{Events + " lost-file", "no deletion_wrong", "did not arrive yet: deletion_wrong MP319"},
+		{Events + " lost-file", "other reason", "deletion_wrong has a different reason"},
+		{Events + " lost-file", "file not lost", "does not show KeptFileIsGone"},
+		{Events + " lost-file", "deletion goes on", "is gone, but it must stay"},
+		{Events + " lost-file", "second backup cut", "bundle/1 is gone, but it must stay"},
+		{Events + " lost-file", "change file of the second backup gone", "is gone, but it must stay"},
+		{Events + " lost-file", "old file stays", "1 old files are still there"},
+		{Events + " lost-file", "catalog not changed", "does not have exactly the backups after the first deletion"},
+		{Events + " lost-file", "kept file changed", "has a different content"},
 		{NoVolume, "runs elsewhere", "runs in a different region than "},
 		{NoVolume, "allowed elsewhere", "can run in a different region than "},
 		{Events, "runs elsewhere", "runs in a different region than "},
@@ -218,7 +252,8 @@ func TestFaults(t *testing.T) {
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
 			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed",
-				"no refusal", "volume not filled", "not ready", "no folder", "two volumes refused", "no second volume", "first volume elsewhere":
+				"no refusal", "volume not filled", "not ready", "no folder", "two volumes refused", "no second volume", "first volume elsewhere",
+				"one message missing", "no MP318", "no backups_kept", "no MP319", "no deletion_wrong", "file not lost":
 				d.Time.Ready = short
 			case "no arrival":
 				d.pace.event = 5 * time.Second
@@ -336,6 +371,9 @@ func TestInterrupted(t *testing.T) {
 			for i := range f.Calls {
 				if track == Events && i > 40 && i%10 > 0 {
 					continue // These calls own the same resources, and the cleanup is the one of the soak.
+				}
+				if (track == Events+" after-interruption" || track == Events+" lost-file") && i%10 > 0 {
+					continue // These own the same resources as after-restore, with the same commands.
 				}
 				t.Run("", func(t *testing.T) {
 					t.Parallel()
@@ -474,21 +512,22 @@ func TestOneProcess(t *testing.T) {
 
 func TestRefusedConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"track":                     func(c *Config) { c.Track = "failover" },
-		"case":                      func(c *Config) { c.Case = "failover" },
-		"case of a different track": func(c *Config) { c.Case = PublicPort },
-		"minutes":                   func(c *Config) { c.Minutes = 61 },
-		"region":                    func(c *Config) { c.Region = "a region" },
-		"load":                      func(c *Config) { c.Load = 1 },
-		"no load":                   func(c *Config) { c.Track = Soak },
-		"long load":                 func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
-		"no time":                   func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
-		"allowance":                 func(c *Config) { c.Allowance = 0 },
-		"tag only":                  func(c *Config) { c.Image = platform.PublicRepository + ":latest" },
-		"image":                     func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
-		"no public registry":        func(c *Config) { c.Track = Moves },
-		"public registry":           func(c *Config) { c.PublicRegistry = "4321" },
-		"profile":                   func(c *Config) { c.Profile = "--api-key" },
+		"track":                         func(c *Config) { c.Track = "failover" },
+		"case":                          func(c *Config) { c.Case = "failover" },
+		"case of a different track":     func(c *Config) { c.Case = PublicPort },
+		"deletion of a different track": func(c *Config) { c.Case = AfterRestore },
+		"minutes":                       func(c *Config) { c.Minutes = 61 },
+		"region":                        func(c *Config) { c.Region = "a region" },
+		"load":                          func(c *Config) { c.Load = 1 },
+		"no load":                       func(c *Config) { c.Track = Soak },
+		"long load":                     func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1441, 1500 },
+		"no time":                       func(c *Config) { c.Track, c.Load, c.Minutes = Soak, 1440, 1440 },
+		"allowance":                     func(c *Config) { c.Allowance = 0 },
+		"tag only":                      func(c *Config) { c.Image = platform.PublicRepository + ":latest" },
+		"image":                         func(c *Config) { c.Image = "ghcr.io/other/image:1@sha256:" + strings.Repeat("ab", 32) },
+		"no public registry":            func(c *Config) { c.Track = Moves },
+		"public registry":               func(c *Config) { c.PublicRegistry = "4321" },
+		"profile":                       func(c *Config) { c.Profile = "--api-key" },
 	} {
 		c := config(Persistence)
 		if change(&c); c.Check() == nil {

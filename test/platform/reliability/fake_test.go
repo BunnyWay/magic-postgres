@@ -22,6 +22,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/history"
 )
 
 const (
@@ -96,6 +97,9 @@ type fake struct {
 	started, stopped func(a *fakeApp)
 	log              func(a *fakeApp) []object
 	host             string // the public name of the receiver
+
+	past
+	reason string // The fact of the next events.
 }
 
 func newFake() *fake {
@@ -232,7 +236,7 @@ func (f *fake) created(dir string, app *standin.App) {
 			a.Status = "progressing"
 		}
 		a.NoPod = f.Fault == "no instance"
-	} else if (!a.bare() || f.Fault != "no start") && f.Fault != "no refusal" {
+	} else if (!a.bare() || f.Fault != "no start") && f.Fault != "no refusal" && !strings.Contains(command, "until [ -e") {
 		a.say("INFO MP201")
 	}
 	if a.bare() && f.Fault == "allowed elsewhere" {
@@ -331,6 +335,9 @@ func (f *fake) event(name, code string) {
 			f.number++
 			now := time.Now().UTC().Format(time.RFC3339)
 			body := `{"message":"simulated"}`
+			if f.reason != "" {
+				body = `{"message":"simulated","facts":{"reason":"` + f.reason + `"}}`
+			}
 			if f.Fault == "secret in an event" {
 				body = `{"message":"` + a.Containers[receiver].Env["HOOK_PATH"] + `"}`
 			}
@@ -436,6 +443,10 @@ func (f *fake) inside(a *fakeApp, container, script string) (string, int) {
 		return fmt.Sprintf("%s\n%s@reliability exit=0\n", begin, f.scripts(a, string(b))), 0
 	}
 	switch m := wrote.FindStringSubmatch(script); {
+	case is("repo-get " + history.VolumeKey):
+		if out = "volume=filled\n"; !f.old(a, script) {
+			out, code = hunter+"\n", 1
+		}
 	case phaseOf.MatchString(script):
 		a.phase = phaseOf.FindStringSubmatch(script)[1]
 		if phases[a.phase] == "" {

@@ -6,6 +6,8 @@ Seven small, isolated tests, and one soak of up to 24 hours. Each run creates it
 
 **With the image `19.0-v2`,** `sidecar` passed in PL with the state of TLS in the app. Its case `public-port` passed in IT. The cases `database` and `files` of `wrong-folder` passed in PL and ES.
 
+**No live run yet:** the cases `after-restore`, `after-interruption`, and `lost-file` of `events`. Their recorded examples are from the stand-in.
+
 | Track | What it does | Own resources |
 |---|---|---|
 | `persistence` | Rows stay after a restart, and after a planned stop and start, on the same volume. The image refuses a second start with `MP208`. | App |
@@ -18,6 +20,9 @@ Seven small, isolated tests, and one soak of up to 24 hours. Each run creates it
 | `wrong-folder` with `-case files` | The same with other files. The image warns with `MP206`, names the folder, and starts with `MP201`. | App, one volume |
 | `soak` | Writes for hours, takes samples, and proves the webhook with one real event. Then a clean stop, a start, and a comparison of all confirmed orders. The end judges the log, the samples, and the webhook. | App with 10 GB, zone, receiver with a public address |
 | `events` | Causes 21 events of the webhook, and asks each extension its question: after the installation, a crash, and a restore. Also an almost full volume, refusals, and a start without settings. Refuses a database of `postgres:19-alpine` with `MP220`. | App with two containers, zone, receiver with a public address |
+| `events` with `-case after-restore` | The database lost its volume in the past, and the image restored it with an approval. The image on the platform deletes the backups from before the loss, with `MP317`. All kept files stay the same, and three moments restore on this computer. | App, zone, receiver with a public address |
+| `events` with `-case after-interruption` | The container died in the past, in the middle of a deletion. The image on the platform refuses the next one with `MP318`, and `backups_kept` arrives. All files stay the same, also both lists of the backups. | The same |
+| `events` with `-case lost-file` | A kept change file disappears during the deletion. The image shows `MP319`, and `deletion_wrong` arrives. Only the files of the first old backup are gone. The second one stays the same. | The same |
 | `moves` | Changes a volume of `postgres:19-trixie` to our image. Imports from Postgres 18 and exports to 19 with `pg_dump`. Fills the volume without backups. | App with three containers |
 
 ## Run
@@ -32,6 +37,7 @@ image=bunnyway/magic-postgres:TAG@sha256:DIGEST
 track=persistence    # or s3-outage, sidecar, no-volume, wrong-folder, events. For events and moves, add -public-registry with the ID of DockerHub Public
 
 # For a case, add it to plan and run: -case public-port to sidecar, -case database or -case files to wrong-folder.
+# events has -case after-restore, after-interruption, and lost-file. They need Docker, and run also needs -repo "$PWD".
 "$up/reliability" plan -track $track -profile default -registry REGISTRY_ID -region REGION -image $image -allowance-usd 2
 
 "$up/reliability" run -track $track -profile default -registry REGISTRY_ID -region REGION -image $image -allowance-usd 2 \
@@ -54,13 +60,19 @@ In `events`, a loop in the container starts the image again after each end. So t
 
 A second container has `postgres:19-alpine`. `pg_basebackup` copies its files to the volume, so the image gets a real database with a different sort order.
 
-**No test can cause these events in a short time:**
+**No track has `certificate_failed` with `MP612`.** It needs an authority. The run has this event with `MP607`.
 
-| Event | Reason |
-|---|---|
-| `backups_kept` (`MP318`) | It needs an old backup that the image does not delete, or a failure of S3 in the short moment between a backup and the look at the old ones. The run `retention/image` makes old backups, but there this event is a failure. |
-| `deletion_wrong` (`MP319`) | It needs an unexpected state of S3 directly after a deletion |
-| `certificate_failed` with `MP612` | It needs an authority. The run has this event with `MP607`. |
+### Deletion of old backups
+
+The three cases of `events` have their own steps, and none of the normal ones.
+
+1. A test of [retention](../retention/README.md) makes backups from past days in a local container with a wrong clock. It also saves the volume of the database.
+2. The run uploads the backups to a new zone, and compares them.
+3. The app starts with an empty volume, and its command waits. The run fills the volume. Then the normal program of the image starts, with the correct clock and 14 days.
+4. The run reads the log and the webhook, and stops the app. Then it compares all files with the rule of the documentation. For `lost-file`, this is only the first deletion.
+5. If containers of the run stay on this computer, the run fails, and its cleanup is `incomplete`.
+
+For `lost-file`, a second process in the container pauses the backup tool with `SIGSTOP`, deletes one change file, and lets the tool continue. The file is between two backups, because the image gives a different reason for a file that a backup itself needs. Bunny Storage has no fault.
 
 `moves` changes the registry in `.bunny/app.json`. **The CLI 0.25.1 ignores a new registry in `bunny.jsonc` and in `--registry`** when it deploys a ready image to an existing app. Then the platform looks for the new image in the old registry, and the app stays in `progressing`. With the same registry, for example from Docker Hub to Docker Hub, this is no problem.
 
@@ -110,6 +122,7 @@ These lines of the log have a known reason. The result has their numbers:
 | Line | Accepted only |
 |---|---|
 | `FATAL:  the database system is starting up` | From 10 seconds before `MP201` to 5 seconds after it. A connection arrives while Postgres starts |
+| `FATAL:  terminating connection due to administrator command` | At the same time. The start checks the sort order in a private Postgres. It stops this Postgres directly after the last client |
 | `FATAL:  terminating background worker "pg_cron launcher" …` | In the planned stop. Postgres writes it at each clean stop |
 | `WARNING MP311`, and `WARNING:  archiving write-ahead log file … failed too many times` | In the planned outage |
 
@@ -154,6 +167,7 @@ Values of the 24 hours, with the image `19.0-v2.rc1`, the app in PL, and the sto
 | Refusal of a second start (`MP208`) | `persistence` sees it, but only in the same container |
 | A volume in a wrong folder that has files or a database | The live cases `database` and `files` passed, each with one small new volume. `TestVolumeElsewhere` in `internal/supervisor` has them too, with recorded data of the platform. |
 | Refusal with an empty volume and a backup (`MP420`) | Not in these tracks. [recoveryguard](../recoveryguard/README.md) has it. |
+| A deletion after 14 real days | Not tested. The backups of the three cases have an invented age, and their restore and interruption were on a local computer. |
 | Automatic takeover | **The image does not have it** |
 | Fencing | **Not claimed.** A stopped app and a free volume are no proof. |
 | Clean stop (`MP215`) | `soak` requires it in the log |
@@ -192,7 +206,7 @@ From rehearsals on the platform, with an earlier build of the image:
 
 ```sh
 go test -race -short ./test/platform/reliability/...           # 2 minutes, no Docker
-go test -run RealImage -v ./test/platform/reliability/         # 7 minutes, real image
+go test -run RealImage -v ./test/platform/reliability/         # 8 minutes, real image and the network
 ```
 
 Docker never refuses a volume at `/data`. So `RealImage` attaches it below the database folder, and gets the same refusal. Only the live run proves the refusal for `/data`. `TestRealImageDatabase` starts the command of the case `database` two times, and gets only `MP206`.

@@ -21,12 +21,13 @@ import (
 
 const usage = `reliability plan -track T -profile P -registry ID -image NAME:TAG@sha256:DIGEST -allowance-usd N -region R [-case C] [-minutes 45] [-load-minutes N]
       Dry run: shows the names and the settings. Starts nothing.
-reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
+reliability run  (the same options) -root FOLDER -cli /PATH/bunny -home /HOME [-cleanup-minutes 60] [-repo FOLDER]
       Creates the resources of one test, and removes them.
 reliability cleanup -dir FOLDER/RUN -cli /PATH/bunny -home /HOME [-cleanup-minutes 60]
       Removes what a dead run left. It creates nothing.
 T is persistence, s3-outage, sidecar, soak, no-volume, wrong-folder, events, or moves. Only the soak needs -load-minutes, and only events and moves -public-registry.
-C is public-port for sidecar, and database or files for wrong-folder.
+C is public-port for sidecar, database or files for wrong-folder, and after-restore, after-interruption, or lost-file for events.
+Only these three need -repo, the folder of this repository, and Docker.
 `
 
 func main() {
@@ -48,7 +49,7 @@ func run(args []string, out, problems io.Writer) int {
 	var c reliability.Config
 	config := func() {
 		flags.StringVar((*string)(&c.Track), "track", "", "persistence, s3-outage, sidecar, soak, no-volume, wrong-folder, events, or moves")
-		flags.StringVar((*string)(&c.Case), "case", "", "public-port for sidecar, and database or files for wrong-folder")
+		flags.StringVar((*string)(&c.Case), "case", "", "public-port for sidecar, database or files for wrong-folder, and after-restore, after-interruption, or lost-file for events")
 		flags.StringVar(&c.Profile, "profile", "", "profile of the CLI")
 		flags.StringVar(&c.Image, "image", "", "image with a tag and a digest")
 		flags.StringVar(&c.Registry, "registry", "", "ID of the registry")
@@ -95,10 +96,13 @@ func run(args []string, out, problems io.Writer) int {
 		config()
 		program()
 		root := flags.String("root", "", "folder for all runs, with an absolute path and the mode 700")
+		repo := flags.String("repo", "", "folder of this repository, only for the cases after-restore, after-interruption, and lost-file")
 		if !parsed() {
 			return 2
 		}
-		s, err := driver().Run(ctx, *root, c)
+		d := driver()
+		d.Repo = *repo
+		s, err := d.Run(ctx, *root, c)
 		if err != nil {
 			return fail(err)
 		}

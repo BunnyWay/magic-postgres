@@ -14,9 +14,10 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/files"
 )
 
-// Driver does one run. All fields are necessary.
+// Driver does one run. The fields until Log are necessary.
 type Driver struct {
 	CLI   base.CLI
 	Class string
@@ -25,6 +26,12 @@ type Driver struct {
 	Shape base.Shape
 	// Log gets each step and each command, but never an output or a secret.
 	Log func(string)
+	// Repo is the folder of this repository. The cases of the deletion start its tests.
+	Repo string
+	// Without these, the run uses real zones, tests, and containers. Only tests have different ones.
+	Connect      func(region base.Place, zone, key string) (*files.Zone, error)
+	Test         func(ctx context.Context, name string, env ...string) (string, error)
+	RemoveDocker func(run string) error
 
 	// Session is the run in dir. open makes it.
 	*base.Session[Config]
@@ -74,6 +81,9 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 	if err := c.Check(); err != nil {
 		return s, err
 	}
+	if c.deletes() && d.Repo == "" {
+		return s, platform.Plain("the cases after-restore, after-interruption, and lost-file need the folder of the repository")
+	}
 	if d.pace == (pace{}) {
 		d.pace = normalPace
 	}
@@ -82,7 +92,12 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 		return s, err
 	}
 	d.open(dir, book)
+	var local error
 	if err = d.Frame(ctx, time.Duration(c.Minutes)*time.Minute, "summary.json", d.test, func(end base.End) any {
+		if local = d.removeLocal(); local != nil {
+			end.Result, end.Cleanup = "fail", "incomplete"
+			end.Problems = strings.TrimPrefix(end.Problems+"\n"+local.Error(), "\n")
+		}
 		s = Summary{Result: end.Result, Track: c.Track, Case: c.Case, Class: d.Class, Takeover: "not-implemented: a start with an empty volume refuses, and this run does not test it",
 			Fencing: "not-claimed", Refusal: "not-tested", Passed: d.Passed, Failed: d.Failed, NotProven: notProven(c),
 			Cleanup: end.Cleanup, Problems: end.Problems, Ledger: d.Book, Ended: end.At}
@@ -101,13 +116,13 @@ func (d *Driver) Run(ctx context.Context, root string, c Config) (s Summary, err
 	}); err != nil {
 		s.Result = "fail"
 	}
-	return s, err
+	return s, errors.Join(err, local)
 }
 
 // Cleanup continues the cleanup of a run that did not end.
 func (d *Driver) Cleanup(ctx context.Context, dir string) error {
 	d.open(dir, nil)
-	return d.Session.Cleanup(ctx)
+	return errors.Join(d.cleanLocal(), d.Session.Cleanup(ctx))
 }
 
 func (d *Driver) test(ctx context.Context) error {
@@ -129,6 +144,9 @@ func (d *Driver) test(ctx context.Context) error {
 		}
 		return d.wrongFolder(ctx)
 	case Events:
+		if d.Book.Config.deletes() {
+			return d.deletion(ctx)
+		}
 		return d.allEvents(ctx)
 	case Moves:
 		return d.moves(ctx)

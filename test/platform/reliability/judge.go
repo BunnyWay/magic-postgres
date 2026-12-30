@@ -25,7 +25,7 @@ const (
 	blindLimit   = 30 * time.Minute
 	// The platform gives a log line its time up to 3 seconds late.
 	logDelay = 5 * time.Second
-	// startTime is how long before MP201 a start can refuse a connection.
+	// startTime is how long before MP201 a start can refuse or end a connection.
 	startTime = 10 * time.Second
 )
 
@@ -50,8 +50,10 @@ type soaked struct {
 
 var (
 	startingUp = regexp.MustCompile(` UTC \[\d+\] FATAL:  the database system is starting up$`)
-	cronEnds   = regexp.MustCompile(` UTC \[\d+\] FATAL:  terminating background worker "pg_cron launcher" due to administrator command$`)
-	lateFile   = regexp.MustCompile(` UTC \[\d+\] WARNING:  archiving write-ahead log file "[0-9A-F]{24}" failed too many times, will try again later$`)
+	// A start checks the sort order in a private Postgres, and stops it directly after the last client.
+	checkEnds = regexp.MustCompile(` UTC \[\d+\] FATAL:  terminating connection due to administrator command$`)
+	cronEnds  = regexp.MustCompile(` UTC \[\d+\] FATAL:  terminating background worker "pg_cron launcher" due to administrator command$`)
+	lateFile  = regexp.MustCompile(` UTC \[\d+\] WARNING:  archiving write-ahead log file "[0-9A-F]{24}" failed too many times, will try again later$`)
 )
 
 // judge returns the measured values, and all problems. A missing value is a problem too.
@@ -124,7 +126,7 @@ func (s soaked) judge() (facts map[string]string, err error) {
 		text := strings.TrimSpace(l.Text)
 		switch {
 		case l.Word == starts || l.Word == cleanStop:
-		case l.Word == "FATAL" && startingUp.MatchString(text) && slices.ContainsFunc(ready, func(at time.Time) bool {
+		case l.Word == "FATAL" && (startingUp.MatchString(text) || checkEnds.MatchString(text)) && slices.ContainsFunc(ready, func(at time.Time) bool {
 			return !l.At.Before(at.Add(-startTime)) && !l.At.After(at.Add(logDelay))
 		}):
 			known["log_FATAL_in_a_start"]++

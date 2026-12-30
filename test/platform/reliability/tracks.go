@@ -47,9 +47,24 @@ func notProven(c Config) []string {
 		}
 		return append(list, "A volume in a wrong folder that has files or a database: the cases database and files have it.")
 	case Events:
+		if c.deletes() {
+			list = []string{
+				"The age of the backups. A local container made them with a wrong clock. Only the deletion has the correct clock.",
+				"A deletion after 14 real days, with constant writes, or with many files.",
+			}
+			switch c.Case {
+			case AfterRestore:
+				list = append(list, "The restore on the platform. The image did it in the local container, with an approval. After a new restore, the image deletes nothing for 14 days.")
+			case AfterInterruption:
+				list = append(list, "The interruption on the platform. The image died in the local container, in the middle of its deletion.",
+					"The deletion after the next backup. TestProduct in test/platform/retention has it, with a stand-in for S3.")
+			case LostFile:
+				list = append(list, "A loss of a file by Bunny Storage. A command in the container deletes the file while the backup tool waits.")
+			}
+			return list
+		}
 		return []string{
-			"The event backups_kept: it needs an old backup that the image does not delete, or a failure of S3 in the short moment between a backup and the look at the old ones.",
-			"The event deletion_wrong: it needs an unexpected state of S3 directly after a deletion.",
+			"The events backups_kept and deletion_wrong. The cases after-interruption and lost-file have them.",
 			"The event certificate_failed with MP612: it needs an authority. The run has it with MP607.",
 			"A start by the platform: a loop in the container starts the image again after each end. The other tracks have the normal start.",
 			"A real outage of Bunny Storage, a connection from outside, and a certificate from an authority.",

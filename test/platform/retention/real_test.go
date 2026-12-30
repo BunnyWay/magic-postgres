@@ -20,8 +20,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,8 +169,9 @@ func arrived(t *testing.T, c *docker.Container) {
 
 // makeHistory runs a database for some weeks with a wrong clock, against its own
 // stand-in. The archive and the schedule are those of the product. The stopped database
-// stays on the volume. "base" is the day of the oldest full backup that stays.
-func makeHistory(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int, days, base int, passphrase string) (Fixture, map[string][]byte) {
+// stays on the volume. "base" is the day of the oldest full backup that stays. Directly before
+// each day of "lost", the volume is lost, and the image restores it with an approval.
+func makeHistory(t *testing.T, a authority, image string, inside []byte, volume string, offsets []int, days, base int, passphrase string, lost ...int) (Fixture, map[string][]byte) {
 	t.Helper()
 	id := strings.ToLower(rand.Text()[:12])
 	f := Fixture{ID: id, Name: "retention-" + id, Passphrase: passphrase, Image: image, SegmentSize: 1 << 20, Days: days}
@@ -177,7 +181,10 @@ func makeHistory(t *testing.T, a authority, image string, inside []byte, volume 
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	endpoint := fmt.Sprintf("%s:%d", host, a.serve(t, store))
+	var restores atomic.Bool
+	endpoint := fmt.Sprintf("%s:%d", host, a.serve(t, &changes{next: store, root: f.Root(), refuse: func(method, key string) bool {
+		return restores.Load() && method != http.MethodDelete && strings.HasPrefix(key, backups)
+	}}))
 
 	faked := docker.BuildOn(t, image, "RUN apt-get update && apt-get install -y --no-install-recommends faketime && rm -rf /var/lib/apt/lists/* && ln -s /usr/lib/*/faketime/libfaketime.so.1 /faketime.so")
 	c := start(t, docker.Options{Image: faked, Volumes: map[string]string{volume: "/var/lib/postgresql"}, Files: map[string][]byte{"/inside": inside, caFile: a.pem}, Env: map[string]string{
@@ -204,9 +211,17 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 	insert := func(value int) { query(t, c, fmt.Sprintf("insert into days values (%d)", value)) }
 	for _, offset := range offsets {
 		setClock(offset)
+		first := message.BackupDone.Code
+		if slices.Contains(lost, offset) {
+			// The program of the image has the correct clock, so it cannot make the backup of this day.
+			restores.Store(true)
+			loseVolume(t, c, f, endpoint, zone, key)
+			restores.Store(false)
+			first = message.ChangesMissing.Code
+		}
 		insert(offset)
 		out, err := c.Exec("/inside", "step", data, (time.Duration(offset) * day).String())
-		if err != nil || !strings.HasPrefix(out, message.BackupDone.Code+" ") || strings.Contains(out, message.BackupsDeleted.Code) {
+		if err != nil || !strings.HasPrefix(out, first+" ") || !strings.Contains(out, message.BackupDone.Code+" ") || strings.Contains(out, message.BackupsDeleted.Code) {
 			t.Fatalf("day %d: %v %s", offset, err, out)
 		}
 		t.Logf("day %d: %s", offset, strings.ReplaceAll(out, "\n", " | "))
@@ -238,7 +253,8 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 	}
 	content := map[string][]byte{}
 	for full := range store.Objects() {
-		if strings.HasSuffix(full, "/") {
+		// The image writes the record of a restore beside the repository. A database on its volume does not need it.
+		if strings.HasSuffix(full, "/") || len(lost) > 0 && full == strings.TrimSuffix(f.Root(), "repo/")+"restore.json" {
 			continue
 		}
 		key, ok := strings.CutPrefix(full, f.Root())
@@ -253,6 +269,50 @@ archive_command = '/usr/local/bin/magic-postgres archive /run/magic-postgres/pgb
 	}
 	return f, content
 }
+
+// loseVolume deletes the database with its record of the change files. Then the normal program of the
+// image refuses, gives the approval, and restores the newest moment. The database runs again after it.
+func loseVolume(t *testing.T, c *docker.Container, f Fixture, endpoint, zone, key string) {
+	t.Helper()
+	arrived(t, c)
+	before := query(t, c, rows)
+	shell(t, c, "pg_ctl -D "+data+" -w -m immediate stop >/dev/null")
+	// program starts the image until the database is ready, or until the image refuses.
+	program := func(more, end string) string {
+		t.Helper()
+		out, err := c.ExecRoot("bash", "-c", fmt.Sprintf(`cd /; : >/tmp/program.log; chmod 644 /tmp/program.log
+			BUNNYNET_MC_APPID=fixture BACKUP_NAME='%s' BACKUP_PASSPHRASE='%s' S3_ENDPOINT='%s' S3_BUCKET='%s' S3_SECRET_KEY='%s' %s magic-postgres postgres >/tmp/program.log 2>&1 & p=$!
+			for i in $(seq 600); do kill -0 $p 2>/dev/null && ! grep -q ' %s: ' /tmp/program.log || break; sleep 0.2; done
+			kill -TERM $p 2>/dev/null; wait $p; cat /tmp/program.log`, f.Name, f.Passphrase, endpoint, zone, key, more, message.Ready.Code))
+		if err != nil || !strings.Contains(out, " "+end+": ") {
+			t.Fatalf("the start after the loss does not say %s: %v %s", end, err, out)
+		}
+		return out
+	}
+	root := func(script string) {
+		t.Helper()
+		if out, err := c.ExecRoot("bash", "-ec", script); err != nil {
+			t.Fatal(err, out)
+		}
+	}
+	// The program makes its own folder in /run, as in a new container.
+	root("rm -rf " + data + " " + data + ".backup /run/magic-postgres")
+	out := program("", message.ApprovalNeeded.Code)
+	approval := approved.FindString(out)
+	if approval == "" {
+		t.Fatal("the refusal has no approval: ", out)
+	}
+	if out := program(approval, message.Ready.Code); !strings.Contains(out, " "+message.Restored.Code+": ") {
+		t.Fatalf("the start is not a restore: %s", out)
+	}
+	root("rm -rf /run/magic-postgres; install -d -o postgres -g postgres -m 700 /run/magic-postgres")
+	shell(t, c, "/inside prepare "+data+"; pg_ctl -D "+data+" -w -l /tmp/postgres.log start >/dev/null")
+	if after := query(t, c, rows); after != before {
+		t.Fatalf("the restore has %q, want %q", after, before)
+	}
+}
+
+var approved = regexp.MustCompile(`RESTORE_APPROVAL=[A-Za-z0-9_/-]+`)
 
 // restore starts a copy of one moment in a new container, only with the backup tool
 // and Postgres. Its gate permits no change.

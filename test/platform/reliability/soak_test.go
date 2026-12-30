@@ -178,6 +178,7 @@ func TestJudge(t *testing.T) {
 		return time.Date(2026, 1, 1, 21, 33, 0, 0, time.UTC).Add(time.Duration(n) * time.Hour)
 	}
 	const starting = "2026-01-01 21:33:00.000 UTC [7] FATAL:  the database system is starting up"
+	const ending = "2026-01-01 21:33:00.000 UTC [7] FATAL:  terminating connection due to administrator command"
 	line := func(at time.Time, word, text string) func(*soaked) {
 		return func(s *soaked) { s.lines = append(s.lines, Line{at, word, text}) }
 	}
@@ -211,6 +212,9 @@ func TestJudge(t *testing.T) {
 		"FATAL before the start":   {line(hours(24).Add(2*time.Minute+45*time.Second), "FATAL", starting), "FATAL " + unknown},
 		"FATAL in the first start": {line(hours(0).Add(-6*time.Second), "FATAL", starting), ""},
 		"other FATAL in a start":   {line(hours(0).Add(-6*time.Second), "FATAL", strings.Replace(starting, "starting up", "in recovery mode", 1)), "FATAL " + unknown},
+		"connection ends in start": {line(hours(0).Add(-6*time.Second), "FATAL", ending), ""},
+		"connection ends in load":  {line(hours(5), "FATAL", ending), "FATAL " + unknown},
+		"connection ends too soon": {line(hours(0).Add(-15*time.Second), "FATAL", ending), "FATAL " + unknown},
 		"pg_cron ends alone": {line(hours(5), "FATAL", `2026-01-02 02:33:00.000 UTC [7] FATAL:  terminating background worker "pg_cron launcher" due to administrator command`),
 			"FATAL " + unknown},
 		"late archive":             {func(s *soaked) { s.looks[200].Facts["oldest_waiting_seconds"] = "61" }, "waited 61 seconds"},

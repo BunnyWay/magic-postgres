@@ -62,6 +62,10 @@ var (
 	newVolume = expected{want: "second or a different volume", open: true}
 	attached  = expected{want: "still attached"}
 
+	// deleting is for the cases of the deletion. They stop the app before the cleanup.
+	deleting = map[string]expected{"public": {want: "no endpoint", at: 2}, "volume stays attached": attached,
+		"secret in an answer": {want: "the list of the receiver does not have the known form"}}
+
 	special = map[Track]map[string]expected{
 		Persistence: {"second app": secondApp, "new volume": newVolume, "volume stays attached": attached},
 		Moves:       {"second app": secondApp, "new volume": newVolume},
@@ -69,6 +73,7 @@ var (
 			"public": {want: "no endpoint", at: 2}, "secret in an answer": {want: "unknown line", at: 2}},
 		Events: {"public": {want: "no endpoint", at: 2},
 			"secret in an answer": {want: "the list of the receiver does not have the known form"}},
+		Events + " after-restore": deleting, Events + " after-interruption": deleting, Events + " lost-file": deleting,
 		NoVolume:                 {"secret in an answer": {not: "the track runs no script in a container"}},
 		Sidecar + " public-port": {"public": {want: "only port 5432 is public"}},
 		WrongFolder + " database": {"secret in an answer": {not: "the track runs no script in a container"},

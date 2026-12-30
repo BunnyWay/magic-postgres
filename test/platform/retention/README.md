@@ -21,6 +21,7 @@ The test selects the old files with the rule of the documentation, and not with 
 | Death of the container at two points | All kept files have the same content. The oldest and the newest moment restore. |
 | Next deletion, after a death with a new `backup.info` | All old files are gone, and all kept files are the same. Both moments restore. |
 | Next deletion, after a death without it | **The product refuses with `MP318`, and deletes nothing.** Both moments restore. This is not a repair: see [below](#death-before-the-new-backupinfo). |
+| Next deletion, after a restore in the past | `TestRestoredHistory` makes these backups, with two timelines. The live case below deletes them. |
 | Permission | A wrong phrase deletes nothing |
 | Encryption | The backups of `TestRehearsal` have a passphrase, and those of the other tests have none |
 | Normal program of the image, 14 days, only with the stand-in | `TestProduct`: it deletes the old files, also after a death and the next backup. The kept files stay the same, and three moments restore. |
@@ -85,6 +86,19 @@ What Bunny does differently from the stand-in:
 **Open:** in one run, the product refused with "did not confirm the backups that stay", and not with the usual reason. It deleted nothing. The cause is not known, and nobody knows how often this occurs. A later run repeated only the check in the same state: up to 17 more checks showed no difference, and only the first one is in the log. `MP318` now also names the cause, so read it if this occurs again. It did not occur in four later runs with two processes.
 
 `trouble` in the evidence has error answers of Bunny, cut answers, and each 404 for an uploaded file that nobody asked to delete. It does not have a wrong list or a wrong content with the status 200. So an empty `trouble` does not exclude Bunny as the cause.
+
+## Deletion by the image on Magic Containers
+
+These runs use the backups of this folder. The image on the platform does the deletion.
+
+| Run of the live list | Test that makes the backups | Expected |
+|---|---|---|
+| `retention/image` | `TestHistory` | All old files are gone |
+| `retention/after-restore` | `TestRestoredHistory`: loss of the volume, and a restore with an approval | `MP317`, and all old files are gone |
+| `retention/after-interruption` | `TestInterruptedHistory`: death of the container before the new `backup.info` | `MP318` and `backups_kept`, and all files stay |
+| `events/deletion-wrong` | `TestHistory` | `MP319` and `deletion_wrong`, after the loss of a kept file |
+
+The first one is in [nativestart](../recoveryguard/NATIVE.md#deletion-of-old-backups), and the others are in [reliability](../reliability/README.md#deletion-of-old-backups). **The last three have no live run yet.** They passed with the real image on a local computer and the S3 stand-in.
 
 ## Dry run
 

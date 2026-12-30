@@ -2,6 +2,7 @@ package reliability
 
 import (
 	"cmp"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -26,6 +27,9 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/files"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/gotest"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
 
@@ -143,6 +147,19 @@ func TestRealImage(t *testing.T) {
 			if track == Soak || track == Events {
 				c.Minutes = 15
 			}
+			d.Test = func(ctx context.Context, name string, env ...string) (string, error) {
+				dir := filepath.Join(d.dir, historyDir)
+				if name == "TestMoments" {
+					if err := os.WriteFile(filepath.Join(dir, "ca.pem"), f.store.CA, 0o600); err != nil {
+						return "", err
+					}
+					env = append(env, fmt.Sprintf("RETENTION_LOCAL_PORT=%d", f.store.Port))
+				}
+				return gotest.Run(ctx, "../../..", d.Book.Run, "", nil, 1, 10*time.Minute, "./test/platform/retention", "^"+name+"$", append(env, "RETENTION_TEST_IMAGE="+image)...)
+			}
+			d.Connect = func(_ base.Place, zone, key string) (*files.Zone, error) {
+				return files.Local(fmt.Sprintf("127.0.0.1:%d", f.store.Port), zone, key, s3.Region, f.store.CA)
+			}
 
 			var store *s3.Server
 			var public *docker.Network
@@ -168,6 +185,7 @@ func TestRealImage(t *testing.T) {
 						return
 					}
 					t.Cleanup(store.Close)
+					f.store = store
 					f.Port = fmt.Sprintf(":%d", store.Port)
 				}
 			}
@@ -269,7 +287,7 @@ func TestRealImage(t *testing.T) {
 			if err != nil || s.Result != "pass" {
 				t.Fatalf("%s %v", s.Result, err)
 			}
-			if track == Events { // The runs of the platform keep this log.
+			if track == Events && !c.deletes() { // The runs of the platform keep this log.
 				log := containers[database].Logs()
 				if !strings.Contains(log, "MP601") || !strings.Contains(log, "MP416") || strings.Contains(log, "RESTORE_APPROVAL=") || strings.Contains(log, "postgres://") {
 					t.Error("the log of the container has no messages, or it has an approval or a connection text")
