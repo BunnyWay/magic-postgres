@@ -89,7 +89,9 @@ type App struct {
 	Refuses bool
 	// Crashed is true after the crash script.
 	Crashed bool
-	config  settings
+	// lastOrder counts orders that the writer starts before the crash.
+	lastOrder int
+	config    settings
 	// pods is the number of the container, and log has the lines of all containers.
 	pods   int
 	log    []string
@@ -191,6 +193,8 @@ type Platform struct {
 	Class string
 	// Pace is the time between two orders of the writer.
 	Pace time.Duration
+	// WaitForOrder waits for the driver to record the last order before the crash.
+	WaitForOrder func(int)
 
 	mu       sync.Mutex
 	commands sync.WaitGroup
@@ -820,16 +824,21 @@ func (p *Platform) exec(a *App, args []string) (string, int) {
 // crash stands in for the two scripts of the package rpo. They must never run on this
 // computer.
 func (p *Platform) crash(a *App, script string) (string, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	end, _ := rpo.CrashScript(System)
 	out := ""
 	switch {
 	case strings.Contains(script, end):
+		p.mu.Lock()
 		a.Crashed = p.Faults.Loss != "no crash"
-		time.Sleep(200 * time.Millisecond) // The last order of the writer arrives before the answer.
+		wait, last := p.WaitForOrder, a.lastOrder
+		p.mu.Unlock()
+		if wait != nil && last > 0 {
+			wait(last)
+		}
 		out = "killed=yes\n"
 	case strings.Contains(script, rpo.LookScript):
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		keeper, alive, last := "T", 0, LastFile
 		if !a.Crashed {
 			keeper, alive = "S", 9
@@ -856,6 +865,9 @@ func (p *Platform) write(a *App, _ []string, out io.Writer) int {
 	for n := 1; ; n++ {
 		p.mu.Lock()
 		over := a.Crashed || a.Stopped
+		if !over {
+			a.lastOrder = n
+		}
 		p.mu.Unlock()
 		if over || fault == "writer ends" && n == 5 {
 			if fault == "writer hangs" {

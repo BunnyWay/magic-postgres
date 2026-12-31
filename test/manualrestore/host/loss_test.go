@@ -17,6 +17,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
+	"github.com/BunnyWay/magic-postgres/test/scale"
 )
 
 func lossOf(d *host.Driver, class rpo.Class) *host.Driver {
@@ -28,8 +29,36 @@ func lossOf(d *host.Driver, class rpo.Class) *host.Driver {
 func startLoss(t *testing.T) (*fake.Platform, *host.Driver) {
 	t.Helper()
 	p, d := startProcess(t)
-	p.Set(func(p *fake.Platform) { p.Class = "local-stand-in" })
+	p.Set(func(p *fake.Platform) {
+		p.Class = "local-stand-in"
+		p.WaitForOrder = func(last int) { waitForOrder(t, d, last) }
+	})
 	return p, quick(d)
+}
+
+// The writer and the crash use separate connections. Only the journal proves delivery.
+// Wait for the last order before the crash, even if the writer keeps its connection open.
+func waitForOrder(t *testing.T, d *host.Driver, last int) {
+	path := filepath.Join(d.Dir, "evidence", rpo.JournalFile)
+	limit := time.After(d.Time.Ready)
+	for {
+		j, err := scale.ReadJournal(path)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if len(j.Orders) >= last && !j.Orders[last-1].Confirmed.IsZero() {
+			return
+		}
+		select {
+		case <-t.Context().Done(): // The test can kill the driver.
+			return
+		case <-limit:
+			t.Errorf("the journal lacks the confirmation of order %d", last)
+			return
+		case <-time.After(d.Time.Poll):
+		}
+	}
 }
 
 func quick(d *host.Driver) *host.Driver {
