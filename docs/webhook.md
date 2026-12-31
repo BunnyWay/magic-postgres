@@ -51,7 +51,7 @@ Each call is a `POST` with JSON:
 
 | Event | Code | Meaning |
 |---|---|---|
-| `start_refused` | Each `REFUSED` code | The database does not start. The existing data did not change. |
+| `start_refused` | Each `REFUSED` code, including `MP501` and `MP502` | The database does not start. The existing data did not change. |
 | `start_failed` | `MP211`, `MP214`, `MP310`, `MP602` | The database does not start. |
 | `start_waits` | `MP305` | S3 does not answer, so the database does not start yet. |
 | `database_ready` | `MP201` | The database runs. The webhook gets it only after `start_waits`. |

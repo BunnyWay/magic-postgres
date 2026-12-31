@@ -333,6 +333,8 @@ Check the [environment variables](../README.md#settings) for the image before yo
 | When | What the image does |
 |---|---|
 | At each start | Applies `POSTGRES_CONFIG` and sets the administrator password from `POSTGRES_PASSWORD`. If you omit the password, the current password stays. |
+| At each start with `REPLICA_PASSWORD` | Sets the [WAL limit](postgres-settings.md#when-a-row-applies). With [external access](firewall-allowed-ips.md#who-can-connect), it sets the replication password. This password gives read access to all data. |
+| At the first start after you remove `REPLICA_PASSWORD` | Removes the replication role and physical slot of the image. Resets the saved WAL limit. |
 | When it creates a database on an empty volume | Uses `POSTGRES_USER`, `POSTGRES_DB`, and [`SORT_ORDER`](sort-order.md#a-new-database). Create a [separate user for your app](extensions.md#a-user-for-your-app). |
 | When it restores to an empty volume | Checks `AUTO_RESTORE`, `RESTORE_FROM`, and `RESTORE_TO`. You must [approve the restore](restore.md#a-lost-volume-restore_approval). With backups off, `RESTORE_FROM` or `RESTORE_TO` prevents startup. |
 | At each start with `TLS_AUTO_CERTIFICATE=off` | Uses your certificate or a self-signed one for TLS. Skips automatic requests and renewals. |

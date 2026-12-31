@@ -16,6 +16,10 @@ Every external connection requires TLS and a database password.
 The list does not filter connections through `localhost` inside the app.
 The default is `0.0.0.0/0`. An empty value also selects the default.
 
+With `REPLICA_PASSWORD`, the list also restricts the physical replication login.
+PostgreSQL permits this login only over TLS from an address in the list.
+The role `magic_postgres_replica` cannot open an ordinary database session.
+
 ## Restrict the access
 
 1. Find the public IPv4 address of each client.

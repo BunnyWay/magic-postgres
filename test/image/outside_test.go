@@ -238,6 +238,8 @@ func TestOutsideNeedsTLSAndPassword(t *testing.T) {
 		t.Helper()
 		out, err := from(n.allowed, d, n.host(), Password, "sslmode=require")
 		works(t, when+"with TLS", out, err)
+		out, err = replication(n.allowed, n.host(), d.User, Password, "require", identify)
+		fails(t, when+"replication as administrator", noRule, out, err)
 		out, err = from(n.allowed, d, n.host(), Password, "sslmode=disable")
 		fails(t, when+"without TLS", noTLS, out, err)
 		out, err = from(n.allowed, d, n.host(), "wrong", "sslmode=require")

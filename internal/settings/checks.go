@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/BunnyWay/magic-postgres/internal/alerts"
 	"github.com/BunnyWay/magic-postgres/internal/restore"
@@ -40,6 +41,22 @@ func IsSecretName(v string) bool { return secretPattern.MatchString(v) }
 func password(v string) string {
 	if IsSecretName(v) {
 		return isName
+	}
+	return ""
+}
+
+const (
+	tooShort              = "must have at least 16 characters"
+	ReplicaPasswordIsName = ReplicaPassword + " " + isName + "."
+	ReplicaPasswordShort  = ReplicaPassword + " " + tooShort + "."
+)
+
+func replicaPassword(v string) string {
+	if IsSecretName(v) {
+		return isName
+	}
+	if utf8.RuneCountInString(v) < 16 {
+		return tooShort
 	}
 	return ""
 }

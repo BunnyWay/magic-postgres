@@ -74,17 +74,18 @@ func optionsOf(t *testing.T, c *docker.Container) (all map[string]option) {
 
 // The conditions in the column "When".
 const (
-	always     = "Always"
-	newOne     = "New database"
-	sizedOne   = "New database, volume of 4 to 100 GB"
-	otherOne   = "New database, other volume"
-	withAccess = "With access from outside"
-	withBackup = "With backups"
-	inCopy     = "In a copy"
-	sameLine   = "After a restore on the timeline of the backup"
-	newerLine  = "After a restore on a newer timeline"
-	ownBackup  = "After a restore of its own backup"
-	toMoment   = "After a restore with `RESTORE_TO`"
+	always      = "Always"
+	newOne      = "New database"
+	sizedOne    = "New database, volume of 4 to 100 GB"
+	otherOne    = "New database, other volume"
+	withAccess  = "With access from outside"
+	withBackup  = "With backups"
+	withReplica = "With `REPLICA_PASSWORD`"
+	inCopy      = "In a copy"
+	sameLine    = "After a restore on the timeline of the backup"
+	newerLine   = "After a restore on a newer timeline"
+	ownBackup   = "After a restore of its own backup"
+	toMoment    = "After a restore with `RESTORE_TO`"
 )
 
 // TestPostgresSettingsGuide compares docs/postgres-settings.md with the settings
@@ -136,6 +137,8 @@ func TestPostgresSettingsGuide(t *testing.T) {
 			"list, no public port": {[]string{always, newOne, otherOne, withAccess}, Options{Env: with(env, "ALLOWED_IPS", "203.0.113.7")}},
 			"public port, no list": {[]string{always, newOne, otherOne, withAccess}, Options{Env: with(env, "BUNNYNET_MC_HOSTIP", "5.5.5.5",
 				"BUNNYNET_MC_PUBLIC_ENDPOINTS", firstAddress+":5432")}},
+			"replication": {[]string{always, newOne, otherOne, withAccess, withReplica}, Options{
+				Volume: docker.SmallVolume(t, image, 1024), Env: with(env, "ALLOWED_IPS", "203.0.113.7", "REPLICA_PASSWORD", replicaPassword)}},
 			"backups and copy": {[]string{always, newOne, otherOne, withBackup}, Options{Env: env, S3: s}},
 		} {
 			for _, when := range c.when {

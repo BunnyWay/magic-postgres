@@ -37,6 +37,7 @@ To see a value in effect, run `show work_mem;`.
 | `ssl` | `off` | `on` | With access from outside | Connections from outside need TLS. | No |
 | `ssl_cert_file` | `server.crt` | `/run/magic-postgres/tls/server.pem` | With access from outside | The image writes your certificate, or its own one, into this file. | No |
 | `ssl_key_file` | `server.key` | `/run/magic-postgres/tls/server.pem` | With access from outside | The key is in the same file as the certificate. | No |
+| `max_slot_wal_keep_size` | `-1` | `128MB` on a 1 GB volume | With `REPLICA_PASSWORD` | Limits the WAL that replication slots retain at a checkpoint. | No |
 | `archive_mode` | `off` | `on` | With backups | Backups need each segment of the write-ahead log (WAL). | No |
 | `archive_command` | Empty | `/usr/local/bin/magic-postgres archive /run/magic-postgres/pgbackrest-archive.json %p` | With backups | Uploads the WAL segments to S3. | No |
 | `archive_timeout` | `0` | `BACKUP_INTERVAL`, by default `30s` | With backups | After changes, PostgreSQL closes a WAL segment that is not full after this time. The upload follows. Change `BACKUP_INTERVAL` instead. | No |
@@ -77,6 +78,11 @@ The page leaves out values that PostgreSQL only calculates and nobody can set, f
 ## When a row applies
 
 - **With access from outside:** the app has an Anycast endpoint with the public port 5432, or your own list in `ALLOWED_IPS`. See [Who can connect](firewall-allowed-ips.md#who-can-connect). If not, your own values for `ssl` and its files apply.
+- **With `REPLICA_PASSWORD`:** a replication slot keeps WAL for a client that reads changes.
+  The limit applies to all slots, even without external access. PostgreSQL checks the limit at checkpoints.
+  The image uses half the free space that it protects on the volume.
+  For volumes of 1, 10 and 100 GB, the limits are 128 MB, 512 MB and 2 GB.
+  The image saves the limit with `ALTER SYSTEM` for rollback. With `wal_level=minimal`, the image refuses to start with `MP213`.
 - **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
 - **In a copy:** in a database that came from `RESTORE_FROM`.
 - **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.

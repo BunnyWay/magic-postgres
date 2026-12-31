@@ -43,7 +43,7 @@ type Message struct {
 }
 
 // Codes have three digits. The first digit names the part:
-// 1 settings, 2 start, 3 backup, 4 restore, 5 ownership, 6 access, 7 alerts.
+// 1 settings, 2 start, 3 backup, 4 restore, 5 replication, 6 access, 7 alerts.
 var (
 	SettingsWrong = add(Message{
 		Code: "MP101", Level: Refusal,
