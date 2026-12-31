@@ -45,7 +45,8 @@ func (c Config) target(r base.Resource) platform.Target {
 
 type app struct {
 	*base.Session[Config]
-	host, primary, allowed string
+	// mapping is the ID of the endpoint.
+	host, mapping, primary, allowed string
 }
 
 type driver struct {

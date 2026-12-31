@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,12 @@ import (
 
 // TestRealImage uses the same scripts, settings and client as the live tool.
 // A local network replaces Anycast. Each change starts a new container on the same volume.
+// Without its endpoint, the primary leaves this network, and keeps its way to S3.
 func TestRealImage(t *testing.T) {
 	docker.Need(t)
 	image := docker.Build(t, "../../..")
 	t.Log("local image", image)
-	for _, name := range []string{"setup", "address"} {
+	for _, name := range []string{"setup", "address", "faults"} {
 		t.Run(name, func(t *testing.T) {
 			n := docker.NewNetwork(t)
 			c := standin.New()
@@ -39,6 +41,9 @@ func TestRealImage(t *testing.T) {
 					t.Cleanup(store.Close)
 					c.Port = fmt.Sprintf(":%d", store.Port)
 				}
+				if words := strings.Fields(call); strings.HasPrefix(call, "apps endpoints remove ") {
+					n.Leave(pods[words[slices.Index(words, "--id")+1]])
+				}
 			}
 			c.Ended = func(a *standin.App) {
 				pods[a.ID].Stop()
@@ -46,17 +51,23 @@ func TestRealImage(t *testing.T) {
 			}
 			c.Deployed = func(_ string, a, before *standin.App) {
 				endpoint(a)
+				at := number(a) + 1 // The primary has the number 2.
+				if before != nil && len(before.Endpoints) == 0 {
+					n.Join(pods[a.ID], at)
+					return
+				}
 				if before == nil {
 					volumes[a.ID] = docker.Volume(t)
+					if a.Containers["db"].Env["REPLICA_OF"] == "" { // The size decides the WAL limit.
+						volumes[a.ID] = docker.SmallVolume(t, image, 1024)
+					}
 				}
 				env := maps.Clone(a.Containers["db"].Env)
 				host := strings.TrimSuffix(a.Endpoints[0]["host"].(string), ":5432")
 				env["BUNNYNET_MC_APPID"] = a.ID
 				env["BUNNYNET_MC_PUBLIC_ENDPOINTS"] = "1.1.1.1:5432"
 				env["BUNNYNET_MC_HOSTIP"] = "5.5.5.5"
-				at := 2
 				if env["REPLICA_OF"] != "" {
-					at = 3
 					env["REPLICA_OF"] = n.Four(2)
 				}
 				env["SSL_CERT_FILE"] = "/etc/zone.pem"
@@ -80,7 +91,10 @@ func TestRealImage(t *testing.T) {
 				return out + "\n", 0
 			}
 			c.Logs = func(a *standin.App, path string) (string, int) {
-				return standin.Text(standin.Object{"items": strings.Split(logs[a.ID]+pods[a.ID].Logs(), "\n")})
+				// The platform returns only the lines with the word.
+				word, _, _ := strings.Cut(path[strings.Index(path, "search=")+len("search="):], "&")
+				all := strings.Split(logs[a.ID]+pods[a.ID].Logs(), "\n")
+				return standin.Text(standin.Object{"items": slices.DeleteFunc(all, func(s string) bool { return !strings.Contains(s, word) })})
 			}
 			d := driver{cli: c, class: "local", timing: base.Normal, elapsed: time.Since, log: func(s string) { t.Log(s) }}
 			d.client = func(ctx context.Context, dsn, secret, query string) base.Reply {

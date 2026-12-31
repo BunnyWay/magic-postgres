@@ -13,5 +13,13 @@
    "command": "{bin}/replica address {common} -other-region {second} -root {runs} {program}",
    "cleanup": "{bin}/replica cleanup -root {runs} {program}",
    "file": "*/evidence/replica.json",
-   "expect": {"result": "pass", "class": "platform", "case": "address", "image": "{image}", "refusals": "2", "cleanup": "complete"}, "gone": "cleanup"}
+   "expect": {"result": "pass", "class": "platform", "case": "address", "image": "{image}", "refusals": "2", "cleanup": "complete"}, "gone": "cleanup"},
+  {"name": "faults", "cases": ["MC-REPLICA-FAULTS"], "minutes": 30, "usd": 5,
+   "about": "Cut the connection, restart each app, put the replica behind the WAL limit, and make a new copy. Find each confirmed row.",
+   "region_in": ["region", "replica_region", "new_copy_region", "zone_region"],
+   "command": "{bin}/replica faults {common} -root {runs} {program}",
+   "cleanup": "{bin}/replica cleanup -root {runs} {program}",
+   "file": "*/evidence/replica.json",
+   "expect": {"result": "pass", "class": "platform", "case": "faults", "image": "{image}", "new_copy": "true", "cleanup": "complete"}, "gone": "cleanup",
+   "values": [{"name": "primary_used_percent", "path": "primary_used_percent", "max": 75}]}
 ]}
