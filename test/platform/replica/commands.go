@@ -27,6 +27,9 @@ const (
 	status
 	backup
 	reader
+	restart
+	cut
+	join
 )
 
 // Each star takes one value. The runner adds the profile, app ID, pod and output format.
@@ -40,6 +43,9 @@ var commands = [...]string{
 	status:    "bunny apps console --container db -- magic-postgres status",
 	backup:    "bunny apps console --container db -- magic-postgres backup now",
 	reader:    `psql "host=* user=reader dbname=postgres sslmode=require"`,
+	restart:   "bunny apps restart",
+	cut:       "bunny apps endpoints remove * --force",
+	join:      "bunny apps endpoints add --container db --type anycast --public-port 5432 --container-port 5432 --no-ssl",
 }
 
 const marks base.Marks = "replica"
@@ -51,6 +57,8 @@ func (a *app) args(s step) []string {
 		words[3] = filepath.Join(a.Dir, base.AppDir, words[3])
 	case allow:
 		words[4] = a.allowed
+	case cut:
+		words[3] = a.mapping
 	}
 	if s != deploy {
 		words = append(words, "--id", a.Book.App.ID)
@@ -107,7 +115,10 @@ func (a *app) permit(dir string, args []string) error {
 			if zone != nil && (slices.Equal(args, a.args(password)) || a.allowed != "" && slices.Equal(args, a.args(allow))) {
 				return nil
 			}
-			for _, code := range []string{"MP308", "MP513", "MP515", "MP517", "MP520"} {
+			if slices.Equal(args, a.args(restart)) || zone != nil && (slices.Equal(args, a.args(join)) || a.mapping != "" && slices.Equal(args, a.args(cut))) {
+				return nil
+			}
+			for _, code := range []string{"MP308", "MP314", "MP506", "MP507", "MP513", "MP515", "MP517", "MP520", "MP527"} {
 				if slices.Equal(args, a.LogArgs(app, search(code))) {
 					return nil
 				}
@@ -164,7 +175,7 @@ func (a *app) endpoint(ctx context.Context) error {
 	if a.host != "" && a.host != host.Addr().String() {
 		return base.Stop("the endpoint address changed")
 	}
-	a.host = host.Addr().String()
+	a.host, a.mapping = host.Addr().String(), e.ID
 	return nil
 }
 

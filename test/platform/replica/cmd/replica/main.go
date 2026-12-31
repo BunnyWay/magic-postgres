@@ -16,7 +16,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "select setup, address or cleanup")
+		fmt.Fprintln(os.Stderr, "select setup, address, faults or cleanup")
 		os.Exit(2)
 	}
 	var c replica.Config

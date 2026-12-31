@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,12 +15,17 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform/base/standin"
 )
 
+// endpoint gives each app its own address. The zone has the first number of the account, so the primary has the
+// address 203.0.113.1.
 func endpoint(a *standin.App) {
-	host := "203.0.113.1:5432"
-	if a.Containers["db"].Env["REPLICA_OF"] != "" {
-		host = "203.0.113.2:5432"
-	}
-	a.Endpoints = []standin.Object{{"id": "ep", "container": "db", "type": "anycast", "host": host, "ports": "5432→5432", "ssl": nil}}
+	a.Endpoints = []standin.Object{{"id": "ep", "container": "db", "type": "anycast", "host": address4(a) + ":5432", "ports": "5432→5432", "ssl": nil}}
+}
+
+func address4(a *standin.App) string { return fmt.Sprintf("203.0.113.%d", number(a)) }
+
+func number(a *standin.App) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(a.ID, "SIM"))
+	return n - 1
 }
 
 func config() Config {
@@ -31,11 +38,28 @@ func checkRun(t *testing.T, d driver, c *standin.Account, name string) {
 	s, err := d.run(t.Context(), root, name, config(), platform.Regions[1].Apps)
 	if err != nil || s.Result != "pass" || s.Cleanup != "complete" || s.Replica != config().Region || s.Image != config().Image || s.Class != d.class ||
 		name == "setup" && (!s.Backup || s.Seconds <= 0 || s.Seconds > 300) ||
-		name == "address" && (s.Refusals != 2 || s.Other != platform.Regions[1].Apps) {
+		name == "address" && (s.Refusals != 2 || s.Other != platform.Regions[1].Apps) ||
+		name == "faults" && (!s.NewCopy || s.Fresh != config().Region || len(s.Steps) != 7 || s.Used <= 0 || s.Used > mostUsed) {
 		t.Fatalf("%+v %v", s, err)
+	}
+	for _, step := range s.Steps {
+		t.Log(step.Name, step.Facts)
+		if step.Facts["primary_free_bytes"] == "" || step.Name != "disconnection shorter than the WAL limit" && step.Name != "replica behind the WAL limit" && step.Facts["orders_missing"] != "0" {
+			t.Error("the evidence of a step is not complete")
+		}
 	}
 	clean(t, c, root)
 }
+
+// replicas is what the replicas of the account have. The primary drops the WAL above walLimit during a cut.
+type replicas struct {
+	orders map[string]int
+	lost   map[string]bool
+	wal    int
+	drops  int
+}
+
+const walLimit = 40_000_000
 
 const refusal = `FATAL: no pg_hba.conf entry for replication connection from host "10.1.1.1", user "magic_postgres_replica", SSL encryption`
 
@@ -45,9 +69,29 @@ func account(t *testing.T) (driver, *standin.Account) {
 	var primary *standin.App
 	var orders int
 	backups := 1
+	r := replicas{orders: map[string]int{}, lost: map[string]bool{}}
+	// up copies all changes to each replica that can continue.
+	up := func() bool {
+		if primary == nil || len(primary.Endpoints) == 0 {
+			return false
+		}
+		r.wal = 0
+		for id := range r.orders {
+			if !r.lost[id] {
+				r.orders[id] = orders
+			}
+		}
+		return true
+	}
 	c.Deployed = func(dir string, a, before *standin.App) {
 		endpoint(a)
+		if c.Broken("new address") && before != nil && len(before.Endpoints) == 0 {
+			a.Endpoints[0]["host"] = "203.0.113.99:5432"
+		}
 		db := a.Containers["db"]
+		if db.Env["REPLICA_OF"] != "" && before == nil {
+			r.orders[a.ID] = orders
+		}
 		if len(db.Volumes) != 1 || db.Volumes[0].Mount != "/var/lib/postgresql" || len(db.Endpoints) != 1 {
 			t.Error("wrong plan")
 		}
@@ -69,18 +113,63 @@ func account(t *testing.T) (driver, *standin.Account) {
 			}
 			out = refusal
 		case strings.Contains(script, "magic-postgres status"):
-			out = "Role  read-only replica"
-			if a == primary {
-				out = "Database  running\nReplica  connected\nReplica lag  current\nYour request  done at now: 20260101-000000F"
-			}
+			out = r.status(c, a, a == primary, up())
 		case strings.Contains(script, "magic-postgres backup now"):
 			backups++
 		case strings.Contains(script, "pg_stat_replication"):
 			out = "100|1000.01"
+		case strings.Contains(script, "from pg_replication_slots where"):
+			out = fmt.Sprintf("active=%t", up() || c.Broken("sender stays"))
 		case strings.Contains(script, "gen_random_uuid"):
 			out = "00000000-0000-0000-0000-000000000001"
 		case strings.Contains(script, "pg_database_size"):
 			out = "50000000"
+		case strings.Contains(script, "pg_logical_emit_message"):
+			if r.wal += walBytes; r.wal > walLimit && !up() && !c.Broken("no drop") {
+				r.wal, r.drops = 0, r.drops+1
+				for id := range r.orders {
+					r.lost[id] = true
+				}
+			}
+		case strings.Contains(script, "df -B1"):
+			out = "free=600000000\nsize=1000000000"
+			if c.Broken("full") && !up() && r.wal > walBytes {
+				out = "free=200000000\nsize=1000000000"
+			}
+		case strings.Contains(script, "pg_postmaster_start_time"):
+			out = "started=" + a.Pod()
+			if c.Broken("no restart") {
+				out = "started=1"
+			}
+		case strings.Contains(script, "stat -c"):
+			out = "copy=1"
+			if c.Broken("copied again") && a.Pods > 1 {
+				out = "copy=2"
+			}
+		case strings.Contains(script, "pg_current_wal_lsn"):
+			out = "position=0/1A"
+		case strings.Contains(script, "pg_last_wal_replay_lsn"):
+			out = fmt.Sprintf("replayed=%t", up() && !r.lost[a.ID])
+		case strings.Contains(script, "hashtextextended"):
+			has := orders
+			if up(); a != primary {
+				if has = r.orders[a.ID]; c.Broken("old rows change") && r.lost[a.ID] {
+					has = orders
+				}
+			}
+			out = fmt.Sprintf("standby=%t\nsum=%d\norders=", a != primary, has)
+			if c.Broken("other row") && a != primary {
+				out = strings.Replace(out, "sum=", "sum=-", 1)
+			}
+			if c.Broken("old row changes") && r.lost[a.ID] {
+				out = strings.Replace(out, "sum=", "sum=-", 1)
+			}
+			for n := range has {
+				// The row is missing only after the restart, so the first checks pass.
+				if n != 2 || !(c.Broken("missing row") && a.Pods > 1 && a != primary || c.Broken("old order missing") && r.lost[a.ID]) {
+					out += fmt.Sprintf("%d ", n+1)
+				}
+			}
 		case strings.Contains(script, "base64 -d"):
 			if strings.Contains(script, "psql") && strings.Count(strings.Join(c.Calls, "\n"), "base64 -d") > 1 {
 				for range batch {
@@ -100,8 +189,17 @@ func account(t *testing.T) (driver, *standin.Account) {
 			for range backups {
 				items = append(items, "[magic] INFO MP308:")
 			}
+			for range r.drops {
+				items = append(items, "[magic] WARNING MP506:")
+			}
+			if c.Broken("backup gap") && r.drops > 0 {
+				items = append(items, "[magic] WARNING MP314:")
+			}
 		} else if primary.Containers["db"].Env["ALLOWED_IPS"] != blocked {
 			items = append(items, "[magic] INFO MP515:", "[magic] INFO MP517:", "[magic] INFO MP520:")
+			if r.lost[a.ID] && up() && !c.Broken("no message") {
+				items = append(items, "[magic] WARNING MP527:")
+			}
 		}
 		return standin.Text(standin.Object{"items": items})
 	}
@@ -123,17 +221,44 @@ func account(t *testing.T) (driver, *standin.Account) {
 			}
 			return base.Reply{Code: 2, Out: []byte(strings.Replace(refusal, "10.1.1.1", "198.51.100.1", 1))}
 		}
-		if !strings.Contains(dsn, "host=203.0.113.2 user=reader") || !strings.Contains(query, "pg_is_in_recovery()") {
+		up()
+		i := slices.IndexFunc(c.Apps, func(a *standin.App) bool { return strings.Contains(dsn, "host="+address4(a)+" user=reader") })
+		if i < 0 || c.Apps[i] == primary || !strings.Contains(query, "pg_is_in_recovery()") {
 			t.Error("wrong reader")
+			return base.Reply{Code: 1}
 		}
-		return base.Reply{Out: fmt.Appendf(nil, "t|t|%d", orders)}
+		return base.Reply{Out: fmt.Appendf(nil, "t|t|%d", r.orders[c.Apps[i].ID])}
 	}
 	d.timing.Ready, d.timing.Poll, d.timing.Gone, d.timing.Late = time.Second, 0, 5*time.Second, 0
 	return d, c
 }
 
+// status has the lines of "magic-postgres status" that the tool reads.
+func (r *replicas) status(c *standin.Account, a *standin.App, primary, up bool) string {
+	attached := false
+	for id := range r.orders {
+		attached = attached || !r.lost[id]
+	}
+	switch {
+	case !primary && r.lost[a.ID] && up && !c.Broken("no status"):
+		return "Database  running\nRole  read-only replica\nPrimary  not connected. This replica needs a new copy. See MP527 in the log.\nReplica lag  not known"
+	case !primary && (r.lost[a.ID] || !up):
+		return "Database  running\nRole  read-only replica\nPrimary  not connected\nReplica lag  not known"
+	case !primary:
+		return "Database  running\nRole  read-only replica\nPrimary  connected\nReplica lag  current"
+	}
+	link, lag, kept := "connected", "current", min(r.wal, walLimit)
+	if !up || !attached {
+		link, lag = "not connected", fmt.Sprintf("%d bytes", r.wal)
+	}
+	if c.Broken("over the limit") && r.wal > walBytes {
+		kept = walLimit + 1
+	}
+	return fmt.Sprintf("Database  running\nReplica  %s\nReplica lag  %s\nRetained WAL  %d bytes\nWAL limit  %d bytes\nYour request  done at now: 20260101-000000F", link, lag, kept, walLimit)
+}
+
 func TestCommands(t *testing.T) {
-	for _, name := range []string{"setup", "address"} {
+	for _, name := range []string{"setup", "address", "faults"} {
 		t.Run(name, func(t *testing.T) { d, c := account(t); checkRun(t, d, c, name) })
 	}
 }
@@ -143,10 +268,29 @@ func TestFailures(t *testing.T) {
 		{"setup", "late", "300 seconds"},
 		{"address", "accepted", "second computer can log in"},
 		{"address", "app stays", "NOT REMOVED"},
+		{"faults", "app stays", "NOT REMOVED"},
+		{"faults", "missing row", "restart of the replica: ROWS ARE LOST"},
+		{"faults", "other row", "differ from the primary"},
+		{"faults", "full", "primary volume is 80 percent full"},
+		{"faults", "over the limit", "more WAL than its limit"},
+		{"faults", "sender stays", "no end of the old sender"},
+		{"faults", "no drop", "no MP506 after"},
+		{"faults", "backup gap", "has MP314"},
+		{"faults", "no message", "no MP527"},
+		{"faults", "no status", "no status line for a new copy"},
+		{"faults", "old rows change", "exactly its old rows"},
+		{"faults", "old row changes", "exactly its old rows"},
+		{"faults", "old order missing", "exactly its old rows"},
+		{"faults", "copied again", "made a new copy"},
+		{"faults", "no restart", "no new start of PostgreSQL"},
+		{"faults", "new address", "endpoint address changed"},
 	} {
-		t.Run(x.fault, func(t *testing.T) {
+		t.Run(x.name+" "+x.fault, func(t *testing.T) {
 			d, c := account(t)
 			c.Fault = x.fault
+			if x.name == "faults" {
+				d.timing.Ready, d.timing.Poll = 100*time.Millisecond, time.Millisecond
+			}
 			if x.fault == "app stays" {
 				// Only the replica stays. A clean primary must not hide this failure.
 				d.timing.Gone, d.timing.Poll = 300*time.Millisecond, time.Millisecond

@@ -60,7 +60,7 @@ func TestCommonFaults(t *testing.T) {
 		"secret in an answer":       {want: "console answer contains a secret"},
 		"other version":             {want: "does not have the version"},
 	}
-	for _, name := range []string{"setup", "address"} {
+	for _, name := range []string{"setup", "address", "faults"} {
 		t.Run(name, func(t *testing.T) {
 			normal, good := account(t)
 			checkRun(t, normal, good, name)

@@ -2,6 +2,7 @@ package replica
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -31,6 +32,13 @@ type result struct {
 	Backup   bool       `json:"backup_while_streaming"`
 	Refusals int        `json:"refusals"`
 	Cleanup  string     `json:"cleanup"`
+
+	// Only the case faults has these fields. Fresh is the region of the new copy.
+	Fresh   base.Place  `json:"new_copy_region,omitzero"`
+	NewCopy bool        `json:"new_copy,omitzero"`
+	Used    float64     `json:"primary_used_percent,omitzero"`
+	Steps   []base.Step `json:"steps,omitempty"`
+	Failed  *base.Step  `json:"failed_step,omitzero"`
 }
 
 func (a *app) codes(ctx context.Context, code string) (int, error) {
@@ -70,6 +78,18 @@ func (a *app) database() load.Database {
 				return a.operator(ctx, backup)
 			}
 			return a.inside(ctx, a.Time.Call, label, script)
+		},
+		Values: func(ctx context.Context, label, script string) (map[string]string, error) {
+			out, err := a.inside(ctx, a.Time.Call, label, script)
+			got := map[string]string{}
+			for line := range strings.Lines(out) {
+				name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+				if !ok || value == "" {
+					err = errors.Join(err, platform.Plain(label+": the answer does not have the known form"))
+				}
+				got[name] = value
+			}
+			return got, err
 		},
 	}}
 }
@@ -165,38 +185,46 @@ func (a *app) admit(ctx context.Context, p *app) error {
 
 const batch = 5
 
-func (d driver) check(ctx context.Context, p, r *app, l *load.Load, key, secret string, s *result) error {
-	if err := r.startReplica(ctx, p, secret); err != nil {
-		return err
+// order writes one batch on the primary.
+func order(ctx context.Context, l *load.Load) error {
+	if n, err := l.Orders(ctx, batch); err != nil || n != batch {
+		return base.Stop("the primary did not confirm each order")
 	}
-	pod := r.Book.App.Pod
+	return nil
+}
+
+// follow starts a replica and waits until a reader finds each order there. It returns the sender.
+func (d driver) follow(ctx context.Context, p, r *app, l *load.Load, key, secret string, s *result) (string, error) {
+	if err := r.startReplica(ctx, p, secret); err != nil {
+		return "", err
+	}
 	if s.Case == "address" {
 		if err := r.admit(ctx, p); err != nil {
-			return err
+			return "", err
 		}
 	}
 	for _, code := range []string{"MP515", "MP517", "MP520"} {
 		if err := r.waitCode(ctx, code, 0); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := r.database().Status(ctx, "replica role", func(out string) (bool, error) { return role.MatchString(out), nil }); err != nil {
-		return err
+		return "", err
 	}
 	sender, err := p.stream(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if n, err := l.Orders(ctx, batch); err != nil || n != batch {
-		return base.Stop("the primary did not confirm each order")
+	if err := order(ctx, l); err != nil {
+		return "", err
 	}
 	last, err := l.Last()
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Every number from one through last must exist. The primary key excludes duplicates.
 	query := fmt.Sprintf("select pg_is_in_recovery(), ssl, (select count(*) from magic_scale.orders where n between 1 and %d) from pg_stat_ssl where pid=pg_backend_pid()", last)
-	if err := r.Until(ctx, r.Time.Ready, "orders on the replica over TLS", func() (bool, error) {
+	return sender, r.Until(ctx, r.Time.Ready, "orders on the replica over TLS", func() (bool, error) {
 		answer, err := d.external(ctx, r.host, key, query, false)
 		if err != nil {
 			return false, err
@@ -211,9 +239,15 @@ func (d driver) check(ctx context.Context, p, r *app, l *load.Load, key, secret 
 			}
 		}
 		return answer == fmt.Sprintf("t|t|%d", last), nil
-	}); err != nil {
+	})
+}
+
+func (d driver) check(ctx context.Context, p, r *app, l *load.Load, key, secret string, s *result) error {
+	sender, err := d.follow(ctx, p, r, l, key, secret, s)
+	if err != nil {
 		return err
 	}
+	pod := r.Book.App.Pod
 	if s.Case == "setup" {
 		if err := p.backup(ctx, sender); err != nil {
 			return err
@@ -238,9 +272,24 @@ func (d driver) check(ctx context.Context, p, r *app, l *load.Load, key, secret 
 	return nil
 }
 
+// copy does a test with a new replica app, and always removes the app.
+func (d driver) copy(ctx context.Context, root string, c Config, s *result, test func(context.Context, *app) error) error {
+	c.Primary = false
+	r, err := d.reserve(root, c)
+	if err != nil {
+		return err
+	}
+	return r.Frame(ctx, d.timing.Work, "copy.json", func(ctx context.Context) error { return test(ctx, r) }, func(end base.End) any {
+		if end.Cleanup != "complete" {
+			s.Cleanup = end.Cleanup
+		}
+		return end
+	})
+}
+
 func (d driver) run(ctx context.Context, root, name string, c Config, other base.Place) (s result, err error) {
-	if name != "setup" && name != "address" {
-		return s, platform.Plain("select setup or address")
+	if name != "setup" && name != "address" && name != "faults" {
+		return s, platform.Plain("select setup, address or faults")
 	}
 	places := []base.Place{c.Region}
 	if name == "address" {
@@ -274,20 +323,13 @@ func (d driver) run(ctx context.Context, root, name string, c Config, other base
 					return err
 				}
 			}
-			c.Primary, c.Region = false, place
-			r, err := d.reserve(root, c)
-			if err != nil {
-				return err
-			}
-			err = r.Frame(ctx, d.timing.Work, "copy.json", func(ctx context.Context) error {
-				return d.check(ctx, p, r, l, key, secret, &s)
-			}, func(end base.End) any {
-				if end.Cleanup != "complete" {
-					s.Cleanup = end.Cleanup
+			c.Region = place
+			if err := d.copy(ctx, root, c, &s, func(ctx context.Context, r *app) error {
+				if name == "faults" {
+					return d.faults(ctx, root, p, r, l, key, secret, &s)
 				}
-				return end
-			})
-			if err != nil {
+				return d.check(ctx, p, r, l, key, secret, &s)
+			}); err != nil {
 				return err
 			}
 			if i == 0 {
@@ -298,7 +340,7 @@ func (d driver) run(ctx context.Context, root, name string, c Config, other base
 		}
 		return nil
 	}, func(end base.End) any {
-		s.Result = end.Result
+		s.Result, s.Steps, s.Failed = end.Result, p.Passed, p.Failed
 		if end.Cleanup != "complete" {
 			s.Cleanup = end.Cleanup
 		}
