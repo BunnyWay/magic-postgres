@@ -55,6 +55,8 @@ type Server struct {
 	Database string
 	// Backups tells if the configuration must permit an archive.
 	Backups bool
+	// SlotLimitMB limits WAL for replication slots. Zero leaves the configuration alone.
+	SlotLimitMB int64
 	// Archive is empty during a creation, and without backups.
 	Archive *Archive
 	// TLS is how Postgres accepts connections over the network.
@@ -286,6 +288,9 @@ func (s *Server) fixed() [][2]string {
 	if s.preload != "" {
 		options = append(options, [2]string{"shared_preload_libraries", s.preload})
 	}
+	if s.SlotLimitMB > 0 {
+		options = append(options, [2]string{"max_slot_wal_keep_size", strconv.FormatInt(s.SlotLimitMB, 10) + "MB"})
+	}
 	if s.Archive != nil {
 		options = append(options,
 			[2]string{"archive_mode", "on"},
@@ -353,12 +358,15 @@ func (s *Server) Check(ctx context.Context, data string) error {
 	if s.Port, err = s.value(ctx, data, "port"); err != nil {
 		return err
 	}
-	if s.Backups {
+	if s.Backups || s.SlotLimitMB > 0 {
 		level, err := s.value(ctx, data, "wal_level")
 		if err != nil {
 			return err
 		}
 		if level == "minimal" {
+			if s.SlotLimitMB > 0 {
+				return errors.New("wal_level is minimal, but REPLICA_PASSWORD needs replica or logical")
+			}
 			return errors.New("wal_level is minimal, but backups need replica or logical")
 		}
 	}

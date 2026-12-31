@@ -140,6 +140,16 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 
 `MP301`, `MP320`, `MP401`, `MP403`, and `MP418` are from older versions, and do not appear now.
 
+## Replication
+
+| Code | Level | Meaning | What to do |
+|---|---|---|---|
+| `MP501` | REFUSED | `REPLICA_PASSWORD` has fewer than 16 characters. | Use a separate random password of at least 16 characters for each primary. |
+| `MP502` | REFUSED | `REPLICA_PASSWORD` contains a secret name. | Check the name in `.env` and send the value. |
+| `MP503` | WARNING | The primary has no external access. The replication login stays closed. The WAL limit still applies. | Check [who can connect](firewall-allowed-ips.md#who-can-connect) or remove `REPLICA_PASSWORD`. |
+| `MP504` | WARNING | The image blocks the replication login for the certificate type in the warning. | Use an RSA or ECDSA certificate. |
+| `MP505` | WARNING | The name `magic_postgres_replica` is in use. The image permits no replication login. | Check the existing role and slot. The image leaves them unchanged. |
+
 ## Access
 
 | Code | Level | Meaning | What to do |

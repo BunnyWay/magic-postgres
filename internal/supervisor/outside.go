@@ -26,8 +26,10 @@ const (
 //
 // settings.Values.Outside has the rule that opens the database.
 type outside struct {
-	// rules are for the first connection.
-	rules string
+	// who has the networks that the certificate permits.
+	who tlsconfig.Outside
+	// role is empty until the image proves the slot limit and sets the password.
+	role string
 	// open tells that the networks can connect now.
 	open     bool
 	networks tlsconfig.Networks
@@ -44,13 +46,21 @@ type outside struct {
 	said map[string]bool
 }
 
+func (s *supervisor) rules() string {
+	if !s.server.TLS.Public {
+		return access.Pod
+	}
+	o := &s.outside
+	return access.Outside(o.who, o.role, o.role != "" && canBind(o.manager.State()))
+}
+
 func reason(err error) string { return "The reason: " + err.Error() + "." }
 
 // secure prepares the network for the next start of Postgres. The volume has a
 // complete database now. A problem never stops the database, but then only the
 // pod can connect.
 func (s *supervisor) secure(environ []string) {
-	s.outside = outside{rules: access.Pod}
+	s.outside = outside{}
 	supplied, allowed := s.values.IsSet(settings.TLSCertificate), s.values.Outside()
 	s.automatic(environ)
 	if !allowed {
@@ -104,7 +114,7 @@ func (s *supervisor) public(environ []string, supplied bool) error {
 	if err != nil {
 		return err
 	}
-	o.rules, o.open = access.Outside(who), true
+	o.who, o.open = who, true
 	if state.Warning != nil {
 		s.say(unkept, reason(state.Warning))
 	}
@@ -197,7 +207,7 @@ func (s *supervisor) prove(ctx context.Context, r *server.Running) error {
 	}
 	err := s.serves(ctx, r)
 	if err == errOther {
-		s.outside.rules, s.outside.open = access.Outside(tlsconfig.InternalOnly()), false
+		s.outside.who, s.outside.open = tlsconfig.InternalOnly(), false
 		s.say(message.OutsideClosed, reason(err))
 		return nil
 	}
@@ -270,7 +280,14 @@ func (s *supervisor) renew(ctx context.Context, r *server.Running) {
 	if !changed && o.open {
 		return
 	}
-	if changed {
+	bind := o.role != "" && canBind(state)
+	if changed && o.open && o.role != "" && !bind {
+		// Reload the rules together with the certificate.
+		if err := s.server.Rules(r, access.Outside(o.who, o.role, false)); err != nil {
+			warn(message.OutsideClosed, err)
+			return
+		}
+	} else if changed {
 		// Without the signal, the next step finds the old certificate.
 		r.Reload()
 	}
@@ -283,31 +300,41 @@ func (s *supervisor) renew(ctx context.Context, r *server.Running) {
 			warn(message.OutsideClosed, err)
 			return
 		}
-		r.Reload()
+		if o.role != "" {
+			if err := s.server.Rules(r, s.rules()); err != nil {
+				warn(message.OutsideClosed, err)
+				return
+			}
+		} else {
+			r.Reload()
+		}
 		warn(message.CertificateKept, err)
 		return
 	}
 	if changed {
 		o.manager.Confirm()
 	}
-	if !o.open {
+	if o.role != "" && !bind {
+		s.say(message.ReplicaCertificate)
+	}
+	if !o.open || bind {
 		who, err := state.Open(o.networks)
 		if err == nil {
-			err = s.server.Rules(r, access.Outside(who))
+			err = s.server.Rules(r, access.Outside(who, o.role, bind))
 		}
 		if err != nil {
 			warn(message.OutsideClosed, err)
 			return
 		}
-		o.open = true
+		o.who, o.open = who, true
 	}
 	s.say(message.CertificateNew, shownAs(state))
 }
 
 // shut ends the access from outside. If this fails, the next look tries again.
 func (s *supervisor) shut(r *server.Running) {
-	if s.outside.open && s.server.Rules(r, access.Outside(tlsconfig.InternalOnly())) == nil {
-		s.outside.open = false
+	if s.outside.open && s.server.Rules(r, access.Outside(tlsconfig.InternalOnly(), s.outside.role, false)) == nil {
+		s.outside.who, s.outside.open = tlsconfig.InternalOnly(), false
 	}
 }
 

@@ -38,6 +38,8 @@ type supervisor struct {
 	server *server.Server
 	// backup is empty if backups are off.
 	backup *backup.Service
+	// admin is the administrator that the sort order check finds if POSTGRES_USER is not one.
+	admin string
 	// app is the ID of the app from the platform, or empty.
 	app string
 	// data is the database folder.
@@ -147,16 +149,27 @@ func (s *supervisor) settings(environ, args []string) error {
 	} else if restore.Reserved(s.data) {
 		problems = append(problems, "PGDATA must not have a folder that ends with `.restoring`, because only a restore uses such folders.")
 	}
-	// This problem has its own message, so the list has only the others.
-	name := slices.Index(problems, settings.PasswordIsName)
-	if name >= 0 {
-		problems = slices.Delete(problems, name, name+1)
+	// Give a password problem its own message. Keep all other problems.
+	var refusal message.Message
+	for _, p := range []struct {
+		text string
+		m    message.Message
+	}{
+		{settings.PasswordIsName, message.PasswordIsName},
+		{settings.ReplicaPasswordIsName, message.ReplicaPasswordIsName},
+		{settings.ReplicaPasswordShort, message.ReplicaPasswordShort},
+	} {
+		if i := slices.Index(problems, p.text); i >= 0 {
+			problems = slices.Delete(problems, i, i+1)
+			refusal = p.m
+			break
+		}
 	}
 	if len(problems) == 0 {
 		s.backup, problems = backup.New(values, environ, s.data)
 	}
-	if name >= 0 {
-		return &problem{message.PasswordIsName, problems}
+	if refusal.Code != "" {
+		return &problem{refusal, problems}
 	}
 	if len(problems) > 0 {
 		return &problem{message.SettingsWrong, problems}
@@ -228,6 +241,23 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 		details = append(details, reason)
 	}
 	action, reason := start.Decide(facts)
+	if action != start.Refuse && s.values.IsSet(settings.ReplicaPassword) {
+		folder := s.volume
+		if folder == "" {
+			folder = root
+		}
+		if action == start.Start {
+			folder = filepath.Join(s.data, "pg_wal")
+		}
+		total, err := size(folder)
+		if err != nil {
+			return because(message.VolumeUnreadable, err)
+		}
+		s.server.SlotLimitMB = backup.Space{Total: total}.SlotLimitMB()
+		if s.server.SlotLimitMB <= 0 {
+			return because(message.VolumeUnreadable, errors.New("the volume has no space for a replication slot"))
+		}
+	}
 	switch action {
 	case start.Refuse:
 		switch reason {
@@ -488,7 +518,10 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	if s.backup != nil && c == nil {
 		return &problem{message.BackupsImpossible, []string{"The user " + user + " cannot log in. The backups need this user."}}
 	}
-	if err := s.server.Open(ctx, r, c, s.outside.rules); err != nil {
+	if err := s.primary(ctx, r, c); err != nil {
+		return because(message.StartFailed, err)
+	}
+	if err := s.server.Open(ctx, r, c, s.rules()); err != nil {
 		return because(message.StartFailed, err)
 	}
 	s.warnBackups()

@@ -10,7 +10,7 @@ import (
 // TestOutside shows that each line for the network needs TLS and the password.
 func TestOutside(t *testing.T) {
 	const pod = Closed + "hostssl all all 127.0.0.1/32 scram-sha-256\nhostssl all all ::1/128 scram-sha-256\n"
-	if got := Outside(tlsconfig.InternalOnly()); got != pod {
+	if got := Outside(tlsconfig.InternalOnly(), "", false); got != pod {
 		t.Errorf("nobody outside: %q", got)
 	}
 
@@ -38,7 +38,7 @@ func TestOutside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := Outside(o)
+	got := Outside(o, "", false)
 	rest, ok := strings.CutPrefix(got, pod)
 	if want := "hostssl all all 10.0.0.0/8 scram-sha-256\nhostssl all all 203.0.113.7/32 scram-sha-256\n"; !ok || rest != want {
 		t.Errorf("the rules are %q", got)

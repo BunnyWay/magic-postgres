@@ -88,6 +88,7 @@ func (s *supervisor) evidence(ctx context.Context, private *server.Server) (data
 		} else if !is {
 			return nil, errors.New("there is no administrator who can log in")
 		}
+		s.admin = admin
 	}
 	for i := range databases {
 		d := &databases[i]

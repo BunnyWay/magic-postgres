@@ -40,6 +40,9 @@ func readSize(folder string) (Space, error) {
 // volume writes 10 MB/s, so 256 MB are less than 30 seconds.
 func (s Space) floor() int64 { return min(max(s.Total/10, 256<<20), s.Total/4, 4<<30) }
 
+// SlotLimitMB gives a replication slot half the protected space, in whole MB.
+func (s Space) SlotLimitMB() int64 { return s.floor() / 2 >> 20 }
+
 // Low tells if the volume is almost full, for any reason.
 func (s Space) Low() bool { return s.Total > 0 && s.Free < s.floor() }
 

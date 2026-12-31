@@ -8,7 +8,7 @@ import "slices"
 
 // groups are the starts of names that only this image uses. An unknown name in
 // a group is probably a typing error, or a setting of a different tool.
-var groups = []string{"S3_", "BACKUP_", "RESTORE_", "TLS_", "ACME_"}
+var groups = []string{"S3_", "BACKUP_", "RESTORE_", "REPLICA_", "TLS_", "ACME_"}
 
 // Setting describes one environment variable.
 type Setting struct {
@@ -48,6 +48,7 @@ const (
 	RestoreFrom      = "RESTORE_FROM"
 	RestoreTo        = "RESTORE_TO"
 	RestoreApproval  = "RESTORE_APPROVAL"
+	ReplicaPassword  = "REPLICA_PASSWORD"
 	AllowedIPs       = "ALLOWED_IPS"
 	TLSAutoCert      = "TLS_AUTO_CERTIFICATE"
 	TLSDomain        = "TLS_DOMAIN"
@@ -94,6 +95,8 @@ var All = []Setting{
 	{Name: RestoreApproval, check: approved,
 		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
+	{Name: ReplicaPassword, Secret: true, check: replicaPassword,
+		Help: "Permits physical replication over TLS when external access is open. Use a separate random password of at least 16 characters."},
 	{Name: AllowedIPs, First: true, Default: "0.0.0.0/0", check: addresses,
 		Help: "Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432."},
 	{Name: TLSAutoCert, Default: "on", check: oneOf("on", "off"),

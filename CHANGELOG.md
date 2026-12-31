@@ -22,6 +22,11 @@ If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
   It copies a missing file from the volume if this is safe and a restore then accepts the location. It then shows `MP326`. It never replaces a history file in S3.
   If a repair is not safe, each start shows `MP327` with the cause and the step. The causes are a conflict, no source, or the upload.
   `magic-postgres status` then shows `AT RISK`. Only local tests cover this change.
+- **Replication login on the primary.** `REPLICA_PASSWORD` permits physical replication over TLS from addresses in `ALLOWED_IPS` when external access is open.
+  This password gives read access to all data. Use a separate random password of at least 16 characters for each primary.
+  The image limits the write-ahead log (WAL) that replication slots retain. Local Docker tests cover the login and the limit.
+  Before a rollback to `19.0-v3`, remove `REPLICA_PASSWORD` and start `19.0-v4` once.
+  Otherwise, the role can open an ordinary database session after rollback.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
   After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
   If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.

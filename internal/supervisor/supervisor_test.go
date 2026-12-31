@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BunnyWay/magic-postgres/internal/backup"
 	"github.com/BunnyWay/magic-postgres/internal/message"
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
@@ -115,6 +116,29 @@ func TestConnection(t *testing.T) {
 		}
 		if !strings.Contains(log.String(), want) || want == "orders" && strings.Contains(log.String(), "cron.database_name") {
 			t.Errorf("%s: no %q in:\n%s", name, want, log.String())
+		}
+	}
+}
+
+func TestReplicaPassword(t *testing.T) {
+	for value, want := range map[string]string{
+		"12345678901234é":         "REFUSED MP501: REPLICA_PASSWORD has fewer than 16 characters.",
+		"SECRET_REPLICA_PASSWORD": "REFUSED MP502: REPLICA_PASSWORD contains the name of a secret.",
+	} {
+		var log bytes.Buffer
+		if Run(t.Context(), []string{folder, "REPLICA_PASSWORD=" + value}, nil, &log) != 1 ||
+			!strings.Contains(log.String(), want) ||
+			!strings.Contains(log.String(), "start_refused") || strings.Contains(log.String(), value) {
+			t.Errorf("missing %s or unsafe output", want)
+		}
+	}
+}
+
+func TestSlotLimit(t *testing.T) {
+	for gb, want := range map[int64]int64{1: 128, 10: 512, 100: 2048} {
+		space := backup.Space{Total: gb << 30}
+		if got := space.SlotLimitMB(); got != want {
+			t.Errorf("%d GB: got %d MB, want %d MB", gb, got, want)
 		}
 	}
 }
