@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -434,8 +435,37 @@ func TestReplicaCopyProgress(t *testing.T) {
 	t.Logf("the log shows the sizes %v", sizes)
 	if len(sizes) < 2 || !slices.IsSorted(sizes) || sizes[0] == sizes[len(sizes)-1] {
 		t.Error("the log does not show how the copy grows")
+		logCopyProgress(t, r)
 	}
 	r.of(p)
+}
+
+// logCopyProgress uses Docker times because a poll can see several messages at once.
+func logCopyProgress(t *testing.T, r *Database) {
+	out, err := exec.Command("docker", "logs", "--timestamps", r.ID).CombinedOutput()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	var start time.Time
+	var detail bool
+	for line := range strings.Lines(string(out)) {
+		stamp, text, _ := strings.Cut(line, " ")
+		if !detail && !strings.Contains(text, copyStarts) && !strings.Contains(text, copyRuns) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.Contains(text, copyStarts) {
+			start = at
+			continue
+		}
+		t.Logf("%s after the copy starts: %s", at.Sub(start), text)
+		detail = strings.Contains(text, copyRuns)
+	}
 }
 
 // cut ends all connections, and accepts no new ones.
