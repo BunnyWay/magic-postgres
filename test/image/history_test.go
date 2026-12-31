@@ -54,11 +54,13 @@ type oldPlace struct {
 	volume string
 	// moment is after the full backup in the new location and before the last rows.
 	moment string
+	// repaired is the history file in S3 after the last repair, as S3 has it.
+	repaired string
 }
 
-func newOldPlace(t *testing.T, s *s3.Server) *oldPlace {
+func newOldPlace(t *testing.T, s *s3.Server, env ...string) *oldPlace {
 	t.Helper()
-	u := newUpdate(t, s, release2, "BACKUP_NAME", "first")
+	u := newUpdate(t, s, release2, append([]string{"BACKUP_NAME", "first"}, env...)...)
 	u.w.Stop()
 	file := endFile(u.Database)
 	for deadline := time.Now().Add(patience); u.Query(`select coalesce(last_archived_wal collate "C" >= '`+file+`', false)::text from pg_stat_archiver`) != "true"; time.Sleep(100 * time.Millisecond) {
@@ -82,14 +84,23 @@ func newOldPlace(t *testing.T, s *s3.Server) *oldPlace {
 		t.Fatalf("19.0-v2 made %v, so this test proves nothing", found)
 	}
 	o.source = o.shell("cat 00000002.history") + "\n"
-	s.SetFaults(s3.Fault{Match: func(r *http.Request) bool {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasSuffix(r.URL.Path, ".history") {
+	o.faults()
+	return o
+}
+
+// faults replaces the faults of S3, and continues to count the uploads.
+func (o *oldPlace) faults(more ...s3.Fault) {
+	o.s3.SetFaults(append([]s3.Fault{{Match: func(r *http.Request) bool {
+		if historyRequest(r) && !reads(r) {
 			o.uploads.Add(1)
 		}
 		return false
-	}})
-	return o
+	}}}, more...)...)
 }
+
+func historyRequest(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, ".history") }
+
+func reads(r *http.Request) bool { return r.Method == http.MethodGet || r.Method == http.MethodHead }
 
 // shell runs a script in pg_wal, while no database runs.
 func (o *oldPlace) shell(script string) string {
@@ -115,17 +126,40 @@ func (o *oldPlace) repairs() {
 	if strings.Contains(o.Logs(), historyWrong) || strings.Count(o.Logs(), historyRepaired) != 1 {
 		o.t.Error("a warning after the repair, or not one message")
 	}
-	if got, _ := o.s3.Read(historyFile); string(got) != o.source || o.uploads.Load() != 1 {
-		o.t.Errorf("S3 has %q after %d uploads, want %q", got, o.uploads.Load(), o.source)
+	// The tool reads the file with the key of the place.
+	answer := tool(o.t, o.Database, "repo-get", strings.TrimPrefix(historyFile, place))
+	if string(answer.Stdout) != o.source || o.uploads.Load() != 1 {
+		o.t.Errorf("S3 has %q after %d uploads, want %q: %s", answer.Stdout, o.uploads.Load(), o.source, answer.Stderr)
 	}
+	stored, _ := o.s3.Read(historyFile)
+	if strings.HasPrefix(string(stored), "Salted__") != encrypted(o.t, o.s3, "shop") {
+		o.t.Errorf("the encryption of the history file is not that of the backups: %q", stored)
+	}
+	o.repaired = string(stored)
 	expect(o.t, o.Database, "status", patience, "Protection     Protected.")
 	o.arrives(o.mark())
 	o.Stop()
 	// An empty volume shows an approval only if the plan of a restore accepts the place.
-	atMessage.Write(historyFile, []byte(o.source))
+	atMessage.Write(historyFile, stored)
 	lost := o.o
 	lost.S3, lost.Volume = atMessage, docker.Volume(o.t)
 	approved(o.t, lost)
+}
+
+// warned has one start with exactly one warning. The database runs, and its change
+// files reach S3.
+func (o *oldPlace) warned(texts ...string) {
+	o.t.Helper()
+	o.run("")
+	o.Wait()
+	waitFor(o.t, o.Database, "INFO MP201", 1, patience)
+	o.rows()
+	contains(o.t, o.Logs(), texts...)
+	expect(o.t, o.Database, "status", patience, "Protection     AT RISK. See MP327 in the log.")
+	o.arrives(o.mark())
+	if n := strings.Count(o.Logs(), historyWrong); n != 1 || strings.Contains(o.Logs(), historyRepaired) {
+		o.t.Errorf("%d warnings, or a repair", n)
+	}
 }
 
 // comesBack expects a quiet start after the repair, and all rows after the loss of
@@ -135,7 +169,7 @@ func (o *oldPlace) comesBack() {
 	o.run("")
 	o.Wait()
 	quietHistory(o.t, o.Database)
-	if got, _ := o.s3.Read(historyFile); string(got) != o.source || o.uploads.Load() != 1 {
+	if got, _ := o.s3.Read(historyFile); string(got) != o.repaired || o.uploads.Load() != 1 {
 		o.t.Errorf("the next start changed the history: %q after %d uploads", got, o.uploads.Load())
 	}
 	o.mark()
@@ -146,7 +180,7 @@ func (o *oldPlace) comesBack() {
 	quietHistory(o.t, o.Database)
 	o.rows()
 	waitFor(o.t, o.Database, fullDone, 1, patience)
-	StandardCheck(o.t, o.Database, nil)
+	StandardCheck(o.t, o.Database, o.w)
 }
 
 // TestHistoryOfOldPlace: the new image repairs an old place, or warns at each start.
@@ -170,6 +204,95 @@ func TestHistoryOfOldPlace(t *testing.T) {
 		t.Parallel()
 		laterStarts(t, s, newOldPlace(t, s))
 	})
+	t.Run("encrypted", func(t *testing.T) {
+		s := S3(t)
+		t.Parallel()
+		o := newOldPlace(t, s, "BACKUP_PASSPHRASE", "a real passphrase")
+		if !encrypted(t, s, "shop") {
+			t.Fatal("19.0-v2 did not encrypt the place, so this test proves nothing")
+		}
+		o.repairs()
+		o.comesBack()
+	})
+	t.Run("failed upload", func(t *testing.T) {
+		s := S3(t)
+		t.Parallel()
+		failedUploads(t, s, newOldPlace(t, s))
+	})
+	t.Run("archive", func(t *testing.T) {
+		s := S3(t)
+		t.Parallel()
+		archiveContinues(t, s, newOldPlace(t, s))
+	})
+}
+
+// failedUploads has S3 that refuses the upload, and then S3 that takes the file but
+// does not give it back. After each of them, the next start completes the place.
+func failedUploads(t *testing.T, s *s3.Server, o *oldPlace) {
+	o.faults(s3.Fault{Status: http.StatusForbidden, Match: func(r *http.Request) bool { return historyRequest(r) && !reads(r) }})
+	o.warned("The cause is the upload", "The upload failed", "start the container again")
+	if found := histories(s); len(found) > 0 || s.Affected() == 0 {
+		t.Errorf("S3 has %v after %d refused uploads", found, s.Affected())
+	}
+	o.Stop()
+	o.faults()
+	o.repairs()
+
+	s.Delete(historyFile)
+	o.uploads.Store(0)
+	o.faults(s3.Fault{Status: http.StatusForbidden, Match: func(r *http.Request) bool {
+		return historyRequest(r) && reads(r) && o.uploads.Load() > 0
+	}})
+	o.warned("The cause is the upload", "after the upload", "start the container again")
+	if s.Affected() == 0 {
+		t.Error("S3 gave the file back, so this test proves nothing")
+	}
+	o.Stop()
+	o.faults()
+	o.run("")
+	o.Wait()
+	expect(t, o.Database, "status", patience, "Protection     Protected.")
+	quietHistory(t, o.Database)
+	if got, _ := s.Read(historyFile); string(got) != o.source || o.uploads.Load() != 1 {
+		t.Errorf("S3 has %q after %d uploads, want %q", got, o.uploads.Load(), o.source)
+	}
+}
+
+// archiveContinues has a volume without the history file, and then a conflict. The
+// change files and a backup reach S3 each time.
+func archiveContinues(t *testing.T, s *s3.Server, o *oldPlace) {
+	continues := func(texts ...string) {
+		t.Helper()
+		history, _ := s.Read(historyFile)
+		before := len(labels(s))
+		o.warned(texts...)
+		expect(t, o.Database, "backup now", patience, "INFO MP706")
+		waitFor(t, o.Database, fullDone, 1, patience)
+		expect(t, o.Database, "status", patience, "done at ", "AT RISK. See MP327")
+		if got := len(labels(s)); got != before+1 {
+			t.Errorf("%d backups, want %d", got, before+1)
+		}
+		o.arrives(o.mark())
+		if strings.Contains(o.Logs(), "MP311") {
+			t.Error("change files waited too long")
+		}
+		if got, _ := s.Read(historyFile); string(got) != string(history) || o.uploads.Load() != 0 {
+			t.Errorf("S3 has %q, want %q, after %d uploads", got, history, o.uploads.Load())
+		}
+		o.Stop()
+	}
+	o.shell("mv 00000002.history /var/lib/postgresql/saved")
+	continues("The cause is no source")
+	if found := histories(s); len(found) > 0 {
+		t.Errorf("without a source, S3 has %v", found)
+	}
+	// With this mark, Postgres gives the file to the archive command. The backup tool
+	// replaces a file in S3 without a question.
+	o.shell("mv /var/lib/postgresql/saved 00000002.history && mv archive_status/00000002.history.done archive_status/00000002.history.ready")
+	s.Write(historyFile, []byte("1\t0/100000\ta different restore\n"))
+	continues("The cause is a conflict")
+	// Without the new mark, Postgres never gave the file to the command.
+	o.shell("test -e archive_status/00000002.history.done")
 }
 
 // laterStarts has places that the image cannot repair, with two starts for each. Each
@@ -180,16 +303,7 @@ func laterStarts(t *testing.T, s *s3.Server, u *oldPlace) {
 		t.Helper()
 		before, _ := s.Read(historyFile)
 		for range 2 {
-			u.run("")
-			u.Wait()
-			waitFor(t, u.Database, "INFO MP201", 1, patience)
-			u.rows()
-			contains(t, u.Logs(), texts...)
-			if n := strings.Count(u.Logs(), historyWrong); n != 1 || strings.Contains(u.Logs(), historyRepaired) {
-				t.Errorf("%d warnings, or a repair", n)
-			}
-			expect(t, u.Database, "status", patience, "Protection     AT RISK. See MP327 in the log.")
-			u.arrives(u.mark())
+			u.warned(texts...)
 			u.Stop()
 		}
 		if after, _ := s.Read(historyFile); string(after) != string(before) || u.uploads.Load() != 0 {
