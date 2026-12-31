@@ -2,11 +2,13 @@ package replica
 
 import (
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,6 +58,7 @@ func TestReason(t *testing.T) {
 		"the error 53300":        &pgconn.PgError{Code: "53300", Message: "SECRET"},
 		"has no TLS":             errors.New("server refused TLS connection"),
 		"does not prove that it": errors.New("channel binding required but not supported"),
+		"still has the connecti": ErrInUse,
 		"does not answer":        errors.New("dial 203.0.113.7: SECRET"),
 	} {
 		if got := Reason(err); !strings.Contains(got, want) || strings.Contains(got, "SECRET") || strings.Contains(got, "203.0.113.7") {
@@ -113,6 +116,10 @@ func TestProve(t *testing.T) {
 		"stopped, with a label": {map[string]string{"data/cluster": "shut down", "data/backup_label": "x"}, id, "ran without its primary"},
 		"no signal":             {map[string]string{"data/standby.signal": missing}, id, "standby.signal is missing"},
 		"signal link":           {map[string]string{"data/standby.signal": link}, id, "not a regular file"},
+		"state link":            {map[string]string{"state.json": link}, id, "state.json is not a regular file"},
+		"guard link":            {map[string]string{"PG_VERSION": link}, id, "PG_VERSION is not a regular file"},
+		"new state link":        {map[string]string{"state.json.new": link}, id, "state.json.new is not a regular file"},
+		"rest of a write":       {map[string]string{"state.json.new": "{"}, id, ""},
 		"no state":              {map[string]string{"state.json": missing}, id, "state of the replica is not clear"},
 		"empty state":           {map[string]string{"state.json": ""}, id, "state of the replica is not clear"},
 		"copy did not end":      {map[string]string{"state.json": `{"format":1,"state":"copying","system_id":"0"}`}, id, "not complete"},
@@ -127,10 +134,9 @@ func TestProve(t *testing.T) {
 		if err := os.MkdirAll(Data(pgdata), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for file, content := range good {
-			if changed, ok := c.change[file]; ok {
-				content = changed
-			}
+		files := maps.Clone(good)
+		maps.Copy(files, c.change)
+		for file, content := range files {
 			if content == link {
 				if err := os.Symlink("PG_VERSION", filepath.Join(Folder(pgdata), file)); err != nil {
 					t.Fatal(err)
@@ -141,15 +147,114 @@ func TestProve(t *testing.T) {
 				}
 			}
 		}
-		if label, ok := c.change["data/backup_label"]; ok {
-			if err := os.WriteFile(filepath.Join(Data(pgdata), "backup_label"), []byte(label), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
 		s := &server.Server{Environ: []string{"PATH=" + os.Getenv("PATH"), "ID=" + c.id}}
 		_, err := Prove(t.Context(), s, pgdata, "19")
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// TestDiscard has each moment of a copy that a crash can leave, and folders that
+// look like one. Only the rest of a copy goes away, and nothing next to it.
+func TestDiscard(t *testing.T) {
+	const mark = `{"format":1,"state":"copying","system_id":"0"}`
+	for name, c := range map[string]struct {
+		files map[string]string
+		rest  bool
+	}{
+		"new folder":           {nil, true},
+		"guard, not named yet": {map[string]string{"PG_VERSION.new": "1"}, true},
+		"guard":                {map[string]string{"PG_VERSION": "19\n", "state.json.new": "{"}, true},
+		"mark":                 {map[string]string{"PG_VERSION": "19\n", "state.json": mark}, true},
+		"some files":           {map[string]string{"PG_VERSION": "19\n", "state.json": mark, "data/PG_VERSION": "19\n", "data/base/1/1": "x"}, true},
+		"last step":            {map[string]string{"PG_VERSION": "19\n", "state.json": mark, "state.json.new": "{", "data/PG_VERSION": "19\n"}, true},
+		"mark deleted":         {map[string]string{"PG_VERSION": "19\n"}, true},
+		"other version":        {map[string]string{"PG_VERSION": "18\n"}, false},
+		"complete":             {map[string]string{"PG_VERSION": "19\n", "state.json": strings.Replace(mark, "copying", "complete", 1), "data/PG_VERSION": "19\n"}, false},
+		"no mark":              {map[string]string{"PG_VERSION": "19\n", "data/PG_VERSION": "19\n"}, false},
+		"new format":           {map[string]string{"state.json": strings.Replace(mark, "1", "2", 1), "data/PG_VERSION": "19\n"}, false},
+		"state not clear":      {map[string]string{"state.json": "", "data/PG_VERSION": "19\n"}, false},
+		"file of a customer":   {map[string]string{"state.json": mark, "data/PG_VERSION": "19\n", "notes.txt": "x"}, false},
+	} {
+		pgdata := filepath.Join(t.TempDir(), "docker")
+		folder, near := Folder(pgdata), filepath.Join(filepath.Dir(pgdata), "near")
+		if err := errors.Join(os.Mkdir(folder, 0o755), os.WriteFile(near, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		for file, content := range c.files {
+			path := filepath.Join(folder, file)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(content), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := Interrupted(pgdata, "19"); got != c.rest {
+			t.Errorf("%s: rest %v", name, got)
+		}
+		if err := Discard(pgdata, "19"); (err == nil) != c.rest {
+			t.Errorf("%s: %v", name, err)
+		}
+		if there, err := exists(folder); err != nil || there == c.rest {
+			t.Errorf("%s: the folder exists: %v %v", name, there, err)
+		}
+		for file := range c.files {
+			if there, err := exists(filepath.Join(folder, file)); !c.rest && (err != nil || !there) {
+				t.Errorf("%s: %s is gone: %v", name, file, err)
+			}
+		}
+		if there, err := exists(near); err != nil || !there {
+			t.Errorf("%s: a file next to the folder is gone: %v", name, err)
+		}
+	}
+	// A real copy that did not end lends its files. A database is in the folder.
+	for _, name := range []string{"state.json", "state.json.new", "PG_VERSION", "PG_VERSION.new", "data"} {
+		pgdata, copied := filepath.Join(t.TempDir(), "docker"), t.TempDir()
+		folder := Folder(pgdata)
+		err := os.Mkdir(folder, 0o755)
+		for _, dir := range []string{folder, copied} {
+			err = errors.Join(err, os.Mkdir(dir+"/data", 0o755), os.WriteFile(dir+"/data/1", nil, 0o600),
+				os.WriteFile(dir+"/PG_VERSION", []byte("19\n"), 0o600), os.WriteFile(dir+"/PG_VERSION.new", nil, 0o600),
+				os.WriteFile(dir+"/state.json", []byte(mark), 0o600), os.WriteFile(dir+"/state.json.new", nil, 0o600))
+		}
+		if err != nil || !Interrupted(pgdata, "19") {
+			t.Fatalf("without a link, the folder is no rest of a copy: %v", err)
+		}
+		if err := errors.Join(os.RemoveAll(filepath.Join(folder, name)), os.Symlink(filepath.Join(copied, name), filepath.Join(folder, name))); err != nil {
+			t.Fatal(err)
+		}
+		if Interrupted(pgdata, "19") || Discard(pgdata, "19") == nil {
+			t.Errorf("with a link at %s, the folder is the rest of a copy", name)
+		}
+		if _, err := os.Stat(filepath.Join(folder, "data/1")); err != nil {
+			t.Errorf("with a link at %s: %v", name, err)
+		}
+	}
+	// A link can lead to files that no copy made.
+	pgdata, other := filepath.Join(t.TempDir(), "docker"), t.TempDir()
+	if err := os.Symlink(other, Folder(pgdata)); err != nil {
+		t.Fatal(err)
+	}
+	if Interrupted(pgdata, "19") || Interrupted(filepath.Join(other, "docker"), "19") {
+		t.Error("a link, or a missing folder, is the rest of a copy")
+	}
+}
+
+// TestNoSpace: only the own volume counts, and not the one of the primary.
+func TestNoSpace(t *testing.T) {
+	for line, want := range map[string]bool{
+		`pg_basebackup: error: could not write to file "/v/data/base/1/2": No space left on device`:                                       true,
+		`pg_basebackup: error: could not send replication command "BASE_BACKUP": ERROR:  could not write a file: No space left on device`: false,
+		`pg_basebackup: error: could not write to file "/v/data/base/1/2": Input/output error`:                                            false,
+	} {
+		var o output
+		// The program cleans up after the error, and says so.
+		o.Write([]byte(line + "\n" + strings.Repeat("pg_basebackup: removing\n", shownLines)))
+		early := o.noSpace()
+		o.Write([]byte("0/2048 kB (0%), 0/1 tablespace\n"))
+		if late := o.noSpace(); errors.Is(early, syscall.ENOSPC) != want || errors.Is(late, syscall.ENOSPC) != want {
+			t.Errorf("%s: %v, %v", line, early, late)
+		} else if want && (strings.Contains(early.Error(), "MB") || !strings.Contains(late.Error(), "about 2 MB")) {
+			t.Errorf("the size of the primary: %v, %v", early, late)
 		}
 	}
 }
@@ -186,6 +291,25 @@ func TestOutdate(t *testing.T) {
 	}
 	if now, err := readState(Folder(pgdata)); err != nil || now.State != outdated || now.SystemID != 7 {
 		t.Errorf("%+v %v", now, err)
+	}
+	// The name of the new file can lead to a file of the database.
+	database := filepath.Join(t.TempDir(), "pg_control")
+	if err := os.WriteFile(database, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, link := range map[string]func(old, new string) error{"symbolic link": os.Symlink, "hard link": os.Link} {
+		if err := link(database, filepath.Join(Folder(pgdata), stateFile+draft)); err != nil {
+			t.Fatal(err)
+		}
+		if err := Outdate(pgdata); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if content, err := os.ReadFile(database); string(content) != "mine" {
+			t.Errorf("%s: the other file has %q %v", name, content, err)
+		}
+		if now, err := readState(Folder(pgdata)); err != nil || now.State != outdated {
+			t.Errorf("%s: %+v %v", name, now, err)
+		}
 	}
 }
 

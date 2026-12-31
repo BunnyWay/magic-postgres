@@ -246,9 +246,24 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 	if err != nil {
 		return err
 	}
+	if s.replica {
+		if detail, err := start.Obstacle(root, s.data); err != nil {
+			return because(message.VolumeUnreadable, err)
+		} else if detail != "" {
+			return &problem{message.ReplicaLink, []string{detail}}
+		}
+	}
 	volume, detail, err := start.Inspect(root, s.data, major)
 	if err != nil {
 		return because(message.VolumeUnreadable, err)
+	}
+	if volume == start.CopyStopped {
+		// The image deletes this folder, and never the files of a second volume in it.
+		for _, mount := range start.Inside(mounts, replica.Folder(s.data)) {
+			if !slices.Contains(wrong, mount) {
+				wrong = append(wrong, mount)
+			}
+		}
 	}
 	var details []string
 	switch {
@@ -256,12 +271,12 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 		details = []string{"The database is from Postgres " + detail + ". This image has Postgres " + major + "."}
 	case detail != "":
 		details = []string{detail}
-	case (volume == start.Empty || volume == start.Restoring) && len(wrong) > 0:
+	case (volume == start.Empty || volume == start.Restoring || volume == start.CopyStopped) && len(wrong) > 0:
 		volume = start.WrongMount
 		for _, mount := range wrong {
 			details = append(details, "The volume is at "+mount+".")
 		}
-	case s.replica && volume != start.Empty || volume == start.HasReplica:
+	case volume == start.HasReplica, !s.replica && volume == start.CopyStopped, s.replica && (volume == start.HasData || volume == start.Restoring):
 		details = []string{s.mismatch(volume)}
 	}
 
@@ -332,7 +347,7 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 			return because(message.CreateFailed, err)
 		}
 	case start.Seed, start.Follow:
-		if err := s.follow(ctx, major, action == start.Seed); err != nil {
+		if err := s.follow(ctx, major, action == start.Seed, volume == start.CopyStopped); err != nil {
 			return err
 		}
 	default:

@@ -92,6 +92,7 @@ var signals = map[string]signal{
 	message.ReplicaCopyFailed.Code: {"start_failed", ""},
 	message.ReplicaUser.Code:       {"start_failed", ""},
 	message.ReplicaSetting.Code:    {"start_failed", ""},
+	message.ReplicaNoSpace.Code:    {"start_failed", ""},
 
 	message.CertificateKept.Code: {"certificate_failed", ""},
 	message.OutsideClosed.Code:   {"outside_closed", ""},

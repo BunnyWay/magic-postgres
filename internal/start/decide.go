@@ -27,6 +27,8 @@ const (
 	// HasReplica has the folder of a replica, and no other database for PGDATA.
 	// Nobody proved the replica yet.
 	HasReplica
+	// CopyStopped has only the rest of a copy of a primary that did not end.
+	CopyStopped
 )
 
 // Backup is what the image knows about a backup of this database.
@@ -74,7 +76,8 @@ const (
 	Start
 	Create
 	Restore
-	// Seed copies the primary to an empty volume.
+	// Seed copies the primary to an empty volume. The caller must first delete the
+	// rest of a copy that did not end.
 	Seed
 	// Follow starts a replica. The caller must prove its standby state first.
 	Follow
@@ -84,7 +87,7 @@ const (
 // approval can lead to Restore, and only a place without a backup to Create.
 func Decide(f Facts) (Action, message.Message) {
 	switch f.Volume {
-	case Empty, HasData, Restoring, HasReplica:
+	case Empty, HasData, Restoring, HasReplica, CopyStopped:
 	case OtherVersion:
 		return Refuse, message.OtherVersion
 	case OtherFolder:
@@ -101,11 +104,11 @@ func Decide(f Facts) (Action, message.Message) {
 		return Refuse, message.VolumeUnreadable
 	}
 	switch {
-	case f.Replica && f.Volume == Empty:
+	case f.Replica && (f.Volume == Empty || f.Volume == CopyStopped):
 		return Seed, message.Message{}
 	case f.Replica && f.Volume == HasReplica:
 		return Follow, message.Message{}
-	case f.Replica, f.Volume == HasReplica:
+	case f.Replica, f.Volume == HasReplica, f.Volume == CopyStopped:
 		return Refuse, message.ReplicaVolume
 	}
 	if f.BackupsOn {

@@ -77,8 +77,10 @@ func TestMismatch(t *testing.T) {
 			t.Errorf("%v: %q", volume, got)
 		}
 	}
-	if got := new(supervisor).mismatch(start.HasReplica); !strings.Contains(got, "REPLICA_OF has no value") {
-		t.Errorf("%q", got)
+	for _, volume := range []start.Volume{start.HasReplica, start.CopyStopped} {
+		if got := new(supervisor).mismatch(volume); !strings.Contains(got, "REPLICA_OF has no value") {
+			t.Errorf("%v: %q", volume, got)
+		}
 	}
 }
 

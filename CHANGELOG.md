@@ -83,8 +83,12 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   Each later start refuses the volume with `MP511`. Create a new replica app with an empty volume.
   Users, passwords and databases come from the primary. If the primary has its own `POSTGRES_USER`, set the same value on the replica.
   `POSTGRES_PASSWORD` and `POSTGRES_DB` have no effect on a replica (`MP512`).
-  The image refuses `REPLICA_OF` with backups, a restore setting, or a volume with a different database. See `MP508` to `MP529` in the [log codes](docs/log-codes.md).
-  A copy that ends without a clean stop, for example after a crash, leaves its folder. The next start then refuses the volume with `MP511`.
+  The image refuses `REPLICA_OF` with backups, a restore setting, or a volume with a different database. See `MP508` to `MP531` in the [log codes](docs/log-codes.md).
+  If the container stops during the copy, no database starts from the incomplete files. The next start deletes only these files and copies again.
+  It refuses the volume if a database is in a different folder (`MP204`), or a second volume is in the folder of the copy (`MP207`).
+  With `REPLICA_OF`, the image also refuses a symbolic link in the path from `/var/lib/postgresql` to the replica (`MP531`).
+  Use an empty volume at `/var/lib/postgresql` without the link.
+  `19.0-v3` refuses a volume with an incomplete copy. If the volume is too small, `MP530` shows its size.
   The log gives the reason when the copy cannot start (`MP513`). After a correction, the replica tries again.
   A new copy cannot replace a connected replica (`MP514`). It can replace a disconnected one.
   If another replica uses its slot, the old replica warns (`MP523`) and stays in standby mode.

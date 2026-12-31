@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/message"
@@ -19,6 +21,9 @@ const (
 	askAgain = 5 * time.Second
 	// copyReport is the time between two messages of a copy.
 	copyReport = 30 * time.Second
+	// oldConnection is how long the primary can keep the connection of a replica
+	// that disappeared. Its wal_sender_timeout is 60 seconds.
+	oldConnection = 90 * time.Second
 )
 
 // errCopyStopped means that somebody stopped the container during the copy.
@@ -41,7 +46,9 @@ var replicaSettings = []struct {
 // follow prepares the volume of a replica, and proves its standby state. It
 // never creates a database, sets a password, or reads the record of a restore:
 // the copy of a restored primary has this record too.
-func (s *supervisor) follow(ctx context.Context, major string, seed bool) error {
+//
+// seed makes a new copy. rest tells that an earlier one did not end.
+func (s *supervisor) follow(ctx context.Context, major string, seed, rest bool) error {
 	home := s.data
 	primary := replica.NewPrimary(s.values.Get(settings.ReplicaOf), s.values.Get(settings.ReplicaPassword))
 	s.follower = &replicaWatch{supervisor: s, primary: primary, home: home}
@@ -59,7 +66,7 @@ func (s *supervisor) follow(ctx context.Context, major string, seed bool) error 
 		if err := s.server.Check(ctx, ""); err != nil {
 			return because(message.ConfigurationWrong, err)
 		}
-		if err := s.seed(ctx, primary, home, major); err != nil {
+		if err := s.seed(ctx, primary, home, major, rest); err != nil {
 			return err
 		}
 		copied, err := replica.Prove(ctx, s.server, home, major)
@@ -81,13 +88,21 @@ func (s *supervisor) follow(ctx context.Context, major string, seed bool) error 
 	return nil
 }
 
-// seed copies the primary to the empty volume.
-func (s *supervisor) seed(ctx context.Context, primary replica.Primary, home, major string) error {
-	id, err := s.reach(ctx, primary)
+// seed copies the primary to a volume without a database. Only a primary that
+// answers is a reason to delete the rest of an earlier copy.
+func (s *supervisor) seed(ctx context.Context, primary replica.Primary, home, major string, rest bool) error {
+	id, err := s.reach(ctx, primary, rest)
 	if err != nil {
 		return err
 	}
-	s.say(message.ReplicaCopying)
+	if rest {
+		s.say(message.ReplicaCopying, "The image first deletes the rest of a copy that did not end.")
+		if err := replica.Discard(home, major); err != nil {
+			return because(message.ReplicaCopyFailed, err)
+		}
+	} else {
+		s.say(message.ReplicaCopying)
+	}
 	begin := time.Now()
 	err = primary.Copy(ctx, s.server, home, major, id, copyReport, func(done, total int64) {
 		text := "The size of the copy is not known yet."
@@ -99,6 +114,8 @@ func (s *supervisor) seed(ctx context.Context, primary replica.Primary, home, ma
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return errCopyStopped
+	case errors.Is(err, syscall.ENOSPC):
+		return s.tooSmall(err)
 	case err != nil:
 		return because(message.ReplicaCopyFailed, err)
 	}
@@ -106,8 +123,23 @@ func (s *supervisor) seed(ctx context.Context, primary replica.Primary, home, ma
 	return nil
 }
 
-// reach waits for the primary. The log has each new reason one time.
-func (s *supervisor) reach(ctx context.Context, primary replica.Primary) (systemID uint64, err error) {
+// tooSmall names the size of the volume.
+func (s *supervisor) tooSmall(err error) error {
+	folder := s.volume
+	if folder == "" {
+		folder = root
+	}
+	size := "The size of the volume is not known."
+	if n, err := start.Size(folder); err == nil {
+		size = fmt.Sprintf("The volume has %d MB.", n>>20)
+	}
+	return &problem{message.ReplicaNoSpace, append([]string{size}, strings.Split(strings.TrimSpace(err.Error()), "\n")...)}
+}
+
+// reach waits for the primary. The log has each new reason one time. After a copy
+// that did not end, the primary can still have its connection.
+func (s *supervisor) reach(ctx context.Context, primary replica.Primary, rest bool) (systemID uint64, err error) {
+	var used time.Time
 	for said := ""; ; {
 		systemID, err := primary.Claim(ctx)
 		switch {
@@ -116,7 +148,12 @@ func (s *supervisor) reach(ctx context.Context, primary replica.Primary) (system
 		case ctx.Err() != nil:
 			return 0, ctx.Err()
 		case errors.Is(err, replica.ErrInUse):
-			return 0, &problem{message: message.ReplicaInUse}
+			if used.IsZero() {
+				used = time.Now()
+			}
+			if !rest || time.Since(used) > oldConnection {
+				return 0, &problem{message: message.ReplicaInUse}
+			}
 		}
 		if why := replica.Reason(err); why != said {
 			said = why
