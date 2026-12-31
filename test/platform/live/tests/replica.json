@@ -1,0 +1,17 @@
+{"name": "replica", "gate": 5, "about": "Read-only replication over TLS between two apps with separate volumes.", "runs": [
+  {"name": "setup", "cases": ["MC-REPLICA-SETUP"], "minutes": 10, "usd": 3,
+   "about": "Read from the replica within five minutes and make a backup while it streams.",
+   "region_in": ["region", "replica_region", "zone_region"],
+   "command": "{bin}/replica setup {common} -root {runs} {program}",
+   "cleanup": "{bin}/replica cleanup -root {runs} {program}",
+   "file": "*/evidence/replica.json",
+   "expect": {"result": "pass", "class": "platform", "case": "setup", "image": "{image}", "backup_while_streaming": "true", "cleanup": "complete"}, "gone": "cleanup",
+   "values": [{"name": "first_query_s", "path": "first_query_s", "max": 300}, {"name": "database_bytes", "path": "database_bytes", "max": 99999999}]},
+  {"name": "address", "cases": ["MC-REPLICA-ADDRESS"], "minutes": 20, "usd": 5,
+   "about": "Permit the replica in the same region and then in another region. Check both refusals from a second computer.",
+   "region_in": ["region", "replica_region", "other_region", "zone_region"],
+   "command": "{bin}/replica address {common} -other-region {second} -root {runs} {program}",
+   "cleanup": "{bin}/replica cleanup -root {runs} {program}",
+   "file": "*/evidence/replica.json",
+   "expect": {"result": "pass", "class": "platform", "case": "address", "image": "{image}", "refusals": "2", "cleanup": "complete"}, "gone": "cleanup"}
+]}

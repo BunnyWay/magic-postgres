@@ -41,6 +41,7 @@ func TestList(t *testing.T) {
 		"restore/lost", "restore/copy", "restore/interrupted", "restore-size/2gb", "restore-size/10gb", "restore-size/80gb",
 		"retention/plain", "retention/passphrase", "retention/image", "retention/after-restore", "retention/after-interruption", "retention/default-days", "soak/24h",
 		"certificate/staging", "certificate/domain", "certificate/production", "certificate/no-port-80", "certificate/web", "certificate/renewal", "tls/outside", "tls/port-6432",
+		"replica/setup", "replica/address",
 		"update/plain", "update/backups", "update/legacy", "update/first-update", "update/first-rollback", "long-outage/update-and-crash", "crash-restart/update-and-rollback", "events/all", "events/deletion-wrong", "moves/all"} {
 		if !known[key] {
 			t.Errorf("%s is not in the list", key)
@@ -919,4 +920,43 @@ func TestReleaseEvidence(t *testing.T) {
 	text := string(must(os.ReadFile(a.Evidence)))
 	put(a.Evidence, strings.ReplaceAll(text, digest(a.Image), digest(r.Previous)))
 	refuse("other digest in tool evidence", roots)
+}
+
+// TestReplicaEvidence checks the limits and the region of each app in the list.
+func TestReplicaEvidence(t *testing.T) {
+	three(t)
+	for _, r := range must(List()) {
+		if r.Key != "replica/setup" && r.Key != "replica/address" {
+			continue
+		}
+		path := "testdata/replica-" + r.Name + "/replica.json"
+		var doc map[string]any
+		must(0, json.Unmarshal(must(os.ReadFile(path)), &doc))
+		doc["image"] = hub(testedTag)
+		doc["region"], doc["replica_region"], doc["zone_region"] = "PL", "PL", "DE"
+		bad := map[string]any{"region": "ES", "replica_region": "ES", "zone_region": "PL", "image": hub(previousTag), "cleanup": "incomplete"}
+		if r.Name == "setup" {
+			doc["first_query_s"] = 300
+			bad["case"], bad["first_query_s"], bad["backup_while_streaming"] = "address", 300.001, false
+		} else {
+			doc["other_region"] = "ES"
+			bad["case"], bad["other_region"], bad["refusals"] = "setup", "PL", 1
+		}
+		accepted := func() bool {
+			data := must(json.Marshal(doc))
+			_, _, problems := r.read(data, hub(testedTag), "", "")
+			return len(problems) == 0 && len(r.placed(data, "PL")) == 0
+		}
+		if !accepted() {
+			t.Fatal(r.Key, "refuses valid evidence")
+		}
+		for field, value := range bad {
+			old := doc[field]
+			doc[field] = value
+			if accepted() {
+				t.Error(r.Key, "accepts a wrong", field)
+			}
+			doc[field] = old
+		}
+	}
 }

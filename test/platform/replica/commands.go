@@ -1,0 +1,206 @@
+package replica
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"net/netip"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/test/platform"
+	"github.com/BunnyWay/magic-postgres/test/platform/base"
+)
+
+type step int
+
+const (
+	deploy step = iota
+	endpoints
+	password
+	address
+	allow
+	status
+	backup
+	reader
+)
+
+// Each star takes one value. The runner adds the profile, app ID, pod and output format.
+// Inside adds marks around the console command. The reader gets its password on standard input.
+var commands = [...]string{
+	deploy:    "bunny apps deploy --container db",
+	endpoints: "bunny apps endpoints list",
+	password:  "bunny apps env push changed.env --container db",
+	address:   `bunny apps console --container db -- bash -c 'psql -Xw "host=* user=magic_postgres_replica replication=true sslmode=require connect_timeout=10" -c IDENTIFY_SYSTEM 2>&1 || test $? = 2'`,
+	allow:     "bunny apps env set ALLOWED_IPS * --container db",
+	status:    "bunny apps console --container db -- magic-postgres status",
+	backup:    "bunny apps console --container db -- magic-postgres backup now",
+	reader:    `psql "host=* user=reader dbname=postgres sslmode=require"`,
+}
+
+const marks base.Marks = "replica"
+
+func (a *app) args(s step) []string {
+	words := strings.Fields(strings.TrimPrefix(commands[s], "bunny "))
+	switch s {
+	case password:
+		words[3] = filepath.Join(a.Dir, base.AppDir, words[3])
+	case allow:
+		words[4] = a.allowed
+	}
+	if s != deploy {
+		words = append(words, "--id", a.Book.App.ID)
+	}
+	return append(words, "--profile", a.Book.Config.Profile, "--output", "json")
+}
+
+func (a *app) operator(ctx context.Context, s step) (string, error) {
+	_, script, _ := strings.Cut(commands[s], " -- ")
+	if s == address {
+		script = strings.TrimSuffix(strings.TrimPrefix(script, "bash -c '"), "'")
+		script = strings.Replace(script, "*", a.primary, 1)
+	}
+	return a.inside(ctx, a.Time.Call, "operator", script)
+}
+
+func (a *app) inside(ctx context.Context, limit time.Duration, label, script string) (string, error) {
+	out, _, err := a.Inside(ctx, a.Book.App, platform.Container, marks, limit, label, script)
+	if a.Leaks(out) {
+		return "", base.Stop("a console answer contains a secret")
+	}
+	return out, err
+}
+
+func search(code string) string { return "search=" + code + "&limit=100" }
+
+func (a *app) permit(dir string, args []string) error {
+	app, zone := a.Book.App, a.Book.Zone
+	same := func(op platform.Op, r *base.Resource) bool {
+		want, err := a.Command(op, r)
+		return err == nil && dir == base.EmptyDir && slices.Equal(args, want)
+	}
+	if dir == base.EmptyDir && slices.Equal(args, []string{"--version"}) || same(platform.ListApps, app) {
+		return nil
+	}
+	if zone != nil {
+		if same(platform.ListZones, zone) || zone.State == base.Creating && !a.Closing && same(platform.CreateZone, zone) ||
+			zone.State == base.Owned && a.Closing && same(platform.DeleteZone, zone) {
+			return nil
+		}
+		if zone.State == base.Owned && !a.Closing && dir == base.KeyDir && slices.Equal(args, []string{"storage", "zones", "credentials", zone.ID, "--connection", "s3", "--save-env", "--profile", a.Book.Config.Profile, "--output", "json"}) {
+			return nil
+		}
+	}
+	if !a.Closing && dir == base.AppDir && app.State == base.Creating && slices.Equal(args, a.args(deploy)) {
+		return nil
+	}
+	if app.State == base.Owned && dir == base.EmptyDir {
+		if same(platform.ShowApp, app) || same(platform.GetApp, app) || same(platform.ListVolumes, app) || same(platform.ListEndpoints, app) ||
+			a.Closing && (same(platform.UndeployApp, app) || same(platform.DeleteApp, app)) {
+			return nil
+		}
+		if !a.Closing {
+			if zone != nil && (slices.Equal(args, a.args(password)) || a.allowed != "" && slices.Equal(args, a.args(allow))) {
+				return nil
+			}
+			for _, code := range []string{"MP308", "MP513", "MP515", "MP517", "MP520"} {
+				if slices.Equal(args, a.LogArgs(app, search(code))) {
+					return nil
+				}
+			}
+			head := a.Console(app, platform.Container)
+			if app.Pod != "" && len(args) == len(head)+1 && slices.Equal(args[:len(head)], head) {
+				return nil
+			}
+		}
+	}
+	return base.Stop("the command does not belong to this app")
+}
+
+// Only a PostgreSQL refusal names the source of a replication connection.
+// In the same region this can differ from BUNNYNET_MC_HOSTIP.
+var denied = regexp.MustCompile(`no pg_hba\.conf entry for replication connection from host "([0-9.]+)", user "magic_postgres_replica", SSL encryption`)
+
+func source(text string) string {
+	matches := denied.FindAllStringSubmatch(text, -1)
+	if len(matches) == 1 {
+		if ip, err := netip.ParseAddr(matches[0][1]); err == nil && ip.Is4() && ip.IsGlobalUnicast() {
+			return ip.String()
+		}
+	}
+	return ""
+}
+
+// endpoint checks the only mapping before Exact checks the app and its volume.
+func (a *app) endpoint(ctx context.Context) error {
+	args := a.args(endpoints)
+	reply, err := a.Call(ctx, base.EmptyDir, a.Time.Call, args, strings.Join(args, " "))
+	if err != nil {
+		return err
+	}
+	var list []struct {
+		ID        string         `json:"id"`
+		Type      string         `json:"type"`
+		Container string         `json:"container"`
+		Host      string         `json:"host"`
+		Ports     string         `json:"ports"`
+		SSL       jsontext.Value `json:"ssl"`
+	}
+	if reply.Code != 0 || json.Unmarshal(reply.Out, &list) != nil || len(list) == 0 {
+		return platform.Plain("no endpoint yet")
+	}
+	e := list[0]
+	if len(list) != 1 || !platform.IsWord(e.ID) || e.Container != "db" || e.Type != "anycast" || e.Ports != "5432→5432" || string(e.SSL) != "null" {
+		return base.Stop("expected one Anycast endpoint on port 5432")
+	}
+	host, err := netip.ParseAddrPort(e.Host)
+	if err != nil || host.Port() != 5432 || !host.Addr().Is4() || !host.Addr().IsGlobalUnicast() || host.Addr().IsPrivate() {
+		return platform.Plain("no public IPv4 address yet")
+	}
+	if a.host != "" && a.host != host.Addr().String() {
+		return base.Stop("the endpoint address changed")
+	}
+	a.host = host.Addr().String()
+	return nil
+}
+
+// The computer that starts the test is outside both apps. Only the password prompt gets the secret.
+func (d driver) external(ctx context.Context, host, secret, query string, replication bool) (string, error) {
+	dsn := strings.Replace(strings.TrimSuffix(strings.TrimPrefix(commands[reader], `psql "`), `"`), "*", host, 1)
+	if replication {
+		dsn = "host=" + host + " user=magic_postgres_replica replication=true sslmode=require"
+	}
+	reply := d.client(ctx, dsn+" connect_timeout=10 channel_binding=require require_auth=scram-sha-256", secret, query)
+	if replication {
+		if reply.Code == 0 {
+			return "", base.Stop("the second computer can log in for replication")
+		}
+		ip := source(string(reply.Out))
+		if reply.Code != 2 || ip == "" {
+			return "", base.Stop("no PostgreSQL address refusal for the second computer")
+		}
+		return ip, nil
+	}
+	if reply.Code != 0 {
+		return "", platform.Plain("the external TLS query failed")
+	}
+	return strings.TrimSpace(string(reply.Out)), nil
+}
+
+func psql(ctx context.Context, dsn, secret, query string) base.Reply {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "postgres:19-trixie", "psql", "-XAtW", dsn, "-c", query)
+	cmd.Stdin = strings.NewReader(secret + "\n")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return base.Reply{Code: cmd.ProcessState.ExitCode(), Out: []byte(stderr.String())}
+	}
+	return base.Reply{Out: out}
+}

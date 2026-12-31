@@ -29,6 +29,7 @@ var liveFiles = map[string][]string{
 	tree + "/live/run.go":              {"os/exec"},
 	tree + "/quickstart/console.go":    {"os/exec", "unsafe"},
 	tree + "/quickstart/driver.go":     {"net", "os/exec"},
+	tree + "/replica/commands.go":      {"net/netip", "os/exec"},
 	tree + "/retention/gate.go":        {"net", "net/http"},
 	tree + "/retention/inside/main.go": {"os/exec"},
 	tree + "/retention/zone.go":        {"net/http"},
@@ -161,6 +162,7 @@ const (
 var tools = map[string][]string{
 	"drill":         {drill, tree + "/rpo"},
 	"quickstart":    {tree + "/quickstart"},
+	"replica":       {tree + "/replica"},
 	"recoveryguard": {tree + "/recoveryguard"},
 	"reliability":   {tree + "/reliability"},
 	"retention":     {tree + "/retention"},

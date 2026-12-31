@@ -84,13 +84,27 @@ func (r *Run) placed(text []byte, region base.Place) (problems []string) {
 		return []string{"the evidence is not readable"}
 	}
 	for _, path := range r.RegionIn {
+		want := region
+		switch path {
+		case "other_region":
+			want = second(region)
+			if want == region {
+				problems = append(problems, "the second replica needs a different region")
+			}
+		case "zone_region":
+			zone, err := region.New()
+			if err != nil {
+				problems = append(problems, "the region of the zone is unknown")
+			}
+			want = zone
+		}
 		// Each app of a list must have its region, so the numbers are the same.
 		apps, found := find(doc, strings.TrimSuffix(path, ".region")), find(doc, path)
 		if path == "region" && len(found) == 0 && !slices.Contains(platform.RegionNames(), region) {
 			continue // An older run without a choice of its region. Its evidence does not have the field.
 		}
-		if len(found) == 0 || len(found) != len(apps) || slices.ContainsFunc(found, func(v any) bool { return v != string(region) }) {
-			problems = append(problems, fmt.Sprintf("%s is not %s", path, region))
+		if len(found) == 0 || len(found) != len(apps) || slices.ContainsFunc(found, func(v any) bool { return v != string(want) }) {
+			problems = append(problems, fmt.Sprintf("%s is not %s", path, want))
 		}
 	}
 	return problems
