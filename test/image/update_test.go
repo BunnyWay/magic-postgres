@@ -48,7 +48,8 @@ type update struct {
 	marks int
 }
 
-// newUpdate has rows from before and after the first full backup.
+// newUpdate has rows from before and after the first full backup. Without S3, it
+// has no backups.
 func newUpdate(t *testing.T, s *s3.Server, image string, env ...string) *update {
 	t.Helper()
 	u := &update{t: t, o: restorer(t, s, docker.Volume(t), append([]string{"BACKUP_INTERVAL", "5s"}, env...)...)}
@@ -57,7 +58,9 @@ func newUpdate(t *testing.T, s *s3.Server, image string, env ...string) *update 
 	u.Query("create table marks (n int primary key)")
 	u.mark()
 	u.w = write(t, u.Database)
-	waitFor(t, u.Database, fullDone, 1, patience)
+	if s != nil {
+		waitFor(t, u.Database, fullDone, 1, patience)
+	}
 	u.mark()
 	return u
 }
@@ -112,7 +115,9 @@ func (u *update) moreRows() {
 	u.rows()
 	u.w.MoveTo(u.Inside())
 	waitForRows(u.t, u.w, 50)
-	u.arrives(u.mark())
+	if file := u.mark(); u.s3 != nil {
+		u.arrives(file)
+	}
 }
 
 func (u *update) nextBackup() {

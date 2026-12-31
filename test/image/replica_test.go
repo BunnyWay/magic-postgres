@@ -16,6 +16,8 @@ const (
 	replicaRole     = "magic_postgres_replica"
 	replicaPassword = "test-copy-secret"
 	identify        = "IDENTIFY_SYSTEM"
+	// savedLimit reads the file of ALTER SYSTEM. An older image uses this value.
+	savedLimit = "select setting from pg_file_settings where name = 'max_slot_wal_keep_size' and sourcefile like '%/postgresql.auto.conf'"
 )
 
 // replication uses a physical replication connection. A normal session cannot run IDENTIFY_SYSTEM.
@@ -72,20 +74,14 @@ func TestReplicaTurnOff(t *testing.T) {
 		Args: []string{"postgres", "-c", "max_slot_wal_keep_size=-1"}}
 	d := Start(t, o)
 	n.Join(d.Container, n.server)
-	const saved = "select setting from pg_file_settings where name = 'max_slot_wal_keep_size' and sourcefile like '%/postgresql.auto.conf'"
-	if d.Query("show max_slot_wal_keep_size") != "128MB" || d.Query(saved) != "128MB" {
+	if d.Query("show max_slot_wal_keep_size") != "128MB" || d.Query(savedLimit) != "128MB" {
 		t.Error("the active or saved slot limit differs from 128 MB")
 	}
 	if d.Query("select count(*) from pg_replication_slots") != "0" {
 		t.Fatal("the image creates a slot")
 	}
-	if _, err := replication(n.allowed, n.host(), replicaRole, replicaPassword, "require", "CREATE_REPLICATION_SLOT "+replicaRole+" PHYSICAL (RESERVE_WAL true)"); err != nil {
-		t.Fatal(err)
-	}
+	n.unreadSlot(d)
 	d.Query("create table writes as select 1 as n")
-	if d.Query("select count(*) from pg_replication_slots where restart_lsn is not null") != "1" {
-		t.Fatal("the client retains no WAL")
-	}
 	d.Stop()
 	o.Env, o.Args = with(normal, "ALLOWED_IPS", n.list()), nil
 	d = Start(t, o)
@@ -97,7 +93,7 @@ func TestReplicaTurnOff(t *testing.T) {
 	d.Query("checkpoint")
 	if d.Query("select count(*) from writes") != "10000" || d.Query("select count(*) from pg_replication_slots") != "0" ||
 		d.Query("select count(*) from pg_roles where rolname = '"+replicaRole+"'") != "0" ||
-		d.Query(saved) != "<nil>" || d.Query("show max_slot_wal_keep_size") != "-1" {
+		d.Query(savedLimit) != "<nil>" || d.Query("show max_slot_wal_keep_size") != "-1" {
 		t.Error("writes are missing or the slot, role or limit stays")
 	}
 	StandardCheck(t, d, nil)
