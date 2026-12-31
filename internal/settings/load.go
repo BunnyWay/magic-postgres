@@ -49,20 +49,17 @@ func Load(environ []string) (v Values, problems, warnings []string) {
 		env[name] = value
 	}
 
+	primary, _ := read(env, ReplicaOf)
 	for _, s := range All {
-		value := env[s.Name]
-		// The official Postgres image reads "<NAME>_FILE" for secrets.
-		if path := env[s.Name+"_FILE"]; path != "" {
-			if value != "" && value != s.Default {
-				problems = append(problems, s.Name+" and "+s.Name+"_FILE must not both have a value.")
-				continue
-			}
-			content, err := os.ReadFile(path)
-			if err != nil {
-				problems = append(problems, s.Name+"_FILE must name a file that the image can read.")
-				continue
-			}
-			value = strings.TrimRight(string(content), "\r\n")
+		if primary != "" && slices.Contains(FromPrimary, s.Name) {
+			// Nobody uses the value, so also a wrong one must not stop a replica.
+			v.values[s.Name], v.set[s.Name] = s.Default, env[s.Name] != "" || env[s.Name+"_FILE"] != ""
+			continue
+		}
+		value, wrong := read(env, s.Name)
+		if wrong != "" {
+			problems = append(problems, s.Name+wrong)
+			continue
 		}
 		// An empty value is the same as no value, because ENV of the image and a
 		// template can contain an empty field.
@@ -93,8 +90,68 @@ func Load(environ []string) (v Values, problems, warnings []string) {
 	return v, problems, unknown(environ)
 }
 
+// read returns the value of a setting, or the end of the sentence with the
+// problem. The official Postgres image reads "<NAME>_FILE" for secrets.
+func read(env map[string]string, name string) (value, wrong string) {
+	value = env[name]
+	path := env[name+"_FILE"]
+	if path == "" {
+		return value, ""
+	}
+	if s, _ := find(name); value != "" && value != s.Default {
+		return "", " and " + name + "_FILE must not both have a value."
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", "_FILE must name a file that the image can read."
+	}
+	return strings.TrimRight(string(content), "\r\n"), ""
+}
+
 // combinations finds settings that are correct alone, but not together.
 func (v Values) combinations() (problems []string) {
+	if v.IsSet(ReplicaOf) {
+		problems = v.replica()
+	} else {
+		problems = v.storage()
+	}
+	if v.IsSet(TLSCertificate) != v.IsSet(TLSKey) {
+		problems = append(problems, TLSCertificate+" and "+TLSKey+" must be set together.")
+	}
+	if v.IsSet(TLSCertificate) && v.Get(TLSAutoCert) != "off" {
+		for _, name := range []string{TLSDomain, ACMEDirectory} {
+			if v.IsSet(name) {
+				problems = append(problems, name+" and "+TLSCertificate+" must not be set together. Select one.")
+			}
+		}
+	}
+	return problems
+}
+
+// replica finds the settings that only a primary can have. A part of the S3
+// settings is also wrong: nobody must complete them here.
+func (v Values) replica() (problems []string) {
+	s3 := v.IsSet(S3Endpoint) || v.IsSet(S3Bucket) || v.IsSet(S3SecretKey)
+	if v.BackupsOn() || s3 && v.Get(Backups) != "off" {
+		problems = append(problems, ReplicaBackups)
+	}
+	for _, name := range []string{RestoreFrom, RestoreTo, RestoreApproval} {
+		if v.IsSet(name) {
+			problems = append(problems, ReplicaRestore(name))
+		}
+	}
+	if !v.IsSet(ReplicaPassword) {
+		problems = append(problems, ReplicaNoPassword)
+	}
+	// The password file of a Postgres client has one line for each password.
+	if strings.ContainsAny(v.Get(ReplicaPassword), "\x00\r\n") {
+		problems = append(problems, ReplicaPassword+" must be one line on a replica.")
+	}
+	return problems
+}
+
+// storage finds S3 settings that are not complete.
+func (v Values) storage() (problems []string) {
 	var missing []string
 	for _, name := range []string{S3Endpoint, S3Bucket, S3SecretKey} {
 		if !v.IsSet(name) {
@@ -112,16 +169,6 @@ func (v Values) combinations() (problems []string) {
 		for _, name := range []string{RestoreFrom, RestoreTo, RestoreApproval} {
 			if v.IsSet(name) {
 				problems = append(problems, name+" needs the S3 settings: "+strings.Join(missing, ", ")+".")
-			}
-		}
-	}
-	if v.IsSet(TLSCertificate) != v.IsSet(TLSKey) {
-		problems = append(problems, TLSCertificate+" and "+TLSKey+" must be set together.")
-	}
-	if v.IsSet(TLSCertificate) && v.Get(TLSAutoCert) != "off" {
-		for _, name := range []string{TLSDomain, ACMEDirectory} {
-			if v.IsSet(name) {
-				problems = append(problems, name+" and "+TLSCertificate+" must not be set together. Select one.")
 			}
 		}
 	}

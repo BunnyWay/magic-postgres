@@ -20,6 +20,8 @@ import (
 type Config struct {
 	// Backups is the desk of the schedule. It is nil if backups are off.
 	Backups *backup.Desk
+	// Replica tells that only the primary makes backups.
+	Replica bool
 	// Webhook makes one test call: the method Test of the dispatcher. It is nil
 	// if there is no address.
 	Webhook func(context.Context) (status int, err error)
@@ -43,7 +45,7 @@ func (s *Service) Status(ctx context.Context) (control.Status, error) {
 		known = s.config.Base(ctx)
 	}
 	all = control.Status{
-		Taken: control.Moment{Time: time.Now()}, Database: known.Database, Postgres: known.Postgres,
+		Taken: control.Moment{Time: time.Now()}, Database: known.Database, Postgres: known.Postgres, Replica: known.Replica,
 		Extensions: slices.Clone(known.Extensions), Owner: known.Owner, Certificate: known.Certificate,
 		Gates: known.Gates, Approval: known.Approval, Place: known.Place, Encryption: known.Encryption, History: known.History,
 		Backups: control.BackupsOff, Replication: known.Replication,
@@ -56,6 +58,9 @@ func (s *Service) Status(ctx context.Context) (control.Status, error) {
 
 // RequestBackup does not wait for the backup. The result is in the status.
 func (s *Service) RequestBackup(ctx context.Context) (control.Backup, error) {
+	if s.config.Replica {
+		return control.BackupReplica, nil
+	}
 	if s.config.Backups == nil {
 		return control.BackupOff, nil
 	}

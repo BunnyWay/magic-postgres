@@ -20,8 +20,7 @@ func Outside(o tlsconfig.Outside, role string, replicate bool) string {
 	networks := append([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}, o.Networks()...)
 	var b strings.Builder
 	if role != "" {
-		b.WriteString("local all " + role + " reject\n")
-		b.WriteString("host all " + role + " all reject\n")
+		b.WriteString(Without(role, ""))
 		if replicate {
 			for _, n := range o.Networks() {
 				b.WriteString("hostssl replication " + role + " " + n.String() + " scram-sha-256\n")
@@ -33,4 +32,9 @@ func Outside(o tlsconfig.Outside, role string, replicate bool) string {
 		b.WriteString("hostssl all all " + n.String() + " scram-sha-256\n")
 	}
 	return b.String()
+}
+
+// Without puts a refusal of all database sessions of a role before other rules.
+func Without(role, rules string) string {
+	return "local all " + role + " reject\nhost all " + role + " all reject\n" + rules
 }

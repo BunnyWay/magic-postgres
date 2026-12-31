@@ -56,6 +56,8 @@ const (
 	BackupWaiting Backup = "already_waiting"
 	BackupRunning Backup = "already_running"
 	BackupOff     Backup = "backups_off"
+	// BackupReplica means that only the primary makes backups.
+	BackupReplica Backup = "replica"
 	// BackupTooSoon means that the last request ended a short time ago.
 	BackupTooSoon Backup = "too_soon"
 	// BackupNotReady means that no schedule works now, for example before the
@@ -63,7 +65,7 @@ const (
 	BackupNotReady Backup = "not_ready"
 )
 
-var backups = []Backup{BackupAccepted, BackupWaiting, BackupRunning, BackupOff, BackupTooSoon, BackupNotReady}
+var backups = []Backup{BackupAccepted, BackupWaiting, BackupRunning, BackupOff, BackupReplica, BackupTooSoon, BackupNotReady}
 
 // Webhook is the result of one test call. It never has the address, or a text
 // from the target.

@@ -38,7 +38,7 @@ type calendar struct {
 	volume string
 }
 
-func newCalendar(t *testing.T, s *s3.Server, keep int, passphrase string) *calendar {
+func newCalendar(t *testing.T, s *s3.Server, keep int, passphrase string, more ...string) *calendar {
 	t.Helper()
 	base, _ := build(t)
 	image := docker.BuildOn(t, base, "RUN apt-get update && apt-get install -y --no-install-recommends faketime && rm -rf /var/lib/apt/lists/* && ln -s /usr/lib/*/faketime/libfaketime.so.1 /faketime.so")
@@ -60,8 +60,8 @@ func newCalendar(t *testing.T, s *s3.Server, keep int, passphrase string) *calen
 		old.Stop()
 	}
 	d := Start(t, Options{Image: image, Volume: volume, S3: s, Files: map[string][]byte{"/clock": content},
-		Env: with(normal, "BACKUP_PASSPHRASE", passphrase, "BACKUP_INTERVAL", "5s", "LD_PRELOAD", "/faketime.so", "FAKETIME_TIMESTAMP_FILE", fakeTime,
-			"FAKETIME_NO_CACHE", "1", "FAKETIME_DONT_FAKE_MONOTONIC", "1")})
+		Env: with(with(normal, "BACKUP_PASSPHRASE", passphrase, "BACKUP_INTERVAL", "5s", "LD_PRELOAD", "/faketime.so", "FAKETIME_TIMESTAMP_FILE", fakeTime,
+			"FAKETIME_NO_CACHE", "1", "FAKETIME_DONT_FAKE_MONOTONIC", "1"), more...)})
 	root(t, d, "chmod 755 /clock")
 	if passphrase != secretName {
 		waitFor(t, d, fullDone, 1, time.Minute)

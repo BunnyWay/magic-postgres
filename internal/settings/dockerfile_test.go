@@ -42,7 +42,7 @@ func TestFileWithEnv(t *testing.T) {
 		S3Endpoint: "de-s3.storage.bunnycdn.com", S3Bucket: "my-zone", S3SecretKey: "secret-key",
 		Backups: "off", BackupDays: "7", BackupInterval: "5s", BackupName: "shop", BackupPassphrase: "phrase",
 		AutoRestore: "off", RestoreFrom: "other", RestoreTo: "2020-01-01T10:00:00Z", RestoreApproval: approval,
-		ReplicaPassword: "synthetic-password", AllowedIPs: "203.0.113.7", TLSAutoCert: "off", TLSDomain: "db.example.com", TLSCertificate: pair, TLSKey: pair,
+		ReplicaOf: "db.example.com:5433", ReplicaPassword: "synthetic-password", AllowedIPs: "203.0.113.7", TLSAutoCert: "off", TLSDomain: "db.example.com", TLSCertificate: pair, TLSKey: pair,
 		ACMEDirectory: authority, WebhookURL: "https://example.com/hook", SortOrder: "sv", PostgresConfig: "work_mem = '9MB'",
 	}
 	for _, s := range All {

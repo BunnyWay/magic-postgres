@@ -161,6 +161,8 @@ type Status struct {
 	Database Database `json:"database"`
 	// Postgres is the version, for example "19.1".
 	Postgres string `json:"postgres"`
+	// Replica tells that this app follows a primary, and never makes a backup.
+	Replica bool `json:"replica"`
 	// Extensions are names with versions, for example "vector 0.8.1".
 	Extensions  []string    `json:"extensions,omitempty"`
 	Backups     Backups     `json:"backups"`
@@ -180,7 +182,7 @@ type Status struct {
 	// Approval is what this start did with the approval of an operator. It never
 	// tells that an instance ended.
 	Approval Approval `json:"approval"`
-	// Replication is absent without REPLICA_PASSWORD.
+	// Replication is absent on a replica, and without REPLICA_PASSWORD.
 	Replication *Replication `json:"replication,omitempty"`
 }
 

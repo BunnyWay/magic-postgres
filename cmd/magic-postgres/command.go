@@ -99,6 +99,8 @@ func (c console) backup(b control.Backup) (code int) {
 		return 0
 	case control.BackupOff:
 		c.say(message.BackupNotNow, "Backups are off. Set the three S3 settings.")
+	case control.BackupReplica:
+		c.say(message.BackupNotNow, "This database is a read-only replica. Run the command on the primary, which makes the backups.")
 	case control.BackupTooSoon:
 		c.say(message.BackupNotNow, "The last request ended a short time ago. Wait up to 10 minutes.")
 	default:
@@ -203,6 +205,9 @@ func (c console) status(s control.Status) {
 		control.DatabaseRunning: "running", control.DatabaseStopping: "stopping",
 	}))
 	line("Postgres", "%s", known(s.Postgres))
+	if s.Replica {
+		line("Role", "read-only replica")
+	}
 	if len(s.Extensions) > 0 {
 		line("Extensions", "%s", strings.Join(s.Extensions, ", "))
 	}
@@ -213,10 +218,14 @@ func (c console) status(s control.Status) {
 	if s.History == control.HistoryWrong {
 		risk = "AT RISK. See MP327 in the log. Read the lines below too."
 	}
+	off := "Backups are off. If you lose the volume, you lose all data. See MP302 in the log."
+	if s.Replica {
+		off = "A replica makes no backups. See the status of the primary."
+	}
 	line("Protection", "%s", or(s.Protection(), map[control.Protection]string{
 		control.Protected:         "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL.",
 		control.AtRisk:            risk,
-		control.ProtectionOff:     "Backups are off. If you lose the volume, you lose all data. See MP302 in the log.",
+		control.ProtectionOff:     off,
 		control.ProtectionUnknown: "not known, because a part of the evidence is missing",
 	}))
 	if s.Backups != control.BackupsOff {

@@ -40,6 +40,13 @@ func TestStartTable(t *testing.T) {
 		"data in the volume root":    {Facts{Volume: RootFolder, Backup: BackupNone}, Refuse, message.RootFolder},
 		"damaged":                    {Facts{Volume: Damaged, Backup: BackupExists, BackupsOn: true, AutoRestore: true}, Refuse, message.Damaged},
 		"volume in wrong place":      {Facts{Volume: WrongMount, Backup: BackupNone}, Refuse, message.WrongMount},
+		"replica, empty":             {Facts{Volume: Empty, Backup: BackupNone, Replica: true}, Seed, message.Message{}},
+		"replica, its copy":          {Facts{Volume: HasReplica, Backup: BackupNone, Replica: true}, Follow, message.Message{}},
+		"replica, other data":        {Facts{Volume: HasData, Backup: BackupNone, Replica: true}, Refuse, message.ReplicaVolume},
+		"replica, rest of a restore": {Facts{Volume: Restoring, Backup: BackupNone, Replica: true}, Refuse, message.ReplicaVolume},
+		"replica, wrong place":       {Facts{Volume: WrongMount, Backup: BackupNone, Replica: true}, Refuse, message.WrongMount},
+		"copy without a primary":     {Facts{Volume: HasReplica, Backup: BackupNone}, Refuse, message.ReplicaVolume},
+		"copy, backup exists":        {Facts{Volume: HasReplica, Backup: BackupExists, BackupsOn: true, Approved: true}, Refuse, message.ReplicaVolume},
 		"nothing is known":           {Facts{}, Refuse, message.VolumeUnreadable},
 	} {
 		action, reason := Decide(c.in)
@@ -52,12 +59,16 @@ func TestStartTable(t *testing.T) {
 // TestOnlyProofCreates goes through all facts. The image creates a database
 // only if the volume is empty, S3 has nothing, and nobody asked for a restore.
 func TestOnlyProofCreates(t *testing.T) {
-	for volume := Unreadable; volume <= WrongMount+1; volume++ {
+	for volume := Unreadable; volume <= HasReplica+1; volume++ {
 		for backup := BackupNotKnown; backup <= BackupUnclear+1; backup++ {
-			for bits := range 8 {
-				f := Facts{Volume: volume, Backup: backup, BackupsOn: bits&1 != 0, AutoRestore: bits&2 != 0, RestoreAsked: bits&4 != 0}
+			for bits := range 16 {
+				f := Facts{Volume: volume, Backup: backup, BackupsOn: bits&1 != 0, AutoRestore: bits&2 != 0, RestoreAsked: bits&4 != 0, Replica: bits&8 != 0}
 				action, reason := Decide(f)
-				if want := volume == Empty && backup == BackupNone && !f.RestoreAsked; (action == Create) != want {
+				if want := volume == Empty && backup == BackupNone && !f.RestoreAsked && !f.Replica; (action == Create) != want {
+					t.Errorf("%+v: %v", f, action)
+				}
+				// Only the settings of a replica copy a primary, and only they start a copy.
+				if (action == Seed) != (f.Replica && volume == Empty) || (action == Follow) != (f.Replica && volume == HasReplica) {
 					t.Errorf("%+v: %v", f, action)
 				}
 				if (action == Refuse) != (reason.Code != "") {

@@ -63,6 +63,9 @@ func TestDataFolder(t *testing.T) {
 		"/tmp/data":                              false,
 		"/var/lib/postgresql/19/docker.creating": false,
 		"/var/lib/postgresql/a.creating/data":    false,
+		// An older image has no rule for this name, so a database can be there.
+		"/var/lib/postgresql/19/docker.replica": true,
+		"/var/lib/postgresql/a.replica/data":    true,
 	} {
 		if _, problems := check([]string{"PGDATA=" + data}, nil); good != (problems == "") {
 			t.Errorf("%s: %q", data, problems)

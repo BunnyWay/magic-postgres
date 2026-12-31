@@ -148,7 +148,8 @@ See [when settings take effect](docs/magic-containers.md#when-settings-take-effe
 | `RESTORE_FROM` | Own backup | The backup ID of the database to copy. |
 | `RESTORE_TO` | Latest data | The recovery target time for point-in-time recovery, for example `2025-01-31T10:00:00Z`. |
 | `RESTORE_APPROVAL` | None | The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time. |
-| `REPLICA_PASSWORD` | None | Permits physical replication over TLS when external access is open. Use a separate random password of at least 16 characters. |
+| `REPLICA_OF` | None | Makes this app a read-only replica. The value is the address of the primary, with an optional port. The first start needs an empty volume. Set `REPLICA_PASSWORD`, and no S3 settings. |
+| `REPLICA_PASSWORD` | None | On the primary, permits physical replication over TLS when external access is open. On a replica, it is the same password. Use a separate random password of at least 16 characters. |
 | `TLS_AUTO_CERTIFICATE` | `on` | Set `off` to leave port 80 to your web app. PostgreSQL uses your certificate or a self-signed one for TLS. |
 | `TLS_DOMAIN` | None | A domain name for the automatic certificate, instead of the public address. Its A record must have this address. |
 | `TLS_CERTIFICATE` | None | Your own TLS certificate, in PEM format. It replaces the automatic one. |

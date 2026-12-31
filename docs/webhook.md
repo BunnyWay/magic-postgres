@@ -51,10 +51,10 @@ Each call is a `POST` with JSON:
 
 | Event | Code | Meaning |
 |---|---|---|
-| `start_refused` | Each `REFUSED` code, including `MP501` and `MP502` | The database does not start. The existing data did not change. |
-| `start_failed` | `MP211`, `MP214`, `MP310`, `MP602` | The database does not start. |
-| `start_waits` | `MP305` | S3 does not answer, so the database does not start yet. |
-| `database_ready` | `MP201` | The database runs. The webhook gets it only after `start_waits`. |
+| `start_refused` | Each `REFUSED` code, including `MP501`, `MP502`, `MP508` to `MP511`, and `MP514` | The database does not start. The existing data did not change. |
+| `start_failed` | `MP211`, `MP214`, `MP310`, `MP518`, `MP521`, `MP602` | The database does not start. |
+| `start_waits` | `MP305`, `MP513` | S3 does not answer, or a replica has no connection to its primary. The database does not start yet. |
+| `database_ready` | `MP201`, `MP520` | The database or the read-only replica runs. The webhook gets it only after `start_waits`. |
 | `database_stopped` | `MP212` | Postgres stopped unexpectedly. |
 | `restore_started`, `restore_done`, `restore_stopped` | `MP406`, `MP407`, `MP412` | See [Restore](restore.md). |
 | `restore_failed` | `MP408`, `MP409`, `MP415` | The restore gave no open database. |

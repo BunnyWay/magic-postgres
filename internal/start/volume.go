@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/BunnyWay/magic-postgres/internal/replica"
 	"github.com/BunnyWay/magic-postgres/internal/restore"
 )
 
@@ -24,6 +25,11 @@ const creating = ".creating"
 // is the version for OtherVersion, the folder for OtherFolder, and the file for
 // LockEmpty.
 func Inspect(root, data, major string) (state Volume, detail string, err error) {
+	if inside, err := replica.Inside(data); err != nil {
+		return Unreadable, "", err
+	} else if inside {
+		return HasReplica, "", nil
+	}
 	entries, err := os.ReadDir(data)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Unreadable, "", err
@@ -49,6 +55,11 @@ func Inspect(root, data, major string) (state Volume, detail string, err error) 
 			return LockEmpty, path, nil
 		}
 		return HasData, "", nil
+	}
+	if _, err := os.Lstat(replica.Folder(data)); err == nil {
+		return HasReplica, "", nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Unreadable, "", err
 	}
 
 	// An empty folder is not enough. The official image of an older version

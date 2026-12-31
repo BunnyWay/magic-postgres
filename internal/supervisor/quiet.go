@@ -5,22 +5,25 @@ import (
 	"io"
 )
 
-// Postgres writes this line, and a second one with the detail, if a change file
-// waits and archive_command is empty. This is correct for a private start: the
-// file waits for the normal start. The customer cannot act on it.
-var (
-	hint       = []byte(`WARNING:  "archive_mode" enabled, yet archiving is not configured`)
-	hintDetail = []byte(`DETAIL:  "archive_command" is not set.`)
-)
+// hints are pairs of lines that Postgres writes in a private start. Both are
+// correct there, and the customer cannot act on them:
+//   - A change file waits, and archive_command is empty. The file waits for the
+//     normal start.
+//   - A replica has no connection to its primary. The normal start has one.
+var hints = [][2][]byte{
+	{[]byte(`WARNING:  "archive_mode" enabled, yet archiving is not configured`), []byte(`DETAIL:  "archive_command" is not set.`)},
+	{[]byte(`WARNING:  specified neither "primary_conninfo" nor "restore_command"`),
+		[]byte(`HINT:  The database server will regularly poll the pg_wal subdirectory to check for files placed there.`)},
+}
 
-// quiet is the log of a private Postgres without this one hint. Each other line
+// quiet is the log of a private Postgres without the hints. Each other line
 // goes to the log. Call Close after Postgres ended.
 type quiet struct {
 	log io.Writer
 	// rest is a line without its end.
 	rest []byte
-	// hinted means that the last line was the hint.
-	hinted bool
+	// second is the line that belongs to the last one, if this was a hint.
+	second []byte
 }
 
 // Write never fails, so the log cannot stop Postgres.
@@ -30,8 +33,14 @@ func (q *quiet) Write(p []byte) (int, error) {
 	var keep []byte
 	for line := range bytes.Lines(q.rest[:end]) {
 		text := bytes.TrimSuffix(line, []byte("\n"))
-		detail := q.hinted && bytes.HasSuffix(text, hintDetail)
-		if q.hinted = bytes.HasSuffix(text, hint); !q.hinted && !detail {
+		hidden := q.second != nil && bytes.HasSuffix(text, q.second)
+		q.second = nil
+		for _, hint := range hints {
+			if bytes.HasSuffix(text, hint[0]) {
+				q.second, hidden = hint[1], true
+			}
+		}
+		if !hidden {
 			keep = append(keep, line...)
 		}
 	}

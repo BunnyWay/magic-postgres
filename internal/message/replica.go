@@ -41,4 +41,83 @@ var (
 		Data: "The primary drops the slot to free space.",
 		Next: "Check the free space on the primary. Make a new copy on an empty volume.",
 	})
+	ReplicaBackups = add(Message{
+		Code: "MP508", Level: Refusal,
+		What: "REPLICA_OF makes this app a read-only replica, but the settings turn backups on. Only the primary makes backups.",
+		Next: "Remove the S3 settings and BACKUPS from this app. Keep them on the primary.",
+	})
+	ReplicaRestore = add(Message{
+		Code: "MP509", Level: Refusal,
+		What: "REPLICA_OF makes this app a read-only replica, and a replica cannot restore a backup.",
+		Next: "For a replica, remove the restore settings above. For a restore, remove REPLICA_OF and use a different volume.",
+	})
+	ReplicaNoPassword = add(Message{
+		Code: "MP510", Level: Refusal,
+		What: "REPLICA_OF has a value, but REPLICA_PASSWORD has none.",
+		Next: "Set REPLICA_PASSWORD to the same value as on the primary.",
+	})
+	ReplicaVolume = add(Message{
+		Code: "MP511", Level: Refusal,
+		What: "The volume and REPLICA_OF do not match. A replica needs an empty volume, or its own complete copy.",
+		Next: "Keep the volume, and correct REPLICA_OF. For a new replica, use a new app with an empty volume.",
+	})
+	ReplicaIgnored = add(Message{
+		Code: "MP512", Level: Warning,
+		What: "Some settings have no effect on a read-only replica.",
+		Data: "Users, passwords, and databases come from the primary.",
+		Next: "Remove the settings above. Use the passwords of the primary.",
+	})
+	ReplicaWaits = add(Message{
+		Code: "MP513", Level: Warning,
+		What: "The copy cannot start, because the replica has no connection to the primary. The image tries again.",
+		Data: "The volume is still empty.",
+		Next: "Correct the problem above. The copy then starts without a restart of this app.",
+	})
+	ReplicaInUse = add(Message{
+		Code: "MP514", Level: Refusal,
+		What: "A different replica is connected to the primary. Each primary has one replica at most.",
+		Next: "Keep the other replica, or stop it first. Then start this container again.",
+	})
+	ReplicaCopying = add(Message{
+		Code: "MP515", Level: Info,
+		What: "The volume is empty, so the image copies the database of the primary.",
+		Data: "The primary continues to accept writes.",
+		Next: "Wait for the message MP520. Do not stop the container.",
+	})
+	ReplicaCopyContinues = add(Message{
+		Code: "MP516", Level: Info,
+		What: "The copy of the primary continues.",
+		Data: "This app does not accept connections yet.",
+		Next: "Wait for the message MP520.",
+	})
+	ReplicaCopied = add(Message{
+		Code: "MP517", Level: Info,
+		What: "The copy of the primary is complete.",
+		Data: "The copy is on the volume. The next start does not copy again.",
+		Next: "Wait for the message MP520.",
+	})
+	ReplicaCopyFailed = add(Message{
+		Code: "MP518", Level: Error,
+		What: "The copy of the primary failed.",
+		Data: "The primary did not lose data. No database starts from an incomplete copy.",
+		Next: "Correct the problem above, then start the container again.",
+	})
+	ReplicaCopyStopped = add(Message{
+		Code: "MP519", Level: Info,
+		What: "The container stopped before the copy of the primary was complete.",
+		Data: "The primary did not lose data. No database starts from an incomplete copy.",
+		Next: "Start the container again. The copy then starts from zero.",
+	})
+	ReplicaReady = add(Message{
+		Code: "MP520", Level: Info,
+		What: "The read-only replica accepts connections from the containers in the same app.",
+		Data: "It can be behind the primary. Only the primary runs scheduled jobs and makes backups.",
+		Next: "Connect with a user, a password, and a database of the primary. Give clients a user without administrator rights.",
+	})
+	ReplicaUser = add(Message{
+		Code: "MP521", Level: Error,
+		What: "POSTGRES_USER is not an administrator of the primary who can log in, so the replica does not start.",
+		Data: "The complete copy stays on the volume.",
+		Next: "Set POSTGRES_USER to the same value as on the primary, then start the container again.",
+	})
 )

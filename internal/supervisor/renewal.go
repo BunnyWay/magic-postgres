@@ -103,7 +103,7 @@ func (s *supervisor) authority(w *renewal) error {
 		return err
 	}
 	// Next to the database, as the certificates: never in a backup.
-	account, err := acmecert.OpenAccount(s.data+".acme", s.data)
+	account, err := acmecert.OpenAccount(s.home()+".acme", s.data)
 	if err != nil {
 		return err
 	}
