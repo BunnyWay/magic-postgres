@@ -14,6 +14,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/s3"
+	"github.com/BunnyWay/magic-postgres/test/writer"
 )
 
 // slotPrimary reserves WAL before the first scheduled backup. The client
@@ -147,12 +148,21 @@ func TestReplicaWALLimit(t *testing.T) {
 	if least <= guarded || peak == 0 || d.Query(fmt.Sprintf("select pg_wal_lsn_diff(pg_current_wal_lsn(),'%s') > %d", start, bound)) != "true" {
 		t.Fatal("too little free space or WAL")
 	}
+	afterWALLimit(t, d, r, w)
+}
+
+func afterWALLimit(t *testing.T, d *Database, r *receiver, w *writer.Writer) {
+	t.Helper()
 	slotGone(t, d, r, "MP506", "replica_wal_limit")
 	waitForRows(t, w, 50)
+	before := strings.Count(d.Logs(), fullDone)
 	if out, ok := console(d, "backup now"); !ok {
 		t.Fatal(out)
 	}
-	waitFor(t, d, fullDone, 2, time.Minute)
+	waitFor(t, d, fullDone, before+1, time.Minute)
+	if log := d.Logs(); strings.Contains(log, dropped) || strings.Contains(log, "MP507") || statusValue(t, d, "Gaps") != "none" {
+		t.Fatal("the primary reports low space or a gap")
+	}
 	StandardCheck(t, d, w)
 }
 
@@ -266,4 +276,68 @@ func TestReplicaSilentCut(t *testing.T) {
 	root(t, d, "rm "+Root+"/filler")
 	c.Close(t.Context())
 	StandardCheck(t, d, nil)
+}
+
+// A silent sender can block the checkpoint that invalidates its slot.
+func TestReplicaSilentCutWALLimit(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	image, _ := build(t)
+	t.Logf("primary image %s", image)
+	for name, config := range map[string]string{"default": "", "120s": "wal_sender_timeout = 120s"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := S3(t)
+			n := &internet{Network: docker.NewPublicNetwork(t), t: t, server: serverHost}
+			hook := receive(t, n.Network)
+			const volume = 1024
+			p := Start(t, Options{Volume: docker.SmallVolume(t, image, volume), S3: s,
+				Env:   n.primaryEnv("POSTGRES_CONFIG", config, "WEBHOOK_URL", hook.url, "SSL_CERT_FILE", "/trust.pem"),
+				Files: map[string][]byte{"/trust.pem": append(append([]byte{}, s.CA...), hook.ca...)}})
+			n.Join(p.Container, serverHost)
+			waitFor(t, p, fullDone, 1, time.Minute)
+			r := n.follow(p, Options{Volume: docker.Volume(t), Env: n.replicaEnv()})
+			attached(t, p)
+			bothCurrent(t, p, r)
+			w := write(t, p)
+			limit := statusBytes(t, p, "WAL limit")
+			if limit != (volume/8+64)<<20 {
+				t.Fatalf("unexpected WAL limit %d", limit)
+			}
+			start := p.Query("select pg_current_wal_lsn()::text")
+			n.Leave(r.Container)
+			cut := time.Now()
+			var peak, folder int64
+			var warning time.Duration
+			least := volume
+			for i := 1; i <= 25; i++ {
+				p.Query("select pg_logical_emit_message(false, 'load', repeat('x', 1000000)) from generate_series(1, 10)")
+				if i == 1 {
+					if time.Since(cut) > 5*time.Second {
+						t.Fatal("the first write comes too late")
+					}
+					attached(t, p)
+				}
+				size, err := strconv.ParseInt(p.Query("select sum(size)::text from pg_ls_waldir()"), 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				folder = max(folder, size)
+				peak = max(peak, statusBytes(t, p, "Retained WAL"))
+				least = min(least, free(t, p))
+				if warning == 0 && strings.Contains(p.Logs(), "WARNING MP506") {
+					warning = time.Since(cut)
+				}
+				time.Sleep(time.Until(cut.Add(time.Duration(i) * time.Second)))
+			}
+			t.Logf("MP506 after %s, peak %d bytes, WAL folder %d bytes, limit %d bytes, minimum free %d MB", warning, peak, folder, limit, least)
+			if peak == 0 || peak > limit || folder > limit || least <= volume/4 || warning == 0 {
+				t.Fatal("the primary does not protect the WAL limit")
+			}
+			if p.Query(fmt.Sprintf("select pg_wal_lsn_diff(pg_current_wal_lsn(),'%s') > %d", start, limit)) != "true" {
+				t.Fatal("too little WAL")
+			}
+			afterWALLimit(t, p, hook, w)
+		})
+	}
 }
