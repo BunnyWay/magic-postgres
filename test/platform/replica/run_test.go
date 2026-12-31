@@ -2,8 +2,10 @@ package replica
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +31,7 @@ func number(a *standin.App) int {
 }
 
 func config() Config {
-	return Config{Profile: "SIMULATED", Registry: "42", Image: platform.PublicRepository + ":test@sha256:" + strings.Repeat("a", 64), Region: platform.Regions[0].Apps}
+	return Config{Repo: "../../..", Profile: "SIMULATED", Registry: "42", Image: platform.PublicRepository + ":test@sha256:" + strings.Repeat("a", 64), Region: platform.Regions[0].Apps}
 }
 
 func checkRun(t *testing.T, d driver, c *standin.Account, name string) {
@@ -41,6 +43,12 @@ func checkRun(t *testing.T, d driver, c *standin.Account, name string) {
 		name == "address" && (s.Refusals != 2 || s.Other != platform.Regions[1].Apps) ||
 		name == "faults" && (!s.NewCopy || s.Fresh != config().Region || len(s.Steps) != 7 || s.Used <= 0 || s.Used > mostUsed) {
 		t.Fatalf("%+v %v", s, err)
+	}
+	if name != "faults" {
+		text, err := os.ReadFile(filepath.Join(config().Repo, "docs/read-only-replica.md"))
+		if err != nil || s.Text != fmt.Sprintf("%x", sha256.Sum256(text)) {
+			t.Fatal("the result needs the sum of the replica guide")
+		}
 	}
 	for _, step := range s.Steps {
 		t.Log(step.Name, step.Facts)
@@ -197,6 +205,9 @@ func account(t *testing.T) (driver, *standin.Account) {
 			}
 		} else if primary.Containers["db"].Env["ALLOWED_IPS"] != blocked {
 			items = append(items, "[magic] INFO MP515:", "[magic] INFO MP517:", "[magic] INFO MP520:")
+			if !c.Broken("no certificate") {
+				items = append(items, "[magic] INFO MP605:", "[magic] - -----BEGIN CERTIFICATE-----", "[magic] - YWJj", "[magic] - -----END CERTIFICATE-----")
+			}
 			if r.lost[a.ID] && up() && !c.Broken("no message") {
 				items = append(items, "[magic] WARNING MP527:")
 			}
@@ -208,11 +219,11 @@ func account(t *testing.T) (driver, *standin.Account) {
 			t.Error("secret in log")
 		}
 	}, timing: base.Normal, elapsed: time.Since}
-	d.client = func(ctx context.Context, dsn, secret, query string) base.Reply {
-		if !strings.Contains(dsn, "sslmode=require") {
-			t.Error("no TLS")
-		}
+	d.client = func(ctx context.Context, dsn, secret, query, cert string) base.Reply {
 		if query == "IDENTIFY_SYSTEM" {
+			if !strings.Contains(dsn, "sslmode=require") {
+				t.Error("no TLS")
+			}
 			if !strings.Contains(dsn, "host=203.0.113.1 ") || secret != primary.Containers["db"].Env["REPLICA_PASSWORD"] || primary.Containers["db"].Env["ALLOWED_IPS"] != blocked+",10.1.1.1" {
 				t.Error("wrong login or address")
 			}
@@ -220,6 +231,11 @@ func account(t *testing.T) (driver, *standin.Account) {
 				return base.Reply{Out: []byte("identified")}
 			}
 			return base.Reply{Code: 2, Out: []byte(strings.Replace(refusal, "10.1.1.1", "198.51.100.1", 1))}
+		}
+		data, err := os.ReadFile(cert)
+		if err != nil || string(data) != "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n" ||
+			!strings.Contains(dsn, " user=reader dbname=postgres sslmode=verify-ca sslrootcert=server.crt ") {
+			t.Error("the reader needs the database and certificate of the replica")
 		}
 		up()
 		i := slices.IndexFunc(c.Apps, func(a *standin.App) bool { return strings.Contains(dsn, "host="+address4(a)+" user=reader") })
@@ -263,8 +279,41 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// A different command must stop both runs before even the first CLI call.
+func TestChangedGuide(t *testing.T) {
+	cfg := config()
+	const guide = "docs/read-only-replica.md"
+	data, err := os.ReadFile(filepath.Join(cfg.Repo, guide))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Repo = t.TempDir()
+	path := filepath.Join(cfg.Repo, guide)
+	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct{ old, change string }{
+		{"sslmode=verify-ca sslrootcert=server.crt", "sslmode=require"},
+		{`"REPLICA_OF": "PRIMARY_ADDRESS"`, `"REPLICA_OF": "other"`},
+		{"env set ALLOWED_IPS", "env remove ALLOWED_IPS"},
+	} {
+		changed := strings.Replace(string(data), x.old, x.change, 1)
+		if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"setup", "address"} {
+			d, c := account(t)
+			_, err := d.run(t.Context(), private(t), name, cfg, platform.Regions[1].Apps)
+			if err == nil || len(c.Calls) != 0 {
+				t.Errorf("%s with %q: %v, %d calls", name, x.change, err, len(c.Calls))
+			}
+		}
+	}
+}
+
 func TestFailures(t *testing.T) {
 	for _, x := range []struct{ name, fault, want string }{
+		{"setup", "no certificate", "one certificate after MP605"},
 		{"setup", "late", "300 seconds"},
 		{"address", "accepted", "second computer can log in"},
 		{"address", "app stays", "NOT REMOVED"},

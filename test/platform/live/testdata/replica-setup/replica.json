@@ -1,1 +1,1 @@
-{"result":"pass","class":"platform","case":"setup","image":"IMAGE","backup_while_streaming":true,"cleanup":"complete","first_query_s":120,"database_bytes":50000000}
+{"result":"pass","class":"platform","case":"setup","image":"IMAGE","text_sha256":"README_SUM","backup_while_streaming":true,"cleanup":"complete","first_query_s":120,"database_bytes":50000000}

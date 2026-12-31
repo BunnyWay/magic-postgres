@@ -24,6 +24,8 @@ func main() {
 	flag.StringVar(&cli.Program, "cli", "", "absolute path of the Bunny CLI")
 	flag.StringVar(&cli.Home, "home", "", "home folder of the CLI")
 	flag.StringVar(&c.Profile, "profile", "", "CLI profile")
+	flag.StringVar(&c.Repo, "repo", ".", "checkout with the replica guide")
+	flag.StringVar(&c.Registry, "public-registry", "", "public Docker Hub registry")
 	flag.StringVar(&c.Registry, "registry", "", "public Docker Hub registry")
 	flag.StringVar(&c.Image, "image", "", platform.ImageForm)
 	region := flag.String("region", "", platform.RegionHelp())

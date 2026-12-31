@@ -935,6 +935,9 @@ func TestReplicaEvidence(t *testing.T) {
 		doc["image"] = hub(testedTag)
 		doc["region"], doc["replica_region"], doc["zone_region"] = "PL", "PL", "DE"
 		bad := map[string]any{"region": "ES", "replica_region": "ES", "zone_region": "PL", "image": hub(previousTag), "cleanup": "incomplete"}
+		if r.Name != "faults" {
+			bad["text_sha256"] = "other"
+		}
 		switch r.Name {
 		case "setup":
 			doc["first_query_s"] = 300
@@ -948,7 +951,7 @@ func TestReplicaEvidence(t *testing.T) {
 		}
 		accepted := func() bool {
 			data := must(json.Marshal(doc))
-			_, _, problems := r.read(data, hub(testedTag), "", "")
+			_, _, problems := r.read(data, hub(testedTag), "", "README_SUM")
 			return len(problems) == 0 && len(r.placed(data, "PL")) == 0
 		}
 		if !accepted() {

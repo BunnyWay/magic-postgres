@@ -19,6 +19,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart/guidecmd"
 )
 
 const digest = "@sha256:a123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -133,7 +134,7 @@ func TestChangedCommand(t *testing.T) {
 		func(s string) string { first, rest, _ := strings.Cut(s, " "); return first + " --help " + rest },
 		func(s string) string { return strings.Replace(s, "&& ", "&& echo ", 1) }}
 	for _, p := range slices.Concat([]part{queryPart, computerPart, templatePart, backupPart, zonePart, checkPart, connectPart, settingPart, secretPart, passwordPart}, startParts[Sidecar], startParts[Standalone]) {
-		body := must(find(files[p.file], p.file, p.section))
+		body := must(guidecmd.Find(files[p.file], p.file, p.section))
 		for i, command := range must(p.commands(files[p.file])) {
 			all := changes
 			if words, shape := strings.Fields(command), strings.Fields(p.shapes[i]); slices.Contains(shape, "*") {
@@ -145,7 +146,7 @@ func TestChangedCommand(t *testing.T) {
 					})
 				}
 			}
-			if folder, _ := fits(p.shapes[i], command); folder != "" { // Each value is only in this one command.
+			if folder, _ := guidecmd.Fits(p.shapes[i], command); folder != "" { // Each value is only in this one command.
 				for _, value := range []string{"--dry-run", "$(true)", "a;b", "/srv/app", "~", "~/", "~/..", "~/../app", "app", folder + "/..", folder + "/app", folder + "2"} {
 					all = append(slices.Clone(all), func(s string) string { return strings.Replace(s, folder, value, 1) })
 				}

@@ -185,6 +185,10 @@ func in(name string, folders ...string) string {
 
 // toolOf returns the tool that has the package or file, and its folder.
 func toolOf(name string) (tool, folder string) {
+	// The guide parser is a shared check. It cannot import any live tool.
+	if name == tree+"/quickstart/guidecmd" || path.Dir(name) == tree+"/quickstart/guidecmd" {
+		return "", checks
+	}
 	for tool, folders := range tools {
 		if f := in(name, folders...); f != "" {
 			return tool, f
@@ -296,6 +300,7 @@ func TestToolsAreSeparateRefuses(t *testing.T) {
 		{account + "/new/new.go", account, "it is no test"},
 		{account + "/account.go", tree + "/update", "the base must not need " + tree + "/update"},
 		{checks + "/facts/facts.go", tree + "/update", "a shared check must not need " + tree + "/update"},
+		{tree + "/quickstart/guidecmd/commands.go", tree + "/quickstart", "a shared check must not need " + tree + "/quickstart"},
 		{liveList + "/run.go", tree + "/tls", "the list only starts it"},
 		{liveList + "/run.go", tree + "/quickstart", "the list only starts it"},
 		{tree + "/spec.go", "test/scale", "the form of the CLI must not need test/scale"},

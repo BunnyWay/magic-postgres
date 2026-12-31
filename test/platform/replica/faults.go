@@ -323,7 +323,7 @@ func (t *trial) old(ctx context.Context, a *app, copied string, rows map[string]
 }
 
 // faults does all steps in a fixed order. The ledgers of the primary and of both replicas are open at the end.
-func (d driver) faults(ctx context.Context, root string, p, r *app, l *load.Load, key, secret string, s *result) error {
+func (d driver) faults(ctx context.Context, root string, p, r *app, l *load.Load, secret string, s *result) error {
 	t := &trial{p: p, r: r, l: l, s: s}
 	var copied string
 	var before map[string]string
@@ -332,7 +332,7 @@ func (d driver) faults(ctx context.Context, root string, p, r *app, l *load.Load
 		do   func() (map[string]string, error)
 	}{
 		{"first copy", func() (facts map[string]string, err error) {
-			if _, err = d.follow(ctx, p, r, l, key, secret, s); err != nil {
+			if _, err = d.follow(ctx, p, r, l, secret, s); err != nil {
 				return nil, err
 			}
 			if facts, err = t.caughtUp(ctx, ""); err == nil {
@@ -395,7 +395,7 @@ func (d driver) faults(ctx context.Context, root string, p, r *app, l *load.Load
 		{"new copy in a new app", func() (facts map[string]string, err error) {
 			c := r.Book.Config
 			err = d.copy(ctx, root, c, s, func(ctx context.Context, n *app) error {
-				if _, err := d.follow(ctx, p, n, l, key, secret, s); err != nil {
+				if _, err := d.follow(ctx, p, n, l, secret, s); err != nil {
 					return err
 				}
 				t.r = n

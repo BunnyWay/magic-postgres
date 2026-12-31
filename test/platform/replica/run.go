@@ -19,6 +19,7 @@ import (
 )
 
 type result struct {
+	Text     string     `json:"text_sha256,omitzero"`
 	Result   string     `json:"result"`
 	Class    string     `json:"class"`
 	Case     string     `json:"case"`
@@ -130,7 +131,8 @@ func (a *app) backup(ctx context.Context, sender string) error {
 }
 
 // Make a separate reader. Only the result of the query contains its random password.
-const grant = `psql -XAtqw -P pager=off -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
+const readerDB = "postgres"
+const grant = `psql -XAtqw -P pager=off -v ON_ERROR_STOP=1 -U postgres -d ` + readerDB + ` <<'SQL'
 select gen_random_uuid() as secret \gset
 create role reader login password :'secret';
 grant usage on schema magic_scale to reader;
@@ -139,32 +141,40 @@ select :'secret';
 SQL
 `
 
-func (p *app) prepare(ctx context.Context, s *result) (*load.Load, string, error) {
+func (p *app) prepare(ctx context.Context, s *result) (*load.Load, error) {
 	db := p.database()
 	if err := db.Status(ctx, "primary", func(out string) (bool, error) {
 		return running.MatchString(out) && strings.Contains(out, "Replica lag"), nil
 	}); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	l := load.New(p.Book.Run, db, nil, filepath.Join(p.Dir, load.OrdersFile))
 	if err := l.Tables(ctx, scale.Layout{Version: scale.LayoutVersion, Seed: p.Book.Run, Chunks: 1}); err != nil {
-		return nil, "", err
+		return nil, err
+	}
+	out, err := p.inside(ctx, p.Time.Call, "database size", sql+`select pg_database_size(current_database())"`)
+	if err != nil {
+		return nil, err
+	}
+	s.Bytes, err = strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil || s.Bytes <= 0 || s.Bytes >= 100_000_000 {
+		return nil, base.Stop("the test needs a database below 100 MB")
+	}
+	return l, nil
+}
+
+func (p *app) reader(ctx context.Context) (string, error) {
+	if p.readerPassword != "" {
+		return p.readerPassword, nil
 	}
 	out, err := p.inside(ctx, p.Time.Call, "reader", grant)
 	key := strings.TrimSpace(out)
 	if err != nil || !uuid.MatchString(key) {
-		return nil, "", base.Stop("cannot create the reader")
+		return "", base.Stop("cannot create the reader")
 	}
 	p.Hide(key)
-	out, err = p.inside(ctx, p.Time.Call, "database size", sql+`select pg_database_size(current_database())"`)
-	if err != nil {
-		return nil, "", err
-	}
-	s.Bytes, err = strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-	if err != nil || s.Bytes <= 0 || s.Bytes >= 100_000_000 {
-		return nil, "", base.Stop("the test needs a database below 100 MB")
-	}
-	return l, key, nil
+	p.readerPassword = key
+	return key, nil
 }
 
 func (a *app) admit(ctx context.Context, p *app) error {
@@ -194,7 +204,7 @@ func order(ctx context.Context, l *load.Load) error {
 }
 
 // follow starts a replica and waits until a reader finds each order there. It returns the sender.
-func (d driver) follow(ctx context.Context, p, r *app, l *load.Load, key, secret string, s *result) (string, error) {
+func (d driver) follow(ctx context.Context, p, r *app, l *load.Load, secret string, s *result) (string, error) {
 	if err := r.startReplica(ctx, p, secret); err != nil {
 		return "", err
 	}
@@ -215,6 +225,17 @@ func (d driver) follow(ctx context.Context, p, r *app, l *load.Load, key, secret
 	if err != nil {
 		return "", err
 	}
+	key, err := p.reader(ctx)
+	if err != nil {
+		return "", err
+	}
+	cert, err := r.certificate(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := r.endpoint(ctx); err != nil {
+		return "", err
+	}
 	if err := order(ctx, l); err != nil {
 		return "", err
 	}
@@ -225,7 +246,7 @@ func (d driver) follow(ctx context.Context, p, r *app, l *load.Load, key, secret
 	// Every number from one through last must exist. The primary key excludes duplicates.
 	query := fmt.Sprintf("select pg_is_in_recovery(), ssl, (select count(*) from magic_scale.orders where n between 1 and %d) from pg_stat_ssl where pid=pg_backend_pid()", last)
 	return sender, r.Until(ctx, r.Time.Ready, "orders on the replica over TLS", func() (bool, error) {
-		answer, err := d.external(ctx, r.host, key, query, false)
+		answer, err := d.external(ctx, r.host, key, query, cert)
 		if err != nil {
 			return false, err
 		}
@@ -242,8 +263,8 @@ func (d driver) follow(ctx context.Context, p, r *app, l *load.Load, key, secret
 	})
 }
 
-func (d driver) check(ctx context.Context, p, r *app, l *load.Load, key, secret string, s *result) error {
-	sender, err := d.follow(ctx, p, r, l, key, secret, s)
+func (d driver) check(ctx context.Context, p, r *app, l *load.Load, secret string, s *result) error {
+	sender, err := d.follow(ctx, p, r, l, secret, s)
 	if err != nil {
 		return err
 	}
@@ -254,7 +275,7 @@ func (d driver) check(ctx context.Context, p, r *app, l *load.Load, key, secret 
 		}
 		s.Backup = true
 	} else {
-		ip, err := d.external(ctx, p.host, secret, "IDENTIFY_SYSTEM", true)
+		ip, err := d.external(ctx, p.host, secret, "IDENTIFY_SYSTEM", "")
 		if err != nil {
 			return err
 		}
@@ -298,12 +319,18 @@ func (d driver) run(ctx context.Context, root, name string, c Config, other base
 		}
 		places = append(places, other)
 	}
+	var sum string
+	if name != "faults" {
+		if sum, err = checkGuide(c.Repo); err != nil {
+			return s, err
+		}
+	}
 	c.Primary = true
 	p, err := d.reserve(root, c)
 	if err != nil {
 		return s, err
 	}
-	s = result{Case: name, Class: d.class, Image: c.Image, Region: c.Region, Zone: p.Book.Zone.Region, Cleanup: "complete"}
+	s = result{Text: sum, Case: name, Class: d.class, Image: c.Image, Region: c.Region, Zone: p.Book.Zone.Region, Cleanup: "complete"}
 	err = p.Frame(ctx, d.timing.Work, "replica.json", func(ctx context.Context) error {
 		if err := p.Version(ctx); err != nil {
 			return err
@@ -312,7 +339,7 @@ func (d driver) run(ctx context.Context, root, name string, c Config, other base
 		if err := p.startPrimary(ctx, secret, name == "address"); err != nil {
 			return err
 		}
-		l, key, err := p.prepare(ctx, &s)
+		l, err := p.prepare(ctx, &s)
 		if err != nil {
 			return err
 		}
@@ -326,9 +353,9 @@ func (d driver) run(ctx context.Context, root, name string, c Config, other base
 			c.Region = place
 			if err := d.copy(ctx, root, c, &s, func(ctx context.Context, r *app) error {
 				if name == "faults" {
-					return d.faults(ctx, root, p, r, l, key, secret, &s)
+					return d.faults(ctx, root, p, r, l, secret, &s)
 				}
-				return d.check(ctx, p, r, l, key, secret, &s)
+				return d.check(ctx, p, r, l, secret, &s)
 			}); err != nil {
 				return err
 			}

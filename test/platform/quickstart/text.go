@@ -12,8 +12,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
+
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart/guidecmd"
 )
 
 // The names of the two apps. Standalone is the quick start of the README, and Sidecar has the
@@ -26,21 +27,13 @@ const (
 	guide  = "docs/magic-containers.md"
 )
 
-// part is one section of the text. Each command of the section must have its shape, in this
-// order. A star is one plain value. ~/NAME is one folder in the home folder, and the same one in
-// all commands of the section: a deploy in a different folder can change a foreign app. All else
-// must be equal, because one more word can change what a command does, for example "echo" or
-// --dry-run. A shape only checks: the script always starts the text of the file. A line that ends
-// with && continues on the next one. A command with lines for a file, from <<END to END, is one
-// command. Its shape has all lines, or only the ones before the file: then Read compares the file
-// with the template.
+// Each section has one shape for each command, in order.
 type part struct {
 	file, section string
 	shapes        []string
 }
 
-// secretCheck shows each secret of bunny.jsonc that has no usable value in .env.
-const secretCheck = `for n in $(grep -oE '"SECRET_[A-Z0-9_]+' bunny.jsonc | tr -d '"'); do grep -qE "^$n=[A-Za-z0-9:/@._+=-]+$" .env || echo "WRONG: $n"; done`
+const secretCheck = guidecmd.SecretCheck
 
 // newFolder makes the folder with an empty link. Without a link, the CLI looks in the folders above,
 // and can change or delete a foreign app.
@@ -99,13 +92,8 @@ type Text struct {
 }
 
 var (
-	// All lines of a command up to the start of its file.
-	beforeFile  = regexp.MustCompile(`^(?:.*\n)*?.*<<'?END'?\n`)
-	fence       = regexp.MustCompile("^\\s*```\\s*([a-z]*)")
-	configBlock = regexp.MustCompile("(?ms)^```jsonc\n(.*?)^```$")
 	comments    = regexp.MustCompile(`(?m)^\s*(?://|#).*\n`)
 	generated   = regexp.MustCompile(`REPLACE_(?:POSTGRES_PASSWORD|BACKUP_PASSPHRASE|APP_PASSWORD)\b`)
-	heading     = regexp.MustCompile(`^#+ (.+?)\s*$`)
 	replace     = regexp.MustCompile(`REPLACE_[A-Z0-9_]+`)
 	cliVersion  = regexp.MustCompile("`npm install -g @bunny.net/cli@([0-9]+\\.[0-9]+\\.[0-9]+)`")
 	goodQuery   = regexp.MustCompile(`The result includes PostgreSQL ([0-9]+)`)
@@ -146,7 +134,7 @@ func Read(repo string) (*Text, error) {
 			return ""
 		}
 		var body string
-		if body, err = find(files[file], file, section); err != nil {
+		if body, err = guidecmd.Find(files[file], file, section); err != nil {
 			return ""
 		}
 		m := pattern.FindStringSubmatch(body)
@@ -159,13 +147,13 @@ func Read(repo string) (*Text, error) {
 	t.CLI = fact(readme, "Quick start", "the install command with the version of the CLI", cliVersion)
 	t.Postgres = fact(queryPart.file, queryPart.section, "the version of a good query", goodQuery)
 	t.First = fact(readme, computerPart.section, "the first query", firstQuery)
-	t.Config = fact(guide, filesPart.section, "bunny.jsonc", configBlock)
-	t.StandaloneConfig = fact(readme, pastePart.section, "bunny.jsonc", configBlock)
+	t.Config = fact(guide, filesPart.section, "bunny.jsonc", guidecmd.ConfigBlock)
+	t.StandaloneConfig = fact(readme, pastePart.section, "bunny.jsonc", guidecmd.ConfigBlock)
 	t.Days = fact(readme, "Settings that you probably change", "the default of BACKUP_DAYS", defaultDays)
 	if err != nil {
 		return nil, err
 	}
-	body, _ := find(files[guide], guide, checkPart.section)
+	body, _ := guidecmd.Find(files[guide], guide, checkPart.section)
 	for _, m := range goodLine.FindAllStringSubmatch(body, -1) {
 		t.Good[m[1]] = m[2]
 	}
@@ -231,7 +219,7 @@ func (t *Text) simple(repo string) error {
 // values looks for each REPLACE_ of the templates in the tables of the guide.
 func (t *Text) values(repo string, files map[string]string) error {
 	const section = "The values"
-	table, err := find(files[guide], guide, section)
+	table, err := guidecmd.Find(files[guide], guide, section)
 	if err != nil {
 		return err
 	}
@@ -258,104 +246,13 @@ func (t *Text) values(repo string, files map[string]string) error {
 	return nil
 }
 
-// find returns the text from a heading to the next one.
-func find(text, file, section string) (string, error) {
-	var body []string
-	found, inside, code := 0, false, false
-	for line := range strings.Lines(text) {
-		if fence.MatchString(line) {
-			code = !code
-		}
-		if m := heading.FindStringSubmatch(line); m != nil && !code {
-			if inside = m[1] == section; inside {
-				found++
-			}
-			continue
-		}
-		if inside {
-			body = append(body, line)
-		}
-	}
-	if found != 1 {
-		return "", fmt.Errorf("%s: the section %q is there %d times, and not one time", file, section, found)
-	}
-	return strings.Join(body, ""), nil
-}
-
-// commands returns all commands of the code blocks. A new, a changed or a missing one is an
-// error, because the script does not know what it is for.
-func (p part) commands(text string) (commands []string, err error) {
-	body, err := find(text, p.file, p.section)
+func (p part) commands(text string) ([]string, error) {
+	body, err := guidecmd.Find(text, p.file, p.section)
 	if err != nil {
 		return nil, err
 	}
-	code, config, file, more := false, false, false, false
-	for line := range strings.Lines(body) {
-		if file { // The lines for a file belong to the command.
-			line = strings.TrimSuffix(line, "\n")
-			commands[len(commands)-1] += "\n" + line
-			file = line != "END"
-			continue
-		}
-		if m := fence.FindStringSubmatch(line); m != nil {
-			code = !code
-			if config = code && m[1] == "jsonc" && (p.section == filesPart.section || p.section == pastePart.section); code && !config && !slices.Contains([]string{"sh", "sql"}, m[1]) {
-				return nil, fmt.Errorf("%s, %q: the script does not know a code block of the type %q", p.file, p.section, m[1])
-			}
-			continue
-		}
-		if line = strings.TrimSpace(line); !code || config || line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasSuffix(line, `\`) {
-			return nil, fmt.Errorf("%s, %q: a command must be on one line, and not end with a backslash: %q", p.file, p.section, line)
-		}
-		if more {
-			commands[len(commands)-1] += "\n" + line
-		} else {
-			commands = append(commands, line)
-		}
-		more = strings.HasSuffix(line, "&&")
-		file = strings.HasSuffix(line, "<<END") || strings.HasSuffix(line, "<<'END'")
-	}
-	if file || more {
-		return nil, fmt.Errorf("%s, %q: the line END is missing", p.file, p.section)
-	}
-	folder := ""
-	for i, shape := range p.shapes {
-		if i == len(commands) {
-			return nil, fmt.Errorf("%s, %q: the command %q is missing", p.file, p.section, shape)
-		}
-		name, ok := fits(shape, commands[i])
-		if !ok {
-			return nil, fmt.Errorf("%s, %q: the script expects the command %q, and does not understand %q", p.file, p.section, shape, commands[i])
-		}
-		if folder == "" {
-			folder = name
-		}
-		if name != "" && name != folder {
-			return nil, fmt.Errorf("%s, %q: %q needs the folder %s of the commands before it", p.file, p.section, commands[i], folder)
-		}
-	}
-	if len(commands) > len(p.shapes) {
-		return nil, fmt.Errorf("%s, %q: the script does not understand %q", p.file, p.section, commands[len(p.shapes)])
-	}
-	return commands, nil
-}
-
-// fits compares the complete command, and returns its folder ~/NAME, if it has one. A value is
-// no option, and has no character of the shell. The lines for a file count only if the shape has them.
-func fits(shape, command string) (folder string, ok bool) {
-	if before := beforeFile.FindString(command); !strings.Contains(shape, "\nEND") && before != "" {
-		command = strings.TrimSuffix(before, "\n")
-	}
-	pattern := strings.NewReplacer(`\*`, `[A-Za-z0-9~/.][A-Za-z0-9~/._-]*`, `~/NAME`, `(~/[A-Za-z0-9_-]+)`).Replace(regexp.QuoteMeta(shape))
-	m := regexp.MustCompile(`^` + pattern + `\z`).FindStringSubmatch(command)
-	if len(m) > 1 {
-		folder = m[1]
-	}
-	// One command can name the folder more than one time.
-	return folder, m != nil && !slices.ContainsFunc(m[1:], func(name string) bool { return name != folder })
+	config := p.section == filesPart.section || p.section == pastePart.section
+	return guidecmd.Commands(body, p.file, p.section, p.shapes, config)
 }
 
 var templateImage = regexp.MustCompile(`"image":\s*"[^"]*magic-postgres[^"]*"`)
