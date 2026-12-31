@@ -187,6 +187,7 @@ func TestNoFieldTakesASecret(t *testing.T) {
 	for _, secret := range []string{"https://user:SECRET@example.com/hook?token=SECRET", "SECRETSECRETSECRETSECRET", "line\nSECRET"} {
 		s := healthy()
 		s.Gaps = openGap()
+		s.Replication = &Replication{Connected: new(true), Behind: new(int64(0)), Retained: new(int64(0))}
 		fields := 0
 		var walk func(path string, v reflect.Value)
 		walk = func(path string, v reflect.Value) {
@@ -207,6 +208,8 @@ func TestNoFieldTakesASecret(t *testing.T) {
 					t.Errorf("%s: the error has the secret: %v", path, err)
 				}
 				v.SetString(before)
+			case reflect.Pointer:
+				walk(path, v.Elem())
 			case reflect.Slice:
 				for i := range v.Len() {
 					walk(path+"[]", v.Index(i))
@@ -329,5 +332,19 @@ func TestRequestNeedsEvidence(t *testing.T) {
 	s.Backups, s.Request = BackupsOff, done
 	if err := s.settle(); err != nil || s.Request != (Request{State: RequestUnknown}) {
 		t.Errorf("backups are off: %+v, %v", s.Request, err)
+	}
+}
+
+func TestReplicaEvidence(t *testing.T) {
+	s := healthy()
+	r := Replication{Sampled: at(0), Connected: new(true), Behind: new(int64(0)), Retained: new(int64(110)), Limit: 100}
+	s.Replication = &r
+	if err := s.settle(); err != nil || s.Replication.Connected != nil || s.Replication.Behind != nil || s.Replication.Retained != nil {
+		t.Fatalf("no confirmation and contradictory retention: %+v %v", s.Replication, err)
+	}
+	r.Sampled, r.Confirmed, r.Retained = at(time.Minute), at(time.Minute), new(int64(10))
+	s.Replication = &r
+	if err := s.settle(); err != nil || s.Replication.Connected != nil || s.Replication.Behind != nil || s.Replication.Retained != nil || s.Replication.Confirmed != r.Confirmed {
+		t.Errorf("stale sample: %+v %v", s.Replication, err)
 	}
 }

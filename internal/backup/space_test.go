@@ -25,6 +25,9 @@ func TestSpace(t *testing.T) {
 		"size is wrong":     {-1, -1, 100 * gb, false, false},
 	} {
 		s := Space{Total: c.total, Free: c.free, Queue: Queue{Bytes: c.queue}}
+		if s.ReleaseSlot(c.queue) != c.high {
+			t.Errorf("%s: wrong threshold for the replication slot", name)
+		}
 		if s.Low() != c.low || s.High() != c.high {
 			t.Errorf("%s: low %v, high %v", name, s.Low(), s.High())
 		}

@@ -33,6 +33,8 @@ type Runner struct {
 	WAL string
 	// Space looks at the volume. Without it, the image does not watch the volume.
 	Space func() (Space, error)
+	// WatchSlot checks replication before the guard reports a gap.
+	WatchSlot func(context.Context, Space)
 	// Checkpoint lets Postgres delete the change files that it does not need.
 	Checkpoint func(context.Context) error
 	// Report receives each message for the customer.
@@ -162,11 +164,14 @@ func (r *Runner) watch() {
 
 // roomy reports one time when the volume is almost full. It tells if the volume
 // has enough space.
-func (r *Runner) roomy() bool {
+func (r *Runner) roomy(ctx context.Context) bool {
 	if r.Space == nil {
 		return false
 	}
 	s, err := r.Space()
+	if r.WatchSlot != nil {
+		r.WatchSlot(ctx, s)
+	}
 	if err != nil {
 		return false
 	}
@@ -183,22 +188,22 @@ func (r *Runner) roomy() bool {
 	return true
 }
 
-// WatchSpace only reports when the volume of a database is almost full, until
-// the context ends. It is for a database without backups, so nothing waits.
-func WatchSpace(ctx context.Context, data string, report func(message.Message, ...string), alert func(message.Event)) {
-	r := &Runner{Report: report, Alert: alert, Now: time.Now, Every: time.Second,
+// WatchSpace checks the free space and the replication slot without backups.
+func WatchSpace(ctx context.Context, data string, report func(message.Message, ...string), alert func(message.Event), slot func(context.Context, Space)) {
+	r := &Runner{Report: report, Alert: alert, WatchSlot: slot, Now: time.Now, Every: time.Second,
 		Space: func() (Space, error) { return readSize(filepath.Join(data, "pg_wal")) }}
-	r.each(ctx, func() { r.roomy() })
+	r.each(ctx, func() { r.roomy(ctx) })
 }
 
 // guard watches the volume, and the gaps that the archive command recorded. A
 // gap from before a restart is a new one here, so the log shows it again.
 func (r *Runner) guard(ctx context.Context) {
-	if r.roomy() {
+	// Check the slot after the read, before any MP314 for this record.
+	j, err := r.Store.Read()
+	if r.roomy(ctx) {
 		// Without a reserve, the record of a gap can still work.
 		_ = r.Store.reserve()
 	}
-	j, err := r.Store.Read()
 	if err != nil {
 		return
 	}

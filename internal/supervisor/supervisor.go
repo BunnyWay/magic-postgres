@@ -415,11 +415,17 @@ func (s *supervisor) serve(ctx context.Context) error {
 	return nil
 }
 
-// startBackups makes backups next to the database. Without backups, it only
-// watches the free space. The answer stops this, and returns when no backup runs.
+// startBackups watches the volume and the replication slot, also without backups.
+// The answer stops the watch and waits for each backup to end.
 func (s *supervisor) startBackups(r *server.Running) (stop func()) {
-	work, stopping := func(ctx context.Context) { backup.WatchSpace(ctx, s.data, s.say, s.alert) }, func() {}
+	var slot func(context.Context, backup.Space)
+	if s.server.SlotLimitMB > 0 {
+		watch := &primaryWatch{supervisor: s, running: r}
+		slot = watch.check
+	}
+	work, stopping := func(ctx context.Context) { backup.WatchSpace(ctx, s.data, s.say, s.alert, slot) }, func() {}
 	if s.backup != nil {
+		s.backup.WatchSlot = slot
 		s.backup.Checkpoint = func(ctx context.Context) error { return r.Checkpoint(ctx, s.values.Get(settings.User)) }
 		s.backup.Alert = s.alert
 		work, stopping = func(ctx context.Context) { s.backup.RunWith(ctx, &s.operations.backups) }, s.backup.Stopping

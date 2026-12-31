@@ -64,6 +64,8 @@ type signal struct {
 // events of the backups have facts, so they come from the backups. A message
 // about the webhook must not be here, because it could cause itself.
 var signals = map[string]signal{
+	message.ReplicaLost.Code:   {"replica_wal_limit", ""},
+	message.ReplicaLow.Code:    {"replica_low_space", ""},
 	message.Ready.Code:         {"database_ready", control.DatabaseRunning},
 	message.BackupWaiting.Code: {"start_waits", ""},
 
@@ -261,6 +263,9 @@ func (s *supervisor) listen(folder string) {
 	}
 	o.lock.Lock()
 	o.known.Gates, o.known.Place = gates, place
+	if s.values.IsSet(settings.ReplicaPassword) {
+		o.known.Replication = &control.Replication{}
+	}
 	o.lock.Unlock()
 	o.approval(control.ApprovalNone)
 	if s.values.IsSet(settings.RestoreApproval) {

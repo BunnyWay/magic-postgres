@@ -52,3 +52,8 @@ func (s Space) High() bool { return s.Low() && s.Queue.Bytes >= s.floor()/4 }
 
 // urgent tells if there is no time for a slow upload.
 func (s Space) urgent() bool { return s.Free < s.floor()/2 }
+
+// ReleaseSlot tells when the replication slot holds enough WAL to put the volume at risk.
+func (s Space) ReleaseSlot(retained int64) bool {
+	return s.Low() && retained >= s.floor()/4
+}

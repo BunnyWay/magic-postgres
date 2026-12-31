@@ -159,6 +159,36 @@ func or[T ~string](v T, words map[T]string) string {
 	return notKnown
 }
 
+func replication(r *control.Replication, line func(name, format string, args ...any)) {
+	state, lag, confirmed, retained, limit := notKnown, notKnown, notKnown, notKnown, notKnown
+	if r.Connected != nil {
+		state = "not connected"
+		if *r.Connected {
+			state = "connected"
+		}
+	}
+	if r.Behind != nil {
+		lag = fmt.Sprintf("%d bytes", *r.Behind)
+		if *r.Behind == 0 && r.Connected != nil && *r.Connected {
+			lag = "current"
+		}
+	}
+	if !r.Confirmed.IsZero() {
+		confirmed = moment(r.Confirmed)
+	}
+	if r.Retained != nil {
+		retained = fmt.Sprintf("%d bytes", *r.Retained)
+	}
+	if r.Limit > 0 {
+		limit = fmt.Sprintf("%d bytes", r.Limit)
+	}
+	line("Replica", "%s", state)
+	line("Replica lag", "%s", lag)
+	line("Last confirmation", "%s", confirmed)
+	line("Retained WAL", "%s", retained)
+	line("WAL limit", "%s", limit)
+}
+
 // status shows only what the image can prove. A missing part is "not known", and
 // never looks like a good one.
 func (c console) status(s control.Status) {
@@ -175,6 +205,9 @@ func (c console) status(s control.Status) {
 	line("Postgres", "%s", known(s.Postgres))
 	if len(s.Extensions) > 0 {
 		line("Extensions", "%s", strings.Join(s.Extensions, ", "))
+	}
+	if s.Replication != nil {
+		replication(s.Replication, line)
 	}
 	risk := "AT RISK. Read the lines below, and the log."
 	if s.History == control.HistoryWrong {

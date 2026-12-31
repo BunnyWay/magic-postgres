@@ -27,6 +27,14 @@ If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
   The image limits the write-ahead log (WAL) that replication slots retain. Local Docker tests cover the login and the limit.
   Before a rollback to `19.0-v3`, remove `REPLICA_PASSWORD` and start `19.0-v4` once.
   Otherwise, the role can open an ordinary database session after rollback.
+- **Replica status on the primary.** With `REPLICA_PASSWORD`, `magic-postgres status` shows `Replica`, `Replica lag`, `Last confirmation`, `Retained WAL` and `WAL limit`.
+  Lag counts bytes since the last replay that the replica confirms. A connected replica with zero lag shows `current`.
+  The command shows `not known` for a missing value.
+  After 45 seconds without a new confirmation, the primary shows `not connected`.
+  PostgreSQL checks the slot limit at a checkpoint. The command shows the slot limit plus `max_wal_size`.
+  The primary drops the slot if it loses WAL at the limit (`MP506`) or uses too much space (`MP507`).
+  The primary sends a webhook event for each warning. The replica needs a new copy on an empty volume.
+  Local Docker tests cover these changes with a replication client.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
   After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
   If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.

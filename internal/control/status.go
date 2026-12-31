@@ -180,6 +180,44 @@ type Status struct {
 	// Approval is what this start did with the approval of an operator. It never
 	// tells that an instance ended.
 	Approval Approval `json:"approval"`
+	// Replication is absent without REPLICA_PASSWORD.
+	Replication *Replication `json:"replication,omitempty"`
+}
+
+// Replication is the last sample on a primary. A missing number differs from zero.
+type Replication struct {
+	Sampled   Moment `json:"sampled"`
+	Connected *bool  `json:"connected,omitempty"`
+	Confirmed Moment `json:"confirmed"`
+	Behind    *int64 `json:"behind,omitempty"`
+	Retained  *int64 `json:"retained,omitempty"`
+	Limit     int64  `json:"limit"`
+}
+
+func (s *Status) settleReplication() {
+	// The supervisor can still use the original sample.
+	r := *s.Replication
+	s.Replication = &r
+	if !s.past(r.Confirmed) || r.Confirmed.After(r.Sampled.Time) {
+		r.Confirmed = Moment{}
+	}
+	if s.Database != DatabaseRunning || !s.past(r.Sampled) || s.Taken.Sub(r.Sampled.Time) > 5*time.Second {
+		r.Connected, r.Behind, r.Retained = nil, nil, nil
+	}
+	if r.Connected != nil && *r.Connected {
+		if r.Confirmed.IsZero() {
+			r.Connected = nil
+		} else if s.Taken.Sub(r.Confirmed.Time) >= 45*time.Second {
+			// A sender can stay in the streaming state after a silent cut.
+			r.Connected = new(false)
+		}
+	}
+	if r.Confirmed.IsZero() || r.Behind != nil && *r.Behind < 0 {
+		r.Behind = nil
+	}
+	if r.Limit <= 0 || r.Retained != nil && (*r.Retained < 0 || *r.Retained > r.Limit) {
+		r.Retained = nil
+	}
 }
 
 // Gates are the parts that a version can have, but not use yet.
@@ -346,6 +384,9 @@ func (s *Status) settle() error {
 		return errStatus
 	}
 
+	if s.Replication != nil {
+		s.settleReplication()
+	}
 	if s.Backups == BackupsOff {
 		s.Place, s.Encryption, s.History = Place{}, EncryptionUnknown, HistoryUnknown
 		s.Storage, s.Last, s.Job = Storage{State: StorageUnverified}, Last{State: LastUnknown}, Job{State: JobUnknown}
