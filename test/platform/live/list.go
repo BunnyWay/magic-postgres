@@ -62,8 +62,8 @@ type Run struct {
 
 	Values []Value `json:"values,omitzero"`
 
-	// RegionIn has the paths in the evidence that name the region of the apps. The list names no
-	// region: each run must work in all regions of the setting platform.Regions.
+	// RegionIn names the paths for the region of the run. other_region means the next
+	// region in platform.Regions. zone_region means the region of the storage zone.
 	RegionIn []string `json:"region_in,omitzero"`
 }
 
@@ -81,7 +81,7 @@ type Value struct {
 func List() ([]*Run, error) { return load(files) }
 
 var (
-	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme", "region"}
+	places = []string{"image", "previous", "profile", "registry", "public_registry", "usd", "bin", "repo", "folder", "runs", "dir", "cli", "home", "common", "program", "start", "readme", "region", "second"}
 	place  = regexp.MustCompile(`\{([a-z_]+)(?::([a-z0-9/-]+))?\}`)
 )
 

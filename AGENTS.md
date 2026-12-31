@@ -44,6 +44,7 @@ Magic Postgres is a container image with one PostgreSQL database for bunny.net M
 | `test/platform/live` | The list of the live tests, and the command that starts the tools | `test/platform/live/list.go` |
 | `test/platform/quickstart` | Quick start from the text of the README, also from the own computer, the sidecar from the guide, and the default days of the backups | `test/platform/quickstart/README.md` |
 | `test/platform/reliability` | Restart, sidecar, outage of S3, missing volume, volume in a wrong folder, events, extensions, data moves, and soak | `test/platform/reliability/README.md` |
+| `test/platform/replica` | Read-only replica, copy time, external reads and address rules | `test/platform/replica/README.md` |
 | `test/platform/recoveryguard` | Guard of an empty volume. Its command `nativestart`: the same guard at the start by the platform, the restore by the image, the write load, and the deletion of old backups | `test/platform/recoveryguard/README.md`, and `test/platform/recoveryguard/NATIVE.md` for `nativestart` |
 | `test/platform/update` | Update and rollback, also after a crash and during an outage of S3 | `test/platform/update/README.md` |
 | `test/platform/rpo` | Crash, and the rows that it loses | `test/platform/rpo/README.md` |

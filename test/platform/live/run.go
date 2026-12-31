@@ -775,6 +775,7 @@ func (s *session) expand(command string, a *Attempt, dir string) (args []string,
 	option, value := "", ""
 	if a.Region != "" { // Without it, the commands stay the same.
 		option, value = " -region "+string(a.Region), " region="+string(a.Region)+" witness_region="+string(second(a.Region))
+		values["second"] = string(second(a.Region))
 	}
 	command = strings.NewReplacer(
 		"{region}", option,

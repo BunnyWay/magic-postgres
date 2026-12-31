@@ -17,7 +17,7 @@ In `certificate/production`, both computers logged in with TLS and a password un
 
 A new image needs its own runs.
 
-[`live/tests`](live/tests) is the list. Each test is one file, with its runs, gate, command, needs, usual time, and cost. **The tests check the logic, and not the speed.**
+[`live/tests`](live/tests) is the list. Each test is one file, with its runs, gate, command, needs, usual time, and cost. The tests check the logic and specific time limits.
 
 ```sh
 go build -o /tmp/live ./test/platform/live/cmd/live
@@ -63,10 +63,11 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
 
 **The command gives the regions of the setting to the runs in turn.** `plan` shows the region of each run, and the region of its zone. `-regions PL,ES` selects a part of the setting, and cannot add a region.
 
-- **One run has one region,** from its first deploy to its cleanup. A run that uses the evidence of a different run has its region.
+- **One run keeps its region** from its first deploy to its cleanup. See the exceptions below. A run that uses the evidence of a different run has its region.
 - **All regions have the same steps and the same pass criteria.** The evidence must name the region of the run.
 - **A new attempt starts only in a region of the setting.** All else is refused before the first cost.
 - **The second computer** of `tls/outside`, `tls/port-6432` and `certificate/production` is in the next region of the setting. With only one region, both are in the same one. The platform must show it there, or the run fails.
+- **`replica/address`** tests one replica in the region of the primary, then one in the next region. It needs two regions in the setting. See [Test a read-only replica](replica/README.md).
 - **`quick-start/readme` and `retention/default-days`** put the region of the run in the place of the region in the text. All else of the text stays the same.
 - **`retention/plain` and `retention/passphrase` have only a zone.** Their containers run on your computer. The region of the run selects the region of the zone.
 - **The root folder keeps the regions.** A later start needs no option. It refuses a different list: use a new root folder.

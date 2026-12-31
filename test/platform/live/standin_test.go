@@ -212,7 +212,7 @@ func tool(name string, args []string) int {
 	text := strings.NewReplacer("IMAGE", image, "PREVIOUS", previous, "REGISTRY", registry, "README_SUM", sum, "SIZE", strings.Replace(size, "GB", "000000000B", 1)).Replace(string(must(os.ReadFile(source))))
 	text = regexp.MustCompile(`\{(-[a-z-]+)\}`).ReplaceAllStringFunc(text, func(s string) string { return option(strings.Trim(s, "{}")) })
 	if region != "" {
-		text = named(key, text, region)
+		text = named(key, text, region, option("-other-region"))
 	}
 	put(filepath.Join(dir, "evidence", filepath.Base(source)), text)
 	return 0
@@ -220,15 +220,16 @@ func tool(name string, args []string) int {
 
 // named sets the region in the evidence, as a tool does if it gets one. Most recorded runs did not
 // select a region.
-func named(key, text, region string) string {
+func named(key, text, region, other string) string {
 	var doc any
 	must(0, json.Unmarshal([]byte(text), &doc))
 	runs := must(List())
 	run := runs[slices.IndexFunc(runs, func(r *Run) bool { return strings.ReplaceAll(r.Key, "/", "-") == key })]
+	value := region
 	var set func(doc any, path []string) any
 	set = func(doc any, path []string) any {
 		if len(path) == 0 {
-			return region
+			return value
 		}
 		if path[0] == "*" {
 			return []any{set(nil, path[1:]), set(nil, path[1:])}
@@ -241,6 +242,14 @@ func named(key, text, region string) string {
 		return fields
 	}
 	for _, path := range run.RegionIn {
+		value = region
+		if path == "other_region" {
+			value = other
+		}
+		if path == "zone_region" {
+			zone, _ := platform.Place(region).New()
+			value = string(zone)
+		}
 		doc = set(doc, strings.Split(path, "."))
 	}
 	return string(must(json.Marshal(doc)))
