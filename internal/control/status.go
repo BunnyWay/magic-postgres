@@ -184,6 +184,8 @@ type Status struct {
 	Approval Approval `json:"approval"`
 	// Replication is absent on a replica, and without REPLICA_PASSWORD.
 	Replication *Replication `json:"replication,omitempty"`
+	// Following is only on a replica.
+	Following *Following `json:"following,omitempty"`
 }
 
 // Replication is the last sample on a primary. A missing number differs from zero.
@@ -219,6 +221,37 @@ func (s *Status) settleReplication() {
 	}
 	if r.Limit <= 0 || r.Retained != nil && (*r.Retained < 0 || *r.Retained > r.Limit) {
 		r.Retained = nil
+	}
+}
+
+// Following is the last sample on a replica.
+type Following struct {
+	Sampled   Moment `json:"sampled"`
+	Connected *bool  `json:"connected,omitempty"`
+	// Behind counts bytes to the last position that the primary proved.
+	Behind *int64 `json:"behind,omitempty"`
+	// Replayed is when the primary made the last change that the replica has. It
+	// is no lag, because an idle primary makes no changes.
+	Replayed Moment `json:"replayed"`
+	// Outdated tells that the replica needs a new copy.
+	Outdated bool `json:"outdated"`
+}
+
+// followingLasts is longer than one question to a primary that does not answer.
+const followingLasts = 15 * time.Second
+
+func (s *Status) settleFollowing() {
+	// The supervisor can still use the original sample.
+	f := *s.Following
+	s.Following = &f
+	if s.Database != DatabaseRunning || !s.past(f.Sampled) || s.Taken.Sub(f.Sampled.Time) > followingLasts {
+		f.Connected, f.Behind, f.Replayed = nil, nil, Moment{}
+	}
+	if f.Outdated && f.Connected != nil {
+		f.Connected = new(false)
+	}
+	if f.Behind != nil && *f.Behind < 0 {
+		f.Behind = nil
 	}
 }
 
@@ -388,6 +421,9 @@ func (s *Status) settle() error {
 
 	if s.Replication != nil {
 		s.settleReplication()
+	}
+	if s.Following != nil {
+		s.settleFollowing()
 	}
 	if s.Backups == BackupsOff {
 		s.Place, s.Encryption, s.History = Place{}, EncryptionUnknown, HistoryUnknown

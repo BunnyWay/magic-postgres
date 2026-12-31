@@ -71,6 +71,11 @@ var signals = map[string]signal{
 	message.ReplicaReady.Code:  {"database_ready", control.DatabaseRunning},
 	message.ReplicaWaits.Code:  {"start_waits", ""},
 
+	message.ReplicaOffline.Code:       {"replica_disconnected", ""},
+	message.ReplicaAway.Code:          {"replica_disconnected", ""},
+	message.ReplicaOutdated.Code:      {"replica_outdated", ""},
+	message.ReplicaBehindSetting.Code: {"replica_setting", ""},
+
 	message.Restoring.Code:        {"restore_started", control.DatabaseRestoring},
 	message.Restored.Code:         {"restore_done", control.DatabaseStarting},
 	message.RestoreStopped.Code:   {"restore_stopped", ""},
@@ -86,6 +91,7 @@ var signals = map[string]signal{
 	message.PasswordNotSet.Code:    {"start_failed", ""},
 	message.ReplicaCopyFailed.Code: {"start_failed", ""},
 	message.ReplicaUser.Code:       {"start_failed", ""},
+	message.ReplicaSetting.Code:    {"start_failed", ""},
 
 	message.CertificateKept.Code: {"certificate_failed", ""},
 	message.OutsideClosed.Code:   {"outside_closed", ""},
@@ -270,6 +276,9 @@ func (s *supervisor) listen(folder string) {
 	o.known.Gates, o.known.Place, o.known.Replica = gates, place, s.replica
 	if !s.replica && s.values.IsSet(settings.ReplicaPassword) {
 		o.known.Replication = &control.Replication{}
+	}
+	if s.replica {
+		o.known.Following = &control.Following{}
 	}
 	o.lock.Unlock()
 	o.approval(control.ApprovalNone)

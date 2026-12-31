@@ -48,7 +48,7 @@ func (s *Service) Status(ctx context.Context) (control.Status, error) {
 		Taken: control.Moment{Time: time.Now()}, Database: known.Database, Postgres: known.Postgres, Replica: known.Replica,
 		Extensions: slices.Clone(known.Extensions), Owner: known.Owner, Certificate: known.Certificate,
 		Gates: known.Gates, Approval: known.Approval, Place: known.Place, Encryption: known.Encryption, History: known.History,
-		Backups: control.BackupsOff, Replication: known.Replication,
+		Backups: control.BackupsOff, Replication: known.Replication, Following: known.Following,
 	}
 	if s.config.Backups != nil {
 		fill(&all, s.config.Backups.Snapshot())

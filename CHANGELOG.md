@@ -44,7 +44,7 @@ If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
   Each later start refuses the volume with `MP511`. Create a new replica app with an empty volume.
   Users, passwords and databases come from the primary. If the primary has its own `POSTGRES_USER`, set the same value on the replica.
   `POSTGRES_PASSWORD` and `POSTGRES_DB` have no effect on a replica (`MP512`).
-  The image refuses `REPLICA_OF` with backups, a restore setting, or a volume with a different database. See `MP508` to `MP525` in the [log codes](docs/log-codes.md).
+  The image refuses `REPLICA_OF` with backups, a restore setting, or a volume with a different database. See `MP508` to `MP529` in the [log codes](docs/log-codes.md).
   A copy that ends without a clean stop, for example after a crash, leaves its folder. The next start then refuses the volume with `MP511`.
   The log gives the reason when the copy cannot start (`MP513`). After a correction, the replica tries again.
   A new copy cannot replace a connected replica (`MP514`). It can replace a disconnected one.
@@ -52,6 +52,15 @@ If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
   At startup, a replica refuses a different database (`MP525`), even with the same password.
   If the primary does not answer, the replica starts with its existing copy (`MP524`). Its data can be old.
   Failover is not a part of this release. Only local Docker tests cover replicas.
+- **Status and recovery of a replica.** On a replica, `magic-postgres status` shows `Primary`, `Replica lag` and `Last replayed change`.
+  `Replica lag` counts bytes to the last position that the primary reported. It is `not known` while the primary does not answer.
+  `Last replayed change` is no lag: on an idle primary it gets old, and the replica stays `current`.
+  After a network cut or a restart, the replica connects again and continues without a new copy.
+  If the replica has no connection for more than 1 minute, it shows `MP526` with the reason.
+  If the primary has no WAL for the replica, or came back from a backup, the replica shows `MP527`.
+  It then stays readable with old data, and never applies changes again. For a new copy, start a new replica app with an empty volume.
+  If the primary has a larger value of a setting such as `max_connections`, the replica names the setting (`MP528` or `MP529`).
+  `MP524` and `MP526` to `MP529` are also webhook events. Only local Docker tests cover these changes.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
   After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
   If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.

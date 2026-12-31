@@ -2,13 +2,16 @@ package replica
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/BunnyWay/magic-postgres/internal/server"
 )
@@ -102,6 +105,7 @@ func TestProve(t *testing.T) {
 		want   string
 	}{
 		"good":                  {nil, id, ""},
+		"outdated":              {map[string]string{"state.json": `{"format":1,"state":"outdated","system_id":"` + id + `"}`}, id, ""},
 		"after a crash":         {map[string]string{"data/cluster": "in archive recovery"}, id, ""},
 		"new copy":              {map[string]string{"data/cluster": "in production", "data/backup_label": "x"}, id, ""},
 		"ran as a primary":      {map[string]string{"data/cluster": "in production"}, id, "ran without its primary"},
@@ -162,5 +166,129 @@ func TestCopyKeepsAnOldFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestOutdate: the record stays on the volume with the identity of the primary.
+func TestOutdate(t *testing.T) {
+	pgdata := filepath.Join(t.TempDir(), "docker")
+	if err := Outdate(pgdata); err == nil {
+		t.Error("a volume without a replica gets a record")
+	}
+	if err := os.MkdirAll(Folder(pgdata), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (state{State: complete, SystemID: 7}).store(Folder(pgdata)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Outdate(pgdata); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := readState(Folder(pgdata)); err != nil || now.State != outdated || now.SystemID != 7 {
+		t.Errorf("%+v %v", now, err)
+	}
+}
+
+func TestForked(t *testing.T) {
+	data := t.TempDir()
+	if _, err := Forked(data, 1); err == nil {
+		t.Error("a volume without pg_wal has an answer")
+	}
+	if err := os.Mkdir(filepath.Join(data, "pg_wal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"0000000A.history", "0000000B0000000000000001", "0000000C.history.tmp"} {
+		if err := os.WriteFile(filepath.Join(data, "pg_wal", file), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for timeline, want := range map[int]bool{9: true, 10: false} {
+		if got, err := Forked(data, timeline); err != nil || got != want {
+			t.Errorf("timeline %d: %v %v", timeline, got, err)
+		}
+	}
+}
+
+func TestPosition(t *testing.T) {
+	if got, err := position("2/0300A118"); err != nil || got != 2<<32+0x0300A118 {
+		t.Errorf("%d %v", got, err)
+	}
+	for _, wrong := range []string{"", "2", "x/1", "2/"} {
+		if got, err := position(wrong); err == nil {
+			t.Errorf("%q gives %d", wrong, got)
+		}
+	}
+}
+
+// primary starts a server that accepts one login and one question, sends the
+// answers, and ends the connection. The end of the test proves the question.
+func primary(t *testing.T, answers ...pgproto3.BackendMessage) *pgconn.Config {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() {
+		c, err := listener.Accept()
+		if err != nil {
+			served <- err
+			return
+		}
+		defer c.Close()
+		b := pgproto3.NewBackend(c, c)
+		_, login := b.ReceiveStartupMessage()
+		b.Send(&pgproto3.AuthenticationOk{})
+		b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		sent := b.Flush()
+		_, question := b.Receive()
+		for _, answer := range answers {
+			b.Send(answer)
+		}
+		served <- errors.Join(login, sent, question, b.Flush())
+	}()
+	t.Cleanup(func() {
+		listener.Close()
+		if err := <-served; err != nil {
+			t.Errorf("no question arrives: %v", err)
+		}
+	})
+	config, err := pgconn.ParseConfig("sslmode=disable user=test host=127.0.0.1 port=" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config
+}
+
+// TestLostQuestion: the primary can end the connection at the first question. The
+// answer is an error, and no connection stays open.
+func TestLostQuestion(t *testing.T) {
+	if c, _, err := meet(t.Context(), primary(t)); err == nil || c != nil {
+		t.Errorf("a lost question gives the connection %v and the error %v", c, err)
+	}
+}
+
+// TestHas: only the error for a removed segment proves that the WAL is gone.
+func TestHas(t *testing.T) {
+	alive := &pgproto3.CopyData{Data: []byte("k")}
+	for name, c := range map[string]struct {
+		answer     pgproto3.BackendMessage
+		has, fails bool
+	}{
+		"WAL":     {&pgproto3.CopyData{Data: []byte("w")}, true, false},
+		"removed": {&pgproto3.ErrorResponse{Severity: "ERROR", Code: "58P01"}, false, false},
+		"refused": {&pgproto3.ErrorResponse{Severity: "FATAL", Code: "53300"}, false, true},
+		"end":     {alive, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			connection, err := pgconn.ConnectConfig(t.Context(), primary(t, &pgproto3.CopyBothResponse{}, alive, c.answer))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer connection.Close(t.Context())
+			if got, err := has(t.Context(), connection, 1, 5); got != c.has || (err != nil) != c.fails {
+				t.Errorf("%v %v", got, err)
+			}
+		})
 	}
 }

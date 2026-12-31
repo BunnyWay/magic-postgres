@@ -19,13 +19,15 @@ import (
 // image finds PG_VERSION there, and refuses the volume. It never opens the
 // database for writes.
 const (
-	suffix      = ".replica"
-	dataFolder  = "data"
-	guardFile   = "PG_VERSION"
-	stateFile   = "state.json"
-	formatNow   = 1
-	copying     = "copying"
-	complete    = "complete"
+	suffix     = ".replica"
+	dataFolder = "data"
+	guardFile  = "PG_VERSION"
+	stateFile  = "state.json"
+	formatNow  = 1
+	copying    = "copying"
+	complete   = "complete"
+	// outdated is a complete copy that can never continue from the primary.
+	outdated    = "outdated"
 	includeLine = "\n# Magic Postgres: this is a read-only replica.\ninclude '" + server.StandbyFile + "'\n"
 )
 
@@ -79,44 +81,68 @@ func readState(folder string) (s state, err error) {
 	return s, nil
 }
 
-// Prove returns the system identifier only if the volume has a complete
+// Copied is what the volume of a replica proves.
+type Copied struct {
+	// SystemID is the identity of the primary.
+	SystemID uint64
+	// Outdated tells that this copy can never continue from the primary.
+	Outdated bool
+}
+
+// Outdate records on the volume that the replica needs a new copy.
+func Outdate(pgdata string) error {
+	now, err := readState(Folder(pgdata))
+	if err != nil {
+		return err
+	}
+	now.State = outdated
+	return now.store(Folder(pgdata))
+}
+
+// Prove changes nothing. It returns no error only if the volume has a complete
 // copy of a primary that never ran without the standby state.
-func Prove(ctx context.Context, s *server.Server, pgdata, major string) (uint64, error) {
+func Prove(ctx context.Context, s *server.Server, pgdata, major string) (Copied, error) {
+	now, err := readState(Folder(pgdata))
+	if err == nil {
+		err = now.prove(ctx, s, pgdata, major)
+	} else {
+		err = fmt.Errorf("the state of the replica is not clear: %w", err)
+	}
+	return Copied{now.SystemID, now.State == outdated}, err
+}
+
+func (now state) prove(ctx context.Context, s *server.Server, pgdata, major string) error {
 	folder, data := Folder(pgdata), Data(pgdata)
-	now, err := readState(folder)
-	switch {
-	case err != nil:
-		return 0, fmt.Errorf("the state of the replica is not clear: %w", err)
-	case now.State != complete || now.SystemID == 0:
-		return 0, errors.New("the copy of the primary is not complete")
+	if now.State != complete && now.State != outdated || now.SystemID == 0 {
+		return errors.New("the copy of the primary is not complete")
 	}
 	for _, file := range []string{filepath.Join(folder, guardFile), filepath.Join(data, guardFile)} {
 		if content, err := os.ReadFile(file); err != nil {
-			return 0, err
+			return err
 		} else if version := strings.TrimSpace(string(content)); version != major {
-			return 0, fmt.Errorf("the replica has Postgres %q, and this image has %s", version, major)
+			return fmt.Errorf("the replica has Postgres %q, and this image has %s", version, major)
 		}
 	}
 	if err := server.CheckStandbySignal(filepath.Join(data, server.StandbySignal)); err != nil {
-		return 0, err
+		return err
 	}
 	id, err := s.Identity(ctx, data)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if id.SystemID != now.SystemID {
-		return 0, errors.New("the database is not the copy that the image made")
+		return errors.New("the database is not the copy that the image made")
 	}
 	// A new copy has the state of the running primary, until its first start
 	// reads the label of the copy.
 	label, err := exists(filepath.Join(data, "backup_label"))
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if !slices.Contains([]string{"in archive recovery", "shut down in recovery"}, id.State) && !(label && id.State == "in production") {
-		return 0, fmt.Errorf("the database ran without its primary: its state is %q", id.State)
+		return fmt.Errorf("the database ran without its primary: its state is %q", id.State)
 	}
-	return now.SystemID, nil
+	return nil
 }
 
 func exists(path string) (bool, error) {

@@ -198,14 +198,22 @@ type Identity struct {
 
 // Identity reads the identity of a database folder, and changes nothing.
 func (s *Server) Identity(ctx context.Context, data string) (id Identity, err error) {
+	out, err := s.controlData(ctx, data)
+	if err != nil {
+		return id, err
+	}
+	return identity(out)
+}
+
+func (s *Server) controlData(ctx context.Context, data string) (string, error) {
 	// As root, because the volume can still belong to a different user.
 	cmd := exec.CommandContext(ctx, "pg_controldata", "-D", data)
 	cmd.Env, cmd.Dir = append(slices.Clone(s.Environ), "LC_ALL=C"), "/"
 	out, err := cmd.Output()
 	if err != nil {
-		return id, fmt.Errorf("pg_controldata: %w", err)
+		return "", fmt.Errorf("pg_controldata: %w", err)
 	}
-	return identity(string(out))
+	return string(out), nil
 }
 
 // identity reads the answer of pg_controldata. A warning there means that the
@@ -470,11 +478,11 @@ func (s *Server) Check(ctx context.Context, data string) error {
 		return err
 	}
 	var err error
-	if s.Port, err = s.value(ctx, data, "port"); err != nil {
+	if s.Port, err = s.Value(ctx, data, "port"); err != nil {
 		return err
 	}
 	if s.Backups || s.SlotLimitMB > 0 {
-		level, err := s.value(ctx, data, "wal_level")
+		level, err := s.Value(ctx, data, "wal_level")
 		if err != nil {
 			return err
 		}
@@ -485,7 +493,7 @@ func (s *Server) Check(ctx context.Context, data string) error {
 			return errors.New("wal_level is minimal, but backups need replica or logical")
 		}
 	}
-	theirs, err := s.value(ctx, data, "shared_preload_libraries")
+	theirs, err := s.Value(ctx, data, "shared_preload_libraries")
 	if err != nil {
 		return err
 	}
@@ -499,8 +507,8 @@ func (s *Server) Check(ctx context.Context, data string) error {
 	return nil
 }
 
-// value reads one option from the configuration.
-func (s *Server) value(ctx context.Context, data, option string) (string, error) {
+// Value reads one option from the configuration. Call it after Check.
+func (s *Server) Value(ctx context.Context, data, option string) (string, error) {
 	// As root, because the volume can still belong to a different user.
 	// Postgres permits this if "-C" is the first option.
 	cmd := exec.CommandContext(ctx, "postgres", append([]string{"-C", option}, s.options(data)...)...)

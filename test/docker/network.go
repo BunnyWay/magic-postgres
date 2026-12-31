@@ -74,3 +74,10 @@ func (c *Container) Put(path, content, owner string) {
 	must(c.t, strings.NewReader(content), "exec", "-i", c.ID, "sh", "-ec",
 		`umask 077; cat > "$1.new"; chown "$2" "$1.new"; mv "$1.new" "$1"`, "sh", path, owner)
 }
+
+// Leave cuts the network of a running container without a message to the other
+// side. Join with the same number ends the cut.
+func (n *Network) Leave(c *Container) {
+	n.t.Helper()
+	must(n.t, nil, "network", "disconnect", n.name, c.ID)
+}

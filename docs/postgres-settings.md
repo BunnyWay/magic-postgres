@@ -74,6 +74,7 @@ To see a value in effect, run `show work_mem;`.
 | `recovery_target_action` | `pause` | `promote` | After a restore with `RESTORE_TO` | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
 
 On a read-only replica, these settings have the upstream value too, and your value has no effect: `hot_standby`, `archive_mode`, `restore_command`, `archive_cleanup_command`, `recovery_end_command`, `recovery_target` and its variants for the time, name, LSN and transaction, and `recovery_target_timeline`.
+A replica that needs a new copy (`MP527`) starts without a primary: `primary_conninfo` and `primary_slot_name` are empty, and `recovery_target_timeline` is `current`.
 
 Three more settings have the upstream value, but your value has no effect:
 

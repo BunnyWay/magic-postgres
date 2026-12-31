@@ -170,7 +170,16 @@ func TestReplicaIdentity(t *testing.T) {
 	right.of(p)
 	attached(t, p)
 	right.Stop()
-	refusedUnchanged(t, Options{Volume: volume, Env: env}, "REFUSED MP525", "different database", `"event":"start_refused","code":"MP525"`)
+	image, _ := build(t)
+	// A copy that can never continue still belongs to its own primary.
+	for _, script := range []string{
+		"true",
+		"touch data/pg_wal/00000002.history",
+		"rm data/pg_wal/00000002.history; sed -i s/complete/outdated/ state.json; grep -q outdated state.json",
+	} {
+		docker.Shell(t, image, volume, Root, "cd 19/docker.replica; "+script)
+		refusedUnchanged(t, Options{Volume: volume, Env: env}, "REFUSED MP525", "different database", `"event":"start_refused","code":"MP525"`)
+	}
 	if p.Query("select count(*) from pg_replication_slots where slot_name = '"+replicaRole+"'") != "1" {
 		t.Error("the identity check removes the slot of the other primary")
 	}

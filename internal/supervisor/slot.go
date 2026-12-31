@@ -23,22 +23,27 @@ type primaryWatch struct {
 	warned           bool
 }
 
-func (w *primaryWatch) check(ctx context.Context, space backup.Space) {
-	// A slow query must not block protection of the archive queue.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	admin := w.admin
+// sample connects an administrator for one look, and keeps the look out of the log.
+func (s *supervisor) sample(ctx context.Context, r *server.Running) (*pgx.Conn, error) {
+	admin := s.admin
 	if admin == "" {
-		admin = w.values.Get(settings.User)
+		admin = s.values.Get(settings.User)
 	}
-	config, err := w.running.Config(admin)
+	config, err := r.Config(admin)
 	if err != nil {
-		return
+		return nil, err
 	}
 	config.RuntimeParams["default_transaction_read_only"] = "off"
 	config.RuntimeParams["log_statement"] = "none"
 	config.RuntimeParams["log_min_duration_statement"] = "-1"
-	c, err := pgx.ConnectConfig(ctx, config)
+	return pgx.ConnectConfig(ctx, config)
+}
+
+func (w *primaryWatch) check(ctx context.Context, space backup.Space) {
+	// A slow query must not block protection of the archive queue.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	c, err := w.sample(ctx, w.running)
 	if err != nil {
 		return
 	}

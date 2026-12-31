@@ -49,3 +49,26 @@ func TestStandbyOptions(t *testing.T) {
 		t.Error("the private server changed the normal one")
 	}
 }
+
+// TestFollowed has a part of a real answer of pg_controldata.
+func TestFollowed(t *testing.T) {
+	const answer = `Database cluster state:               in archive recovery
+Latest checkpoint's TimeLineID:       2
+Min recovery ending loc's timeline:   3
+max_connections setting:              200
+max_worker_processes setting:         8
+max_wal_senders setting:              10
+max_prepared_xacts setting:           0
+max_locks_per_xact setting:           128
+`
+	f, err := followed(answer)
+	want := []Setting{{"max_connections", 200}, {"max_worker_processes", 8}, {"max_wal_senders", 10}, {"max_prepared_transactions", 0}, {"max_locks_per_transaction", 128}}
+	if err != nil || f.Timeline != 3 || !slices.Equal(f.Settings, want) {
+		t.Errorf("%+v %v", f, err)
+	}
+	for _, missing := range []string{"max_locks_per_xact", "TimeLineID:       2\nMin recovery ending loc's timeline"} {
+		if f, err := followed(strings.Replace(answer, missing, "other", 1)); err == nil {
+			t.Errorf("without %q: %+v", missing, f)
+		}
+	}
+}

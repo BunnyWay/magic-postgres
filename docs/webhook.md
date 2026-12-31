@@ -52,7 +52,7 @@ Each call is a `POST` with JSON:
 | Event | Code | Meaning |
 |---|---|---|
 | `start_refused` | Each `REFUSED` code, including `MP501`, `MP502`, `MP508` to `MP511`, `MP514`, and `MP525` | The database does not start. The existing data did not change. |
-| `start_failed` | `MP211`, `MP214`, `MP310`, `MP518`, `MP521`, `MP602` | The database does not start. |
+| `start_failed` | `MP211`, `MP214`, `MP310`, `MP518`, `MP521`, `MP529`, `MP602` | The database does not start. |
 | `start_waits` | `MP305`, `MP513` | S3 does not answer, or a replica has no connection to its primary. The database does not start yet. |
 | `database_ready` | `MP201`, `MP520` | The database or the read-only replica runs. The webhook gets it only after `start_waits`. |
 | `database_stopped` | `MP212` | Postgres stopped unexpectedly. |
@@ -65,6 +65,9 @@ Each call is a `POST` with JSON:
 | `replica_wal_limit` | `MP506` | The replication slot loses WAL at the limit. The replica needs a new copy. |
 | `replica_low_space` | `MP507` | The primary drops the replication slot to free space. The replica needs a new copy. |
 | `replica_stopped` | `MP522` | The image cannot confirm standby mode and stops PostgreSQL on the replica. You lose any rows that clients write after promotion. Create a new replica app with an empty volume. |
+| `replica_disconnected` | `MP524`, `MP526` | The replica starts without its primary, or has no connection for more than 1 minute. It gives old data. |
+| `replica_outdated` | `MP527` | The replica cannot continue from the primary. It needs a new copy. |
+| `replica_setting` | `MP528` | A PostgreSQL setting of the replica is smaller than on the primary. The replica applies no more changes. |
 | `volume_almost_full` | `MP316` | The volume is almost full. |
 | `backups_kept`, `deletion_wrong` | `MP318`, `MP319` | Old backups stay, or S3 is not as expected after a deletion. See [Old backups](backups.md#old-backups). |
 | `certificate_failed` | `MP607`, `MP612` | Your new certificate is wrong, or the image could not get and load an automatic one. The old one stays in use. |
