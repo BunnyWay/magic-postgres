@@ -234,7 +234,7 @@ func account(t *testing.T) (driver, *standin.Account) {
 		}
 		data, err := os.ReadFile(cert)
 		if err != nil || string(data) != "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n" ||
-			!strings.Contains(dsn, " user=reader dbname=postgres sslmode=verify-ca sslrootcert=server.crt ") {
+			!strings.Contains(dsn, " user=reader dbname=postgres sslmode=verify-ca sslrootcert=/tmp/server.crt ") {
 			t.Error("the reader needs the database and certificate of the replica")
 		}
 		up()
@@ -293,11 +293,14 @@ func TestChangedGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, x := range []struct{ old, change string }{
-		{"sslmode=verify-ca sslrootcert=server.crt", "sslmode=require"},
+		{"sslmode=verify-ca sslrootcert=$HOME/server.crt", "sslmode=require"},
 		{`"REPLICA_OF": "PRIMARY_ADDRESS"`, `"REPLICA_OF": "other"`},
 		{"env set ALLOWED_IPS", "env remove ALLOWED_IPS"},
 	} {
 		changed := strings.Replace(string(data), x.old, x.change, 1)
+		if changed == string(data) {
+			t.Fatalf("the guide does not contain %q", x.old)
+		}
 		if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
 			t.Fatal(err)
 		}

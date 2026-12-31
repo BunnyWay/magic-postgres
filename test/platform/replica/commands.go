@@ -45,7 +45,7 @@ var commands = [...]string{
 	allow:     "bunny apps env set ALLOWED_IPS * --container db",
 	status:    "bunny apps console --container db -- magic-postgres status",
 	backup:    "bunny apps console --container db -- magic-postgres backup now",
-	reader:    `psql "host=REPLICA_ADDRESS user=reader dbname=DATABASE sslmode=verify-ca sslrootcert=server.crt"`,
+	reader:    `psql "host=REPLICA_ADDRESS user=reader dbname=DATABASE sslmode=verify-ca sslrootcert=$HOME/server.crt"`,
 	restart:   "bunny apps restart",
 	cut:       "bunny apps endpoints remove * --force",
 	join:      "bunny apps endpoints add --container db --type anycast --public-port 5432 --container-port 5432 --no-ssl",
@@ -220,10 +220,12 @@ func (a *app) certificate(ctx context.Context) (string, error) {
 	return path, os.WriteFile(path, pem.EncodeToMemory(block), 0o600)
 }
 
+const clientCert = "/tmp/server.crt"
+
 // The computer that starts the test is outside both apps. Only the password prompt gets the secret.
 func (d driver) external(ctx context.Context, host, secret, query, cert string) (string, error) {
 	dsn := strings.TrimSuffix(strings.TrimPrefix(commands[reader], `psql "`), `"`)
-	dsn = strings.NewReplacer("REPLICA_ADDRESS", host, "DATABASE", readerDB).Replace(dsn)
+	dsn = strings.NewReplacer("REPLICA_ADDRESS", host, "DATABASE", readerDB, "$HOME/server.crt", clientCert).Replace(dsn)
 	replication := query == "IDENTIFY_SYSTEM"
 	if replication {
 		dsn = "host=" + host + " user=magic_postgres_replica replication=true sslmode=require"
@@ -250,7 +252,7 @@ func psql(ctx context.Context, dsn, secret, query, cert string) base.Reply {
 	defer cancel()
 	args := []string{"run", "--rm", "-i"}
 	if cert != "" {
-		args = append(args, "-w", "/tmp", "--mount", "type=bind,src="+cert+",dst=/tmp/server.crt,readonly")
+		args = append(args, "--mount", "type=bind,src="+cert+",dst="+clientCert+",readonly")
 	}
 	cmd := exec.CommandContext(ctx, "docker", append(args, "postgres:19-trixie", "psql", "-XAtW", dsn, "-c", query)...)
 	cmd.Stdin = strings.NewReader(secret + "\n")
