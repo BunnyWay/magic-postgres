@@ -90,10 +90,10 @@ The page leaves out values that PostgreSQL only calculates and nobody can set, f
 - **With `REPLICA_PASSWORD`:** a replication slot keeps WAL for a client that reads changes.
   The limit applies to all slots, even without external access. PostgreSQL checks the limit at checkpoints.
   The image uses half the free space that it protects on the volume.
-  For volumes of 1, 10 and 100 GB, the limits are 128 MB, 512 MB and 2 GB.
+  For file systems of 1, 10 and 100 GB, the limits are 128 MB, 512 MB and 2 GB. [A volume has slightly less](#the-size-of-the-volume).
   The image saves the limit with `ALTER SYSTEM` for rollback. With `wal_level=minimal`, the image refuses to start with `MP213`.
 - **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
-- **On a read-only replica:** `REPLICA_OF` has a value. The replica also has the settings from the files on the volume of the primary, for example those of `ALTER SYSTEM` at the time of the copy. A later change on the primary does not reach these files.
+- **On a [read-only replica](read-only-replica.md):** `REPLICA_OF` has a value. The replica also has the settings from the files on the volume of the primary, for example those of `ALTER SYSTEM` at the time of the copy. A later change on the primary does not reach these files.
 - **Except on a read-only replica:** `REPLICA_OF` has no value. A replica runs no jobs, so `POSTGRES_DB` has no effect there.
 - **In a copy:** in a database that came from `RESTORE_FROM`.
 - **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.
@@ -104,7 +104,8 @@ During a start or a restore, the image runs PostgreSQL for a short time with oth
 
 ## The size of the volume
 
-Only `max_wal_size` and `min_wal_size` depend on it, and only at the creation. A larger volume later does not change them.
+`max_wal_size` and `min_wal_size` depend on it only at the creation. A larger volume later does not change them.
+With `REPLICA_PASSWORD`, `max_slot_wal_keep_size` depends on it at each start.
 
 - The image reads the size of the file system. This is less than the size that you order: a volume of 1 GB on Magic Containers had 0.9 GB. So a volume of exactly 4 GB can be too small for the rows with "volume of 4 to 100 GB".
 - Without a volume, or above 100 GB, the rows with "other volume" apply.

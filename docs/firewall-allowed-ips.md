@@ -18,6 +18,7 @@ The default is `0.0.0.0/0`. An empty value also selects the default.
 
 With `REPLICA_PASSWORD`, the list also restricts the physical replication login.
 PostgreSQL permits this login only over TLS from an address in the list.
+For a custom list, [add the address of the replica](read-only-replica.md#permit-the-address-of-the-replica). A replica has its own `ALLOWED_IPS` for its readers.
 The role `magic_postgres_replica` cannot open an ordinary database session.
 
 ## Restrict the access

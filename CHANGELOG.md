@@ -75,6 +75,7 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   The primary sends a webhook event for each warning. The replica needs a new copy on an empty volume.
   Local Docker tests cover these changes with a replication client.
 - **Read-only replica from an empty volume.** With `REPLICA_OF` and `REPLICA_PASSWORD`, an app copies the database of a primary and follows it.
+  See [Add a read-only replica](docs/read-only-replica.md) for the steps and limits. No test covers a primary with tablespaces.
   `REPLICA_OF` is the address of the primary, with an optional port. The connection needs TLS and proves the primary with the password.
   A replica accepts reads. Writes fail while PostgreSQL is in standby mode. A replica runs no `pg_cron` job and makes no backup.
   **Give readers a user without administrator rights.** An administrator can end standby mode with `pg_promote()`.

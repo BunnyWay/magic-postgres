@@ -334,7 +334,7 @@ Check the [environment variables](../README.md#settings) for the image before yo
 |---|---|
 | At each start | Applies `POSTGRES_CONFIG`. If the app is not a replica, it sets the administrator password from `POSTGRES_PASSWORD`. If you omit the password, the current password stays. |
 | At each start of a primary with `REPLICA_PASSWORD` | Sets the [WAL limit](postgres-settings.md#when-a-row-applies). With [external access](firewall-allowed-ips.md#who-can-connect), it sets the replication password. This password gives read access to all data. |
-| When it starts with `REPLICA_OF` and an empty volume | Copies the primary and runs as a read-only replica. `REPLICA_PASSWORD` must be the same as on the primary. `POSTGRES_USER` must name its administrator. |
+| When it starts with `REPLICA_OF` and an empty volume | Copies the primary and runs as a [read-only replica](read-only-replica.md). `REPLICA_PASSWORD` must be the same as on the primary. `POSTGRES_USER` must name its administrator. |
 | At each start of a replica | Connects to the address in `REPLICA_OF`. `POSTGRES_PASSWORD` and `POSTGRES_DB` have no effect. Give clients a user without administrator rights, because an administrator can end the standby mode with `pg_promote()` and then write. With backups on, a restore setting, or a volume with a different database, the image refuses to start. |
 | At the first start after you remove `REPLICA_PASSWORD` | Removes the replication role and physical slot of the image. Resets the saved WAL limit. |
 | When it creates a database on an empty volume | Uses `POSTGRES_USER`, `POSTGRES_DB`, and [`SORT_ORDER`](sort-order.md#a-new-database). Create a [separate user for your app](extensions.md#a-user-for-your-app). |
