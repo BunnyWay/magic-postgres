@@ -142,6 +142,8 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 
 ## Replication
 
+See [Add a read-only replica](read-only-replica.md) for the setup, the status and the limits.
+
 | Code | Level | Meaning | What to do |
 |---|---|---|---|
 | `MP501` | REFUSED | `REPLICA_PASSWORD` has fewer than 16 characters. | Use a separate random password of at least 16 characters for each primary. |
@@ -188,6 +190,7 @@ With `MP513`, `MP524` or `MP526`, read the reason in the log.
 | The primary has no TLS. | Check the public port and the certificate on the primary. |
 | The server does not prove that it is the primary. | Check `REPLICA_OF`. Channel binding connects the password check to the TLS certificate. Check the primary log for `MP504`. |
 | The primary in `REPLICA_OF` is a different database. | Check `REPLICA_OF`. |
+| The primary answers with a PostgreSQL error code. | Find it in the [list of error codes](https://www.postgresql.org/docs/19/errcodes-appendix.html). |
 | The primary answers, but sends no changes. | Another replica can use the slot. See `MP523`. |
 | The primary still has the connection of a replica. | Wait. If the connection stays for more than 90 seconds, the image refuses the start with `MP514`. |
 

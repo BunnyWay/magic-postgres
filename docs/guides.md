@@ -5,6 +5,7 @@
 - [Choose a standalone database or a sidecar](standalone-or-sidecar.md)
 - [Deploy on Magic Containers](magic-containers.md)
 - [Restrict client IP addresses](firewall-allowed-ips.md)
+- [Add a read-only replica](read-only-replica.md)
 - [Set up and verify TLS certificates](lets-encrypt-certificates.md)
 
 ## Back up and restore

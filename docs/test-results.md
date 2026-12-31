@@ -67,7 +67,7 @@ A separate test checks scheduled jobs in a copy.
 | [Backup location](backups.md#the-backup-location-is-not-clear-mp307) | In ES, the image refused to start on an empty volume with an incomplete backup (`MP307`). All eight storage entries stayed unchanged. | A simulated S3 service also returned empty folders after deletion. The platform test used an incomplete backup instead. |
 | [Backup encryption](backups.md#encryption) | In ES, recovery worked with a passphrase and with a missing secret (`MP324`, no encryption). After an update from `19.0-v2` with a secret name, encryption continued (`MP325`). Recovery restored all 1,000 rows. | Only local S3 tests restored all three passphrase configurations after update. They also changed the passphrase and `BACKUP_NAME` together. |
 | Updates and rollback | Update and rollback preserved the volume. Both interrupted the first full backup in separate tests. In each case, pgBackRest resumed it under its original label. The next incremental backup used it as its base. | Docker tests slow the S3 upload. After an update or rollback, pgBackRest 2.60.2 resumes the first full backup. Both tests select a recovery point before the first incremental backup. With approval, the image restores all confirmed rows to an empty volume. |
-| [Webhook alerts](webhook.md) | All 23 events arrived, including `backups_kept` and `deletion_wrong` with their reasons. | Local tests check individual `facts` fields. The platform tests did not compare every field. |
+| [Webhook alerts](webhook.md) | All 23 events of `19.0-v3.rc1` arrived, including `backups_kept` and `deletion_wrong` with their reasons. | Local tests check individual `facts` fields. The platform tests did not compare every field. Only local tests cover the events of a replica. |
 | [Volume location](magic-containers.md#the-volume) | At `/data`, the image refused an empty volume in ES and a database in PL (`MP207`). With unrelated files in ES, it warned (`MP206`) and started. | Local tests used recorded mount data. Neither test changed the mount point in the dashboard. |
 
 ## Design choices
@@ -116,7 +116,7 @@ A separate test checks scheduled jobs in a copy.
 
 | Condition | Action |
 |---|---|
-| Read replicas and failover | This release does not manage replicas or provide manual or automatic failover. [Run one instance per app](standalone-or-sidecar.md). |
+| Read replicas and failover | The image can run one [read-only replica](read-only-replica.md) for each primary, in a second app. Local Docker tests cover the copy, a stop during the copy, refused volumes, refused connections, network cuts, restarts and the WAL limit. They also cover promotion, a restored primary and the rollback to `19.0-v3`. **Replicas of this image have no result on Magic Containers.** No test covers a primary with tablespaces, so avoid them. This release has no manual or automatic failover. [Run one instance per app](standalone-or-sidecar.md). |
 | Volume from another PostgreSQL major version ([`MP203`](log-codes.md)) | The image refuses to start and leaves the volume unchanged. Use the original image. To change major versions, stop writes, export with `pg_dump`, and import into a new database. |
 | Rollback after an approved restore | Check [which images can open the volume](magic-containers.md#the-image). |
 | Text indexes do not match the collations of a new operating system (`MP220`) | [Move the data](sort-order.md#move-the-data-mp220) with `pg_dump`. |

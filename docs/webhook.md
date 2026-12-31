@@ -1,7 +1,8 @@
 # Webhook alerts
 
 Configure an HTTPS endpoint to receive backup, recovery, and TLS certificate events.
-[Magic Containers tests](test-results.md#platform-and-local-tests-by-feature) verified delivery of all 23 events, including `backups_kept` and `deletion_wrong`.
+[Magic Containers tests](test-results.md#platform-and-local-tests-by-feature) verified delivery of all 23 events of `19.0-v3.rc1`, including `backups_kept` and `deletion_wrong`.
+Only local Docker tests cover the events of a [read-only replica](read-only-replica.md), for example those that start with `replica_`.
 
 ## Set it up
 

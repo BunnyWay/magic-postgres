@@ -44,8 +44,8 @@ Each part has one responsibility:
 | `internal/supervisor` | Starts and stops the other parts in order |
 | `internal/settings` | All settings, and their checks |
 | `internal/message` | All texts for the customer |
-| `internal/start` | Selects start, create, restore, or refuse. Locks the volume. The only part that creates a new database. |
-| `internal/replica` | Manages the replication role, the physical slot and its WAL limit on the primary |
+| `internal/start` | Selects start, create, restore, copy a primary, follow a primary, or refuse. Locks the volume. The only part that creates a new database. |
+| `internal/replica` | On the primary: manages the replication role, the physical slot and its WAL limit. On the replica: makes the copy of the primary, proves it before each start, and deletes only its own incomplete copy. Reads the replication state on both. |
 | `internal/restore` | Brings a database back to an empty volume: the approval, the plan, the replay, and the proof of the result |
 | `internal/collation` | Finds text indexes that can have the wrong order. It changes nothing. |
 | `internal/server` | Runs the Postgres programs, and has their options. Only the replay of `internal/restore` starts Postgres on its own. |
