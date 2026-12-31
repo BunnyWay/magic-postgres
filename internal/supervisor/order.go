@@ -78,6 +78,10 @@ func (s *supervisor) evidence(ctx context.Context, private *server.Server) (data
 	if err != nil {
 		return nil, err
 	}
+	if !is && s.replica {
+		// The single-user mode writes, so a replica never uses it.
+		return nil, &problem{message.ReplicaUser, []string{"The user is " + s.values.Get(settings.User) + "."}}
+	}
 	if !is {
 		admin, err := private.Alone(ctx, s.data, "template1", administrators)
 		if err != nil {
@@ -93,6 +97,10 @@ func (s *supervisor) evidence(ctx context.Context, private *server.Server) (data
 	for i := range databases {
 		d := &databases[i]
 		if !d.Closed || d.Pristine {
+			continue
+		}
+		if s.replica {
+			d.Problem = "a replica cannot look into a database that accepts no connections"
 			continue
 		}
 		limited, cancel := context.WithTimeout(ctx, orderTime)

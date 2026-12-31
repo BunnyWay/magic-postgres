@@ -9,6 +9,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/internal/access"
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/internal/replica"
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
 	"github.com/BunnyWay/magic-postgres/internal/tlsconfig"
@@ -47,11 +48,25 @@ type outside struct {
 }
 
 func (s *supervisor) rules() string {
-	if !s.server.TLS.Public {
-		return access.Pod
-	}
 	o := &s.outside
-	return access.Outside(o.who, o.role, o.role != "" && canBind(o.manager.State()))
+	if !s.server.TLS.Public {
+		return s.guarded(access.Pod)
+	}
+	return s.permit(o.who, o.role != "" && canBind(o.manager.State()))
+}
+
+// permit are the rules while Postgres listens on all addresses.
+func (s *supervisor) permit(who tlsconfig.Outside, replicate bool) string {
+	return s.guarded(access.Outside(who, s.outside.role, replicate))
+}
+
+// guarded keeps the replication role out of a replica. The role comes from the
+// primary, together with its password.
+func (s *supervisor) guarded(rules string) string {
+	if s.replica {
+		return access.Without(replica.Name, rules)
+	}
+	return rules
 }
 
 func reason(err error) string { return "The reason: " + err.Error() + "." }
@@ -131,7 +146,7 @@ func sum(certificate, key string) [sha256.Size]byte {
 // volume, but never in a backup.
 func (s *supervisor) certificate(c tlsconfig.Config) (tlsconfig.State, error) {
 	var err error
-	c.Store, err = tlsconfig.OpenFolder(s.data+".tls", s.data, tlsconfig.NoGroup)
+	c.Store, err = tlsconfig.OpenFolder(s.home()+".tls", s.data, tlsconfig.NoGroup)
 	if err != nil {
 		return tlsconfig.State{}, err
 	}
@@ -283,7 +298,7 @@ func (s *supervisor) renew(ctx context.Context, r *server.Running) {
 	bind := o.role != "" && canBind(state)
 	if changed && o.open && o.role != "" && !bind {
 		// Reload the rules together with the certificate.
-		if err := s.server.Rules(r, access.Outside(o.who, o.role, false)); err != nil {
+		if err := s.server.Rules(r, s.permit(o.who, false)); err != nil {
 			warn(message.OutsideClosed, err)
 			return
 		}
@@ -320,7 +335,7 @@ func (s *supervisor) renew(ctx context.Context, r *server.Running) {
 	if !o.open || bind {
 		who, err := state.Open(o.networks)
 		if err == nil {
-			err = s.server.Rules(r, access.Outside(who, o.role, bind))
+			err = s.server.Rules(r, s.permit(who, bind))
 		}
 		if err != nil {
 			warn(message.OutsideClosed, err)
@@ -333,7 +348,7 @@ func (s *supervisor) renew(ctx context.Context, r *server.Running) {
 
 // shut ends the access from outside. If this fails, the next look tries again.
 func (s *supervisor) shut(r *server.Running) {
-	if s.outside.open && s.server.Rules(r, access.Outside(tlsconfig.InternalOnly(), s.outside.role, false)) == nil {
+	if s.outside.open && s.server.Rules(r, s.permit(tlsconfig.InternalOnly(), false)) == nil {
 		s.outside.who, s.outside.open = tlsconfig.InternalOnly(), false
 	}
 }

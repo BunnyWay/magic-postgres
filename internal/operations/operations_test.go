@@ -154,6 +154,17 @@ func TestOff(t *testing.T) {
 	}
 }
 
+// TestReplica never asks for a backup, also if there is a schedule.
+func TestReplica(t *testing.T) {
+	s := New(Config{Replica: true, Backups: &backup.Desk{}, Base: func(context.Context) control.Status { return control.Status{Replica: true} }})
+	if a, err := answer(t, s, control.CommandBackup); err != nil || a.Backup != control.BackupReplica {
+		t.Errorf("%+v, %v", a, err)
+	}
+	if a, err := answer(t, New(Config{Base: s.config.Base}), control.CommandStatus); err != nil || !a.Status.Replica {
+		t.Errorf("%+v, %v", a, err)
+	}
+}
+
 func TestStatusIsACopy(t *testing.T) {
 	shared := []string{"vector 0.8.1"}
 	s := New(Config{Base: func(context.Context) control.Status {

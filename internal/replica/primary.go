@@ -1,4 +1,5 @@
-// Package replica manages physical replication on the primary.
+// Package replica manages physical replication: the login and the slot on the
+// primary, and the copy on the volume of a replica.
 package replica
 
 import (

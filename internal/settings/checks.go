@@ -61,6 +61,30 @@ func replicaPassword(v string) string {
 	return ""
 }
 
+// These problems have their own messages too.
+const (
+	ReplicaBackups    = ReplicaOf + " needs backups off."
+	ReplicaNoPassword = ReplicaOf + " needs " + ReplicaPassword + "."
+)
+
+// FromPrimary are the settings without an effect on a replica, because the
+// primary has these values.
+var FromPrimary = []string{Password, Database}
+
+// ReplicaRestore is the problem of a replica with a setting for a restore.
+func ReplicaRestore(name string) string {
+	return ReplicaOf + " and " + name + " must not be set together."
+}
+
+// primary has no IPv6 address, because ALLOWED_IPS of the primary has none.
+func primary(v string) string {
+	host, port, found := strings.Cut(v, ":")
+	if n, err := strconv.ParseUint(port, 10, 16); found && (err != nil || n == 0) || !hostPattern.MatchString(host) {
+		return "must be a host name or an IPv4 address, with an optional port, for example `203.0.113.7:5432`"
+	}
+	return ""
+}
+
 func identifier(v string) string {
 	if len(v) > 63 {
 		return "must have 63 bytes or less"

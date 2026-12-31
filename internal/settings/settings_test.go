@@ -97,6 +97,8 @@ func TestValues(t *testing.T) {
 		RestoreApproval: {"app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
 		S3Endpoint:      {"de-s3.storage.bunnycdn.com", "https://localhost:9000"},
 		SortOrder:       {"builtin", "sv", "de-AT"},
+		ReplicaOf:       {"db.example.com", "db.example.com:5433", "203.0.113.7", "203.0.113.7:5432", "primary"},
+		ReplicaPassword: {"sixteen: letters", "`~!@#$%^&*()\\:'\"", "sixteen letters and a new line\n"},
 		TLSDomain:       {"db.example.com"},
 		WebhookURL:      {"https://example.com/hook?x=1"},
 	}
@@ -111,6 +113,9 @@ func TestValues(t *testing.T) {
 		S3Bucket:        {"abc", "my_zone"},
 		BackupName:      {"../other", "a/b", "-x"},
 		SortOrder:       {"Swedish", "sv_SE.utf8"},
+		ReplicaOf: {"db.example.com:", "db.example.com:0", "db.example.com:65536", "db.example.com:x", "postgres://db.example.com", "a b", "a,b",
+			"a host=b", "2001:db8::1", "[2001:db8::1]:5432", ":5432", "user@db.example.com"},
+		ReplicaPassword: {"short"},
 		TLSDomain:       {"localhost", "203.0.113.7"},
 		WebhookURL:      {"example.com", "ftp://example.com", "http://example.com/", "https://127.0.0.1/", "https://10.0.0.1/x", "https://localhost/", "https://user:secret@example.com/"},
 		Backups:         {"yes", "ON"},

@@ -48,6 +48,7 @@ const (
 	RestoreFrom      = "RESTORE_FROM"
 	RestoreTo        = "RESTORE_TO"
 	RestoreApproval  = "RESTORE_APPROVAL"
+	ReplicaOf        = "REPLICA_OF"
 	ReplicaPassword  = "REPLICA_PASSWORD"
 	AllowedIPs       = "ALLOWED_IPS"
 	TLSAutoCert      = "TLS_AUTO_CERTIFICATE"
@@ -95,8 +96,10 @@ var All = []Setting{
 	{Name: RestoreApproval, check: approved,
 		Help: "The approval of an operator for one restore to an empty volume, from the message `MP416`. It works one time."},
 
+	{Name: ReplicaOf, check: primary,
+		Help: "Makes this app a read-only replica. The value is the address of the primary, with an optional port. The first start needs an empty volume. Set `REPLICA_PASSWORD`, and no S3 settings."},
 	{Name: ReplicaPassword, Secret: true, check: replicaPassword,
-		Help: "Permits physical replication over TLS when external access is open. Use a separate random password of at least 16 characters."},
+		Help: "On the primary, permits physical replication over TLS when external access is open. On a replica, it is the same password. Use a separate random password of at least 16 characters."},
 	{Name: AllowedIPs, First: true, Default: "0.0.0.0/0", check: addresses,
 		Help: "Who can connect from outside: IPv4 addresses or ranges, separated by commas. The default permits everybody with TLS and the password, if the public port is 5432."},
 	{Name: TLSAutoCert, Default: "on", check: oneOf("on", "off"),

@@ -31,11 +31,11 @@ var permitted = map[string][]string{
 	"internal/control":    nil,
 	"internal/message":    nil,
 	"internal/operations": {"internal/alerts", "internal/backup", "internal/control"},
-	"internal/replica":    nil,
+	"internal/replica":    {"internal/server"},
 	"internal/restore":    nil,
 	"internal/server":     {"internal/access"},
 	"internal/settings":   {"internal/acmecert", "internal/alerts", "internal/restore", "internal/tlsconfig"},
-	"internal/start":      {"internal/access", "internal/message", "internal/restore", "internal/server"},
+	"internal/start":      {"internal/access", "internal/message", "internal/replica", "internal/restore", "internal/server"},
 	"internal/supervisor": {
 		"internal/access", "internal/acmecert", "internal/alerts", "internal/backup", "internal/collation",
 		"internal/control", "internal/message", "internal/operations", "internal/replica", "internal/restore", "internal/server",

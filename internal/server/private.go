@@ -15,8 +15,8 @@ import (
 
 // Private returns a server for a look at the database before anything acts on
 // it. It has its own socket, so no client finds it. It runs no scheduled job,
-// no logical replication, and no automatic cleanup, because all of them can
-// write to an index. Call it after Check, and call Discard after its last use.
+// no replication, and no automatic cleanup, because all of them can write to an
+// index. Call it after Check, and call Discard after its last use.
 //
 // Each call has a new folder. A killed start can leave an empty lock file for
 // its socket, and Postgres never starts again with such a file.
@@ -41,6 +41,10 @@ func (s *Server) private(sockets string) *Server {
 	p := *s
 	p.sockets, p.TLS, p.Archive, p.Held = sockets, TLS{}, nil, slices.Clone(s.Held)
 	p.DropJobs()
+	if s.Standby != nil {
+		// The files of the replica are enough for a look.
+		p.Standby = &Standby{}
+	}
 	if s.Backups {
 		// Postgres marks its files for the archive, but sends nothing. With
 		// "off", it could delete files that the archive does not have.

@@ -69,6 +69,7 @@ func TestBackupNow(t *testing.T) {
 	}{
 		control.BackupAccepted: {0, "MP706"}, control.BackupWaiting: {0, "MP707"}, control.BackupRunning: {0, "MP707"},
 		control.BackupOff: {1, "MP708"}, control.BackupTooSoon: {1, "MP708"}, control.BackupNotReady: {1, "MP708"},
+		control.BackupReplica: {1, "on the primary"},
 	} {
 		out, code := run(t, "backup now", control.Answer{Backup: b}, nil)
 		if code != want.code || !strings.Contains(out, want.text) {
@@ -150,7 +151,10 @@ func TestStatus(t *testing.T) {
 		"known name":    {func(s *control.Status) { s.Encryption = control.EncryptionKnownName }, []string{good, "See MP325"}, nil},
 		"no days":       {func(s *control.Status) { s.Gates.Days = 0 }, []string{"BACKUP_DAYS (not known)"}, nil},
 		"off":           {func(s *control.Status) { *s = control.Status{Taken: at, Backups: control.BackupsOff} }, []string{"Backups are off", "MP302"}, []string{good, "AT RISK"}},
-		"nothing":       {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
+		"replica": {func(s *control.Status) {
+			*s = control.Status{Taken: at, Backups: control.BackupsOff, Database: control.DatabaseRunning, Replica: true}
+		}, []string{"read-only replica", "A replica makes no backups"}, []string{good, "AT RISK", "you lose all data"}},
+		"nothing": {func(s *control.Status) { *s = control.Status{Taken: at} }, []string{"not known"}, []string{good, "AT RISK", "0001-01-01"}},
 		"old look": {func(s *control.Status) { s.Storage.State = control.StorageStale }, []string{"not known", "too old"},
 			[]string{good}},
 		"approval stays": {func(s *control.Status) { s.Approval = control.ApprovalUnused }, []string{good, "Remove RESTORE_APPROVAL"}, nil},

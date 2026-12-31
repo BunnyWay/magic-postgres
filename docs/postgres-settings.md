@@ -47,9 +47,15 @@ To see a value in effect, run `show work_mem;`.
 | `unix_socket_directories` | `/var/run/postgresql` | `/run/postgresql` | Always | The image itself connects there. Both names lead to the same folder. | No |
 | `shared_preload_libraries` | Empty | `pg_cron, pg_stat_statements` | Always | These extensions do not work without it. If the database of pg_cron does not exist, the image leaves `pg_cron` out. | Added to yours |
 | `checkpoint_warning` | `30s` | `0` | Always | During a fast load, PostgreSQL advises a larger `max_wal_size`. The image selects this limit for the volume, so the advice is off. | Yes |
-| `cron.database_name` | `postgres` | `POSTGRES_DB` | Always | pg_cron keeps its jobs in your database. | Yes |
+| `cron.database_name` | `postgres` | `POSTGRES_DB` | Except on a read-only replica | pg_cron keeps its jobs in your database. | Yes |
 | `cron.use_background_workers` | `off` | `on` | Always | Jobs run inside PostgreSQL. A connection would need a password. | Yes |
 | `cron.launch_active_jobs` | `on` | `off` | In a copy | The jobs of the original must not run two times. See [Jobs of a copy](restore.md#the-jobs-of-a-copy-stay-off). | No |
+| `primary_conninfo` | Empty | `primary_conninfo` of the replica | On a read-only replica | The address in `REPLICA_OF` and the login. TLS and channel binding are necessary. The password is in a file that is not on the volume. | No |
+| `primary_slot_name` | Empty | `magic_postgres_replica` | On a read-only replica | The primary keeps the WAL that the replica needs, up to its limit. | No |
+| `cron.launch_active_jobs` | `on` | `off` | On a read-only replica | Jobs run only on the primary. | No |
+| `default_transaction_read_only` | `off` | `on` | On a read-only replica | A second protection after the standby mode. A session can turn it off. | No |
+| `data_directory` | `/var/lib/postgresql/19/docker` | `/var/lib/postgresql/19/docker.replica/data` | On a read-only replica | An image without replicas then refuses the volume, and does not open the copy for writes. | No |
+| `hosts_file` | `/var/lib/postgresql/19/docker/pg_hosts.conf` | `/var/lib/postgresql/19/docker.replica/data/pg_hosts.conf` | On a read-only replica | PostgreSQL looks for this file in `data_directory`. | Yes |
 | `wal_segment_size` | `16MB` | `1MB` | New database | Larger WAL segments block writes during an upload. | No, fixed at the creation |
 | `wal_buffers` | `4MB` | `1MB` | New database | PostgreSQL calculates it from `shared_buffers`, up to the size of one WAL segment. Your own value can be larger. | Yes |
 | `max_wal_size` | `1GB` | `128MB` | New database, volume of 4 to 100 GB | With 256 MB, the slowest updates needed 2 to 3 times longer on Magic Containers. | Yes |
@@ -67,13 +73,15 @@ To see a value in effect, run `show work_mem;`.
 | `recovery_target_time` | Empty | `RESTORE_TO` | After a restore with `RESTORE_TO` | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
 | `recovery_target_action` | `pause` | `promote` | After a restore with `RESTORE_TO` | As `restore_command`. | Only from `ALTER SYSTEM` or the command |
 
+On a read-only replica, these settings have the upstream value too, and your value has no effect: `hot_standby`, `archive_mode`, `restore_command`, `archive_cleanup_command`, `recovery_end_command`, `recovery_target` and its variants for the time, name, LSN and transaction, and `recovery_target_timeline`.
+
 Three more settings have the upstream value, but your value has no effect:
 
-- `data_directory`: always. The environment variable `PGDATA` selects the folder.
+- `data_directory`: always, except on a read-only replica. The environment variable `PGDATA` selects the folder.
 - `archive_library`: with backups.
 - `ssl_sni`: with access from outside.
 
-The page leaves out values that PostgreSQL only calculates and nobody can set, for example `shared_memory_size`.
+The page leaves out values that PostgreSQL only calculates and nobody can set, for example `shared_memory_size` and `in_hot_standby`.
 
 ## When a row applies
 
@@ -84,6 +92,8 @@ The page leaves out values that PostgreSQL only calculates and nobody can set, f
   For volumes of 1, 10 and 100 GB, the limits are 128 MB, 512 MB and 2 GB.
   The image saves the limit with `ALTER SYSTEM` for rollback. With `wal_level=minimal`, the image refuses to start with `MP213`.
 - **With backups:** when [backups](backups.md) are on. PostgreSQL then also needs `wal_level` `replica`, which is the default, or `logical`. With `minimal`, the image refuses to start with `MP213`.
+- **On a read-only replica:** `REPLICA_OF` has a value. The replica also has the settings from the files on the volume of the primary, for example those of `ALTER SYSTEM` at the time of the copy. A later change on the primary does not reach these files.
+- **Except on a read-only replica:** `REPLICA_OF` has no value. A replica runs no jobs, so `POSTGRES_DB` has no effect there.
 - **In a copy:** in a database that came from `RESTORE_FROM`.
 - **After a restore:** the backup tool writes these rows into `postgresql.auto.conf`, the file of `ALTER SYSTEM`. PostgreSQL uses them only during a recovery, and not in a running database.
 - **On a newer timeline:** each restore starts a new timeline in the WAL. If the next restore uses a backup from before it, `recovery_target_timeline` has the number of the newer timeline.

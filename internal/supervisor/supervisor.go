@@ -16,6 +16,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/access"
 	"github.com/BunnyWay/magic-postgres/internal/backup"
 	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/internal/replica"
 	"github.com/BunnyWay/magic-postgres/internal/restore"
 	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/settings"
@@ -42,8 +43,10 @@ type supervisor struct {
 	admin string
 	// app is the ID of the app from the platform, or empty.
 	app string
-	// data is the database folder.
+	// data is the database folder. A replica has it inside its own folder.
 	data string
+	// replica tells that REPLICA_OF names a primary.
+	replica bool
 	// volume is where the customer attached the volume, or empty.
 	volume string
 	// unused names the volumes that the database does not use.
@@ -99,6 +102,9 @@ func Run(ctx context.Context, environ, args []string, log io.Writer) int {
 	case ctx.Err() != nil && errors.Is(err, errRestoreStopped):
 		s.say(message.RestoreStopped)
 		return 0
+	case ctx.Err() != nil && errors.Is(err, errCopyStopped):
+		s.say(message.ReplicaCopyStopped)
+		return 0
 	case ctx.Err() != nil && !errors.Is(err, errStoppedAlone):
 		// Somebody stopped the container during the start.
 		s.say(message.Stopped)
@@ -136,7 +142,7 @@ func (s *supervisor) run(ctx context.Context, environ, args []string) error {
 // settings reads all settings, and reports every error at one time.
 func (s *supervisor) settings(environ, args []string) error {
 	values, problems, warnings := settings.Load(environ)
-	s.values, s.app = values, settings.App(environ)
+	s.values, s.app, s.replica = values, settings.App(environ), values.IsSet(settings.ReplicaOf)
 	for _, line := range environ {
 		if folder, ok := strings.CutPrefix(line, "PGDATA="); ok {
 			s.data = folder
@@ -148,8 +154,10 @@ func (s *supervisor) settings(environ, args []string) error {
 		problems = append(problems, "PGDATA must not have a folder that ends with `.creating`, because the image deletes such folders.")
 	} else if restore.Reserved(s.data) {
 		problems = append(problems, "PGDATA must not have a folder that ends with `.restoring`, because only a restore uses such folders.")
+	} else if s.replica && replica.Reserved(s.data) {
+		problems = append(problems, "PGDATA must not end with `.replica`, because the image adds this to the folder of a replica.")
 	}
-	// Give a password problem its own message. Keep all other problems.
+	// Give some problems their own message. Keep all other problems.
 	var refusal message.Message
 	for _, p := range []struct {
 		text string
@@ -165,6 +173,14 @@ func (s *supervisor) settings(environ, args []string) error {
 			break
 		}
 	}
+	for _, p := range replicaSettings {
+		if i := slices.Index(problems, p.text); i >= 0 && refusal.Code == "" {
+			refusal = p.m
+			if !p.explain {
+				problems = slices.Delete(problems, i, i+1)
+			}
+		}
+	}
 	if len(problems) == 0 {
 		s.backup, problems = backup.New(values, environ, s.data)
 	}
@@ -177,6 +193,17 @@ func (s *supervisor) settings(environ, args []string) error {
 	if len(warnings) > 0 {
 		s.say(message.SettingUnknown, warnings...)
 	}
+	if s.replica {
+		var unused []string
+		for _, name := range settings.FromPrimary {
+			if values.IsSet(name) {
+				unused = append(unused, name)
+			}
+		}
+		if len(unused) > 0 {
+			s.say(message.ReplicaIgnored, unused...)
+		}
+	}
 	ignored := append(settings.Ignored(environ), server.Ignored(args)...)
 	if files, _ := os.ReadDir(scripts); len(files) > 0 {
 		ignored = append(ignored, "The files in "+scripts)
@@ -185,6 +212,14 @@ func (s *supervisor) settings(environ, args []string) error {
 		s.say(message.OfficialIgnored, ignored...)
 	}
 	return nil
+}
+
+// home is PGDATA. The database of a replica is in a different folder.
+func (s *supervisor) home() string {
+	if s.replica {
+		return replica.Home(s.data)
+	}
+	return s.data
 }
 
 // prepare follows the start decision. After it, the volume has a database.
@@ -222,6 +257,8 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 		for _, mount := range wrong {
 			details = append(details, "The volume is at "+mount+".")
 		}
+	case s.replica && volume != start.Empty || volume == start.HasReplica:
+		details = []string{s.mismatch(volume)}
 	}
 
 	facts := start.Facts{
@@ -232,6 +269,7 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 		RestoreAsked: s.values.IsSet(settings.RestoreFrom) || s.values.IsSet(settings.RestoreTo),
 		Approved:     s.values.IsSet(settings.RestoreApproval),
 		SortOrder:    s.values.Get(settings.SortOrder),
+		Replica:      s.replica,
 	}
 	if s.backup != nil && (volume == start.Empty || volume == start.HasData || volume == start.Restoring) {
 		var reason string
@@ -241,7 +279,7 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 		details = append(details, reason)
 	}
 	action, reason := start.Decide(facts)
-	if action != start.Refuse && s.values.IsSet(settings.ReplicaPassword) {
+	if action != start.Refuse && !s.replica && s.values.IsSet(settings.ReplicaPassword) {
 		folder := s.volume
 		if folder == "" {
 			folder = root
@@ -288,6 +326,10 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 		}
 		if err := s.create(ctx); err != nil {
 			return because(message.CreateFailed, err)
+		}
+	case start.Seed, start.Follow:
+		if err := s.follow(ctx, major, action == start.Seed); err != nil {
+			return err
 		}
 	default:
 		if err := s.restore(ctx, major); err != nil {
@@ -456,7 +498,11 @@ func (s *supervisor) launch(ctx context.Context) (*server.Running, error) {
 		if err != nil {
 			return nil, because(message.StartFailed, err)
 		}
-		if err = s.open(ctx, r); err == nil {
+		open := s.open
+		if s.replica {
+			open = s.openReplica
+		}
+		if err = open(ctx, r); err == nil {
 			return r, nil
 		}
 		clean := r.Stop()
@@ -533,10 +579,15 @@ func (s *supervisor) open(ctx context.Context, r *server.Running) error {
 	s.warnBackups()
 	connection := s.connection(c != nil, found)
 	s.say(message.Ready, append(summary, connection)...)
+	s.sayOutside()
+	return nil
+}
+
+// sayOutside tells how clients outside the app can connect.
+func (s *supervisor) sayOutside() {
 	if s.outside.open {
 		s.say(message.OutsideOpen, append(s.permitted(), s.outside.instructions()...)...)
 	}
-	return nil
 }
 
 // connection returns the line with the connection text. If a connection with it

@@ -24,6 +24,9 @@ const (
 	Restoring
 	// LockEmpty has a database whose lock file says nothing about its server.
 	LockEmpty
+	// HasReplica has the folder of a replica, and no other database for PGDATA.
+	// Nobody proved the replica yet.
+	HasReplica
 )
 
 // Backup is what the image knows about a backup of this database.
@@ -58,6 +61,9 @@ type Facts struct {
 	Approved bool
 	// SortOrder is the setting. It matters only for a new database.
 	SortOrder string
+	// Replica tells if the settings name a primary. The settings then permit
+	// neither backups nor a restore.
+	Replica bool
 }
 
 // Action is the decision.
@@ -68,13 +74,17 @@ const (
 	Start
 	Create
 	Restore
+	// Seed copies the primary to an empty volume.
+	Seed
+	// Follow starts a replica. The caller must prove its standby state first.
+	Follow
 )
 
 // Decide selects what to do. The message gives the reason for Refuse. Only an
 // approval can lead to Restore, and only a place without a backup to Create.
 func Decide(f Facts) (Action, message.Message) {
 	switch f.Volume {
-	case Empty, HasData, Restoring:
+	case Empty, HasData, Restoring, HasReplica:
 	case OtherVersion:
 		return Refuse, message.OtherVersion
 	case OtherFolder:
@@ -89,6 +99,14 @@ func Decide(f Facts) (Action, message.Message) {
 		return Refuse, message.LockEmpty
 	default:
 		return Refuse, message.VolumeUnreadable
+	}
+	switch {
+	case f.Replica && f.Volume == Empty:
+		return Seed, message.Message{}
+	case f.Replica && f.Volume == HasReplica:
+		return Follow, message.Message{}
+	case f.Replica, f.Volume == HasReplica:
+		return Refuse, message.ReplicaVolume
 	}
 	if f.BackupsOn {
 		switch f.Backup {

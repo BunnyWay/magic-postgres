@@ -82,6 +82,8 @@ const (
 	withBackup  = "With backups"
 	withReplica = "With `REPLICA_PASSWORD`"
 	inCopy      = "In a copy"
+	onReplica   = "On a read-only replica"
+	noReplica   = "Except on a read-only replica"
 	sameLine    = "After a restore on the timeline of the backup"
 	newerLine   = "After a restore on a newer timeline"
 	ownBackup   = "After a restore of its own backup"
@@ -110,7 +112,7 @@ func TestPostgresSettingsGuide(t *testing.T) {
 		t.Helper()
 		found := map[string]guideRow{}
 		for _, row := range rows {
-			if !slices.Contains(when, row.when) {
+			if !slices.Contains(when, row.when) && (row.when != noReplica || slices.Contains(when, onReplica)) {
 				continue
 			}
 			if _, twice := found[row.name]; twice {
@@ -122,6 +124,35 @@ func TestPostgresSettingsGuide(t *testing.T) {
 			found[row.name] = row
 		}
 		return found
+	}
+
+	// compare looks at a database in both directions.
+	compare := func(t *testing.T, d *Database, env map[string]string, when ...string) {
+		t.Helper()
+		page := applies(t, env, when)
+		for name, is := range optionsOf(t, d.Container) {
+			normally, known := upstream[name]
+			if !known {
+				normally.Now = is.Boot // an extension
+			}
+			row, listed := page[name]
+			switch changed := is.Now != normally.Now; {
+			case strings.HasPrefix(name, "shared_memory_size") || name == "in_hot_standby" || name == "transaction_read_only": // calculated
+			case changed && !listed:
+				t.Errorf("the image changes %s from %q to %q, and the page does not have it", name, normally.Now, is.Now)
+			case listed && !changed:
+				t.Errorf("the page has %s, but the image does not change it", name)
+			case listed && (row.value != is.Now || row.upstream != normally.Now):
+				t.Errorf("%s: the page has %q and %q, want %q and %q", name, row.upstream, row.value, normally.Now, is.Now)
+			}
+			delete(page, name)
+		}
+		for name := range page {
+			t.Errorf("Postgres does not have %s", name)
+		}
+		if strings.Contains(d.Logs(), "HINT:") {
+			t.Error("the log has a hint")
+		}
 	}
 
 	covered := map[string]bool{}
@@ -150,35 +181,8 @@ func TestPostgresSettingsGuide(t *testing.T) {
 					// The disk of this computer can have the size of a real volume.
 					c.o.Volume = docker.SmallVolume(t, image, smallVolume)
 				}
-				compare := func(d *Database, env map[string]string, when ...string) {
-					t.Helper()
-					page := applies(t, env, when)
-					for name, is := range optionsOf(t, d.Container) {
-						normally, known := upstream[name]
-						if !known {
-							normally.Now = is.Boot // an extension
-						}
-						row, listed := page[name]
-						switch changed := is.Now != normally.Now; {
-						case strings.HasPrefix(name, "shared_memory_size"): // calculated
-						case changed && !listed:
-							t.Errorf("the image changes %s from %q to %q, and the page does not have it", name, normally.Now, is.Now)
-						case listed && !changed:
-							t.Errorf("the page has %s, but the image does not change it", name)
-						case listed && (row.value != is.Now || row.upstream != normally.Now):
-							t.Errorf("%s: the page has %q and %q, want %q and %q", name, row.upstream, row.value, normally.Now, is.Now)
-						}
-						delete(page, name)
-					}
-					for name := range page {
-						t.Errorf("Postgres does not have %s", name)
-					}
-					if strings.Contains(d.Logs(), "HINT:") {
-						t.Error("the log has a hint")
-					}
-				}
 				d := Start(t, c.o)
-				compare(d, env, c.when...)
+				compare(t, d, env, c.when...)
 				if c.o.S3 == nil {
 					return
 				}
@@ -190,7 +194,7 @@ func TestPostgresSettingsGuide(t *testing.T) {
 				lose(t, d)
 
 				again := Options{S3: s, Volume: docker.Volume(t), Env: with(env, "BACKUP_NAME", "copy", "RESTORE_FROM", "shop")}
-				compare(Start(t, approved(t, again)), env, append(c.when, sameLine, inCopy)...)
+				compare(t, Start(t, approved(t, again)), env, append(c.when, sameLine, inCopy)...)
 
 				again.Volume, again.Env = docker.Volume(t), with(env, "RESTORE_TO", moment)
 				shown := with(env, "RESTORE_TO", strings.NewReplacer("T", " ", "Z", "+00").Replace(moment))
@@ -200,15 +204,28 @@ func TestPostgresSettingsGuide(t *testing.T) {
 					return r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/shop/repo/backup/")
 				}})
 				d = Start(t, again)
-				compare(d, shown, append(c.when, sameLine, ownBackup, toMoment)...)
+				compare(t, d, shown, append(c.when, sameLine, ownBackup, toMoment)...)
 				lose(t, d)
 				s.SetFaults()
 
 				again.Volume, again.Env = docker.Volume(t), env
-				compare(Start(t, approved(t, again)), env, append(c.when, newerLine, ownBackup)...)
+				compare(t, Start(t, approved(t, again)), env, append(c.when, newerLine, ownBackup)...)
 			})
 		}
 	})
+	t.Run("read-only replica", func(t *testing.T) {
+		t.Parallel()
+		n := newInternet(t)
+		p := Start(t, Options{Volume: docker.SmallVolume(t, image, 1024), Env: n.primaryEnv("POSTGRES_DB", "shop", "BACKUP_INTERVAL", "45s")})
+		n.Join(p.Container, serverHost)
+		r := n.follow(p, Options{Volume: docker.Volume(t), Env: n.replicaEnv("POSTGRES_DB", "other", "POSTGRES_PASSWORD_FILE", "/not-there")})
+		of := map[string]string{"primary_conninfo": r.Query("show primary_conninfo")}
+		if !strings.HasPrefix(of["primary_conninfo"], "host="+n.host()+" port=5432 user="+replicaRole+" ") {
+			t.Errorf("the connection is %q", of["primary_conninfo"])
+		}
+		compare(t, r, of, always, newOne, otherOne, withReplica, onReplica)
+	})
+	covered[onReplica], covered[noReplica] = true, true
 	for _, when := range []string{sameLine, newerLine, inCopy, ownBackup, toMoment} {
 		covered[when] = true
 	}

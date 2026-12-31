@@ -53,6 +53,10 @@ func TestInspect(t *testing.T) {
 		"files, no version":     {map[string]string{"19/docker/base/1": "x"}, Damaged, ""},
 		"no control file":       {map[string]string{"19/docker/PG_VERSION": "19\n"}, Damaged, ""},
 		"empty version file":    {map[string]string{"19/docker/PG_VERSION": "", "19/docker/global/pg_control": "x"}, Damaged, ""},
+		"replica":               {map[string]string{"19/docker.replica/PG_VERSION": "19\n", "19/docker.replica/data/PG_VERSION": "19\n"}, HasReplica, ""},
+		"rest of a copy":        {map[string]string{"19/docker.replica/": ""}, HasReplica, ""},
+		"replica elsewhere":     {map[string]string{"data.replica/PG_VERSION": "19\n"}, OtherFolder, "data.replica"},
+		"replica and database":  {map[string]string{"19/docker/PG_VERSION": "19\n", "19/docker/global/pg_control": "x", "19/docker.replica/PG_VERSION": "19\n"}, HasData, ""},
 		"version elsewhere bad": {map[string]string{"data/PG_VERSION": ""}, Damaged, ""},
 	} {
 		root := t.TempDir()
@@ -71,6 +75,37 @@ func TestRootFolderAdvice(t *testing.T) {
 	files(t, root, map[string]string{"data/PG_VERSION": "19\n", "data/global/pg_control": "x"})
 	if state, _, err := Inspect(root, filepath.Join(root, "data"), "19"); err != nil || state != HasData {
 		t.Errorf("%v %v", state, err)
+	}
+}
+
+// TestReplicaFolder has PGDATA in a folder with the name of a replica. A database
+// of the customer starts there, but never the copy inside a replica.
+func TestReplicaFolder(t *testing.T) {
+	database := func(folder string) map[string]string {
+		return map[string]string{folder + "/PG_VERSION": "19\n", folder + "/global/pg_control": "x"}
+	}
+	two := database("a.replica/data")
+	maps.Copy(two, database("a.replica"))
+	copied := database("a.replica/data")
+	copied["a.replica/PG_VERSION"], copied["a.replica/state.json"] = "19\n", "{}"
+	for name, c := range map[string]struct {
+		files map[string]string
+		data  string
+		state Volume
+	}{
+		"own, below":        {database("a.replica/live"), "a.replica/live", HasData},
+		"own, same name":    {database("a.replica/data"), "a.replica/data", HasData},
+		"own, suffix":       {database("a.replica"), "a.replica", HasData},
+		"own, two":          {two, "a.replica/data", HasData},
+		"copy":              {copied, "a.replica/data", HasReplica},
+		"folder of a copy":  {copied, "a.replica", Damaged},
+		"other in a folder": {copied, "a.replica/live", OtherFolder},
+	} {
+		root := t.TempDir()
+		files(t, root, c.files)
+		if state, detail, err := Inspect(root, filepath.Join(root, c.data), "19"); err != nil || state != c.state {
+			t.Errorf("%s: %v %q %v, want %v", name, state, detail, err, c.state)
+		}
 	}
 }
 

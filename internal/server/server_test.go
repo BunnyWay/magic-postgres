@@ -123,7 +123,7 @@ Database system identifier:           7722911546697123062
 Database cluster state:               in production
 Bytes per WAL segment:                1048576
 `
-	if id, err := identity(good); err != nil || id != (Identity{7722911546697123062, 1 << 20}) {
+	if id, err := identity(good); err != nil || id != (Identity{7722911546697123062, 1 << 20, "in production"}) {
 		t.Errorf("%+v %v", id, err)
 	}
 	for name, text := range map[string]string{

@@ -32,6 +32,10 @@ const (
 	Sockets = "/run/postgresql"
 	// ChangeFile is the size of a change file in a new database, in bytes.
 	ChangeFile = 1 << 20
+	// StandbyFile has the options of a replica. postgresql.conf of a replica
+	// includes it, so an image that does not write it cannot start the database.
+	StandbyFile = Folder + "/" + standbyName
+	standbyName = "replica.conf"
 )
 
 // Archive turns the archive of the change files on.
@@ -40,6 +44,37 @@ type Archive struct {
 	Command string
 	// Interval is the longest time before a change goes to the archive.
 	Interval time.Duration
+}
+
+// Standby makes Postgres follow a primary. The zero value connects to nobody.
+type Standby struct {
+	// Connection is the connection text for the primary, without a password.
+	Connection string
+	// Slot is the replication slot on the primary.
+	Slot string
+}
+
+// options are fixed. The files of a primary can have a recovery target, which
+// could end the standby state. They can also have commands that a standby runs,
+// also with archive_mode off. These could read, or delete, the archive in S3.
+func (s *Standby) options() [][2]string {
+	return [][2]string{
+		{"hot_standby", "on"},
+		{"primary_conninfo", s.Connection},
+		{"primary_slot_name", s.Slot},
+		{"archive_mode", "off"},
+		{"restore_command", ""},
+		{"archive_cleanup_command", ""},
+		{"recovery_end_command", ""},
+		{"recovery_target", ""},
+		{"recovery_target_lsn", ""},
+		{"recovery_target_name", ""},
+		{"recovery_target_time", ""},
+		{"recovery_target_xid", ""},
+		{"recovery_target_timeline", "latest"},
+		{"cron.launch_active_jobs", "off"},
+		{"default_transaction_read_only", "on"},
+	}
 }
 
 // Server describes how to run Postgres.
@@ -59,6 +94,8 @@ type Server struct {
 	SlotLimitMB int64
 	// Archive is empty during a creation, and without backups.
 	Archive *Archive
+	// Standby is only for a replica.
+	Standby *Standby
 	// TLS is how Postgres accepts connections over the network.
 	TLS TLS
 	// Held are more options that the customer cannot replace, for a copy.
@@ -153,6 +190,8 @@ type Identity struct {
 	SystemID uint64
 	// SegmentSize is the size of a change file.
 	SegmentSize int64
+	// State is the last state of the database, for example "in production".
+	State string
 }
 
 // Identity reads the identity of a database folder, and changes nothing.
@@ -178,6 +217,8 @@ func identity(out string) (id Identity, err error) {
 			return Identity{}, errors.New("pg_controldata: the control file of the database is damaged")
 		case name == "Database system identifier":
 			id.SystemID, err = strconv.ParseUint(value, 10, 64)
+		case name == "Database cluster state":
+			id.State = value
 		case name == "Bytes per WAL segment":
 			id.SegmentSize, err = strconv.ParseInt(value, 10, 64)
 		}
@@ -229,6 +270,17 @@ func (s *Server) files(data string) error {
 	}
 	if err := s.write("pg_ident.conf", access.Users); err != nil {
 		return err
+	}
+	return s.configure(data)
+}
+
+// configure writes the options. A replica has its own ones also in the file that
+// the configuration on its volume includes.
+func (s *Server) configure(data string) error {
+	if s.Standby != nil {
+		if err := s.write(standbyName, lines(s.Standby.options())); err != nil {
+			return err
+		}
 	}
 	return s.write("postgresql.conf", s.configuration(data))
 }
@@ -291,6 +343,9 @@ func (s *Server) fixed() [][2]string {
 	if s.SlotLimitMB > 0 {
 		options = append(options, [2]string{"max_slot_wal_keep_size", strconv.FormatInt(s.SlotLimitMB, 10) + "MB"})
 	}
+	if s.Standby != nil {
+		options = append(options, s.Standby.options()...)
+	}
 	if s.Archive != nil {
 		options = append(options,
 			[2]string{"archive_mode", "on"},
@@ -324,10 +379,20 @@ func (s *Server) options(data string) []string {
 // reload if a file and the command have different values.
 func (s *Server) configuration(data string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "cron.database_name = %s\ncron.use_background_workers = on\n", quote(s.Database))
-	b.WriteString("checkpoint_warning = 0\n")
+	// A replica runs no jobs, and does not know the database of its primary.
+	if s.Standby == nil {
+		fmt.Fprintf(&b, "cron.database_name = %s\n", quote(s.Database))
+	}
+	b.WriteString("cron.use_background_workers = on\ncheckpoint_warning = 0\n")
 	fmt.Fprintf(&b, "include_if_exists %s\n%s\n", quote(filepath.Join(data, "postgresql.conf")), s.Extra)
-	for _, option := range s.fixed() {
+	b.WriteString(lines(s.fixed()))
+	return b.String()
+}
+
+// lines writes options for postgresql.conf.
+func lines(options [][2]string) string {
+	var b strings.Builder
+	for _, option := range options {
 		fmt.Fprintf(&b, "%s = %s\n", option[0], quote(option[1]))
 	}
 	return b.String()
@@ -351,7 +416,7 @@ func (s *Server) Check(ctx context.Context, data string) error {
 		data = empty
 	}
 	s.preload = ""
-	if err := s.write("postgresql.conf", s.configuration(data)); err != nil {
+	if err := s.configure(data); err != nil {
 		return err
 	}
 	var err error

@@ -35,6 +35,16 @@ If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
   The primary drops the slot if it loses WAL at the limit (`MP506`) or uses too much space (`MP507`).
   The primary sends a webhook event for each warning. The replica needs a new copy on an empty volume.
   Local Docker tests cover these changes with a replication client.
+- **Read-only replica from an empty volume.** With `REPLICA_OF` and `REPLICA_PASSWORD`, an app copies the database of a primary and follows it.
+  `REPLICA_OF` is the address of the primary, with an optional port. The connection needs TLS and proves the primary with the password.
+  A replica accepts reads. Writes fail while PostgreSQL is in standby mode. A replica runs no `pg_cron` job and makes no backup.
+  **An administrator can end the standby mode with `pg_promote()`.** The replica then keeps running and permits writes, which the primary never gets.
+  The next start refuses the volume with `MP511`. Give clients a user without administrator rights.
+  Users, passwords and databases come from the primary. If the primary has its own `POSTGRES_USER`, set the same value on the replica.
+  `POSTGRES_PASSWORD` and `POSTGRES_DB` have no effect on a replica (`MP512`).
+  The image refuses `REPLICA_OF` with backups, a restore setting, or a volume with a different database. See `MP508` to `MP521` in the [log codes](docs/log-codes.md).
+  A copy that ends without a clean stop, for example after a crash, leaves its folder. The next start then refuses the volume with `MP511`.
+  Failover is not a part of this release. Only local Docker tests cover replicas.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
   After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
   If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.

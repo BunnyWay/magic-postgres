@@ -68,6 +68,8 @@ var signals = map[string]signal{
 	message.ReplicaLow.Code:    {"replica_low_space", ""},
 	message.Ready.Code:         {"database_ready", control.DatabaseRunning},
 	message.BackupWaiting.Code: {"start_waits", ""},
+	message.ReplicaReady.Code:  {"database_ready", control.DatabaseRunning},
+	message.ReplicaWaits.Code:  {"start_waits", ""},
 
 	message.Restoring.Code:        {"restore_started", control.DatabaseRestoring},
 	message.Restored.Code:         {"restore_done", control.DatabaseStarting},
@@ -81,6 +83,8 @@ var signals = map[string]signal{
 	message.CreateFailed.Code:      {"start_failed", ""},
 	message.BackupsImpossible.Code: {"start_failed", ""},
 	message.PasswordNotSet.Code:    {"start_failed", ""},
+	message.ReplicaCopyFailed.Code: {"start_failed", ""},
+	message.ReplicaUser.Code:       {"start_failed", ""},
 
 	message.CertificateKept.Code: {"certificate_failed", ""},
 	message.OutsideClosed.Code:   {"outside_closed", ""},
@@ -161,7 +165,7 @@ func (s *supervisor) notice(m message.Message) {
 	if !known && m.Level == message.Refusal {
 		is.event = "start_refused"
 	}
-	if m.Code == message.Ready.Code {
+	if is.database == control.DatabaseRunning {
 		s.ready()
 	}
 	if is.database != "" {
@@ -262,8 +266,8 @@ func (s *supervisor) listen(folder string) {
 		place.Zone, place.BackupID = s.backup.Names()
 	}
 	o.lock.Lock()
-	o.known.Gates, o.known.Place = gates, place
-	if s.values.IsSet(settings.ReplicaPassword) {
+	o.known.Gates, o.known.Place, o.known.Replica = gates, place, s.replica
+	if !s.replica && s.values.IsSet(settings.ReplicaPassword) {
 		o.known.Replication = &control.Replication{}
 	}
 	o.lock.Unlock()
@@ -271,7 +275,7 @@ func (s *supervisor) listen(folder string) {
 	if s.values.IsSet(settings.RestoreApproval) {
 		o.approval(control.ApprovalUnused)
 	}
-	c := operations.Config{Base: o.status}
+	c := operations.Config{Base: o.status, Replica: s.replica}
 	if s.backup != nil {
 		c.Backups = &o.backups
 	}

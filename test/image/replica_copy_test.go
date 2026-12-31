@@ -1,0 +1,658 @@
+package image
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BunnyWay/magic-postgres/test/docker"
+	"github.com/BunnyWay/magic-postgres/test/s3"
+	"github.com/BunnyWay/magic-postgres/test/writer"
+)
+
+const (
+	// replicaHost is the number of the replica in the network of a test.
+	replicaHost  = 3
+	copyStarts   = "INFO MP515"
+	copyRuns     = "INFO MP516"
+	copyEnds     = "INFO MP517"
+	replicaReady = "INFO MP520"
+	copyLimit    = 2 * time.Minute
+)
+
+// primaryEnv are the settings of a primary that permits the replica.
+func (n *internet) primaryEnv(more ...string) map[string]string {
+	return with(normal, append([]string{"ALLOWED_IPS", n.list() + "," + n.Four(replicaHost) + "," + n.Four(replicaHost+1), "REPLICA_PASSWORD", replicaPassword}, more...)...)
+}
+
+// replicaEnv are the only settings that a replica needs.
+func (n *internet) replicaEnv(more ...string) map[string]string {
+	return with(map[string]string{"REPLICA_OF": n.host(), "REPLICA_PASSWORD": replicaPassword}, more...)
+}
+
+// follow starts a replica of a primary, and waits for its ready message.
+func (n *internet) follow(p *Database, o Options) *Database {
+	n.t.Helper()
+	r := Run(n.t, o)
+	n.Join(r.Container, replicaHost)
+	r.of(p)
+	return r
+}
+
+// of waits for the ready message, and then connects with the login of the primary.
+func (d *Database) of(p *Database) {
+	d.t.Helper()
+	waitFor(d.t, d, replicaReady, 1, copyLimit)
+	d.User, d.Password, d.Name = p.User, p.Password, p.Name
+	d.Wait()
+}
+
+// caughtUp waits until the replica has everything that the primary has now.
+func caughtUp(t *testing.T, p, r *Database) {
+	t.Helper()
+	end := p.Query("select pg_current_wal_lsn()::text")
+	for deadline := time.Now().Add(time.Minute); r.Query("select (pg_last_wal_replay_lsn() >= '"+end+"'::pg_lsn)::text") != "true"; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the replica does not follow the primary")
+		}
+	}
+}
+
+// attached waits until the replica uses its slot. It can accept reads before.
+func attached(t *testing.T, p *Database) {
+	t.Helper()
+	const streams = `select count(*)::text from pg_replication_slots s join pg_stat_replication r on r.pid = s.active_pid
+		where s.slot_name = '` + replicaRole + `' and r.state = 'streaming'`
+	for deadline := time.Now().Add(30 * time.Second); p.Query(streams) != "1"; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the replica does not use its slot")
+		}
+	}
+}
+
+// writeWith runs a statement with a value for default_transaction_read_only. The
+// value counts from the next transaction, so it is a statement of its own.
+func writeWith(t *testing.T, d *Database, setting, statement string) error {
+	t.Helper()
+	c, err := pgx.Connect(t.Context(), d.Inside())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(t.Context())
+	if _, err := c.Exec(t.Context(), "set default_transaction_read_only = "+setting); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Exec(t.Context(), statement)
+	return err
+}
+
+// hasRows stops the writer, and finds each confirmed row on the replica.
+func hasRows(t *testing.T, p, r *Database, w *writer.Writer) {
+	t.Helper()
+	w.Stop()
+	caughtUp(t, p, r)
+	c, err := pgx.Connect(t.Context(), r.Inside())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(t.Context())
+	problems, err := w.Verify(t.Context(), c)
+	if err != nil || len(problems) > 0 || w.Confirmed() == 0 {
+		t.Errorf("%d confirmed rows, but the replica has: %v %v", w.Confirmed(), problems, err)
+	}
+	if w.Longest() > 10*time.Second {
+		t.Errorf("a write on the primary needed %s", w.Longest())
+	}
+}
+
+// writesOn waits for new confirmed rows of the primary.
+func writesOn(t *testing.T, w *writer.Writer) {
+	t.Helper()
+	before := w.Confirmed()
+	for deadline := time.Now().Add(20 * time.Second); w.Confirmed() < before+10; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the primary does not accept writes")
+		}
+	}
+}
+
+// noPassword finds the replication password in a place that others can read.
+func noPassword(t *testing.T, r *Database, when string) {
+	t.Helper()
+	status, _ := console(r, "status")
+	lines, err := r.ExecRoot("sh", "-c", `for f in /proc/[0-9]*/cmdline; do tr '\0' ' ' < "$f" 2>/dev/null; echo; done; true`)
+	if err != nil || !strings.Contains(lines, "magic-postgres") {
+		t.Fatalf("%s: no list of the processes: %v %s", when, err, lines)
+	}
+	// The name of a file with the password comes back, and never its content.
+	files, err := r.ExecRoot("grep", "-rlF", replicaPassword, "--exclude-dir=proc", "--exclude-dir=sys", "--exclude-dir=dev", "/")
+	if err != nil || files != "/run/magic-postgres/replica.pass" {
+		t.Errorf("%s: the files with the password are %q %v", when, files, err)
+	}
+	for name, text := range map[string]string{"log": r.Logs(), "status": status, "process list": lines} {
+		if strings.Contains(text, replicaPassword) {
+			t.Errorf("%s: the password is in the %s", when, name)
+		}
+	}
+}
+
+// TestReplicaCopy has two containers of the image. The replica has two settings
+// and an empty volume.
+func TestReplicaCopy(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	n := newInternet(t)
+	hooks := docker.NewPublicNetwork(t)
+	hook := receive(t, hooks)
+	p := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv()})
+	n.Join(p.Container, serverHost)
+	p.Query("create sequence numbers")
+	w, err := writer.Start(t.Context(), p.Inside())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	writesOn(t, w)
+
+	volume := docker.Volume(t)
+	r := Run(t, Options{Volume: volume, Files: map[string][]byte{"/trust.pem": hook.ca},
+		Env: n.replicaEnv("WEBHOOK_URL", hook.url, "SSL_CERT_FILE", "/trust.pem")})
+	// Without the network, the replica waits, and then tries again.
+	waitFor(t, r, "WARNING MP513", 1, time.Minute)
+	hooks.Join(r.Container, 2)
+	n.Join(r.Container, replicaHost)
+	r.of(p)
+	hook.wait(t, "start_waits database_ready", 30*time.Second)
+	writesOn(t, w)
+	log := r.Logs()
+	contains(t, log, copyStarts, copyEnds, replicaReady)
+	for _, text := range []string{"MP102", "MP104", "MP201", "MP202", "MP401", "MP512", "HINT:"} {
+		if strings.Contains(log, text) {
+			t.Errorf("the log of the replica has %s", text)
+		}
+	}
+	if connectionText.MatchString(log) {
+		t.Error("the log has a generated password")
+	}
+	noPassword(t, r, "after the copy")
+	if text := r.Query("show primary_conninfo"); strings.Contains(text, replicaPassword) || !strings.Contains(text, "channel_binding=require") || !strings.Contains(text, "sslmode=require") {
+		t.Errorf("the connection to the primary is %q", text)
+	}
+	hook.lock.Lock()
+	if strings.Contains(hook.text, replicaPassword) || strings.Contains(hook.text, n.host()) {
+		t.Error("an event has the password or the address")
+	}
+	hook.lock.Unlock()
+
+	const readOnly = "25006"
+	for _, statement := range []string{
+		"insert into " + writer.Table + " values (-1, 'x')", "update " + writer.Table + " set content = 'x'", "delete from " + writer.Table,
+		"truncate " + writer.Table, "create table other (n int)", "create role other", "select nextval('numbers')",
+	} {
+		// Without our setting, the standby mode alone refuses the write.
+		for _, setting := range []string{"on", "off"} {
+			if err := writeWith(t, r, setting, statement); err == nil || !strings.Contains(err.Error(), readOnly) {
+				t.Errorf("%s with %s: %v, want the code %s", statement, setting, err, readOnly)
+			}
+		}
+	}
+	if r.Query("select pg_is_in_recovery()::text") != "true" || r.Query("select (count(*) > 0)::text from "+writer.Table) != "true" {
+		t.Error("the replica gives no rows")
+	}
+	status, good := console(r, "status")
+	if !good || !strings.Contains(status, "read-only replica") || strings.Contains(status, "you lose all data") || strings.Contains(status, "Retained WAL") {
+		t.Errorf("the status is:\n%s", status)
+	}
+	// Nobody copies the data from a replica, also with the correct password.
+	out, err := replication(r.Container, "127.0.0.1", replicaRole, replicaPassword, "disable", identify)
+	fails(t, "replication from the replica", "pg_hba.conf", out, err)
+	out, err = from(r.Container, &Database{User: replicaRole, Name: r.Name}, "127.0.0.1", replicaPassword, "sslmode=disable")
+	fails(t, "session on the replica", "pg_hba.conf", out, err)
+
+	// The next starts continue with the same copy, also after a crash.
+	for i, stop := range []func(){r.Stop, r.Kill} {
+		stop()
+		writesOn(t, w)
+		r.RestartNoWait()
+		waitFor(t, r, replicaReady, i+2, time.Minute)
+		r.Wait()
+	}
+	if got := strings.Count(r.Logs(), copyStarts); got != 1 {
+		t.Errorf("the replica made %d copies", got)
+	}
+	writesOn(t, w)
+	hasRows(t, p, r, w)
+	StandardCheck(t, p, w)
+}
+
+// relay sends a connection to the primary, and limits the bytes that come back.
+type relay struct {
+	port int
+	lock sync.Mutex
+	next time.Time
+	// rate is in bytes for each second.
+	rate     int
+	listener net.Listener
+	open     []net.Conn
+}
+
+func newRelay(t *testing.T, target string, rate int) *relay {
+	t.Helper()
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	r := &relay{port: listener.Addr().(*net.TCPAddr).Port, rate: rate, listener: listener}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			r.lock.Lock()
+			r.open = append(r.open, client)
+			r.lock.Unlock()
+			go r.serve(client, target)
+		}
+	}()
+	return r
+}
+
+func (r *relay) serve(client net.Conn, target string) {
+	defer client.Close()
+	primary, err := net.Dial("tcp", target)
+	if err != nil {
+		return
+	}
+	defer primary.Close()
+	go func() {
+		io.Copy(primary, client)
+		primary.Close()
+	}()
+	part := make([]byte, 16<<10)
+	for {
+		n, err := primary.Read(part)
+		r.wait(n)
+		if _, bad := client.Write(part[:n]); err != nil || bad != nil {
+			return
+		}
+	}
+}
+
+// wait shares the rate between all connections.
+func (r *relay) wait(n int) {
+	r.lock.Lock()
+	if now := time.Now(); r.next.Before(now) {
+		r.next = now
+	}
+	r.next = r.next.Add(time.Duration(n) * time.Second / time.Duration(r.rate))
+	until := r.next
+	r.lock.Unlock()
+	time.Sleep(time.Until(until))
+}
+
+// TestReplicaCopyProgress slows the copy down to about two minutes. The copy
+// program reports the first size late, after the buffers of the network.
+func TestReplicaCopyProgress(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	p := Start(t, Options{Volume: docker.Volume(t), Env: with(normal, "ALLOWED_IPS", "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", "REPLICA_PASSWORD", replicaPassword)})
+	size, err := strconv.Atoi(p.Query("select sum(pg_database_size(oid))::text from pg_database"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := p.Address()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := newRelay(t, address, size/110)
+	r := Run(t, Options{Volume: docker.Volume(t), Env: map[string]string{
+		"REPLICA_OF": fmt.Sprintf("host.docker.internal:%d", slow.port), "REPLICA_PASSWORD": replicaPassword}})
+	waitFor(t, r, copyStarts, 1, time.Minute)
+	begin := time.Now()
+	last, seen, looked := begin, 0, false
+	for deadline := begin.Add(5 * time.Minute); !strings.Contains(r.Logs(), copyEnds); time.Sleep(200 * time.Millisecond) {
+		if count := strings.Count(r.Logs(), copyRuns); count > seen {
+			last, seen = time.Now(), count
+		}
+		if silent := time.Since(last); silent > time.Minute {
+			t.Fatalf("the log is silent for %s", silent)
+		}
+		if seen > 0 && !looked {
+			looked = true
+			lines, err := r.ExecRoot("sh", "-c", `cat /proc/[0-9]*/cmdline | tr '\0' ' '`)
+			if err != nil && lines == "" || !strings.Contains(lines, "pg_basebackup") {
+				t.Errorf("the copy program does not run: %v", err)
+			}
+			noPassword(t, r, "during the copy")
+		}
+		if time.Now().After(deadline) || r.Stopped() {
+			t.Fatal("the copy does not end")
+		}
+	}
+	if took := time.Since(begin); took < time.Minute || !looked {
+		t.Fatalf("the copy needed only %s", took)
+	}
+	var sizes []int
+	for _, m := range regexp.MustCompile(`The volume has (\d+) of about (\d+) MB\.`).FindAllStringSubmatch(r.Logs(), -1) {
+		done, _ := strconv.Atoi(m[1])
+		sizes = append(sizes, done)
+	}
+	if len(sizes) < 2 || !slices.IsSorted(sizes) || sizes[0] == sizes[len(sizes)-1] {
+		t.Errorf("the log shows the sizes %v", sizes)
+	}
+	r.of(p)
+}
+
+// cut ends all connections, and accepts no new ones.
+func (r *relay) cut() {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.listener.Close()
+	for _, c := range r.open {
+		c.Close()
+	}
+}
+
+// TestReplicaCopyStops stops one copy, breaks the next one, and then starts a
+// second replica. None of them leaves a file on the volume.
+func TestReplicaCopyStops(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	image, _ := build(t)
+	n := newInternet(t)
+	const local = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16"
+	p := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv("ALLOWED_IPS", local)})
+	n.Join(p.Container, serverHost)
+	address, err := p.Address()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := newRelay(t, address, 200<<10)
+	volume := docker.Volume(t)
+	through := with(n.replicaEnv(), "REPLICA_OF", fmt.Sprintf("host.docker.internal:%d", slow.port))
+	copying := func(r *Database, times int) {
+		t.Helper()
+		waitFor(t, r, copyStarts, times, time.Minute)
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+			if _, err := r.ExecRoot("test", "-e", Root+"/19/docker.replica/data/base"); err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no file arrives")
+			}
+		}
+	}
+	empty := func(when string) {
+		t.Helper()
+		// Only the empty folder above PGDATA can stay.
+		if out := docker.Shell(t, image, volume, Root, "find . -name '*.replica*' -o -type f"); out != "" {
+			t.Errorf("%s, the volume has:\n%s", when, out)
+		}
+	}
+	r := Run(t, Options{Volume: volume, Env: through})
+	copying(r, 1)
+	r.Stop()
+	if code := r.Container.Wait(time.Second); code != 0 {
+		t.Errorf("after a stop, the exit code is %d", code)
+	}
+	contains(t, r.Logs(), "INFO MP519")
+	empty("after a stop")
+
+	r.RestartNoWait()
+	copying(r, 2)
+	slow.cut()
+	if code := r.Container.Wait(30 * time.Second); code != 1 {
+		t.Errorf("after a failure, the exit code is %d", code)
+	}
+	contains(t, r.Logs(), "ERROR MP518", `"event":"start_failed","code":"MP518"`)
+	empty("after a failure")
+
+	// The same volume then gives a good replica. The slot of the broken copy is
+	// no obstacle.
+	good := Run(t, Options{Volume: volume, Env: n.replicaEnv()})
+	n.Join(good.Container, replicaHost)
+	good.of(p)
+	attached(t, p)
+
+	second := docker.Volume(t)
+	before := Snapshot(t, second)
+	other := Run(t, Options{Volume: second, Env: n.replicaEnv()})
+	n.Join(other.Container, replicaHost+1)
+	if code := other.Container.Wait(time.Minute); code != 1 {
+		t.Errorf("the exit code of the second replica is %d", code)
+	}
+	contains(t, other.Logs(), "REFUSED MP514", "start_refused")
+	if after := Snapshot(t, second); after != before {
+		t.Errorf("the volume of the second replica changed:\n%s", after)
+	}
+	p.Query("create table later as select 1 as n")
+	caughtUp(t, p, good)
+}
+
+// TestReplicaOfRestoredPrimary has a primary whose volume has a recovery target,
+// and commands that a standby runs. The replica uses none of them.
+func TestReplicaOfRestoredPrimary(t *testing.T) {
+	s := S3(t)
+	t.Parallel()
+	n := newInternet(t)
+	env := n.primaryEnv("BACKUP_INTERVAL", "5s", "BUNNYNET_MC_APPID", "app-1")
+	first := Start(t, Options{S3: s, Volume: docker.Volume(t), Env: env})
+	waitFor(t, first, fullDone, 1, time.Minute)
+	first.Query("create table kept as select 7 as n")
+	time.Sleep(time.Second)
+	moment := now(first)
+	first.Query("create table later as select 1 as n")
+	lose(t, first)
+	p := Start(t, approved(t, Options{S3: s, Volume: docker.Volume(t), Env: with(env, "RESTORE_TO", moment)}))
+	n.Join(p.Container, serverHost)
+	const saved = "select count(*)::text from pg_file_settings where name in ('restore_command', 'recovery_target_time') and sourcefile like '%/postgresql.auto.conf'"
+	if p.Query(saved) != "2" {
+		t.Fatal("the restored primary has no settings of a recovery, so the test proves nothing")
+	}
+	p.Query("alter system set archive_cleanup_command = 'touch /tmp/cleanup'")
+	p.Query("alter system set recovery_end_command = 'touch /tmp/end'")
+	r := n.follow(p, Options{Volume: docker.Volume(t), Env: n.replicaEnv()})
+	if got := r.Query("select current_setting('restore_command') || current_setting('recovery_target_time') || current_setting('archive_cleanup_command') || current_setting('recovery_end_command')"); got != "" {
+		t.Errorf("the replica has %q", got)
+	}
+	p.Query("insert into kept values (8)")
+	caughtUp(t, p, r)
+	if r.Query("select string_agg(n::text, ' ' order by n) from kept") != "7 8" || r.Query("select pg_is_in_recovery()::text") != "true" {
+		t.Error("the replica does not follow the restored primary")
+	}
+	// A standby runs the cleanup after its own checkpoint, if it has one of the primary.
+	p.Query("checkpoint")
+	caughtUp(t, p, r)
+	r.Query("checkpoint")
+	if _, err := r.ExecRoot("test", "!", "-e", "/tmp/cleanup"); err != nil {
+		t.Error("the replica runs the cleanup command of the primary")
+	}
+	r.Stop()
+	r.RestartNoWait()
+	waitFor(t, r, replicaReady, 2, time.Minute)
+}
+
+// TestReplicaJobsAndBackups has a primary with a job, with backups, and with a
+// clock that jumps by days. The replica could reach S3, but never asks.
+func TestReplicaJobsAndBackups(t *testing.T) {
+	s := S3(t)
+	t.Parallel()
+	n := newInternet(t)
+	c := newCalendar(t, s, 6, "", "ALLOWED_IPS", n.list()+","+n.Four(replicaHost), "REPLICA_PASSWORD", replicaPassword)
+	n.Join(c.Container, serverHost)
+	c.Query("create extension pg_cron")
+	scheduleJob(c.Database)
+	jobRuns(t, c.Database)
+
+	other := S3(t)
+	var lock sync.Mutex
+	var asked []string
+	other.SetFaults(s3.Fault{Match: func(q *http.Request) bool {
+		lock.Lock()
+		defer lock.Unlock()
+		asked = append(asked, q.Method+" "+q.URL.Path)
+		return false
+	}})
+	defer func() {
+		lock.Lock()
+		defer lock.Unlock()
+		if len(asked) > 0 {
+			t.Errorf("the replica asks S3: %v", asked)
+		}
+	}()
+	r := n.follow(c.Database, Options{Volume: docker.Volume(t), S3: other, Env: n.replicaEnv("BACKUPS", "off")})
+	attached(t, c.Database)
+	out, good := console(r, "backup now")
+	if good || !strings.Contains(out, "read-only replica") || !strings.Contains(out, "on the primary") {
+		t.Errorf("a backup of the replica gives %v:\n%s", good, out)
+	}
+
+	deleted := false
+	for day := 2; day <= 20 && !deleted; day += 2 {
+		codes, text := c.to(day)
+		if codes != "MP308" && codes != "MP308 MP317" {
+			t.Fatalf("day %d: %s", day, text)
+		}
+		deleted = codes != "MP308"
+	}
+	if !deleted {
+		t.Error("the primary deletes no old backup")
+	}
+	jobRuns(t, c.Database)
+	caughtUp(t, c.Database, r)
+	if got, want := r.Query("select max(day)::text from days"), fmt.Sprint(c.days); got != want {
+		t.Errorf("the replica has day %s, want %s", got, want)
+	}
+	// The replica gets the rows of the job, but starts none.
+	if r.Query("select (count(*) > 0)::text from runs") != "true" || r.Query("show cron.launch_active_jobs") != "off" || strings.Contains(r.Logs(), "cron job") {
+		t.Errorf("a job can run on the replica:\n%s", r.Logs())
+	}
+	if !strings.Contains(c.Logs(), "cron job") {
+		t.Error("the log of the primary has no job, so the look at the replica proves nothing")
+	}
+	if r.Query("show archive_mode") != "off" || r.Query("show restore_command") != "" {
+		t.Error("the replica can use S3")
+	}
+}
+
+// TestReplicaAdministrator has a primary with its own POSTGRES_USER.
+func TestReplicaAdministrator(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	n := newInternet(t)
+	p := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv("POSTGRES_USER", "owner", "POSTGRES_DB", "shop")})
+	n.Join(p.Container, serverHost)
+	p.Query("create table kept as select 7 as n")
+	volume := docker.Volume(t)
+	r := Run(t, Options{Volume: volume, Env: n.replicaEnv()})
+	n.Join(r.Container, replicaHost)
+	if code := r.Container.Wait(copyLimit); code != 1 {
+		t.Errorf("exit code %d", code)
+	}
+	contains(t, r.Logs(), copyEnds, "ERROR MP521: POSTGRES_USER", "The complete copy stays on the volume.", `"event":"start_failed"`)
+	if strings.Contains(r.Logs(), replicaReady) {
+		t.Error("the replica starts")
+	}
+	again := Run(t, Options{Volume: volume, Env: n.replicaEnv("POSTGRES_USER", "owner", "POSTGRES_PASSWORD", "no-effect-here", "POSTGRES_DB", "other")})
+	n.Join(again.Container, replicaHost+1)
+	waitFor(t, again, replicaReady, 1, copyLimit)
+	contains(t, again.Logs(), "WARNING MP512", "- POSTGRES_PASSWORD", "- POSTGRES_DB")
+	if strings.Contains(again.Logs(), copyStarts) {
+		t.Error("the second start copies again")
+	}
+	again.User, again.Password, again.Name = "owner", Password, "shop"
+	again.Wait()
+	if got := again.Query("select n::text from kept"); got != "7" {
+		t.Errorf("the replica has %q", got)
+	}
+	if err := inPod(again, "no-effect-here", ""); err == nil {
+		t.Error("the replica takes its own password")
+	}
+
+	// An administrator can end the standby mode. The next start refuses.
+	if got := again.Query("select pg_promote()::text"); got != "true" {
+		t.Fatalf("the promotion gives %q", got)
+	}
+	if err := writeWith(t, again, "off", "insert into kept values (8)"); err != nil {
+		t.Errorf("after a promotion, a write gives %v, but the texts say that it works", err)
+	}
+	again.Stop()
+	again.RestartNoWait()
+	if code := again.Container.Wait(time.Minute); code != 1 {
+		t.Errorf("after a promotion, the exit code is %d", code)
+	}
+	contains(t, again.Logs(), "REFUSED MP511", "standby.signal is missing")
+}
+
+// TestReplicaRefusals has each wrong combination of the settings, and the two
+// volumes that do not match them.
+func TestReplicaRefusals(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	image, _ := build(t)
+	old := docker.Volume(t)
+	Start(t, Options{Volume: old}).Stop()
+	// Each case has its own volume, because the cases run at the same time.
+	incomplete := func() string {
+		volume := docker.Volume(t)
+		docker.Shell(t, image, volume, Root, `mkdir -p 19/docker.replica/data; echo 19 > 19/docker.replica/PG_VERSION; echo '{"format":1,"state":"copying","system_id":"0"}' > 19/docker.replica/state.json`)
+		return volume
+	}
+	of := map[string]string{"REPLICA_OF": "192.0.2.1", "REPLICA_PASSWORD": replicaPassword}
+	for name, c := range map[string]struct {
+		volume, code string
+		env          map[string]string
+		texts        []string
+	}{
+		"backups": {"", "MP508", with(of, "S3_ENDPOINT", "de-s3.storage.bunnycdn.com", "S3_BUCKET", "test-zone", "S3_SECRET_KEY", "test-secret-key", "BACKUP_NAME", "shop"),
+			[]string{"Only the primary makes backups"}},
+		"restore from":           {"", "MP509", with(of, "RESTORE_FROM", "shop"), []string{"RESTORE_FROM"}},
+		"restore to":             {"", "MP509", with(of, "RESTORE_TO", "2025-01-31T10:00:00Z"), []string{"RESTORE_TO"}},
+		"approval":               {"", "MP509", with(of, "RESTORE_APPROVAL", "app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ"), []string{"RESTORE_APPROVAL"}},
+		"no password":            {"", "MP510", map[string]string{"REPLICA_OF": "192.0.2.1"}, []string{"REPLICA_PASSWORD has none"}},
+		"other database":         {old, "MP511", of, []string{"a database that is not a replica"}},
+		"incomplete copy":        {incomplete(), "MP511", of, []string{"not complete"}},
+		"replica, no REPLICA_OF": {incomplete(), "MP511", normal, []string{"REPLICA_OF has no value"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if c.volume == "" {
+				c.volume = docker.Volume(t)
+			}
+			before := Snapshot(t, c.volume)
+			hooks := docker.NewPublicNetwork(t)
+			hook := receive(t, hooks)
+			d := Run(t, Options{Volume: c.volume, Files: map[string][]byte{"/trust.pem": hook.ca},
+				Env: with(c.env, "WEBHOOK_URL", hook.url, "SSL_CERT_FILE", "/trust.pem")})
+			d.Container.Wait(20 * time.Second)
+			// A container that ends at once gets its network before the second start.
+			hooks.Join(d.Container, 2)
+			d.Container.Restart()
+			if code := d.Container.Wait(20 * time.Second); code != 1 {
+				t.Errorf("exit code %d", code)
+			}
+			contains(t, d.Logs(), append(c.texts, "REFUSED "+c.code, "The existing data did not change.")...)
+			hook.wait(t, "start_refused", 5*time.Second)
+			hook.lock.Lock()
+			defer hook.lock.Unlock()
+			if hook.bodies[0]["code"] != c.code || strings.Contains(hook.text+d.Logs(), replicaPassword) {
+				t.Errorf("the event is %v", hook.bodies[0])
+			}
+			if after := Snapshot(t, c.volume); after != before {
+				t.Errorf("the volume changed.\nbefore:\n%.2000s\nafter:\n%.2000s", before, after)
+			}
+		})
+	}
+}

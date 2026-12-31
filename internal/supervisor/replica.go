@@ -1,0 +1,159 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/BunnyWay/magic-postgres/internal/message"
+	"github.com/BunnyWay/magic-postgres/internal/replica"
+	"github.com/BunnyWay/magic-postgres/internal/server"
+	"github.com/BunnyWay/magic-postgres/internal/settings"
+	"github.com/BunnyWay/magic-postgres/internal/start"
+)
+
+const (
+	// askAgain is the time between two tries to reach the primary.
+	askAgain = 5 * time.Second
+	// copyReport is the time between two messages of a copy.
+	copyReport = 30 * time.Second
+)
+
+// errCopyStopped means that somebody stopped the container during the copy.
+var errCopyStopped = errors.New("the container stopped during the copy of the primary")
+
+// replicaSettings has the problems of the settings that have their own message.
+// The message of a restore needs the name of the setting too.
+var replicaSettings = []struct {
+	text    string
+	m       message.Message
+	explain bool
+}{
+	{settings.ReplicaBackups, message.ReplicaBackups, false},
+	{settings.ReplicaRestore(settings.RestoreFrom), message.ReplicaRestore, true},
+	{settings.ReplicaRestore(settings.RestoreTo), message.ReplicaRestore, true},
+	{settings.ReplicaRestore(settings.RestoreApproval), message.ReplicaRestore, true},
+	{settings.ReplicaNoPassword, message.ReplicaNoPassword, false},
+}
+
+// follow prepares the volume of a replica, and proves its standby state. It
+// never creates a database, sets a password, or reads the record of a restore:
+// the copy of a restored primary has this record too.
+func (s *supervisor) follow(ctx context.Context, major string, seed bool) error {
+	home := s.data
+	primary := replica.NewPrimary(s.values.Get(settings.ReplicaOf), s.values.Get(settings.ReplicaPassword))
+	if !seed {
+		if err := replica.Prove(ctx, s.server, home, major); err != nil {
+			return because(message.ReplicaVolume, err)
+		}
+	}
+	if err := primary.StorePassword(s.server); err != nil {
+		return because(message.StartFailed, err)
+	}
+	s.server.Standby = &server.Standby{Connection: primary.Connection(), Slot: replica.Name}
+	if seed {
+		// A wrong configuration must not appear after a long copy.
+		if err := s.server.Check(ctx, ""); err != nil {
+			return because(message.ConfigurationWrong, err)
+		}
+		if err := s.seed(ctx, primary, home, major); err != nil {
+			return err
+		}
+		if err := replica.Prove(ctx, s.server, home, major); err != nil {
+			return because(message.ReplicaCopyFailed, err)
+		}
+	}
+	s.data = replica.Data(home)
+	if err := s.server.Check(ctx, s.data); err != nil {
+		return because(message.ConfigurationWrong, err)
+	}
+	if err := s.server.Adopt(s.data); err != nil {
+		return because(message.StartFailed, err)
+	}
+	return nil
+}
+
+// seed copies the primary to the empty volume.
+func (s *supervisor) seed(ctx context.Context, primary replica.Primary, home, major string) error {
+	id, err := s.reach(ctx, primary)
+	if err != nil {
+		return err
+	}
+	s.say(message.ReplicaCopying)
+	begin := time.Now()
+	err = primary.Copy(ctx, s.server, home, major, id, copyReport, func(done, total int64) {
+		text := "The size of the copy is not known yet."
+		if total > 0 {
+			text = fmt.Sprintf("The volume has %d of about %d MB.", done>>20, total>>20)
+		}
+		s.say(message.ReplicaCopyContinues, text)
+	})
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return errCopyStopped
+	case err != nil:
+		return because(message.ReplicaCopyFailed, err)
+	}
+	s.say(message.ReplicaCopied, "The copy needed "+time.Since(begin).Round(time.Second).String()+".")
+	return nil
+}
+
+// reach waits for the primary. The log has each new reason one time.
+func (s *supervisor) reach(ctx context.Context, primary replica.Primary) (systemID uint64, err error) {
+	for said := ""; ; {
+		systemID, err := primary.Claim(ctx)
+		switch {
+		case err == nil:
+			return systemID, nil
+		case ctx.Err() != nil:
+			return 0, ctx.Err()
+		case errors.Is(err, replica.ErrInUse):
+			return 0, &problem{message: message.ReplicaInUse}
+		}
+		if why := replica.Reason(err); why != said {
+			said = why
+			s.say(message.ReplicaWaits, why)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(askAgain):
+		}
+	}
+}
+
+// mismatch explains why the volume does not fit the settings.
+func (s *supervisor) mismatch(volume start.Volume) string {
+	switch {
+	case !s.replica:
+		return "The volume has a replica, but REPLICA_OF has no value. The image never makes a primary from a replica."
+	case volume == start.HasData:
+		return "The volume has a database that is not a replica."
+	}
+	return "The volume has the rest of a restore."
+}
+
+// openReplica does the work of open for a replica. It writes nothing.
+func (s *supervisor) openReplica(ctx context.Context, r *server.Running) error {
+	c, err := r.Connect(ctx, s.values.Get(settings.User))
+	if err != nil {
+		return because(message.StartFailed, err)
+	}
+	defer c.Close(ctx)
+	if err := s.prove(ctx, r); err != nil {
+		return because(message.StartFailed, err)
+	}
+	extensions, err := server.Extensions(ctx, c)
+	if err != nil {
+		return because(message.StartFailed, err)
+	}
+	s.operations.extensions(extensions)
+	if err := s.server.Open(ctx, r, c, s.rules()); err != nil {
+		return because(message.StartFailed, err)
+	}
+	s.say(message.ReplicaReady, "Postgres "+s.version, "The primary is "+s.values.Get(settings.ReplicaOf)+".", s.tls(),
+		"Extensions: "+extensions+", and the standard Postgres set.")
+	s.sayOutside()
+	return nil
+}
