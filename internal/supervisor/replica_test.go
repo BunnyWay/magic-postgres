@@ -75,3 +75,18 @@ func TestMismatch(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// TestReceiverLog splits a single error between writes. PostgreSQL repeats
+// the error on each connection attempt.
+func TestReceiverLog(t *testing.T) {
+	var log bytes.Buffer
+	l := receiverLog{supervisor: &supervisor{log: &log}}
+	const line = "FATAL:  could not start WAL streaming: ERROR:  replication slot \"magic_postgres_replica\" is active for PID 42\n"
+	l.Write([]byte(strings.Repeat("x", 300) + line[:40]))
+	for _, part := range []string{line[40:], line} {
+		l.Write([]byte(part))
+		if strings.Count(log.String(), "WARNING MP523") != 1 {
+			t.Fatalf("want one warning, got %q", log.String())
+		}
+	}
+}

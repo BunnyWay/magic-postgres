@@ -79,44 +79,44 @@ func readState(folder string) (s state, err error) {
 	return s, nil
 }
 
-// Prove changes nothing. It returns no error only if the volume has a complete
+// Prove returns the system identifier only if the volume has a complete
 // copy of a primary that never ran without the standby state.
-func Prove(ctx context.Context, s *server.Server, pgdata, major string) error {
+func Prove(ctx context.Context, s *server.Server, pgdata, major string) (uint64, error) {
 	folder, data := Folder(pgdata), Data(pgdata)
 	now, err := readState(folder)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the state of the replica is not clear: %w", err)
+		return 0, fmt.Errorf("the state of the replica is not clear: %w", err)
 	case now.State != complete || now.SystemID == 0:
-		return errors.New("the copy of the primary is not complete")
+		return 0, errors.New("the copy of the primary is not complete")
 	}
 	for _, file := range []string{filepath.Join(folder, guardFile), filepath.Join(data, guardFile)} {
 		if content, err := os.ReadFile(file); err != nil {
-			return err
+			return 0, err
 		} else if version := strings.TrimSpace(string(content)); version != major {
-			return fmt.Errorf("the replica has Postgres %q, and this image has %s", version, major)
+			return 0, fmt.Errorf("the replica has Postgres %q, and this image has %s", version, major)
 		}
 	}
 	if err := server.CheckStandbySignal(filepath.Join(data, server.StandbySignal)); err != nil {
-		return err
+		return 0, err
 	}
 	id, err := s.Identity(ctx, data)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if id.SystemID != now.SystemID {
-		return errors.New("the database is not the copy that the image made")
+		return 0, errors.New("the database is not the copy that the image made")
 	}
 	// A new copy has the state of the running primary, until its first start
 	// reads the label of the copy.
 	label, err := exists(filepath.Join(data, "backup_label"))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !slices.Contains([]string{"in archive recovery", "shut down in recovery"}, id.State) && !(label && id.State == "in production") {
-		return fmt.Errorf("the database ran without its primary: its state is %q", id.State)
+		return 0, fmt.Errorf("the database ran without its primary: its state is %q", id.State)
 	}
-	return nil
+	return now.SystemID, nil
 }
 
 func exists(path string) (bool, error) {

@@ -62,5 +62,5 @@ func canBind(state tlsconfig.State) bool {
 		return false
 	}
 	cert, err := x509.ParseCertificate(b.Bytes)
-	return err == nil && cert.SignatureAlgorithm != x509.PureEd25519 && cert.PublicKeyAlgorithm != x509.Ed25519
+	return err == nil && replica.CanBind(cert)
 }

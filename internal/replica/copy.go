@@ -3,6 +3,8 @@ package replica
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -67,12 +69,37 @@ func (p Primary) StorePassword(s *server.Server) error {
 	return s.Own(passwordFile)
 }
 
+// CanBind excludes Ed25519 on both sides of the replication connection.
+func CanBind(cert *x509.Certificate) bool {
+	return cert.SignatureAlgorithm != x509.PureEd25519 && cert.PublicKeyAlgorithm != x509.Ed25519
+}
+
+// Identify checks an existing copy without changing the slot.
+func (p Primary) Identify(ctx context.Context) (uint64, error) {
+	return p.probe(ctx, false)
+}
+
 // Claim proves the primary, and returns its identity. It removes the slot of an
 // earlier copy, because the new copy creates its own. A slot in use stays.
-func (p Primary) Claim(ctx context.Context) (systemID uint64, err error) {
+func (p Primary) Claim(ctx context.Context) (uint64, error) {
+	return p.probe(ctx, true)
+}
+
+func (p Primary) probe(ctx context.Context, claim bool) (systemID uint64, err error) {
+	// connect_timeout alone does not limit IDENTIFY_SYSTEM.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	config, err := pgconn.ParseConfig(p.address() + proof)
 	if err != nil {
 		return 0, err
+	}
+	// An Ed25519 primary refuses the login before authentication. Without
+	// this check the refusal looks like a problem with ALLOWED_IPS.
+	config.TLSConfig.VerifyConnection = func(state tls.ConnectionState) error {
+		if len(state.PeerCertificates) == 0 || !CanBind(state.PeerCertificates[0]) {
+			return errors.New("the certificate does not permit channel binding")
+		}
+		return nil
 	}
 	config.Password = p.Password
 	config.RuntimeParams["replication"] = "true"
@@ -80,7 +107,7 @@ func (p Primary) Claim(ctx context.Context) (systemID uint64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	defer c.Close(context.WithoutCancel(ctx))
+	defer c.Close(ctx)
 	results, err := c.Exec(ctx, "IDENTIFY_SYSTEM").ReadAll()
 	if err != nil {
 		return 0, err
@@ -90,6 +117,9 @@ func (p Primary) Claim(ctx context.Context) (systemID uint64, err error) {
 	}
 	if systemID, err = strconv.ParseUint(string(results[0].Rows[0][0]), 10, 64); err != nil || systemID == 0 {
 		return 0, errors.New("the primary gives no identity")
+	}
+	if !claim {
+		return systemID, nil
 	}
 	_, err = c.Exec(ctx, "DROP_REPLICATION_SLOT "+Name).ReadAll()
 	switch code(err) {
@@ -108,7 +138,7 @@ func code(err error) string {
 	return ""
 }
 
-// Reason explains a failure of Claim. The error itself has the address.
+// Reason explains a failure of the probe. The error itself has the address.
 func Reason(err error) string {
 	switch c := code(err); {
 	case c == "28P01": // invalid_password

@@ -143,7 +143,7 @@ func TestProve(t *testing.T) {
 			}
 		}
 		s := &server.Server{Environ: []string{"PATH=" + os.Getenv("PATH"), "ID=" + c.id}}
-		err := Prove(t.Context(), s, pgdata, "19")
+		_, err := Prove(t.Context(), s, pgdata, "19")
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
