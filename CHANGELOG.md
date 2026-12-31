@@ -16,6 +16,46 @@ Read the `[magic]` lines of the first start after the update:
 
 If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
 
+### Update order with a read-only replica
+
+`19.0-v3` has no replicas, so this order is for updates from `19.0-v4` to a later image.
+Update the replica first, and then the primary. Both must run the same major version of PostgreSQL.
+No test covers this order yet.
+
+### Before you go back to 19.0-v3
+
+If you never set `REPLICA_PASSWORD` or `REPLICA_OF`, also with `_FILE`, no step is necessary for replication.
+
+**Turn replication off before you change the image of the primary.** If not, a role with replication rights stays, and `19.0-v3` can lose the WAL limit.
+Without this limit, a replication slot that nobody reads can fill the volume. A value of `-1` for `max_slot_wal_keep_size` removes the limit in these two cases:
+
+- The command of the container has the value, for example `-c max_slot_wal_keep_size=-1`.
+- An administrator sets the value with `ALTER SYSTEM` after the last start of `19.0-v4`.
+
+Steps 1 and 2 prevent this, because they remove the slot. Do these steps in this order:
+
+1. **Turn replication off.** Remove `REPLICA_PASSWORD` and `REPLICA_PASSWORD_FILE` from the primary, and keep the `19.0-v4` image.
+   The replica then gets no more changes.
+2. **Start `19.0-v4` one time on the primary.** Wait for `MP201` in the log, and then run `magic-postgres status`.
+   If the output has the line `Replica`, replication is still on. Do step 1 again.
+   Without this line, the replication role, its slot and the saved WAL limit are gone from the volume.
+3. **Change the image of the primary to `19.0-v3`.**
+4. **Do not change the image of the replica.** Move its readers to the primary, and then delete the replica app.
+
+**Without steps 1 and 2, the role, the slot and the saved WAL limit stay on the volume of the primary:**
+
+- **The role `magic_postgres_replica` keeps its `REPLICATION` right.** `19.0-v3` refuses the replication login.
+  But the role can open an ordinary database session with the replication password, from each address that can connect.
+  It cannot select from your tables without a grant, but it can create, read and drop replication slots, also those of other clients.
+  With `wal_level=logical`, it can read each new change of your tables through such a slot.
+- **The saved limit applies on `19.0-v3`, but not in the two cases above.** A value in `POSTGRES_CONFIG` does not replace it.
+  With the limit, PostgreSQL discards WAL that the replica needs.
+
+**`19.0-v3` refuses the volume of a replica with `MP204`, and does not change it.**
+Do not set `PGDATA` to the folder in this message. `19.0-v3` then refuses with `MP205`, or with `MP213` for the folder `data` in it.
+
+Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusal. No test on Magic Containers covers them.
+
 ### Changes
 
 - **Timeline history of the backups.** At each start, the image checks the active backup location for missing timeline history files.
@@ -25,8 +65,7 @@ If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
 - **Replication login on the primary.** `REPLICA_PASSWORD` permits physical replication over TLS from addresses in `ALLOWED_IPS` when external access is open.
   This password gives read access to all data. Use a separate random password of at least 16 characters for each primary.
   The image limits the write-ahead log (WAL) that replication slots retain. Local Docker tests cover the login and the limit.
-  Before a rollback to `19.0-v3`, remove `REPLICA_PASSWORD` and start `19.0-v4` once.
-  Otherwise, the role can open an ordinary database session after rollback.
+  Before a rollback, do [these steps](#before-you-go-back-to-190-v3).
 - **Replica status on the primary.** With `REPLICA_PASSWORD`, `magic-postgres status` shows `Replica`, `Replica lag`, `Last confirmation`, `Retained WAL` and `WAL limit`.
   Lag counts bytes since the last replay that the replica confirms. A connected replica with zero lag shows `current`.
   The command shows `not known` for a missing value.
