@@ -23,6 +23,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart/guidecmd"
 )
 
 // Config is what the operator selects. It has no field for a secret.
@@ -884,7 +885,7 @@ func (p *person) deploy(ctx context.Context, name, resource, query string, value
 		return nil, nil, err
 	}
 	// Read proved that all commands of the section use this folder.
-	chosen, ok := fits(startParts[name][0].shapes[0], lines[0])
+	chosen, ok := guidecmd.Fits(startParts[name][0].shapes[0], lines[0])
 	if !ok || chosen == "" {
 		return nil, nil, fmt.Errorf("%q names no folder", lines[0])
 	}

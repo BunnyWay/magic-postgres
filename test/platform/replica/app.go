@@ -4,8 +4,10 @@ package replica
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ const volume = "postgres-data"
 
 // Config has no secrets. Each app has its own ledger.
 type Config struct {
+	Repo     string     `json:"-"`
 	Profile  string     `json:"profile"`
 	Registry string     `json:"registry"`
 	Image    string     `json:"image"`
@@ -47,6 +50,7 @@ type app struct {
 	*base.Session[Config]
 	// mapping is the ID of the endpoint.
 	host, mapping, primary, allowed string
+	readerPassword                  string
 }
 
 type driver struct {
@@ -54,7 +58,7 @@ type driver struct {
 	class   string
 	timing  base.Timing
 	log     func(string)
-	client  func(context.Context, string, string, string) base.Reply
+	client  func(context.Context, string, string, string, string) base.Reply
 	elapsed func(time.Time) time.Duration
 }
 
@@ -88,23 +92,29 @@ func (d driver) cleanup(ctx context.Context, root string) error {
 	return err
 }
 
-func (a *app) deploy(ctx context.Context, env map[string]string, secrets map[string]string) error {
-	type object = map[string]any
-	c := a.Book.Config
-	var names []string
+func (c Config) settings(name string, env, secrets map[string]string) ([]byte, error) {
 	for key := range secrets {
 		env[strings.TrimPrefix(key, "SECRET_")] = key
-		names = append(names, key)
 	}
-	settings, err := base.Settings(a.Book.App.Name, c.Region, object{"db": object{
-		"image": c.Image, "registry": c.Registry, "env": env,
+	type object = map[string]any
+	db := object{
+		"image": c.Image, "env": env,
 		"volumes":   []object{{"name": volume, "mount": "/var/lib/postgresql", "size": 1}},
 		"endpoints": []object{{"type": "anycast", "ports": []object{{"public": 5432, "container": 5432}}}},
-	}})
+	}
+	if c.Registry != "" {
+		db["registry"] = c.Registry
+	}
+	return base.Settings(name, c.Region, object{"db": db})
+}
+
+func (a *app) deploy(ctx context.Context, env map[string]string, secrets map[string]string) error {
+	c := a.Book.Config
+	settings, err := c.settings(a.Book.App.Name, env, secrets)
 	if err != nil {
 		return err
 	}
-	if err := a.Private(base.AppDir, settings, names, secrets); err != nil {
+	if err := a.Private(base.AppDir, settings, slices.Sorted(maps.Keys(secrets)), secrets); err != nil {
 		return err
 	}
 	if err := a.Create(ctx, a.Book.App, base.AppDir, a.args(deploy)); err != nil {
@@ -171,9 +181,14 @@ func (a *app) startPrimary(ctx context.Context, secret string, restrict bool) er
 	return a.change(ctx, password)
 }
 
+func replicaEnv(host, secret string) (env, secrets map[string]string) {
+	return map[string]string{"REPLICA_OF": host}, map[string]string{"SECRET_REPLICA_PASSWORD": secret}
+}
+
 func (a *app) startReplica(ctx context.Context, p *app, secret string) error {
 	a.primary = p.host
-	if err := a.deploy(ctx, map[string]string{"REPLICA_OF": p.host}, map[string]string{"SECRET_REPLICA_PASSWORD": secret}); err != nil {
+	env, secrets := replicaEnv(p.host, secret)
+	if err := a.deploy(ctx, env, secrets); err != nil {
 		return err
 	}
 	if a.host == p.host || a.Book.App.Volume == p.Book.App.Volume || a.Book.App.ID == p.Book.App.ID {

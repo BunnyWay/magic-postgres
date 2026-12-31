@@ -169,7 +169,7 @@ func (r *Run) problem(known map[string]*Run) string {
 	case !slices.ContainsFunc(slices.Collect(maps.Values(r.Expect)), func(v string) bool { return v == "{image}" || v == "{previous}" }):
 		return "the evidence must have the image"
 	case r.public() && !slices.Contains(slices.Collect(maps.Values(r.Expect)), "{text}"):
-		return "the evidence must have the text of the README"
+		return "the evidence must identify the text of the README or guide"
 	}
 	for _, m := range place.FindAllStringSubmatch(r.Command+r.Cleanup, -1) {
 		if m[1] == "evidence" && slices.Contains(r.Needs, m[2]) || m[2] == "" && slices.Contains(places, m[1]) {
@@ -298,5 +298,5 @@ func digest(image string) string {
 // same compares the digests. An image from a different place has none here.
 func same(a, b string) bool { return digest(a) != "" && digest(a) == digest(b) }
 
-// public tells if the run uses the text of the README.
+// public tells if the run uses commands from the README or a guide.
 func (r *Run) public() bool { return strings.Contains(r.Command, "{readme}") }

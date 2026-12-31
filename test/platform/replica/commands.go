@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"encoding/pem"
 	"net/netip"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
+	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 )
 
 type step int
@@ -37,12 +40,12 @@ const (
 var commands = [...]string{
 	deploy:    "bunny apps deploy --container db",
 	endpoints: "bunny apps endpoints list",
-	password:  "bunny apps env push changed.env --container db",
-	address:   `bunny apps console --container db -- bash -c 'psql -Xw "host=* user=magic_postgres_replica replication=true sslmode=require connect_timeout=10" -c IDENTIFY_SYSTEM 2>&1 || test $? = 2'`,
+	password:  "bunny apps env push ~/my-db-replica/changed.env --container db",
+	address:   `bunny apps console --container db -- bash -c 'psql -Xw "host=PRIMARY_ADDRESS user=magic_postgres_replica replication=true sslmode=require connect_timeout=10" -c IDENTIFY_SYSTEM 2>&1 || test $? = 2'`,
 	allow:     "bunny apps env set ALLOWED_IPS * --container db",
 	status:    "bunny apps console --container db -- magic-postgres status",
 	backup:    "bunny apps console --container db -- magic-postgres backup now",
-	reader:    `psql "host=* user=reader dbname=postgres sslmode=require"`,
+	reader:    `psql "host=REPLICA_ADDRESS user=reader dbname=DATABASE sslmode=verify-ca sslrootcert=server.crt"`,
 	restart:   "bunny apps restart",
 	cut:       "bunny apps endpoints remove * --force",
 	join:      "bunny apps endpoints add --container db --type anycast --public-port 5432 --container-port 5432 --no-ssl",
@@ -54,7 +57,7 @@ func (a *app) args(s step) []string {
 	words := strings.Fields(strings.TrimPrefix(commands[s], "bunny "))
 	switch s {
 	case password:
-		words[3] = filepath.Join(a.Dir, base.AppDir, words[3])
+		words[3] = filepath.Join(a.Dir, base.AppDir, filepath.Base(words[3]))
 	case allow:
 		words[4] = a.allowed
 	case cut:
@@ -70,7 +73,7 @@ func (a *app) operator(ctx context.Context, s step) (string, error) {
 	_, script, _ := strings.Cut(commands[s], " -- ")
 	if s == address {
 		script = strings.TrimSuffix(strings.TrimPrefix(script, "bash -c '"), "'")
-		script = strings.Replace(script, "*", a.primary, 1)
+		script = strings.Replace(script, "PRIMARY_ADDRESS", a.primary, 1)
 	}
 	return a.inside(ctx, a.Time.Call, "operator", script)
 }
@@ -118,7 +121,7 @@ func (a *app) permit(dir string, args []string) error {
 			if slices.Equal(args, a.args(restart)) || zone != nil && (slices.Equal(args, a.args(join)) || a.mapping != "" && slices.Equal(args, a.args(cut))) {
 				return nil
 			}
-			for _, code := range []string{"MP308", "MP314", "MP506", "MP507", "MP513", "MP515", "MP517", "MP520", "MP527"} {
+			for _, code := range []string{"MP308", "MP314", "MP506", "MP507", "MP513", "MP515", "MP517", "MP520", "MP527", "magic"} {
 				if slices.Equal(args, a.LogArgs(app, search(code))) {
 					return nil
 				}
@@ -179,13 +182,53 @@ func (a *app) endpoint(ctx context.Context) error {
 	return nil
 }
 
+// Save the self-signed certificate from MP605. The log can list the newest entry first.
+func (a *app) certificate(ctx context.Context) (string, error) {
+	out, err := a.ReadLog(ctx, a.Book.App, search("magic"))
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	err = applog.Texts(out, func(text string) {
+		for line := range strings.Lines(text) {
+			if _, part, ok := strings.Cut(line, "[magic] "); ok {
+				lines = append(lines, strings.TrimSpace(part))
+			}
+		}
+	})
+	if err != nil {
+		return "", err
+	}
+	const begin, end = "- -----BEGIN CERTIFICATE-----", "- -----END CERTIFICATE-----"
+	if slices.Index(lines, end) < slices.Index(lines, begin) {
+		slices.Reverse(lines)
+	}
+	first, last := slices.Index(lines, begin), slices.Index(lines, end)
+	header := slices.IndexFunc(lines, func(s string) bool { return strings.HasPrefix(s, "INFO MP605:") })
+	if header < 0 || first <= header || last <= first || slices.Contains(lines[first+1:], begin) {
+		return "", base.Stop("the replica log needs one certificate after MP605")
+	}
+	var cert strings.Builder
+	for _, line := range lines[first : last+1] {
+		cert.WriteString(strings.TrimPrefix(line, "- ") + "\n")
+	}
+	block, rest := pem.Decode([]byte(cert.String()))
+	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 {
+		return "", base.Stop("the certificate of MP605 is incomplete")
+	}
+	path := filepath.Join(a.Dir, base.AppDir, "server.crt")
+	return path, os.WriteFile(path, pem.EncodeToMemory(block), 0o600)
+}
+
 // The computer that starts the test is outside both apps. Only the password prompt gets the secret.
-func (d driver) external(ctx context.Context, host, secret, query string, replication bool) (string, error) {
-	dsn := strings.Replace(strings.TrimSuffix(strings.TrimPrefix(commands[reader], `psql "`), `"`), "*", host, 1)
+func (d driver) external(ctx context.Context, host, secret, query, cert string) (string, error) {
+	dsn := strings.TrimSuffix(strings.TrimPrefix(commands[reader], `psql "`), `"`)
+	dsn = strings.NewReplacer("REPLICA_ADDRESS", host, "DATABASE", readerDB).Replace(dsn)
+	replication := query == "IDENTIFY_SYSTEM"
 	if replication {
 		dsn = "host=" + host + " user=magic_postgres_replica replication=true sslmode=require"
 	}
-	reply := d.client(ctx, dsn+" connect_timeout=10 channel_binding=require require_auth=scram-sha-256", secret, query)
+	reply := d.client(ctx, dsn+" connect_timeout=10 channel_binding=require require_auth=scram-sha-256", secret, query, cert)
 	if replication {
 		if reply.Code == 0 {
 			return "", base.Stop("the second computer can log in for replication")
@@ -202,10 +245,14 @@ func (d driver) external(ctx context.Context, host, secret, query string, replic
 	return strings.TrimSpace(string(reply.Out)), nil
 }
 
-func psql(ctx context.Context, dsn, secret, query string) base.Reply {
+func psql(ctx context.Context, dsn, secret, query, cert string) base.Reply {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "postgres:19-trixie", "psql", "-XAtW", dsn, "-c", query)
+	args := []string{"run", "--rm", "-i"}
+	if cert != "" {
+		args = append(args, "-w", "/tmp", "--mount", "type=bind,src="+cert+",dst=/tmp/server.crt,readonly")
+	}
+	cmd := exec.CommandContext(ctx, "docker", append(args, "postgres:19-trixie", "psql", "-XAtW", dsn, "-c", query)...)
 	cmd.Stdin = strings.NewReader(secret + "\n")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

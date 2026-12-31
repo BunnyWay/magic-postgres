@@ -31,7 +31,9 @@ Select one run with `-only replica/setup`, `-only replica/address` or `-only rep
 - **Setup.** The primary uses Bunny Storage. The tool sends `REPLICA_PASSWORD` with `apps env push` from a private file.
   The replica needs the password at its first start. Its deployment reads the same secret from `.env`.
   The tool waits for the copy and the ready message, then checks both status reports.
-  A reader without administrator rights checks new orders over TLS.
+  The tool creates a reader without administrator rights in the test database, `postgres`.
+  It saves the certificate from `MP605` as `server.crt`.
+  The reader checks new orders with `sslmode=verify-ca` and `sslrootcert=server.crt`.
   For a database below 100 MB, the first query must succeed within 300 seconds of deployment.
   The primary must complete a new backup with `MP308` on the same streaming connection.
 - **Address.** The tool tests one replica at a time, first in the primary region, then in the next region.
@@ -64,5 +66,15 @@ The primary folder contains `evidence/replica.json`. It records the case, image 
 Each app has its own ledger. The tool checks removal of each app, volume and storage zone, also after failure.
 After an interruption, repeat the live command. The list calls `replica cleanup` before a new attempt.
 
-[commands.go](commands.go) has the table of operator commands.
-A later change compares this table with the replica guide.
+## Commands from the guide
+
+Before the first CLI call, `setup` and `address` read the [replica guide](../../../docs/read-only-replica.md) from the checkout.
+They compare its commands with [the command table](commands.go) in order.
+They also compare `bunny.jsonc` with the deployment settings.
+A difference stops the run before it creates any resource.
+The field `text_sha256` identifies the guide in the evidence.
+
+The tool uses private folders, generated names, the selected regions and the image digest from the live list.
+It supplies the public registry and replaces the example addresses with the addresses of the run.
+The reader gets access to the orders of the test.
+The tool also checks the app, volume and endpoint after each change.

@@ -24,6 +24,7 @@ import (
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart/guidecmd"
 )
 
 // Config is what the operator selects. It has no field for a secret.
@@ -98,7 +99,7 @@ type Attempt struct {
 	Previous string `json:"previous,omitzero"`
 	Commit   string `json:"commit"`
 	Tools    string `json:"tools_commit,omitzero"`
-	// Text is the sum of the README and its files, for a run with their commands.
+	// Text identifies the guide inputs of the run.
 	Text string `json:"text_sha256,omitzero"`
 	// The cleanup must look in the same account.
 	Profile  string `json:"profile"`
@@ -263,10 +264,14 @@ func (a *Attempt) save() error {
 	return errors.Join(err, f.Sync(), f.Close(), os.Rename(f.Name(), filepath.Join(a.dir, attemptFile)))
 }
 
-// text returns the sum of the README and its files. It is empty for a run without their commands.
+// text identifies only the files that supply commands for this run.
 func (c Config) text(r *Run) (string, error) {
 	if !r.public() {
 		return "", nil
+	}
+	if strings.HasPrefix(r.Key, "replica/") {
+		_, sum, err := guidecmd.Replica(c.Repo)
+		return sum, err
 	}
 	sum, err := guides.Sum(c.Repo)
 	if err != nil {

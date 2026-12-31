@@ -97,9 +97,9 @@ func TestRealImage(t *testing.T) {
 				return standin.Text(standin.Object{"items": slices.DeleteFunc(all, func(s string) bool { return !strings.Contains(s, word) })})
 			}
 			d := driver{cli: c, class: "local", timing: base.Normal, elapsed: time.Since, log: func(s string) { t.Log(s) }}
-			d.client = func(ctx context.Context, dsn, secret, query string) base.Reply {
+			d.client = func(ctx context.Context, dsn, secret, query, cert string) base.Reply {
 				host := strings.TrimPrefix(strings.Fields(dsn)[0], "host=")
-				return psql(ctx, strings.Replace(dsn, host, hosts[host], 1), secret, query)
+				return psql(ctx, strings.Replace(dsn, host, hosts[host], 1), secret, query, cert)
 			}
 			d.timing.Poll, d.timing.Ready, d.timing.Gone = 500*time.Millisecond, 2*time.Minute, 10*time.Second
 			checkRun(t, d, c, name)

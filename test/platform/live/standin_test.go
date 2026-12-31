@@ -21,6 +21,7 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/checks/guides"
+	"github.com/BunnyWay/magic-postgres/test/platform/quickstart/guidecmd"
 )
 
 // The stand-ins return minimal test inputs. Only the live tools produce release evidence.
@@ -150,7 +151,7 @@ func tool(name string, args []string) int {
 			return 1
 		}
 	}
-	if name == "quickstart" {
+	if name == "quickstart" || name == "replica" && args[0] != "faults" {
 		registry = option("-public-registry")
 	}
 	if registry != "7" && name != "retention" { // It starts no app.
@@ -205,7 +206,12 @@ func tool(name string, args []string) int {
 	}
 	source := recorded(name, args)
 	put(filepath.Join(os.Getenv("STANDIN"), "used", filepath.Base(filepath.Dir(source))), "")
-	sum, _ := guides.Sum(option("-repo"))
+	var sum string
+	if name == "replica" {
+		_, sum, _ = guidecmd.Replica(option("-repo"))
+	} else {
+		sum, _ = guides.Sum(option("-repo"))
+	}
 	if mode(key) == "text" {
 		sum = strings.Repeat("0", 64)
 	}

@@ -151,7 +151,7 @@ func (c Config) Table(runs []*Run) (Report, error) {
 		case unreadable != nil:
 			row.Note = unreadable.Error()
 		case row.Last == nil && other && r.public():
-			row.Note = "the only results are for different images or a different registry, or for a different text of the README"
+			row.Note = "the only results are for different images or a different registry, or for a different text of the README or guide"
 		case row.Last == nil && other:
 			row.Note = "the only results are for different images or a different registry, or do not have all proofs of this list"
 		}
