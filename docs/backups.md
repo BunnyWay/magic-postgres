@@ -53,6 +53,7 @@ See [Read the log](log-codes.md#read-the-log).
 |---|---|
 | Is there an `MP314` without a later `MP315`? | There is a gap in the WAL archive. **If you lose the volume now, you lose all changes since the start of the gap.** |
 | Is there an `MP313` without a later `MP308`? | If you lose the volume now, you can lose changes. The image makes a new full backup. |
+| Does the newest start have an `MP327`? | **If you lose the volume, you cannot restore from this backup location.** Do [the step for the cause](#new-backup-location-after-a-restore). |
 | Is there an `MP311` without a later `MP312`? | WAL segments wait on the volume for upload. If you lose the volume, you lose their changes. |
 | Is there an `MP309` without a later `MP308` or `MP315`? | The image could not make or confirm a backup. Read the reason in the log. |
 | Is there an `MP308`? | A backup is complete, and its files are in S3. |
@@ -83,10 +84,39 @@ The image reported `MP325` and restored all 1,000 rows to a new volume.
 
 **If you changed `BACKUP_NAME` after a restore on `19.0-v2`, keep the volume.**
 That backup location lacks the timeline history file from the restore.
-The image gives no warning and refuses to restore from that location.
-After the update, set `BACKUP_NAME` to another [random ID](backup-identity.md#make-a-random-backup-id) and wait for `MP308`.
-From `19.0-v3`, the image copies timeline history files to a new backup location.
-Only local tests cover this change.
+PostgreSQL starts a new timeline after each restore, and this file says where it begins.
+Without the file, the image refuses to restore from that location.
+
+`19.0-v2` and `19.0-v3` give no warning. From `19.0-v4`, the image checks the active backup location at each start:
+
+- **`MP326`:** the image copied the missing file from the volume, and compared the copy in S3. No step is necessary.
+  Before the copy, it proved that the WAL segments in S3 come from this database.
+  Before and after the copy, it also used the checks of a restore. They accept this location for the newest data.
+- **`MP327`:** the image could not repair the location. The database runs, and WAL archiving continues.
+  **If you lose the volume now, you cannot restore from this location.** The warning comes at each start until you do the step.
+- **No message:** the location has the timeline history that it needs.
+
+The image never replaces a history file that exists in S3.
+While `MP327` applies, the line `Protection` of the status shows `AT RISK`.
+If S3 stops answering during the check, the check ends after about one minute. The database then starts with `MP327`.
+
+**Keep the volume until a later start shows no `MP327`, and then `MP308`.** `MP308` alone is not sufficient.
+
+**With `MP325`, do not change only `BACKUP_NAME`.** The new backups are then not encrypted.
+[Set a new `BACKUP_PASSPHRASE` together with `BACKUP_NAME`](#encrypt-the-backups-of-an-existing-database).
+
+Then do the step for the cause in the log:
+
+| Cause of `MP327` | Meaning | Step |
+|---|---|---|
+| Conflict | The location does not match the timeline history on the volume. For example, S3 has a different or damaged file with the same name. Or nothing proves that the WAL segments in S3 come from this database. Or a restore refuses the location for a different reason, for example a missing WAL segment. The log names the reason. | Set `BACKUP_NAME` to a new [random ID](backup-identity.md#make-a-random-backup-id). Wait for `MP308`. |
+| Conflict, and the volume has no valid history file | The file in S3 is wrong, and the volume cannot give a new location a correct one. | Export the data with `pg_dump`. A new `BACKUP_NAME` does not help. |
+| No source | The volume has no valid history file. | Export the data with `pg_dump`. A new `BACKUP_NAME` does not help. |
+| Upload | The image could not copy the file, or could not check it in S3. | Make sure that S3 works, and that the key can write. Start the container again. Each start tries again, also if only the check after the copy failed. |
+
+After a repair, you cannot restore to a time between the earlier restore and the repair. The image refuses such a time.
+From `19.0-v3`, the image copies the timeline history to a new backup location.
+Only local tests cover the repair and the warning.
 
 ### Encrypt the backups of an existing database
 

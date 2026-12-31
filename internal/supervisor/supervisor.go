@@ -317,7 +317,10 @@ func (s *supervisor) archive(ctx context.Context) error {
 	if err := s.backup.Prepare(id, interval); err != nil {
 		return err
 	}
-	return s.backup.Create(ctx)
+	if err := s.backup.Create(ctx); err != nil {
+		return err
+	}
+	return s.backup.CheckHistories(ctx)
 }
 
 func (s *supervisor) create(ctx context.Context) error {

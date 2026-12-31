@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/BunnyWay/magic-postgres/internal/settings"
@@ -34,6 +35,8 @@ type archiving struct {
 	// WAL is the folder pg_wal.
 	WAL     string
 	Journal Store
+	// Histories are the history files on the volume before the start of Postgres.
+	Histories []string
 }
 
 // Archive uploads one file of Postgres. Postgres runs it for each file, and
@@ -60,10 +63,19 @@ func archiveFile(ctx context.Context, setup, file string, environ []string, look
 	if a.Journal.gaveUp(p.File) {
 		return nil
 	}
+	// The tool replaces such a file in S3 without a question. So only CheckHistories
+	// uploads them, before Postgres starts. Here, the file only leaves the queue: if
+	// not, the change files after it never reach S3.
 	if historyPattern.MatchString(p.File) {
+		if !slices.Contains(a.Histories, p.File) {
+			return errors.New("only the start of the image uploads a history file")
+		}
 		if p.History, err = os.ReadFile(file); err != nil {
 			return err
 		}
+		p.At = time.Now()
+		_, err := a.Journal.Record(p)
+		return err
 	}
 	// Postgres writes nothing to a file after it asks for the archive.
 	if info, err := os.Stat(file); err == nil {

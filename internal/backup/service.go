@@ -28,6 +28,9 @@ const (
 	// Bunny needed 18 seconds for a new one. A longer wait hides a wrong name. With
 	// the last pause and the last look, the limit stays below 60 seconds.
 	zoneLimit = 45 * time.Second
+	// historyLimit is the time for the timeline history. The place answered before,
+	// so the database does not wait for an outage that begins now.
+	historyLimit = time.Minute
 )
 
 // Service makes the backups of the database on the volume.
@@ -39,8 +42,13 @@ type Service struct {
 	// encryption is the result of the last look.
 	encryption Encryption
 	// empty tells that the last look found nothing at the own place.
-	empty  bool
-	server *server.Server
+	empty bool
+	// histories writes the warning of the last CheckHistories. It is nil if the
+	// place has the timeline history.
+	histories func()
+	// historyTime limits CheckHistories, because the database waits for it.
+	historyTime time.Duration
+	server      *server.Server
 	// group can read the files with the passphrase and the key.
 	group  int
 	report func(message.Message, ...string)
@@ -112,6 +120,7 @@ func cutName(line, name string) (value string, ok bool) {
 // Use connects the backups with the programs of Postgres and with the log.
 func (s *Service) Use(srv *server.Server, major string, report func(message.Message, ...string)) {
 	s.server, s.group, s.major, s.report = srv, srv.Group(), major, report
+	s.historyTime = historyLimit
 	s.tool = Tool{Config: filepath.Join(server.Folder, configFile), Command: srv.Command}
 }
 
@@ -178,12 +187,7 @@ func (s *Service) Prepare(id server.Identity, interval time.Duration) error {
 	if err := prepareState(s.state, s.config.Spool, s.server.Own); err != nil {
 		return err
 	}
-	if s.empty {
-		if err := archiveHistories(s.config.Data); err != nil {
-			return err
-		}
-	}
-	a := archiving{Config: s.tool.Config, Stopping: filepath.Join(server.Folder, stoppingFile), WAL: s.wal(), Journal: s.store}
+	a := archiving{Config: s.tool.Config, Stopping: filepath.Join(server.Folder, stoppingFile), WAL: s.wal(), Journal: s.store, Histories: historyNames(s.wal())}
 	if err := os.Remove(a.Stopping); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

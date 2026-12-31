@@ -144,6 +144,7 @@ func TestStatus(t *testing.T) {
 		"a gap": {func(s *control.Status) {
 			s.Gaps = control.Gaps{State: control.GapsOpen, List: []control.Gap{{From: "000000010000000000000010", To: "000000010000000000000012", Since: at, Found: at, Open: true}}}
 		}, []string{"AT RISK", "000000010000000000000010"}, []string{good}},
+		"no history":    {func(s *control.Status) { s.History = control.HistoryWrong }, []string{"Protection     AT RISK. See MP327 in the log."}, []string{good}},
 		"encrypted":     {func(s *control.Status) { s.Encryption = control.EncryptionOn }, []string{"Encryption  "}, []string{"MP324", "MP325"}},
 		"not encrypted": {func(s *control.Status) { s.Encryption = control.EncryptionOff }, []string{good, "off. See MP324"}, nil},
 		"known name":    {func(s *control.Status) { s.Encryption = control.EncryptionKnownName }, []string{good, "See MP325"}, nil},

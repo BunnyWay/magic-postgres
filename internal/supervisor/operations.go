@@ -178,6 +178,10 @@ func (s *supervisor) ready() {
 	o.known.Postgres = s.version
 	if s.backup != nil {
 		o.known.Encryption = encryptions[s.backup.Encryption()]
+		o.known.History = control.HistoryComplete
+		if s.backup.HistoriesWrong() {
+			o.known.History = control.HistoryWrong
+		}
 	}
 	o.known.Certificate.State = control.CertificateNone
 	if s.server != nil && s.server.TLS.File != "" {

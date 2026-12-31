@@ -157,7 +157,7 @@ func TestOff(t *testing.T) {
 func TestStatusIsACopy(t *testing.T) {
 	shared := []string{"vector 0.8.1"}
 	s := New(Config{Base: func(context.Context) control.Status {
-		return control.Status{Extensions: shared, Encryption: control.EncryptionOff}
+		return control.Status{Extensions: shared, Encryption: control.EncryptionOff, History: control.HistoryWrong}
 	}})
 	got, err := s.Status(t.Context())
 	if err != nil {
@@ -169,6 +169,9 @@ func TestStatusIsACopy(t *testing.T) {
 	}
 	if got.Encryption != control.EncryptionOff {
 		t.Errorf("the encryption is %q", got.Encryption)
+	}
+	if got.History != control.HistoryWrong {
+		t.Errorf("the history is %q", got.History)
 	}
 }
 

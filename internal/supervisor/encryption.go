@@ -6,7 +6,8 @@ import (
 	"github.com/BunnyWay/magic-postgres/internal/settings"
 )
 
-// warnBackups warns at each start if the backups are off, or not protected.
+// warnBackups warns at each start if the backups are off, not protected, or without
+// the timeline history that a restore needs.
 func (s *supervisor) warnBackups() {
 	if s.backup == nil {
 		s.say(message.BackupsOff)
@@ -22,6 +23,7 @@ func (s *supervisor) warnBackups() {
 	case backup.EncryptedWithName:
 		s.say(message.EncryptionKnown)
 	}
+	s.backup.WarnHistories()
 }
 
 // templateSecret is the name in our templates and guides, so it is no secret.
