@@ -72,7 +72,7 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   After 45 seconds without a new confirmation, the primary shows `not connected`.
   PostgreSQL checks the slot limit at a checkpoint. The command shows the slot limit plus `max_wal_size`.
   The primary drops the slot if it loses WAL at the limit (`MP506`) or uses too much space (`MP507`).
-  The primary sends a webhook event for each warning. The replica needs a new copy on an empty volume.
+  The primary sends a webhook event for each warning. The replica needs [a new copy](docs/read-only-replica.md#make-a-new-copy) on an empty volume.
   Local Docker tests cover these changes with a replication client.
 - **Read-only replica from an empty volume.** With `REPLICA_OF` and `REPLICA_PASSWORD`, an app copies the database of a primary and follows it.
   See [Add a read-only replica](docs/read-only-replica.md) for the steps and limits. No test covers a primary with tablespaces.
@@ -81,17 +81,17 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   **Give readers a user without administrator rights.** An administrator can end standby mode with `pg_promote()`.
   The image stops PostgreSQL on the replica when it detects promotion. It reports `MP522` and sends the webhook event `replica_stopped`.
   A client can write a few rows before the stop. You lose these rows. Promotion does not affect the primary.
-  Each later start refuses the volume with `MP511`. Create a new replica app with an empty volume.
+  Each later start refuses the volume with `MP511`. Create [a new replica app](docs/read-only-replica.md#make-a-new-copy) with an empty volume.
   Users, passwords and databases come from the primary. If the primary has its own `POSTGRES_USER`, set the same value on the replica.
   `POSTGRES_PASSWORD` and `POSTGRES_DB` have no effect on a replica (`MP512`).
   The image refuses `REPLICA_OF` with backups, a restore setting, or a volume with a different database. See `MP508` to `MP531` in the [log codes](docs/log-codes.md).
-  If the container stops during the copy, no database starts from the incomplete files. The next start deletes only these files and copies again.
+  If [the container stops during the copy](docs/read-only-replica.md#the-copy-stops-or-does-not-start), no database starts from the incomplete files. The next start deletes only these files and copies again.
   It refuses the volume if a database is in a different folder (`MP204`), or a second volume is in the folder of the copy (`MP207`).
   With `REPLICA_OF`, the image also refuses a symbolic link in the path from `/var/lib/postgresql` to the replica (`MP531`).
   Use an empty volume at `/var/lib/postgresql` without the link.
   `19.0-v3` refuses a volume with an incomplete copy. If the volume is too small, `MP530` shows its size.
   The log gives the reason when the copy cannot start (`MP513`). After a correction, the replica tries again.
-  A new copy cannot replace a connected replica (`MP514`). It can replace a disconnected one.
+  [A new copy](docs/read-only-replica.md#make-a-new-copy) cannot replace a connected replica (`MP514`). It can replace a disconnected one.
   If another replica uses its slot, the old replica warns (`MP523`) and stays in standby mode.
   At startup, a replica refuses a different database (`MP525`), even with the same password.
   If the primary does not answer, the replica starts with its existing copy (`MP524`). Its data can be old.
@@ -102,7 +102,7 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   After a network cut or a restart, the replica connects again and continues without a new copy.
   If the replica has no connection for more than 1 minute, it shows `MP526` with the reason.
   If the primary has no WAL for the replica, or came back from a backup, the replica shows `MP527`.
-  It then stays readable with old data, and never applies changes again. For a new copy, start a new replica app with an empty volume.
+  It then stays readable with old data, and never applies changes again. For [a new copy](docs/read-only-replica.md#make-a-new-copy), start a new replica app with an empty volume.
   If the primary has a larger value of a setting such as `max_connections`, the replica names the setting (`MP528` or `MP529`).
   `MP524` and `MP526` to `MP529` are also webhook events. Only local Docker tests cover these changes.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
