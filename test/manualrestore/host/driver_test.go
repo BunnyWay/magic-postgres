@@ -1,6 +1,7 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -12,16 +13,19 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host"
 	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake"
+	"github.com/BunnyWay/magic-postgres/test/manualrestore/host/fake/command"
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
 	"github.com/BunnyWay/magic-postgres/test/platform/rpo"
@@ -31,9 +35,6 @@ import (
 var foreign = []string{"production-app", "production-zone"}
 
 func TestMain(m *testing.M) {
-	if code, ok := fake.Main(); ok {
-		syscall.Exit(code) // With -race, os.Exit sleeps for a second.
-	}
 	syscall.Umask(0o077) // Like the command drill.
 	if filepath.Base(os.Args[0]) == "large" {
 		large(os.Args[1])
@@ -52,8 +53,36 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "drill-commands-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	commands = filepath.Join(dir, "commands")
+	m.Run()
 }
+
+var commands string
+
+// Build once so that each command skips the initialization of the driver and the platform.
+// Use the same race checks as the test program.
+var buildCommands = sync.OnceValue(func() error {
+	args := []string{"build", "-o", commands}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return fmt.Errorf("cannot read the build settings")
+	}
+	for _, s := range info.Settings {
+		if s.Key == "-race" && s.Value == "true" {
+			args = append(args, "-race")
+		}
+	}
+	cmd := exec.Command("go", append(args, "testdata/commands.go")...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build the commands: %w\n%s", err, out)
+	}
+	return nil
+})
 
 // watchCLI sees each command and its deadline in the driver before the stand-in starts.
 type watchCLI struct {
@@ -68,14 +97,51 @@ func (c watchCLI) Run(ctx context.Context, dir string, args []string) (host.Repl
 
 func driver(cli host.CLI, dir string) *host.Driver {
 	t := host.Normal
-	t.Poll, t.Late, t.Ready, t.Gone = time.Millisecond, 20*time.Second, 30*time.Second, 30*time.Second
+	// A job checks its child every 200 ms. Leave time between status commands.
+	t.Poll, t.Late, t.Ready, t.Gone = 15*time.Millisecond, 20*time.Second, 30*time.Second, 30*time.Second
 	return &host.Driver{CLI: cli, Config: fake.Config, Dir: dir, Repo: "../../..", Shape: fake.Shape, Time: t,
 		Class: fake.Class, Simulated: true, Log: func(string) {}}
 }
 
+// socketCLI sends repeated requests without starting a Go program for each one.
+// Use the CLI process for changes to resources and for scripts that can need several commands.
+type socketCLI struct{ host.Process }
+
+func (c socketCLI) Run(ctx context.Context, dir string, args []string) (host.Reply, error) {
+	if len(args) == 0 || args[0] == "--version" || changes(strings.Join(args, " ")) || slices.Contains(args, "env") {
+		return c.Process.Run(ctx, dir, args)
+	}
+	if i := slices.Index(args, "--"); i >= 0 {
+		if base.Typed(args[i+1:]) > 1024 || strings.ContainsFunc(args[len(args)-1], unicode.IsControl) {
+			return c.Process.Run(ctx, dir, args)
+		}
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() || !filepath.IsAbs(dir) {
+		return host.Reply{}, fmt.Errorf("the command needs a working folder")
+	}
+	var out bytes.Buffer
+	q := command.Request{Args: args, Dir: dir, Env: []string{"HOME=" + c.Home, "NO_COLOR=1", "PATH=/usr/bin:/bin"}}
+	code := command.Call(ctx, c.Home, q, &out, io.Discard)
+	if ctx.Err() != nil {
+		return host.Reply{}, ctx.Err()
+	}
+	return host.Reply{Out: out.Bytes(), Code: code}, nil
+}
+
 func start(t *testing.T) (*fake.Platform, *host.Driver) {
 	t.Helper()
-	p, err := fake.Start()
+	p, d := startProcess(t)
+	d.CLI = socketCLI{d.CLI.(host.Process)}
+	return p, d
+}
+
+// startProcess uses the CLI executable throughout a run, including commands with live output.
+func startProcess(t *testing.T) (*fake.Platform, *host.Driver) {
+	t.Helper()
+	if err := buildCommands(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := fake.StartWith(commands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +226,7 @@ var number = regexp.MustCompile(`mpg-drill-[0-9a-f]{8}`)
 func TestOrder(t *testing.T) {
 	host.SkipSlow(t)
 	t.Parallel()
-	p, d := start(t)
+	p, d := startProcess(t)
 	var ledgers []string
 	hook := func(call string) {
 		if strings.HasPrefix(call, "storage zones create") || strings.HasPrefix(call, "apps deploy") {
@@ -715,7 +781,7 @@ func TestKilled(t *testing.T) {
 		for _, at := range []string{"storage zones create", "storage zones credentials", "apps deploy", "job.sh start pitr", "job.sh status pitr", "apps undeploy", "apps delete", "storage zones delete"} {
 			t.Run(sig.String()+" at "+at, func(t *testing.T) {
 				t.Parallel()
-				p, d := start(t)
+				p, d := startProcess(t)
 				d.Dir += "-other"
 				link := filepath.Join(p.Dir, "driver")
 				if err := os.Symlink(self, link); err != nil {
@@ -835,7 +901,7 @@ func realImage(t *testing.T) (*fake.Platform, *host.Driver) {
 func realApps(t *testing.T, image string) (*fake.Platform, *host.Driver) {
 	t.Helper()
 	name, ca := platform.Regions[0].Zone.S3Host(), "/etc/s3-ca.pem"
-	p, d := start(t)
+	p, d := startProcess(t)
 	d.Class, d.Time.Poll, d.Time.Ready = "local-stand-in", 200*time.Millisecond, 3*time.Minute
 
 	var mu sync.Mutex

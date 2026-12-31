@@ -88,6 +88,7 @@ func TestScaleFull(t *testing.T) {
 	host.SkipSlow(t)
 	t.Parallel()
 	p, d := startLarge(t, fake.Full())
+	d.CLI = p.CLI() // Exercise every command through the executable.
 	var approval time.Time
 	p.Set(func(p *fake.Platform) {
 		p.Hook = func(call string) {
