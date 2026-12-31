@@ -59,7 +59,7 @@ var (
 	ReplicaVolume = add(Message{
 		Code: "MP511", Level: Refusal,
 		What: "The volume and REPLICA_OF do not match. A replica needs an empty volume, or its own complete copy.",
-		Next: "Keep the volume, and correct REPLICA_OF. For a new replica, use a new app with an empty volume.",
+		Next: "Keep the volume and check REPLICA_OF. After promotion, create a new replica app with an empty volume.",
 	})
 	ReplicaIgnored = add(Message{
 		Code: "MP512", Level: Warning,
@@ -119,5 +119,11 @@ var (
 		What: "POSTGRES_USER is not an administrator of the primary who can log in, so the replica does not start.",
 		Data: "The complete copy stays on the volume.",
 		Next: "Set POSTGRES_USER to the same value as on the primary, then start the container again.",
+	})
+	ReplicaStopped = add(Message{
+		Code: "MP522", Level: Error,
+		What: "The image cannot confirm standby mode and stops PostgreSQL on the replica.",
+		Data: "You lose any rows that clients write after promotion. Promotion does not affect the primary.",
+		Next: "Create a new replica app with an empty volume. Give readers a user without administrator rights.",
 	})
 )

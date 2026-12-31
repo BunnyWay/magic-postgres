@@ -23,7 +23,6 @@ const (
 	dataFolder  = "data"
 	guardFile   = "PG_VERSION"
 	stateFile   = "state.json"
-	signalFile  = "standby.signal"
 	formatNow   = 1
 	copying     = "copying"
 	complete    = "complete"
@@ -98,10 +97,8 @@ func Prove(ctx context.Context, s *server.Server, pgdata, major string) error {
 			return fmt.Errorf("the replica has Postgres %q, and this image has %s", version, major)
 		}
 	}
-	if there, err := exists(filepath.Join(data, signalFile)); err != nil {
+	if err := server.CheckStandbySignal(filepath.Join(data, server.StandbySignal)); err != nil {
 		return err
-	} else if !there {
-		return errors.New("the database is not a replica now, because " + signalFile + " is missing")
 	}
 	id, err := s.Identity(ctx, data)
 	if err != nil {

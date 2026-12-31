@@ -154,7 +154,7 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP508` | REFUSED | `REPLICA_OF` has a value, and backups are on. Only the primary makes backups. | Remove the S3 settings and `BACKUPS` from the replica. |
 | `MP509` | REFUSED | `REPLICA_OF` has a value together with a restore setting. The log names it. | For a replica, remove the restore setting. For a restore, remove `REPLICA_OF` and use a different volume. |
 | `MP510` | REFUSED | `REPLICA_OF` has a value, but `REPLICA_PASSWORD` has none. | Set the same `REPLICA_PASSWORD` as on the primary. |
-| `MP511` | REFUSED | The volume and `REPLICA_OF` do not match. The log has the reason, for example a copy that did not end. | Keep the volume, and correct `REPLICA_OF`. For a new replica, use a new app with an empty volume. |
+| `MP511` | REFUSED | The volume and `REPLICA_OF` do not match. The log gives the reason. The image also refuses a replica that ran as a primary. | Check `REPLICA_OF`. After promotion, create a new replica app with an empty volume. |
 | `MP512` | WARNING | `POSTGRES_PASSWORD` or `POSTGRES_DB` has no effect on a replica. | Remove them. Use the passwords of the primary. |
 | `MP513` | WARNING | The replica has no connection to the primary. The volume is still empty, and the image tries again. | Correct the problem in the log. A restart is not necessary. |
 | `MP514` | REFUSED | A different replica is connected to the primary. Each primary has one replica at most. | Keep the other replica, or stop it first. |
@@ -165,6 +165,7 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP519` | INFO | The container stopped during the copy. | Start it again. The copy starts from zero. |
 | `MP520` | INFO | The read-only replica is ready. It can be behind the primary. | Connect with a user, a password, and a database of the primary. Give clients a user without administrator rights: an administrator can end the standby mode with `pg_promote()`. |
 | `MP521` | ERROR | `POSTGRES_USER` is not an administrator of the primary who can log in. The complete copy stays on the volume. | Set the same `POSTGRES_USER` as on the primary. The next start does not copy again. |
+| `MP522` | ERROR | The image cannot confirm standby mode and stops PostgreSQL on the replica. A client can write a few rows after promotion. You lose these rows. The primary keeps its data. | Create a new replica app with an empty volume. Give readers a user without administrator rights. |
 
 ## Access
 

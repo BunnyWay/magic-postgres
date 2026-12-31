@@ -64,6 +64,7 @@ Each call is a `POST` with JSON:
 | `changes_missing`, `changes_dropped`, `gap_closed` | `MP313`, `MP314`, `MP315` | `MP313`: the image cannot prove that S3 has all WAL segments. `MP314`: the image dropped WAL segments without an upload. `MP315`: a checked full backup closes the gap. See [Backups](backups.md#s3-does-not-answer). |
 | `replica_wal_limit` | `MP506` | The replication slot loses WAL at the limit. The replica needs a new copy. |
 | `replica_low_space` | `MP507` | The primary drops the replication slot to free space. The replica needs a new copy. |
+| `replica_stopped` | `MP522` | The image cannot confirm standby mode and stops PostgreSQL on the replica. You lose any rows that clients write after promotion. Create a new replica app with an empty volume. |
 | `volume_almost_full` | `MP316` | The volume is almost full. |
 | `backups_kept`, `deletion_wrong` | `MP318`, `MP319` | Old backups stay, or S3 is not as expected after a deletion. See [Old backups](backups.md#old-backups). |
 | `certificate_failed` | `MP607`, `MP612` | Your new certificate is wrong, or the image could not get and load an automatic one. The old one stays in use. |
