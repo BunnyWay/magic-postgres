@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -44,8 +45,17 @@ func (s *supervisor) follow(ctx context.Context, major string, seed bool) error 
 	home := s.data
 	primary := replica.NewPrimary(s.values.Get(settings.ReplicaOf), s.values.Get(settings.ReplicaPassword))
 	if !seed {
-		if err := replica.Prove(ctx, s.server, home, major); err != nil {
+		local, err := replica.Prove(ctx, s.server, home, major)
+		if err != nil {
 			return because(message.ReplicaVolume, err)
+		}
+		remote, err := primary.Identify(ctx)
+		switch {
+		case err != nil:
+			// The WAL receiver checks the identity again on each connection.
+			s.say(message.ReplicaOffline, replica.Reason(err))
+		case remote != local:
+			return &problem{message: message.ReplicaIdentity}
 		}
 	}
 	if err := primary.StorePassword(s.server); err != nil {
@@ -60,7 +70,7 @@ func (s *supervisor) follow(ctx context.Context, major string, seed bool) error 
 		if err := s.seed(ctx, primary, home, major); err != nil {
 			return err
 		}
-		if err := replica.Prove(ctx, s.server, home, major); err != nil {
+		if _, err := replica.Prove(ctx, s.server, home, major); err != nil {
 			return because(message.ReplicaCopyFailed, err)
 		}
 	}
@@ -156,4 +166,30 @@ func (s *supervisor) openReplica(ctx context.Context, r *server.Running) error {
 		"Extensions: "+extensions+", and the standard Postgres set.")
 	s.sayOutside()
 	return nil
+}
+
+// receiverLog reports a slot conflict once. Only the WAL receiver gets this
+// error. The log never decides which replica can use the slot.
+type receiverLog struct {
+	*supervisor
+	tail []byte
+	said bool
+}
+
+func (l *receiverLog) Write(p []byte) (int, error) {
+	const busy = `could not start WAL streaming: ERROR:  replication slot "` + replica.Name + `" is active for PID `
+	if l.said {
+		return len(p), nil
+	}
+	// A read from the log pipe can split the error at any byte.
+	l.tail = append(l.tail, p...)
+	if bytes.Contains(l.tail, []byte(busy)) {
+		l.said = true
+		l.tail = nil
+		l.say(message.ReplicaDisplaced)
+	} else if len(l.tail) > len(busy) {
+		copy(l.tail, l.tail[len(l.tail)-len(busy):])
+		l.tail = l.tail[:len(busy)]
+	}
+	return len(p), nil
 }

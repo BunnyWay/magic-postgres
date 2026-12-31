@@ -126,4 +126,21 @@ var (
 		Data: "You lose any rows that clients write after promotion. Promotion does not affect the primary.",
 		Next: "Create a new replica app with an empty volume. Give readers a user without administrator rights.",
 	})
+	ReplicaDisplaced = add(Message{
+		Code: "MP523", Level: Warning,
+		What: "Another replica uses the replication slot on the primary.",
+		Data: "This replica stays in standby mode. Its data can be old.",
+		Next: "Use the connected replica for reads. Keep only one replica for each primary.",
+	})
+	ReplicaOffline = add(Message{
+		Code: "MP524", Level: Warning,
+		What: "The replica cannot confirm the identity of the primary at startup.",
+		Data: "The replica starts with its existing copy. Its data can be old.",
+		Next: "Correct the problem above. Postgres tries to connect again.",
+	})
+	ReplicaIdentity = add(Message{
+		Code: "MP525", Level: Refusal,
+		What: "REPLICA_OF points to a different database. Its system identifier does not match the copy on this volume.",
+		Next: "Set REPLICA_OF to the primary of this replica. For a different primary, use an empty volume.",
+	})
 )

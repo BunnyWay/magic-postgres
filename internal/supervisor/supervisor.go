@@ -499,7 +499,11 @@ var errAgain = errors.New("pg_cron has no database")
 // running Postgres knows its databases, so this case needs a second start.
 func (s *supervisor) launch(ctx context.Context) (*server.Running, error) {
 	for {
-		r, err := s.server.Start(s.data, os.Stderr)
+		var log io.Writer = os.Stderr
+		if s.replica {
+			log = io.MultiWriter(log, &receiverLog{supervisor: s})
+		}
+		r, err := s.server.Start(s.data, log)
 		if err != nil {
 			return nil, because(message.StartFailed, err)
 		}

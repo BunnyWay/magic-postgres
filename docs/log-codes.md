@@ -156,8 +156,8 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP510` | REFUSED | `REPLICA_OF` has a value, but `REPLICA_PASSWORD` has none. | Set the same `REPLICA_PASSWORD` as on the primary. |
 | `MP511` | REFUSED | The volume and `REPLICA_OF` do not match. The log gives the reason. The image also refuses a replica that ran as a primary. | Check `REPLICA_OF`. After promotion, create a new replica app with an empty volume. |
 | `MP512` | WARNING | `POSTGRES_PASSWORD` or `POSTGRES_DB` has no effect on a replica. | Remove them. Use the passwords of the primary. |
-| `MP513` | WARNING | The replica has no connection to the primary. The volume is still empty, and the image tries again. | Correct the problem in the log. A restart is not necessary. |
-| `MP514` | REFUSED | A different replica is connected to the primary. Each primary has one replica at most. | Keep the other replica, or stop it first. |
+| `MP513` | WARNING | The copy waits with an empty volume. The log names the cause. | See [Connection to the primary](#connection-to-the-primary). The image tries again without a restart. |
+| `MP514` | REFUSED | Another replica uses the slot on the primary. The new volume stays empty. | Keep the other replica, or stop it before you start the new copy. |
 | `MP515` | INFO | The image copies the database of the primary to the empty volume. | Wait for `MP520`. |
 | `MP516` | INFO | The copy continues. The size is an estimate. | Wait for `MP520`. |
 | `MP517` | INFO | The copy is complete. | Wait for `MP520`. |
@@ -166,6 +166,21 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP520` | INFO | The read-only replica is ready. It can be behind the primary. | Connect with a user, a password, and a database of the primary. Give clients a user without administrator rights: an administrator can end the standby mode with `pg_promote()`. |
 | `MP521` | ERROR | `POSTGRES_USER` is not an administrator of the primary who can log in. The complete copy stays on the volume. | Set the same `POSTGRES_USER` as on the primary. The next start does not copy again. |
 | `MP522` | ERROR | The image cannot confirm standby mode and stops PostgreSQL on the replica. A client can write a few rows after promotion. You lose these rows. The primary keeps its data. | Create a new replica app with an empty volume. Give readers a user without administrator rights. |
+| `MP523` | WARNING | PostgreSQL reports that another replica uses the slot. This replica stays in standby mode with old data. | Use the connected replica for reads. Keep only one replica for each primary. |
+| `MP524` | WARNING | At startup, the replica cannot confirm the identity of the primary. It starts with its existing copy. | The data can be old. Check [the connection](#connection-to-the-primary). PostgreSQL tries again. |
+| `MP525` | REFUSED | The primary has a different database system identifier from the copy on the volume. | Correct `REPLICA_OF`. For a different primary, use a new app with an empty volume. |
+
+### Connection to the primary
+
+With `MP513` or `MP524`, read the reason in the log.
+
+| Reason | What to check |
+|---|---|
+| The primary does not answer. | Check `REPLICA_OF` and the public port on the primary. |
+| The primary permits no replication login from this address. | Check `ALLOWED_IPS` and `REPLICA_PASSWORD` on the primary. |
+| The primary refuses the password. | Set the same `REPLICA_PASSWORD` in both apps. |
+| The primary has no TLS. | Check the public port and the certificate on the primary. |
+| The server does not prove that it is the primary. | Check `REPLICA_OF`. Channel binding connects the password check to the TLS certificate. Check the primary log for `MP504`. |
 
 ## Access
 

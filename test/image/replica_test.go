@@ -161,12 +161,18 @@ func TestReplicaEd25519(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := Start(t, Options{Volume: docker.Volume(t), Env: with(normal, "ALLOWED_IPS", n.list(), "REPLICA_PASSWORD", replicaPassword,
+	d := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv(
 		"TLS_CERTIFICATE", block("CERTIFICATE", der), "TLS_KEY", block("PRIVATE KEY", private))})
 	n.Join(d.Container, n.server)
 	contains(t, d.Logs(), "WARNING MP504", "Ed25519", "INFO MP605")
 	out, err := replication(n.allowed, n.host(), replicaRole, replicaPassword, "require channel_binding=disable", identify)
 	fails(t, "Ed25519", noRule, out, err)
+	r := Run(t, Options{Volume: docker.Volume(t), Env: n.replicaEnv()})
+	n.Join(r.Container, replicaHost)
+	waitsForPrimary(t, r, noProof)
+	if d.Query("select count(*) from pg_replication_slots") != "0" {
+		t.Error("the replica gets a slot with an Ed25519 certificate")
+	}
 	StandardCheck(t, d, nil)
 }
 
