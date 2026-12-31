@@ -178,3 +178,15 @@ func TestStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestReplicaStatusUnknown(t *testing.T) {
+	s := protected()
+	s.Replication = &control.Replication{}
+	out, code := run(t, "status", control.Answer{Status: &s}, nil)
+	compact := strings.Join(strings.Fields(out), " ")
+	for _, line := range []string{"Replica", "Replica lag", "Last confirmation", "Retained WAL", "WAL limit"} {
+		if code != 0 || !strings.Contains(compact, line+" not known") {
+			t.Errorf("%s has no evidence:\n%s", line, out)
+		}
+	}
+}

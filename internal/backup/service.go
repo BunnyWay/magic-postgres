@@ -59,6 +59,8 @@ type Service struct {
 	state string
 	store Store
 
+	// WatchSlot checks replication before the guard reports a gap.
+	WatchSlot func(context.Context, Space)
 	// Checkpoint asks the running database for a checkpoint. It is necessary to
 	// get space back after the image gave up changes.
 	Checkpoint func(context.Context) error
@@ -279,6 +281,7 @@ func (s *Service) runner() *Runner {
 		DeleteOld:  true,
 		WAL:        s.wal(),
 		Space:      func() (Space, error) { return ReadSpace(s.wal(), s.store.SegmentSize) },
+		WatchSlot:  s.WatchSlot,
 		Checkpoint: s.Checkpoint, Report: s.report, Alert: s.Alert,
 		Now: time.Now, Every: time.Second, Arrival: 2 * time.Minute,
 	}

@@ -29,4 +29,16 @@ var (
 		Data: "The image leaves it unchanged and permits no replication login.",
 		Next: "Check the role and slot before you use REPLICA_PASSWORD.",
 	})
+	ReplicaLost = add(Message{
+		Code: "MP506", Level: Warning,
+		What: "The replication slot lost WAL at the limit. The replica needs a new copy.",
+		Data: "The primary keeps its data.",
+		Next: "Make a new copy on an empty volume.",
+	})
+	ReplicaLow = add(Message{
+		Code: "MP507", Level: Warning,
+		What: "The primary needs the space that the replication slot uses. The replica needs a new copy.",
+		Data: "The primary drops the slot to free space.",
+		Next: "Check the free space on the primary. Make a new copy on an empty volume.",
+	})
 )

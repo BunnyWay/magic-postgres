@@ -149,6 +149,8 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP503` | WARNING | The primary has no external access. The replication login stays closed. The WAL limit still applies. | Check [who can connect](firewall-allowed-ips.md#who-can-connect) or remove `REPLICA_PASSWORD`. |
 | `MP504` | WARNING | The image blocks the replication login for the certificate type in the warning. | Use an RSA or ECDSA certificate. |
 | `MP505` | WARNING | The name `magic_postgres_replica` is in use. The image permits no replication login. | Check the existing role and slot. The image leaves them unchanged. |
+| `MP506` | WARNING | The replication slot reaches its WAL limit. PostgreSQL discards WAL that the replica needs. The primary drops the slot. | Make a new copy on an empty volume. |
+| `MP507` | WARNING | The primary has too little free space. It stops the sender and drops the replication slot to release WAL. | Check the free space on the primary. Make a new copy on an empty volume. |
 
 ## Access
 
