@@ -45,6 +45,9 @@ func large(plan string) {
 		os.Exit(9)
 	}
 	d := driver(c.CLI, c.Dir)
+	if c.Class == fake.Class {
+		d.CLI = socketCLI{c.CLI}
+	}
 	d.Config, d.Time, d.Class = c.Config, c.Time, c.Class
 	ctx, stop := host.Signals()
 	defer stop()
@@ -92,7 +95,6 @@ func die(t *testing.T, p *fake.Platform, d *host.Driver, again bool, after, at s
 	cmd.Stdout = &out
 	before, moment := regexp.MustCompile(after), regexp.MustCompile(at)
 	started, ended, once, hit := make(chan struct{}), make(chan struct{}), sync.Once{}, false
-	var calls int
 	var unsent error
 	var old func(string)
 	p.Set(func(p *fake.Platform) {
@@ -106,7 +108,8 @@ func die(t *testing.T, p *fake.Platform, d *host.Driver, again bool, after, at s
 			}
 			once.Do(func() {
 				<-started
-				if calls, hit = len(p.Calls()), true; during != nil {
+				hit = true
+				if during != nil {
 					during()
 				}
 				for i, s := range signals {
@@ -132,9 +135,7 @@ func die(t *testing.T, p *fake.Platform, d *host.Driver, again bool, after, at s
 	err = cmd.Wait()
 	close(ended)
 	p.Set(func(p *fake.Platform) { p.Hook = old })
-	for i := 0; i < 100 && len(p.Calls()) == calls; i++ {
-		time.Sleep(20 * time.Millisecond) // The command of the dead driver ends.
-	}
+	p.Wait() // Calls records a command before it has its effect.
 	_, seen := os.Stat(plan + ".stops")
 	if end := cmd.ProcessState.Sys().(syscall.WaitStatus); !hit || unsent != nil || end.Signal() != syscall.SIGKILL || (seen == nil) != (len(signals) > 1) {
 		t.Fatalf("at %q: the signals did not end the driver: %v, %v\n%s", at, err, unsent, out.String())

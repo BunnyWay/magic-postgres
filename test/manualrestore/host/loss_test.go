@@ -27,7 +27,7 @@ func lossOf(d *host.Driver, class rpo.Class) *host.Driver {
 
 func startLoss(t *testing.T) (*fake.Platform, *host.Driver) {
 	t.Helper()
-	p, d := start(t)
+	p, d := startProcess(t)
 	p.Set(func(p *fake.Platform) { p.Class = "local-stand-in" })
 	return p, quick(d)
 }
