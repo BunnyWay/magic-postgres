@@ -114,9 +114,15 @@ Then do the step for the cause in the log:
 | No source | The volume has no valid history file. | Export the data with `pg_dump`. A new `BACKUP_NAME` does not help. |
 | Upload | The image could not copy the file, or could not check it in S3. | Make sure that S3 works, and that the key can write. Start the container again. Each start tries again, also if only the check after the copy failed. |
 
-After a repair, you cannot restore to a time between the earlier restore and the repair. The image refuses such a time.
+**After `MP326`, the image refuses a recovery target (`RESTORE_TO`) between the earlier restore and the repair.**
+It uses the time when S3 receives the history file as the start of the new timeline.
+In the local test, the location has backups only on timeline 2.
+The target is more than 1 minute before the repair.
+The log shows `MP420` and `no backup leads to timeline 1`.
+The image offers no approval.
+
 From `19.0-v3`, the image copies the timeline history to a new backup location.
-Only local tests cover the repair and the warning.
+Only local tests cover the repair, the warning and this refusal.
 
 ### Encrypt the backups of an existing database
 

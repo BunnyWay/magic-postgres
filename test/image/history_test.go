@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 )
@@ -50,6 +52,8 @@ type oldPlace struct {
 	// left is what 19.0-v2 left in S3, and volume what it left on the volume.
 	left   map[string]string
 	volume string
+	// moment is after the full backup in the new location and before the last rows.
+	moment string
 }
 
 func newOldPlace(t *testing.T, s *s3.Server) *oldPlace {
@@ -70,9 +74,10 @@ func newOldPlace(t *testing.T, s *s3.Server) *oldPlace {
 	u.o.Env = with(u.o.Env, "BACKUP_NAME", "shop")
 	u.Database = Start(t, u.o)
 	waitFor(t, u.Database, fullDone, 1, patience)
+	moment := now(u.Database)
 	u.arrives(u.mark())
 	u.Stop()
-	o := &oldPlace{update: u, left: s.Objects(), volume: Snapshot(t, u.o.Volume)}
+	o := &oldPlace{update: u, moment: moment, left: s.Objects(), volume: Snapshot(t, u.o.Volume)}
 	if found := histories(s); len(found) > 0 {
 		t.Fatalf("19.0-v2 made %v, so this test proves nothing", found)
 	}
@@ -242,4 +247,61 @@ func laterStarts(t *testing.T, s *s3.Server, u *oldPlace) {
 	}
 	u.repairs()
 	u.comesBack()
+}
+
+// TestHistoryBeforeRepair checks both refusals on an empty volume.
+func TestHistoryBeforeRepair(t *testing.T) {
+	s := S3(t)
+	t.Parallel()
+	o := newOldPlace(t, s)
+	t.Run("missing history", func(t *testing.T) {
+		refusedEverywhere(t, restorer(t, s, docker.Volume(t), "BACKUP_NAME", "shop"),
+			"REFUSED MP420", "There is no approval", "the history file of timeline 2 is missing")
+	})
+
+	// S3 records the upload as the start of timeline 2. Stay outside the one-minute
+	// interval where the image refuses any target because the clocks can differ.
+	time.Sleep(time.Minute)
+	o.repairs()
+	t.Run("earlier moment", func(t *testing.T) {
+		refusedEverywhere(t, restorer(t, s, docker.Volume(t), "BACKUP_NAME", "shop", "RESTORE_TO", o.moment),
+			"REFUSED MP420", "There is no approval", "no backup leads to timeline 1")
+	})
+}
+
+// TestHistoryRollback checks all rows and a new backup on the same volume with 19.0-v3.
+func TestHistoryRollback(t *testing.T) {
+	t.Parallel()
+	for _, result := range []string{"repair", "warning"} {
+		t.Run(result, func(t *testing.T) {
+			s := S3(t)
+			t.Parallel()
+			o := newOldPlace(t, s)
+			if result == "repair" {
+				o.repairs()
+			} else {
+				o.shell("rm 00000002.history")
+				o.run("")
+				o.Wait()
+				waitFor(t, o.Database, "INFO MP201", 1, patience)
+				contains(t, o.Logs(), historyWrong, "The cause is no source")
+				o.arrives(o.mark())
+				o.Stop()
+			}
+
+			o.run(release3)
+			o.Wait()
+			o.rows()
+			c, err := pgx.Connect(t.Context(), o.Inside())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(t.Context())
+			if problems, err := o.w.Verify(t.Context(), c); err != nil || len(problems) != 0 {
+				t.Fatalf("writer rows: %v, %v", problems, err)
+			}
+			o.nextBackup()
+			waitFor(t, o.Database, fullDone, 1, patience)
+		})
+	}
 }
