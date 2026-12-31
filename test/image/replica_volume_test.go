@@ -144,6 +144,9 @@ func TestReplicaCopyInterrupted(t *testing.T) {
 			copying(t, r, 1)
 			release := func() {}
 			if kill {
+				// The files can arrive before the connection for the changes uses the
+				// slot. A free slot is no obstacle for the next copy.
+				attached(t, p)
 				release = slow.hold()
 				defer release()
 				r.Kill()
