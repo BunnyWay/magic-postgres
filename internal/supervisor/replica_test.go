@@ -2,9 +2,15 @@ package supervisor
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/BunnyWay/magic-postgres/internal/replica"
+	"github.com/BunnyWay/magic-postgres/internal/server"
 	"github.com/BunnyWay/magic-postgres/internal/start"
 )
 
@@ -88,5 +94,91 @@ func TestReceiverLog(t *testing.T) {
 		if strings.Count(log.String(), "WARNING MP523") != 1 {
 			t.Fatalf("want one warning, got %q", log.String())
 		}
+	}
+}
+
+// TestFollowerStatus: only the last answer of the primary gives a lag.
+func TestFollowerStatus(t *testing.T) {
+	for name, c := range map[string]struct {
+		view      replica.View
+		position  *int64
+		outdated  bool
+		connected bool
+		// behind is -1 if it is not known.
+		behind int64
+		ask    bool
+	}{
+		"streams":                  {replica.View{Streaming: true, Age: 30 * time.Second, End: new(int64(9)), Replay: new(int64(5))}, nil, false, true, 4, false},
+		"quiet":                    {replica.View{Streaming: true, Age: 44 * time.Second, End: new(int64(9)), Received: new(int64(9)), Replay: new(int64(9))}, nil, false, true, 0, true},
+		"silent":                   {replica.View{Streaming: true, Age: 45 * time.Second, End: new(int64(9)), Received: new(int64(9)), Replay: new(int64(9))}, nil, false, false, -1, true},
+		"silent, nothing missing":  {replica.View{Streaming: true, Age: time.Hour, End: new(int64(9)), Received: new(int64(9)), Replay: new(int64(9))}, new(int64(9)), false, true, 0, true},
+		"silent, WAL missing":      {replica.View{Streaming: true, Age: 45 * time.Second, End: new(int64(9)), Received: new(int64(9)), Replay: new(int64(9))}, new(int64(12)), false, false, 3, true},
+		"no message yet":           {replica.View{Streaming: true, Replay: new(int64(5))}, nil, false, true, -1, true},
+		"no message, one answer":   {replica.View{Streaming: true, Replay: new(int64(5))}, new(int64(5)), false, true, 0, true},
+		"away":                     {replica.View{End: new(int64(5)), Replay: new(int64(5))}, nil, false, false, -1, true},
+		"away, the primary writes": {replica.View{End: new(int64(5)), Replay: new(int64(5))}, new(int64(9)), false, false, 4, true},
+		"replay after the answer":  {replica.View{Replay: new(int64(12))}, new(int64(9)), false, false, 0, true},
+		"outdated":                 {replica.View{Streaming: true, End: new(int64(5)), Replay: new(int64(5))}, new(int64(9)), true, false, 4, true},
+	} {
+		w := replicaWatch{supervisor: &supervisor{log: new(bytes.Buffer)}, position: c.position, outdated: c.outdated}
+		ask := w.observe(time.Now(), c.view)
+		got, behind := w.operations.status(t.Context()).Following, int64(-1)
+		if got.Behind != nil {
+			behind = *got.Behind
+		}
+		if ask != c.ask || *got.Connected != c.connected || behind != c.behind || got.Outdated != c.outdated {
+			t.Errorf("%s: ask %v, behind %d, %+v", name, ask, behind, got)
+		}
+	}
+}
+
+// TestFollowerAway: a short cut and a replay of local WAL give no warning. A long
+// cut gives one for each reason.
+func TestFollowerAway(t *testing.T) {
+	var log bytes.Buffer
+	w := replicaWatch{supervisor: &supervisor{log: &log}, why: "first"}
+	now := time.Now()
+	look := func(seconds int, replay int64, streaming bool, want int) {
+		t.Helper()
+		w.observe(now.Add(time.Duration(seconds)*time.Second), replica.View{Streaming: streaming, End: new(int64(1)), Replay: &replay})
+		if got := strings.Count(log.String(), "WARNING MP526"); got != want {
+			t.Errorf("after %d seconds, %d warnings, want %d", seconds, got, want)
+		}
+	}
+	look(0, 1, false, 0)
+	look(50, 1, false, 0)
+	look(51, 1, true, 0)
+	look(60, 1, false, 0)
+	look(110, 2, false, 0)
+	look(169, 2, false, 0)
+	look(170, 2, false, 1)
+	look(300, 2, false, 1)
+	w.why = "second"
+	look(301, 2, false, 2)
+	if !strings.Contains(log.String(), "- second") {
+		t.Errorf("no reason in the log:\n%s", log.String())
+	}
+}
+
+// TestExplain: a small setting explains a failed start, but never hides a promotion.
+func TestExplain(t *testing.T) {
+	programs := t.TempDir()
+	for name, script := range map[string]string{
+		"postgres": "echo 100",
+		"pg_controldata": `echo "Latest checkpoint's TimeLineID: 1"
+for name in max_connections max_worker_processes max_wal_senders max_prepared_xacts max_locks_per_xact; do echo "$name setting: 150"; done`,
+	} {
+		if err := os.WriteFile(filepath.Join(programs, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", programs+":"+os.Getenv("PATH"))
+	s := &supervisor{replica: true, server: &server.Server{}}
+	var p *problem
+	if err := s.explain(t.Context(), errStoppedAlone); !errors.As(err, &p) || p.message.Code != "MP529" {
+		t.Errorf("a small setting gives %v", err)
+	}
+	if err := s.explain(t.Context(), errStandbyLost); !errors.Is(err, errStandbyLost) {
+		t.Errorf("a promotion gives %v", err)
 	}
 }

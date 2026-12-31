@@ -661,10 +661,10 @@ func TestReplicaPromotion(t *testing.T) {
 	log := r.Logs()
 	contains(t, log, "received promote request", "received immediate shutdown request", "ERROR MP522",
 		`"event":"replica_stopped","code":"MP522"`, "new replica app")
-	hook.wait(t, "replica_stopped", 5*time.Second)
+	hook.wait(t, "replica_disconnected replica_stopped", 5*time.Second)
 	hook.lock.Lock()
-	if hook.bodies[0]["code"] != "MP522" {
-		t.Errorf("the event is %v", hook.bodies[0])
+	if hook.bodies[1]["code"] != "MP522" {
+		t.Errorf("the event is %v", hook.bodies[1])
 	}
 	hook.lock.Unlock()
 	if strings.Contains(log, "cron job") || strings.Contains(log, fullDone) || len(s.Objects()) != 0 {

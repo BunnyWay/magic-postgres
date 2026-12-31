@@ -47,6 +47,8 @@ type supervisor struct {
 	data string
 	// replica tells that REPLICA_OF names a primary.
 	replica bool
+	// follower is only for a replica.
+	follower *replicaWatch
 	// volume is where the customer attached the volume, or empty.
 	volume string
 	// unused names the volumes that the database does not use.
@@ -341,7 +343,7 @@ func (s *supervisor) decide(ctx context.Context, major, mounts, root string, siz
 	// A new database is from this system, so it needs no proof.
 	if action != start.Create {
 		if err := s.order(ctx); err != nil {
-			return err
+			return s.explain(ctx, err)
 		}
 	}
 	if s.backup != nil {
@@ -439,10 +441,14 @@ func limits(volume, config string, args []string) []string {
 func (s *supervisor) serve(ctx context.Context) error {
 	r, err := s.launch(ctx)
 	if err != nil {
-		return err
+		return s.explain(ctx, err)
 	}
 	stopBackups := s.startBackups(r)
 	stopWatch := s.watch(r)
+	if s.follower != nil {
+		stopCertificates, stopFollower := stopWatch, s.follower.start(r)
+		stopWatch = func() { stopFollower(); stopCertificates() }
+	}
 	stopping := false
 	select {
 	case <-ctx.Done():

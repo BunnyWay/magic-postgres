@@ -188,6 +188,7 @@ func TestNoFieldTakesASecret(t *testing.T) {
 		s := healthy()
 		s.Gaps = openGap()
 		s.Replication = &Replication{Connected: new(true), Behind: new(int64(0)), Retained: new(int64(0))}
+		s.Following = &Following{Connected: new(true), Behind: new(int64(0))}
 		fields := 0
 		var walk func(path string, v reflect.Value)
 		walk = func(path string, v reflect.Value) {
@@ -346,5 +347,37 @@ func TestReplicaEvidence(t *testing.T) {
 	s.Replication = &r
 	if err := s.settle(); err != nil || s.Replication.Connected != nil || s.Replication.Behind != nil || s.Replication.Retained != nil || s.Replication.Confirmed != r.Confirmed {
 		t.Errorf("stale sample: %+v %v", s.Replication, err)
+	}
+}
+
+// TestFollowingEvidence: a replica claims only what a new sample proves.
+func TestFollowingEvidence(t *testing.T) {
+	good := Following{Sampled: at(0), Connected: new(true), Behind: new(int64(0)), Replayed: at(time.Hour)}
+	for name, c := range map[string]struct {
+		change            func(*Status, *Following)
+		connected, behind string
+		replayed          bool
+	}{
+		"good":        {func(*Status, *Following) {}, "true", "0", true},
+		"no sample":   {func(_ *Status, f *Following) { *f = Following{} }, "", "", false},
+		"old sample":  {func(_ *Status, f *Following) { f.Sampled = at(20 * time.Second) }, "", "", false},
+		"not running": {func(s *Status, _ *Following) { s.Database = DatabaseStopping }, "", "", false},
+		"negative":    {func(_ *Status, f *Following) { f.Behind = new(int64(-1)) }, "true", "", true},
+		"outdated":    {func(_ *Status, f *Following) { f.Outdated = true }, "false", "0", true},
+	} {
+		s, f := healthy(), good
+		s.Following = &f
+		c.change(&s, &f)
+		if err := s.settle(); err != nil {
+			t.Fatal(name, err)
+		}
+		text := func(v any) string {
+			content, _ := json.Marshal(v)
+			return strings.TrimSuffix(string(content), "null")
+		}
+		got := s.Following
+		if text(got.Connected) != c.connected || text(got.Behind) != c.behind || got.Replayed.IsZero() == c.replayed {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }

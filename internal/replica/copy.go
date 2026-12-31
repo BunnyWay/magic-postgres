@@ -3,7 +3,6 @@ package replica
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -30,6 +29,9 @@ const (
 	// silent ends a connection to a computer that disappeared. The replica has no
 	// client certificate, and Postgres cannot read the folder where libpq looks.
 	silent = " sslcertmode=disable gssencmode=disable keepalives_idle=30 keepalives_interval=10 keepalives_count=3"
+	// questionTime limits all questions of one connection. connect_timeout alone
+	// does not limit IDENTIFY_SYSTEM.
+	questionTime = 10 * time.Second
 	// shownLines is the number of lines of the copy program in one message.
 	shownLines = 5
 )
@@ -74,61 +76,24 @@ func CanBind(cert *x509.Certificate) bool {
 	return cert.SignatureAlgorithm != x509.PureEd25519 && cert.PublicKeyAlgorithm != x509.Ed25519
 }
 
-// Identify checks an existing copy without changing the slot.
-func (p Primary) Identify(ctx context.Context) (uint64, error) {
-	return p.probe(ctx, false)
-}
-
 // Claim proves the primary, and returns its identity. It removes the slot of an
 // earlier copy, because the new copy creates its own. A slot in use stays.
-func (p Primary) Claim(ctx context.Context) (uint64, error) {
-	return p.probe(ctx, true)
-}
-
-func (p Primary) probe(ctx context.Context, claim bool) (systemID uint64, err error) {
-	// connect_timeout alone does not limit IDENTIFY_SYSTEM.
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+func (p Primary) Claim(ctx context.Context) (systemID uint64, err error) {
+	ctx, cancel := context.WithTimeout(ctx, questionTime)
 	defer cancel()
-	config, err := pgconn.ParseConfig(p.address() + proof)
-	if err != nil {
-		return 0, err
-	}
-	// An Ed25519 primary refuses the login before authentication. Without
-	// this check the refusal looks like a problem with ALLOWED_IPS.
-	config.TLSConfig.VerifyConnection = func(state tls.ConnectionState) error {
-		if len(state.PeerCertificates) == 0 || !CanBind(state.PeerCertificates[0]) {
-			return errors.New("the certificate does not permit channel binding")
-		}
-		return nil
-	}
-	config.Password = p.Password
-	config.RuntimeParams["replication"] = "true"
-	c, err := pgconn.ConnectConfig(ctx, config)
+	c, now, err := p.connect(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer c.Close(ctx)
-	results, err := c.Exec(ctx, "IDENTIFY_SYSTEM").ReadAll()
-	if err != nil {
-		return 0, err
-	}
-	if len(results) != 1 || len(results[0].Rows) != 1 || len(results[0].Rows[0]) == 0 {
-		return 0, errors.New("the primary gives no identity")
-	}
-	if systemID, err = strconv.ParseUint(string(results[0].Rows[0][0]), 10, 64); err != nil || systemID == 0 {
-		return 0, errors.New("the primary gives no identity")
-	}
-	if !claim {
-		return systemID, nil
-	}
 	_, err = c.Exec(ctx, "DROP_REPLICATION_SLOT "+Name).ReadAll()
 	switch code(err) {
 	case "42704": // undefined_object
-		return systemID, nil
+		return now.SystemID, nil
 	case "55006": // object_in_use
 		return 0, ErrInUse
 	}
-	return systemID, err
+	return now.SystemID, err
 }
 
 func code(err error) string {

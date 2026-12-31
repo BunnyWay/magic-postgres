@@ -169,10 +169,14 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP523` | WARNING | PostgreSQL reports that another replica uses the slot. This replica stays in standby mode with old data. | Use the connected replica for reads. Keep only one replica for each primary. |
 | `MP524` | WARNING | At startup, the replica cannot confirm the identity of the primary. It starts with its existing copy. | The data can be old. Check [the connection](#connection-to-the-primary). PostgreSQL tries again. |
 | `MP525` | REFUSED | The primary has a different database system identifier from the copy on the volume. | Correct `REPLICA_OF`. For a different primary, use a new app with an empty volume. |
+| `MP526` | WARNING | The read-only replica has no connection to the primary. It gives old data and tries again. | Check [the connection](#connection-to-the-primary). A restart is not necessary. |
+| `MP527` | WARNING | The replica can never continue from the primary. The primary has no WAL for it, or came back from a backup. The replica gives old data. | Start a new replica app with an empty volume. Move the clients to it, then delete the old app. The image deletes nothing. |
+| `MP528` | WARNING | A PostgreSQL setting is smaller than on the primary, so the replica applies no more changes. The log names the setting. | Set at least the value of the primary in `POSTGRES_CONFIG` of the replica. |
+| `MP529` | ERROR | A PostgreSQL setting is smaller than on the primary, so the replica does not start. The log names the setting. | Set at least the value of the primary in `POSTGRES_CONFIG` of the replica. The next start does not copy again. |
 
 ### Connection to the primary
 
-With `MP513` or `MP524`, read the reason in the log.
+With `MP513`, `MP524` or `MP526`, read the reason in the log.
 
 | Reason | What to check |
 |---|---|
@@ -181,6 +185,8 @@ With `MP513` or `MP524`, read the reason in the log.
 | The primary refuses the password. | Set the same `REPLICA_PASSWORD` in both apps. |
 | The primary has no TLS. | Check the public port and the certificate on the primary. |
 | The server does not prove that it is the primary. | Check `REPLICA_OF`. Channel binding connects the password check to the TLS certificate. Check the primary log for `MP504`. |
+| The primary in `REPLICA_OF` is a different database. | Check `REPLICA_OF`. |
+| The primary answers, but sends no changes. | Another replica can use the slot. See `MP523`. |
 
 ## Access
 

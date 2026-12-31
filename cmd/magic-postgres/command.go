@@ -161,20 +161,41 @@ func or[T ~string](v T, words map[T]string) string {
 	return notKnown
 }
 
-func replication(r *control.Replication, line func(name, format string, args ...any)) {
-	state, lag, confirmed, retained, limit := notKnown, notKnown, notKnown, notKnown, notKnown
-	if r.Connected != nil {
+// link describes the connection between a primary and its replica.
+func link(connected *bool, behind *int64) (state, lag string) {
+	state, lag = notKnown, notKnown
+	if connected != nil {
 		state = "not connected"
-		if *r.Connected {
+		if *connected {
 			state = "connected"
 		}
 	}
-	if r.Behind != nil {
-		lag = fmt.Sprintf("%d bytes", *r.Behind)
-		if *r.Behind == 0 && r.Connected != nil && *r.Connected {
+	if behind != nil {
+		lag = fmt.Sprintf("%d bytes", *behind)
+		if *behind == 0 && connected != nil && *connected {
 			lag = "current"
 		}
 	}
+	return state, lag
+}
+
+func following(f *control.Following, line func(name, format string, args ...any)) {
+	state, lag := link(f.Connected, f.Behind)
+	if f.Outdated {
+		state = "not connected. This replica needs a new copy. See MP527 in the log."
+	}
+	replayed := notKnown
+	if !f.Replayed.IsZero() {
+		replayed = moment(f.Replayed)
+	}
+	line("Primary", "%s", state)
+	line("Replica lag", "%s", lag)
+	line("Last replayed change", "%s", replayed)
+}
+
+func replication(r *control.Replication, line func(name, format string, args ...any)) {
+	state, lag := link(r.Connected, r.Behind)
+	confirmed, retained, limit := notKnown, notKnown, notKnown
 	if !r.Confirmed.IsZero() {
 		confirmed = moment(r.Confirmed)
 	}
@@ -213,6 +234,9 @@ func (c console) status(s control.Status) {
 	}
 	if s.Replication != nil {
 		replication(s.Replication, line)
+	}
+	if s.Following != nil {
+		following(s.Following, line)
 	}
 	risk := "AT RISK. Read the lines below, and the log."
 	if s.History == control.HistoryWrong {

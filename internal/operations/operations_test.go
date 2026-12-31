@@ -156,11 +156,13 @@ func TestOff(t *testing.T) {
 
 // TestReplica never asks for a backup, also if there is a schedule.
 func TestReplica(t *testing.T) {
-	s := New(Config{Replica: true, Backups: &backup.Desk{}, Base: func(context.Context) control.Status { return control.Status{Replica: true} }})
+	s := New(Config{Replica: true, Backups: &backup.Desk{}, Base: func(context.Context) control.Status {
+		return control.Status{Replica: true, Following: &control.Following{Outdated: true}}
+	}})
 	if a, err := answer(t, s, control.CommandBackup); err != nil || a.Backup != control.BackupReplica {
 		t.Errorf("%+v, %v", a, err)
 	}
-	if a, err := answer(t, New(Config{Base: s.config.Base}), control.CommandStatus); err != nil || !a.Status.Replica {
+	if a, err := answer(t, New(Config{Base: s.config.Base}), control.CommandStatus); err != nil || !a.Status.Replica || a.Status.Following == nil || !a.Status.Following.Outdated {
 		t.Errorf("%+v, %v", a, err)
 	}
 }

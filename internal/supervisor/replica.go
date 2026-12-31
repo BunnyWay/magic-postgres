@@ -44,24 +44,16 @@ var replicaSettings = []struct {
 func (s *supervisor) follow(ctx context.Context, major string, seed bool) error {
 	home := s.data
 	primary := replica.NewPrimary(s.values.Get(settings.ReplicaOf), s.values.Get(settings.ReplicaPassword))
+	s.follower = &replicaWatch{supervisor: s, primary: primary, home: home}
+	s.server.Standby = &server.Standby{Connection: primary.Connection(), Slot: replica.Name}
 	if !seed {
-		local, err := replica.Prove(ctx, s.server, home, major)
-		if err != nil {
-			return because(message.ReplicaVolume, err)
-		}
-		remote, err := primary.Identify(ctx)
-		switch {
-		case err != nil:
-			// The WAL receiver checks the identity again on each connection.
-			s.say(message.ReplicaOffline, replica.Reason(err))
-		case remote != local:
-			return &problem{message: message.ReplicaIdentity}
+		if err := s.follower.meet(ctx, major); err != nil {
+			return err
 		}
 	}
 	if err := primary.StorePassword(s.server); err != nil {
 		return because(message.StartFailed, err)
 	}
-	s.server.Standby = &server.Standby{Connection: primary.Connection(), Slot: replica.Name}
 	if seed {
 		// A wrong configuration must not appear after a long copy.
 		if err := s.server.Check(ctx, ""); err != nil {
@@ -70,13 +62,18 @@ func (s *supervisor) follow(ctx context.Context, major string, seed bool) error 
 		if err := s.seed(ctx, primary, home, major); err != nil {
 			return err
 		}
-		if _, err := replica.Prove(ctx, s.server, home, major); err != nil {
+		copied, err := replica.Prove(ctx, s.server, home, major)
+		if err != nil {
 			return because(message.ReplicaCopyFailed, err)
 		}
+		s.follower.systemID = copied.SystemID
 	}
 	s.data = replica.Data(home)
 	if err := s.server.Check(ctx, s.data); err != nil {
 		return because(message.ConfigurationWrong, err)
+	}
+	if err := s.explain(ctx, nil); err != nil {
+		return err
 	}
 	if err := s.server.Adopt(s.data); err != nil {
 		return because(message.StartFailed, err)

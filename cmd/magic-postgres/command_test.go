@@ -194,3 +194,25 @@ func TestReplicaStatusUnknown(t *testing.T) {
 		}
 	}
 }
+
+// TestFollowingStatus: the time of the last change is no lag, and a missing value
+// never looks like a good one.
+func TestFollowingStatus(t *testing.T) {
+	for name, c := range map[string]struct {
+		f    control.Following
+		want string
+	}{
+		"nothing": {control.Following{}, "Primary not known Replica lag not known Last replayed change not known"},
+		"idle": {control.Following{Connected: new(true), Behind: new(int64(0)), Replayed: control.Moment{Time: at.Add(-time.Hour)}},
+			"Primary connected Replica lag current Last replayed change 2026-12-24T14:00:00Z"},
+		"behind":       {control.Following{Connected: new(true), Behind: new(int64(7))}, "Primary connected Replica lag 7 bytes"},
+		"disconnected": {control.Following{Connected: new(false), Behind: new(int64(0))}, "Primary not connected Replica lag 0 bytes"},
+		"outdated":     {control.Following{Connected: new(false), Outdated: true}, "Primary not connected. This replica needs a new copy. See MP527 in the log. Replica lag not known"},
+	} {
+		s := control.Status{Taken: at, Backups: control.BackupsOff, Database: control.DatabaseRunning, Replica: true, Following: &c.f}
+		out, code := run(t, "status", control.Answer{Status: &s}, nil)
+		if compact := strings.Join(strings.Fields(out), " "); code != 0 || !strings.Contains(compact, "Role read-only replica "+c.want) {
+			t.Errorf("%s: %q is not in:\n%s", name, c.want, out)
+		}
+	}
+}

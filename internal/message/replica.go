@@ -143,4 +143,28 @@ var (
 		What: "REPLICA_OF points to a different database. Its system identifier does not match the copy on this volume.",
 		Next: "Set REPLICA_OF to the primary of this replica. For a different primary, use an empty volume.",
 	})
+	ReplicaAway = add(Message{
+		Code: "MP526", Level: Warning,
+		What: "The read-only replica has no connection to the primary. The image tries again.",
+		Data: "The replica gives old data until it connects.",
+		Next: "Correct the problem above. The replica then continues without a restart of this app.",
+	})
+	ReplicaOutdated = add(Message{
+		Code: "MP527", Level: Warning,
+		What: "The replica cannot continue from the primary. It needs a new copy.",
+		Data: "The replica gives old data. The image deletes nothing.",
+		Next: "Start a new replica app with an empty volume. Move the clients to it, then delete this app.",
+	})
+	ReplicaBehindSetting = add(Message{
+		Code: "MP528", Level: Warning,
+		What: "The replica applies no more changes, because a PostgreSQL setting is smaller than on the primary.",
+		Data: "The replica gives old data.",
+		Next: "Set at least the value of the primary in POSTGRES_CONFIG of the replica. This starts the app again.",
+	})
+	ReplicaSetting = add(Message{
+		Code: "MP529", Level: Error,
+		What: "The replica cannot start, because a PostgreSQL setting is smaller than on the primary.",
+		Data: "The complete copy stays on the volume.",
+		Next: "Set at least the value of the primary in POSTGRES_CONFIG of the replica. This starts the app again.",
+	})
 )
