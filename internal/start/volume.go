@@ -56,8 +56,13 @@ func Inspect(root, data, major string) (state Volume, detail string, err error) 
 		}
 		return HasData, "", nil
 	}
-	if _, err := os.Lstat(replica.Folder(data)); err == nil {
-		return HasReplica, "", nil
+	// rest is the folder of a copy that did not end.
+	var rest fs.FileInfo
+	if folder, err := os.Lstat(replica.Folder(data)); err == nil {
+		if !replica.Interrupted(data, major) {
+			return HasReplica, "", nil
+		}
+		rest = folder
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return Unreadable, "", err
 	}
@@ -75,6 +80,15 @@ func Inspect(root, data, major string) (state Volume, detail string, err error) 
 		// A creation can stop, and then the customer can change PGDATA.
 		if strings.HasSuffix(path, creating) {
 			return fs.SkipDir
+		}
+		// The rest of a copy is no database. The volume can have one next to it.
+		// Without REPLICA_OF, PGDATA can have a link, and then its path is different.
+		if rest != nil {
+			if folder, err := entry.Info(); err != nil {
+				return err
+			} else if os.SameFile(folder, rest) {
+				return fs.SkipDir
+			}
 		}
 		if restore.Reserved(path) {
 			state = Restoring
@@ -103,7 +117,33 @@ func Inspect(root, data, major string) (state Volume, detail string, err error) 
 	if err != nil {
 		return Unreadable, "", err
 	}
+	if rest != nil && state == Empty {
+		state = CopyStopped
+	}
 	return state, detail, nil
+}
+
+// Obstacle finds a link or a file in the path from the root to the database
+// folder, or to the database folder of its replica. It follows no link. The list
+// of mounts and Inspect use paths without links, so they prove only such a place.
+func Obstacle(root, data string) (detail string, err error) {
+	for _, end := range []string{data, replica.Data(data)} {
+		path := root
+		for _, name := range strings.Split(strings.TrimPrefix(end, root), "/") {
+			path = filepath.Join(path, name)
+			info, err := os.Lstat(path)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return "", err
+			case info.Mode().Type() == fs.ModeSymlink:
+				return "The symbolic link is " + path + ".", nil
+			case !info.IsDir():
+				return "The file is " + path + ".", nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // version reads the major version of a database folder.
@@ -180,6 +220,20 @@ func Mounts(mountinfo, root, data string, size func(string) (int64, error)) (fol
 		}
 	}
 	return folder, wrong, unclear
+}
+
+// Inside returns each mount at a folder or below it, also a temporary one. Its
+// files are not from the volume that has the folder. The path of the folder must
+// have no links.
+func Inside(mountinfo, folder string) (mounts []string) {
+	for line := range strings.Lines(mountinfo) {
+		if fields := strings.Fields(line); len(fields) >= 5 {
+			if mount := unescape.Replace(fields[4]); within(folder, mount) {
+				mounts = append(mounts, mount)
+			}
+		}
+	}
+	return mounts
 }
 
 // Elsewhere finds the folders outside the root that can be a volume of the

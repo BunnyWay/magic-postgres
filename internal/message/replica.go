@@ -70,7 +70,7 @@ var (
 	ReplicaWaits = add(Message{
 		Code: "MP513", Level: Warning,
 		What: "The copy cannot start, because the replica has no connection to the primary. The image tries again.",
-		Data: "The volume is still empty.",
+		Data: "The volume has no database yet.",
 		Next: "Correct the problem above. The copy then starts without a restart of this app.",
 	})
 	ReplicaInUse = add(Message{
@@ -80,7 +80,7 @@ var (
 	})
 	ReplicaCopying = add(Message{
 		Code: "MP515", Level: Info,
-		What: "The volume is empty, so the image copies the database of the primary.",
+		What: "The volume has no database, so the image copies the database of the primary.",
 		Data: "The primary continues to accept writes.",
 		Next: "Wait for the message MP520. Do not stop the container.",
 	})
@@ -166,5 +166,16 @@ var (
 		What: "The replica cannot start, because a PostgreSQL setting is smaller than on the primary.",
 		Data: "The complete copy stays on the volume.",
 		Next: "Set at least the value of the primary in POSTGRES_CONFIG of the replica. This starts the app again.",
+	})
+	ReplicaNoSpace = add(Message{
+		Code: "MP530", Level: Error,
+		What: "The volume is too small for the copy of the primary.",
+		Data: "The primary did not lose data. No database starts from an incomplete copy.",
+		Next: "Use a volume of the same size as on the primary, or a larger one. Then start the container again.",
+	})
+	ReplicaLink = add(Message{
+		Code: "MP531", Level: Refusal,
+		What: "The path to the replica has a symbolic link or a file. The image changed nothing.",
+		Next: "Use an empty volume at /var/lib/postgresql without this link or file. Keep the files behind the link.",
 	})
 )

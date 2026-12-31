@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +55,12 @@ func TestInspect(t *testing.T) {
 		"no control file":       {map[string]string{"19/docker/PG_VERSION": "19\n"}, Damaged, ""},
 		"empty version file":    {map[string]string{"19/docker/PG_VERSION": "", "19/docker/global/pg_control": "x"}, Damaged, ""},
 		"replica":               {map[string]string{"19/docker.replica/PG_VERSION": "19\n", "19/docker.replica/data/PG_VERSION": "19\n"}, HasReplica, ""},
-		"rest of a copy":        {map[string]string{"19/docker.replica/": ""}, HasReplica, ""},
+		"rest of a copy":        {map[string]string{"19/docker.replica/PG_VERSION": "19\n", "19/docker.replica/state.json": `{"format":1,"state":"copying","system_id":"0"}`, "19/docker.replica/data/PG_VERSION": "19\n"}, CopyStopped, ""},
+		"copy, new folder":      {map[string]string{"19/docker.replica/": ""}, CopyStopped, ""},
+		"copy, other database":  {map[string]string{"19/docker.replica/": "", "data/PG_VERSION": "19\n", "data/global/pg_control": "x"}, OtherFolder, "data"},
+		"copy, older database":  {map[string]string{"19/docker.replica/PG_VERSION": "19\n", "18/docker/PG_VERSION": "18\n"}, OtherVersion, "18"},
+		"copy, volume root":     {map[string]string{"19/docker.replica/": "", "PG_VERSION": "19\n"}, RootFolder, ""},
+		"copy and a restore":    {map[string]string{"19/docker.replica/": "", "19/docker.restoring/a": "x"}, Restoring, ""},
 		"replica elsewhere":     {map[string]string{"data.replica/PG_VERSION": "19\n"}, OtherFolder, "data.replica"},
 		"replica and database":  {map[string]string{"19/docker/PG_VERSION": "19\n", "19/docker/global/pg_control": "x", "19/docker.replica/PG_VERSION": "19\n"}, HasData, ""},
 		"version elsewhere bad": {map[string]string{"data/PG_VERSION": ""}, Damaged, ""},
@@ -167,6 +173,86 @@ func TestMounts(t *testing.T) {
 		folder, wrong, unclear := Mounts(c.mounts, "/var/lib/postgresql", data, notAsked)
 		if folder != c.folder || wrong != c.wrong || unclear != "" {
 			t.Errorf("%s: %q %q %q, want %q %q", name, folder, wrong, unclear, c.folder, c.wrong)
+		}
+	}
+}
+
+// TestInspectLink has a link in PGDATA, and the rest of a copy behind it. Without
+// REPLICA_OF, the refusal must name the replica, and not a different database.
+func TestInspectLink(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "real/docker.replica")
+	if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink("real", filepath.Join(root, "19")),
+		os.WriteFile(folder+"/PG_VERSION", []byte("19\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(root, "19/docker")
+	if got, detail, err := Inspect(root, data, "19"); got != CopyStopped || err != nil {
+		t.Errorf("%d %q %v", got, detail, err)
+	}
+	other := filepath.Join(root, "real/data")
+	if err := errors.Join(os.Mkdir(other, 0o700), os.WriteFile(other+"/PG_VERSION", []byte("19\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got, detail, err := Inspect(root, data, "19"); got != OtherFolder || detail != other || err != nil {
+		t.Errorf("with a database: %d %q %v", got, detail, err)
+	}
+}
+
+// TestObstacle has a link in each part of the path to a replica.
+func TestObstacle(t *testing.T) {
+	for _, place := range []string{"", "19", "19/docker", "19/docker.replica", "19/docker.replica/data"} {
+		for kind, want := range map[string]string{"folder": "", "link": "The symbolic link is ", "link to nothing": "The symbolic link is ", "file": "The file is "} {
+			root := filepath.Join(t.TempDir(), "root")
+			path, other := filepath.Join(root, place), t.TempDir()
+			err := os.MkdirAll(filepath.Dir(path), 0o700)
+			switch kind {
+			case "folder":
+				err = errors.Join(err, os.Mkdir(path, 0o700))
+			case "link":
+				err = errors.Join(err, os.Symlink(other, path))
+			case "link to nothing":
+				err = errors.Join(err, os.Symlink(filepath.Join(other, "nothing"), path))
+			case "file":
+				err = errors.Join(err, os.WriteFile(path, nil, 0o600))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want != "" {
+				want += path + "."
+			}
+			if got, err := Obstacle(root, filepath.Join(root, "19/docker")); got != want || err != nil {
+				t.Errorf("%s at %q: %q %v", kind, place, got, err)
+			}
+		}
+	}
+	// A link in a different place is not in the path.
+	root := t.TempDir()
+	if err := errors.Join(os.MkdirAll(filepath.Join(root, "19/docker.replica/data"), 0o700),
+		os.Symlink("19", filepath.Join(root, "old")), os.Symlink("/", filepath.Join(root, "19/docker.replica/data/pg_wal"))); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Obstacle(root, filepath.Join(root, "19/docker")); got != "" || err != nil {
+		t.Errorf("a link in a different place: %q %v", got, err)
+	}
+}
+
+// TestInside finds also a mount that is no volume of the customer, because its
+// files are not from the outer volume.
+func TestInside(t *testing.T) {
+	const folder = "/var/lib/postgresql/19/docker.replica"
+	line := func(mount string) string { return "102 100 0:64 / " + mount + " rw - 9p none rw,aname=/\n" }
+	for mount, want := range map[string][]string{
+		folder:                        {folder},
+		folder + "/data":              {folder + "/data"},
+		folder + `/data/a\040b`:       {folder + "/data/a b"},
+		folder + "s":                  nil,
+		"/var/lib/postgresql/19":      nil,
+		"/var/lib/postgresql/19/data": nil,
+	} {
+		if got := Inside(line("/")+line("/var/lib/postgresql")+line(mount), folder); !slices.Equal(got, want) {
+			t.Errorf("%s: %q", mount, got)
 		}
 	}
 }

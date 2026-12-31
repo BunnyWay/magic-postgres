@@ -171,3 +171,83 @@ func TestVolumeElsewhere(t *testing.T) {
 		})
 	}
 }
+
+// TestCopyWithMount has the rest of a copy, and one more volume in its folder.
+// The image must not delete the files of the second volume.
+func TestCopyWithMount(t *testing.T) {
+	line := func(mount string) string { return "66 48 0:64 / " + mount + " rw - 9p none rw,trans=fd\n" }
+	for name, more := range map[string]string{
+		"alone":  "",
+		"folder": "docker.replica",
+		"data":   "docker.replica/data",
+		"below":  "docker.replica/data/base",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			data := filepath.Join(root, "19/docker")
+			base := filepath.Join(data+".replica", "data/base")
+			if err := errors.Join(os.MkdirAll(base, 0o700),
+				os.WriteFile(data+".replica/state.json", []byte(`{"format":1,"state":"copying","system_id":"0"}`), 0o600),
+				os.WriteFile(base+"/1", []byte("x"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			mounts, details := line(root), []string(nil)
+			if more != "" {
+				mounts += line(filepath.Join(root, "19", more))
+				details = []string{"The volume is at " + filepath.Join(root, "19", more) + "."}
+			}
+			s := replicaAt(t, data)
+			// The disk of the computer has this size, so the second mount is no volume by its size.
+			err := s.decide(t.Context(), "19", mounts, root, func(mount string) (int64, error) {
+				if mount == root {
+					return 1 << 30, nil
+				}
+				return 2000 << 30, nil
+			})
+			var p *problem
+			if !errors.As(err, &p) || (p.message.Code == message.WrongMount.Code) != (more != "") || more != "" && !slices.Equal(p.details, details) {
+				t.Errorf("the start gives %#v", err)
+			}
+			if _, err := os.Stat(base + "/1"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// replicaAt has the settings of a replica, and a different database folder.
+func replicaAt(t *testing.T, data string) *supervisor {
+	t.Helper()
+	s := &supervisor{log: new(bytes.Buffer), server: &server.Server{}}
+	if err := s.settings([]string{folder, "REPLICA_OF=192.0.2.1", "REPLICA_PASSWORD=only-for-this-test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.data = data
+	return s
+}
+
+// TestReplicaBehindLink: each volume with a link in the path gives the same
+// refusal, also a complete replica. The files behind the link do not matter.
+func TestReplicaBehindLink(t *testing.T) {
+	for name, state := range map[string]string{"empty": "", "stopped copy": "copying", "complete replica": "complete"} {
+		t.Run(name, func(t *testing.T) {
+			root, away := t.TempDir(), t.TempDir()
+			link := filepath.Join(root, "19")
+			err := os.Symlink(away, link)
+			if state != "" {
+				err = errors.Join(err, os.Mkdir(away+"/docker.replica", 0o700),
+					os.WriteFile(away+"/docker.replica/state.json", []byte(`{"format":1,"state":"`+state+`","system_id":"1"}`), 0o600))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := replicaAt(t, link+"/docker")
+			err = s.decide(t.Context(), "19", "66 48 0:64 / "+root+" rw - 9p none rw,trans=fd\n", root,
+				func(string) (int64, error) { return 1 << 30, nil })
+			var p *problem
+			if !errors.As(err, &p) || p.message.Code != message.ReplicaLink.Code || !slices.Equal(p.details, []string{"The symbolic link is " + link + "."}) {
+				t.Errorf("the start gives %#v", err)
+			}
+		})
+	}
+}

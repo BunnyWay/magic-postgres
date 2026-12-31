@@ -51,8 +51,8 @@ Each call is a `POST` with JSON:
 
 | Event | Code | Meaning |
 |---|---|---|
-| `start_refused` | Each `REFUSED` code, including `MP501`, `MP502`, `MP508` to `MP511`, `MP514`, and `MP525` | The database does not start. The existing data did not change. |
-| `start_failed` | `MP211`, `MP214`, `MP310`, `MP518`, `MP521`, `MP529`, `MP602` | The database does not start. |
+| `start_refused` | Each `REFUSED` code, including `MP501`, `MP502`, `MP508` to `MP511`, `MP514`, `MP525`, and `MP531` | The database does not start. The existing data did not change. |
+| `start_failed` | `MP211`, `MP214`, `MP310`, `MP518`, `MP521`, `MP529`, `MP530`, `MP602` | The database does not start. |
 | `start_waits` | `MP305`, `MP513` | S3 does not answer, or a replica has no connection to its primary. The database does not start yet. |
 | `database_ready` | `MP201`, `MP520` | The database or the read-only replica runs. The webhook gets it only after `start_waits`. |
 | `database_stopped` | `MP212` | Postgres stopped unexpectedly. |

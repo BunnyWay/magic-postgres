@@ -243,9 +243,13 @@ type relay struct {
 	lock sync.Mutex
 	next time.Time
 	// rate is in bytes for each second.
-	rate     int
+	rate int
+	// only is the number of the one slow connection. Zero means all of them.
+	only     int
 	listener net.Listener
 	open     []net.Conn
+	// held keeps the connections to the primary, until it is closed.
+	held chan struct{}
 }
 
 func newRelay(t *testing.T, target string, rate int) *relay {
@@ -264,37 +268,51 @@ func newRelay(t *testing.T, target string, rate int) *relay {
 			}
 			r.lock.Lock()
 			r.open = append(r.open, client)
+			number := len(r.open)
 			r.lock.Unlock()
-			go r.serve(client, target)
+			go r.serve(client, target, number)
 		}
 	}()
 	return r
 }
 
-func (r *relay) serve(client net.Conn, target string) {
+func (r *relay) serve(client net.Conn, target string, number int) {
 	defer client.Close()
 	primary, err := net.Dial("tcp", target)
 	if err != nil {
 		return
 	}
-	defer primary.Close()
+	end := func() {
+		r.lock.Lock()
+		held := r.held
+		r.lock.Unlock()
+		if held != nil {
+			<-held
+		}
+		primary.Close()
+	}
+	defer end()
 	go func() {
 		io.Copy(primary, client)
-		primary.Close()
+		end()
 	}()
 	part := make([]byte, 16<<10)
 	for {
 		n, err := primary.Read(part)
-		r.wait(n)
+		r.wait(n, number)
 		if _, bad := client.Write(part[:n]); err != nil || bad != nil {
 			return
 		}
 	}
 }
 
-// wait shares the rate between all connections.
-func (r *relay) wait(n int) {
+// wait shares the rate between all slow connections.
+func (r *relay) wait(n, number int) {
 	r.lock.Lock()
+	if r.only != 0 && r.only != number {
+		r.lock.Unlock()
+		return
+	}
 	if now := time.Now(); r.next.Before(now) {
 		r.next = now
 	}
@@ -304,23 +322,85 @@ func (r *relay) wait(n int) {
 	time.Sleep(time.Until(until))
 }
 
-// TestReplicaCopyProgress slows the copy down to about two minutes. The copy
-// program reports the first size late, after the buffers of the network.
-func TestReplicaCopyProgress(t *testing.T) {
-	docker.Need(t)
-	t.Parallel()
-	p := Start(t, Options{Volume: docker.Volume(t), Env: with(normal, "ALLOWED_IPS", "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", "REPLICA_PASSWORD", replicaPassword)})
-	size, err := strconv.Atoi(p.Query("select sum(pg_database_size(oid))::text from pg_database"))
-	if err != nil {
-		t.Fatal(err)
-	}
+// fast is a rate without an effect.
+const fast = 1 << 40
+
+// lift ends the limit.
+func (r *relay) lift() {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.rate = fast
+}
+
+// hold makes the end of a client silent: the primary does not see it before the
+// release. A computer that disappears looks the same.
+func (r *relay) hold() (release func()) {
+	held := make(chan struct{})
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	r.held = held
+	return sync.OnceFunc(func() {
+		r.lock.Lock()
+		r.held = nil
+		r.lock.Unlock()
+		close(held)
+	})
+}
+
+// anyone permits each address of Docker, because a relay hides the real one.
+const anyone = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16"
+
+// through starts a relay to a primary, and returns the settings of its replica.
+func through(t *testing.T, p *Database, rate int) (*relay, map[string]string) {
+	t.Helper()
 	address, err := p.Address()
 	if err != nil {
 		t.Fatal(err)
 	}
-	slow := newRelay(t, address, size/110)
-	r := Run(t, Options{Volume: docker.Volume(t), Env: map[string]string{
-		"REPLICA_OF": fmt.Sprintf("host.docker.internal:%d", slow.port), "REPLICA_PASSWORD": replicaPassword}})
+	r := newRelay(t, address, rate)
+	return r, map[string]string{"REPLICA_OF": fmt.Sprintf("host.docker.internal:%d", r.port), "REPLICA_PASSWORD": replicaPassword}
+}
+
+// copying waits until a copy has files of the database.
+func copying(t *testing.T, r *Database, times int) {
+	t.Helper()
+	waitFor(t, r, copyStarts, times, time.Minute)
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if _, err := r.ExecRoot("test", "-e", Root+"/19/docker.replica/data/base"); err == nil {
+			return
+		}
+		if time.Now().After(deadline) || r.Stopped() {
+			t.Fatal("no file arrives")
+		}
+	}
+}
+
+// noCopy expects no file of a replica on the volume. The empty folder above
+// PGDATA can stay.
+func noCopy(t *testing.T, volume, when string) {
+	t.Helper()
+	image, _ := build(t)
+	if out := docker.Shell(t, image, volume, Root, "find . -name '*.replica*'"); out != "" {
+		t.Errorf("%s, the volume has:\n%s", when, out)
+	}
+}
+
+// TestReplicaCopyProgress slows the copy down to about two minutes. The primary
+// sends the first size only after the buffers of the network are full. So its
+// database is much larger than these buffers.
+func TestReplicaCopyProgress(t *testing.T) {
+	docker.Need(t)
+	t.Parallel()
+	p := Start(t, Options{Volume: docker.Volume(t), Env: with(normal, "ALLOWED_IPS", anyone, "REPLICA_PASSWORD", replicaPassword)})
+	p.Query("create table large as select n, md5(n::text) from generate_series(1, 1000000) n")
+	// Otherwise the first cleanup of the table writes changes during the copy.
+	p.Query("vacuum (freeze, analyze) large")
+	size, err := strconv.Atoi(p.Query("select sum(pg_database_size(oid))::text from pg_database"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, env := through(t, p, size/110)
+	r := Run(t, Options{Volume: docker.Volume(t), Env: env})
 	waitFor(t, r, copyStarts, 1, time.Minute)
 	begin := time.Now()
 	last, seen, looked := begin, 0, false
@@ -351,8 +431,9 @@ func TestReplicaCopyProgress(t *testing.T) {
 		done, _ := strconv.Atoi(m[1])
 		sizes = append(sizes, done)
 	}
+	t.Logf("the log shows the sizes %v", sizes)
 	if len(sizes) < 2 || !slices.IsSorted(sizes) || sizes[0] == sizes[len(sizes)-1] {
-		t.Errorf("the log shows the sizes %v", sizes)
+		t.Error("the log does not show how the copy grows")
 	}
 	r.of(p)
 }
@@ -367,59 +448,24 @@ func (r *relay) cut() {
 	}
 }
 
-// TestReplicaCopyStops stops one copy, breaks the next one, and then starts a
-// second replica. None of them leaves a file on the volume.
+// TestReplicaCopyStops breaks one copy, and then starts a second replica. None
+// of them leaves a file on the volume.
 func TestReplicaCopyStops(t *testing.T) {
 	docker.Need(t)
 	t.Parallel()
-	image, _ := build(t)
 	n := newInternet(t)
-	const local = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16"
-	p := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv("ALLOWED_IPS", local)})
+	p := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv("ALLOWED_IPS", anyone)})
 	n.Join(p.Container, serverHost)
-	address, err := p.Address()
-	if err != nil {
-		t.Fatal(err)
-	}
-	slow := newRelay(t, address, 200<<10)
+	slow, env := through(t, p, 200<<10)
 	volume := docker.Volume(t)
-	through := with(n.replicaEnv(), "REPLICA_OF", fmt.Sprintf("host.docker.internal:%d", slow.port))
-	copying := func(r *Database, times int) {
-		t.Helper()
-		waitFor(t, r, copyStarts, times, time.Minute)
-		for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
-			if _, err := r.ExecRoot("test", "-e", Root+"/19/docker.replica/data/base"); err == nil {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("no file arrives")
-			}
-		}
-	}
-	empty := func(when string) {
-		t.Helper()
-		// Only the empty folder above PGDATA can stay.
-		if out := docker.Shell(t, image, volume, Root, "find . -name '*.replica*' -o -type f"); out != "" {
-			t.Errorf("%s, the volume has:\n%s", when, out)
-		}
-	}
-	r := Run(t, Options{Volume: volume, Env: through})
-	copying(r, 1)
-	r.Stop()
-	if code := r.Container.Wait(time.Second); code != 0 {
-		t.Errorf("after a stop, the exit code is %d", code)
-	}
-	contains(t, r.Logs(), "INFO MP519")
-	empty("after a stop")
-
-	r.RestartNoWait()
-	copying(r, 2)
+	r := Run(t, Options{Volume: volume, Env: env})
+	copying(t, r, 1)
 	slow.cut()
 	if code := r.Container.Wait(30 * time.Second); code != 1 {
 		t.Errorf("after a failure, the exit code is %d", code)
 	}
 	contains(t, r.Logs(), "ERROR MP518", `"event":"start_failed","code":"MP518"`)
-	empty("after a failure")
+	noCopy(t, volume, "after a failure")
 
 	// The same volume then gives a good replica. The slot of the broken copy is
 	// no obstacle.
@@ -465,7 +511,7 @@ func TestReplicaOfRestoredPrimary(t *testing.T) {
 	}
 	p.Query("alter system set archive_cleanup_command = 'touch /tmp/cleanup'")
 	p.Query("alter system set recovery_end_command = 'touch /tmp/end'")
-	r := n.follow(p, Options{Volume: docker.Volume(t), Env: n.replicaEnv()})
+	r := n.follow(p, Options{Volume: docker.Volume(t), S3: noRequest(t), Env: n.replicaEnv("BACKUPS", "off")})
 	if got := r.Query("select current_setting('restore_command') || current_setting('recovery_target_time') || current_setting('archive_cleanup_command') || current_setting('recovery_end_command')"); got != "" {
 		t.Errorf("the replica has %q", got)
 	}
@@ -481,9 +527,40 @@ func TestReplicaOfRestoredPrimary(t *testing.T) {
 	if _, err := r.ExecRoot("test", "!", "-e", "/tmp/cleanup"); err != nil {
 		t.Error("the replica runs the cleanup command of the primary")
 	}
-	r.Stop()
-	r.RestartNoWait()
-	waitFor(t, r, replicaReady, 2, time.Minute)
+	// The recovery target of the primary is in the past. No start may end there.
+	for i, stop := range []func(){r.Stop, r.Kill} {
+		stop()
+		p.Query(fmt.Sprintf("insert into kept values (%d)", 9+i))
+		r.RestartNoWait()
+		waitFor(t, r, replicaReady, i+2, time.Minute)
+		r.Wait()
+		caughtUp(t, p, r)
+		if r.Query("select max(n)::text || pg_is_in_recovery() from kept") != fmt.Sprintf("%dtrue", 9+i) {
+			t.Error("after a new start, the replica does not follow the restored primary")
+		}
+	}
+}
+
+// noRequest is a stand-in for S3 that fails the test if anybody asks it.
+func noRequest(t *testing.T) *s3.Server {
+	t.Helper()
+	s := S3(t)
+	var lock sync.Mutex
+	var asked []string
+	s.SetFaults(s3.Fault{Match: func(q *http.Request) bool {
+		lock.Lock()
+		defer lock.Unlock()
+		asked = append(asked, q.Method+" "+q.URL.Path)
+		return false
+	}})
+	t.Cleanup(func() {
+		lock.Lock()
+		defer lock.Unlock()
+		if len(asked) > 0 {
+			t.Errorf("the replica asks S3: %v", asked)
+		}
+	})
+	return s
 }
 
 // TestReplicaJobsAndBackups has a primary with a job, with backups, and with a
@@ -498,23 +575,7 @@ func TestReplicaJobsAndBackups(t *testing.T) {
 	scheduleJob(c.Database)
 	jobRuns(t, c.Database)
 
-	other := S3(t)
-	var lock sync.Mutex
-	var asked []string
-	other.SetFaults(s3.Fault{Match: func(q *http.Request) bool {
-		lock.Lock()
-		defer lock.Unlock()
-		asked = append(asked, q.Method+" "+q.URL.Path)
-		return false
-	}})
-	defer func() {
-		lock.Lock()
-		defer lock.Unlock()
-		if len(asked) > 0 {
-			t.Errorf("the replica asks S3: %v", asked)
-		}
-	}()
-	r := n.follow(c.Database, Options{Volume: docker.Volume(t), S3: other, Env: n.replicaEnv("BACKUPS", "off")})
+	r := n.follow(c.Database, Options{Volume: docker.Volume(t), S3: noRequest(t), Env: n.replicaEnv("BACKUPS", "off")})
 	attached(t, c.Database)
 	out, good := console(r, "backup now")
 	if good || !strings.Contains(out, "read-only replica") || !strings.Contains(out, "on the primary") {
@@ -691,9 +752,9 @@ func TestReplicaRefusals(t *testing.T) {
 	old := docker.Volume(t)
 	Start(t, Options{Volume: old}).Stop()
 	// Each case has its own volume, because the cases run at the same time.
-	incomplete := func() string {
+	incomplete := func(more string) string {
 		volume := docker.Volume(t)
-		docker.Shell(t, image, volume, Root, `mkdir -p 19/docker.replica/data; echo 19 > 19/docker.replica/PG_VERSION; echo '{"format":1,"state":"copying","system_id":"0"}' > 19/docker.replica/state.json`)
+		docker.Shell(t, image, volume, Root, more+stoppedCopy)
 		return volume
 	}
 	of := map[string]string{"REPLICA_OF": "192.0.2.1", "REPLICA_PASSWORD": replicaPassword}
@@ -709,8 +770,8 @@ func TestReplicaRefusals(t *testing.T) {
 		"approval":               {"", "MP509", with(of, "RESTORE_APPROVAL", "app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ"), []string{"RESTORE_APPROVAL"}},
 		"no password":            {"", "MP510", map[string]string{"REPLICA_OF": "192.0.2.1"}, []string{"REPLICA_PASSWORD has none"}},
 		"other database":         {old, "MP511", of, []string{"a database that is not a replica"}},
-		"incomplete copy":        {incomplete(), "MP511", of, []string{"not complete"}},
-		"replica, no REPLICA_OF": {incomplete(), "MP511", normal, []string{"REPLICA_OF has no value"}},
+		"copy with other files":  {incomplete("mkdir -p 19/docker.replica/mine; "), "MP511", of, []string{"not complete"}},
+		"replica, no REPLICA_OF": {incomplete(""), "MP511", normal, []string{"REPLICA_OF has no value"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

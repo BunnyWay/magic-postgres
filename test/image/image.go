@@ -64,7 +64,9 @@ type Options struct {
 	// Folder replaces Root as the place of the volume.
 	Folder string
 	// Second is one more volume, at /data.
-	Second     string
+	Second string
+	// More has more volumes, each with its folder.
+	More       map[string]string
 	Files      map[string][]byte
 	Entrypoint string
 	Args       []string
@@ -158,6 +160,7 @@ func Run(t *testing.T, o Options) *Database {
 		Ports: append([]string{"5432", podPort}, o.Ports...),
 	}
 	options.Volumes = map[string]string{}
+	maps.Copy(options.Volumes, o.More)
 	if o.Second != "" {
 		options.Volumes[o.Second] = "/data"
 	}

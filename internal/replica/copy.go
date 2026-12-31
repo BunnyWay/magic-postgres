@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,6 +107,8 @@ func code(err error) string {
 // Reason explains a failure of the probe. The error itself has the address.
 func Reason(err error) string {
 	switch c := code(err); {
+	case errors.Is(err, ErrInUse):
+		return "The primary still has the connection of a replica. It can be from the copy that did not end."
 	case c == "28P01": // invalid_password
 		return "The primary refuses the password. Set the same REPLICA_PASSWORD in both apps."
 	case c == "28000": // invalid_authorization_specification
@@ -122,7 +125,8 @@ func Reason(err error) string {
 
 // Copy brings the database of the primary to an empty volume. The state on the
 // volume says "complete" only after everything is on the disk. If the copy
-// fails, Copy removes the folder that it made.
+// fails, Copy removes the folder that it made. The error is ENOSPC if the volume
+// is too small.
 //
 // report gets the bytes of the copy at each interval, also while nothing moves.
 func (p Primary) Copy(ctx context.Context, s *server.Server, pgdata, major string, systemID uint64, every time.Duration, report func(done, total int64)) error {
@@ -169,11 +173,7 @@ func (p Primary) Copy(ctx context.Context, s *server.Server, pgdata, major strin
 		return state{State: complete, SystemID: systemID}.store(folder)
 	}()
 	if err != nil {
-		// The state stays until the data is gone.
-		if gone := os.RemoveAll(data); gone != nil {
-			return errors.Join(err, gone)
-		}
-		return errors.Join(err, os.RemoveAll(folder), syncFolder(filepath.Dir(folder)))
+		return errors.Join(err, remove(folder))
 	}
 	return nil
 }
@@ -198,7 +198,11 @@ func standby(s *server.Server, data string) error {
 // disk. The slot keeps the changes from the start of the copy.
 func (p Primary) receive(ctx context.Context, s *server.Server, data string, every time.Duration, report func(done, total int64)) error {
 	cmd := s.Command(ctx, "pg_basebackup", "--dbname="+p.Connection(), "--no-password", "--pgdata="+data,
-		"--wal-method=stream", "--create-slot", "--slot="+Name, "--checkpoint=fast", "--progress")
+		"--wal-method=stream", "--create-slot", "--slot="+Name, "--checkpoint=fast", "--progress",
+		// With the default of 10 seconds, the slot keeps the WAL of 10 seconds.
+		"--status-interval=1")
+	// The output must have the English text of each error.
+	cmd.Env = append(slices.Clone(cmd.Env), "LC_ALL=C")
 	// The program has a second process for the changes.
 	cmd.SysProcAttr.Setpgid = true
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -211,6 +215,9 @@ func (p Primary) receive(ctx context.Context, s *server.Server, data string, eve
 	for {
 		select {
 		case err := <-ended:
+			if full := out.noSpace(); err != nil && full != nil {
+				return fmt.Errorf("pg_basebackup: %w\n%s", full, out.problems())
+			}
 			if err != nil {
 				return fmt.Errorf("pg_basebackup: %w\n%s", err, out.problems())
 			}
@@ -227,6 +234,8 @@ type output struct {
 	rest        []byte
 	done, total int64
 	lines       []string
+	// full tells that the program found no space on the volume.
+	full bool
 }
 
 var progressLine = regexp.MustCompile(`^\s*([0-9]+)/([0-9]+) kB \(`)
@@ -246,6 +255,9 @@ func (o *output) Write(p []byte) (int, error) {
 			o.done, _ = strconv.ParseInt(m[1], 10, 64)
 			o.total, _ = strconv.ParseInt(m[2], 10, 64)
 		} else if strings.TrimSpace(line) != "" {
+			// Two spaces come after the level of an error of the primary, for example
+			// "ERROR:  ". Its volume can be full too.
+			o.full = o.full || strings.HasSuffix(line, ": No space left on device") && !strings.Contains(line, ":  ")
 			o.lines = append(o.lines, line)
 			o.lines = o.lines[max(0, len(o.lines)-shownLines):]
 		}
@@ -257,6 +269,21 @@ func (o *output) progress() (done, total int64) {
 	o.lock.Lock()
 	defer o.lock.Unlock()
 	return o.done << 10, max(o.done, o.total) << 10
+}
+
+// noSpace returns ENOSPC if the program found no space on the volume. The size
+// of the primary is not known in the first second of the copy.
+func (o *output) noSpace() error {
+	_, total := o.progress()
+	o.lock.Lock()
+	defer o.lock.Unlock()
+	switch {
+	case !o.full:
+		return nil
+	case total == 0:
+		return syscall.ENOSPC
+	}
+	return fmt.Errorf("%w. The database of the primary has about %d MB", syscall.ENOSPC, total>>20)
 }
 
 func (o *output) problems() string {
