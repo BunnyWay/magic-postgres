@@ -63,6 +63,8 @@ func (w *primaryWatch) check(ctx context.Context, space backup.Space) {
 		if dropped && !slot.Lost {
 			w.say(message.ReplicaLow)
 		}
+	} else {
+		_ = slot.Unblock(ctx, c)
 	}
 }
 
