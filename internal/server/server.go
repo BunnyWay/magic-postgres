@@ -36,6 +36,8 @@ const (
 	// includes it, so an image that does not write it cannot start the database.
 	StandbyFile = Folder + "/" + standbyName
 	standbyName = "replica.conf"
+	// StandbySignal tells Postgres to stay in recovery. Promotion removes it.
+	StandbySignal = "standby.signal"
 )
 
 // Archive turns the archive of the change files on.
@@ -238,6 +240,8 @@ type Running struct {
 	sockets string
 	port    uint16
 	done    chan struct{}
+	// standbyLost is final when done closes.
+	standbyLost bool
 }
 
 // Start starts Postgres on a folder. Only the supervisor can connect, until
@@ -256,12 +260,58 @@ func (s *Server) Start(data string, log io.Writer) (*Running, error) {
 		return nil, err
 	}
 	r := &Running{cmd: cmd, sockets: s.sockets, port: uint16(port), done: make(chan struct{})}
+	exited := r.done
+	if s.Standby != nil {
+		exited = make(chan struct{})
+		go func() {
+			r.guard(filepath.Join(data, StandbySignal), exited)
+			<-exited
+			close(r.done)
+		}()
+	}
 	go func() {
 		cmd.Wait()
-		close(r.done)
+		close(exited)
 	}()
 	return r, nil
 }
+
+// CheckStandbySignal rejects links, including links to a missing file.
+func CheckStandbySignal(path string) error {
+	file, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("the database is not a replica now, because " + StandbySignal + " is missing")
+	}
+	if err != nil {
+		return err
+	}
+	if !file.Mode().IsRegular() {
+		return errors.New(StandbySignal + " is not a regular file")
+	}
+	return nil
+}
+
+// guard runs from the start of Postgres until it exits, also during a normal stop.
+// SIGQUIT stops all sessions without a shutdown checkpoint.
+func (r *Running) guard(path string, exited <-chan struct{}) {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if CheckStandbySignal(path) != nil {
+			r.cmd.Process.Signal(syscall.SIGQUIT)
+			r.standbyLost = true
+			return
+		}
+		select {
+		case <-exited:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// StandbyLost reports a stop by the guard. Call it after Done closes.
+func (r *Running) StandbyLost() bool { return r.standbyLost }
 
 // files writes the configuration for the next start.
 func (s *Server) files(data string) error {

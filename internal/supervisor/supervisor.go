@@ -69,6 +69,8 @@ func (p *problem) Error() string { return p.message.What }
 // errStoppedAlone means that Postgres ended, but not cleanly.
 var errStoppedAlone = &problem{message: message.StoppedAlone}
 
+var errStandbyLost = &problem{message: message.ReplicaStopped}
+
 func because(m message.Message, err error) error {
 	return &problem{m, strings.Split(strings.TrimSpace(err.Error()), "\n")}
 }
@@ -105,7 +107,7 @@ func Run(ctx context.Context, environ, args []string, log io.Writer) int {
 	case ctx.Err() != nil && errors.Is(err, errCopyStopped):
 		s.say(message.ReplicaCopyStopped)
 		return 0
-	case ctx.Err() != nil && !errors.Is(err, errStoppedAlone):
+	case ctx.Err() != nil && !errors.Is(err, errStoppedAlone) && !errors.Is(err, errStandbyLost):
 		// Somebody stopped the container during the start.
 		s.say(message.Stopped)
 		return 0
@@ -441,16 +443,19 @@ func (s *supervisor) serve(ctx context.Context) error {
 	}
 	stopBackups := s.startBackups(r)
 	stopWatch := s.watch(r)
+	stopping := false
 	select {
 	case <-ctx.Done():
+		stopping = true
 	case <-r.Done():
-		stopBackups()
-		stopWatch()
-		return errStoppedAlone
 	}
 	stopBackups()
 	stopWatch()
-	if !r.Stop() {
+	clean := stopping && r.Stop()
+	if r.StandbyLost() {
+		return errStandbyLost
+	}
+	if !clean {
 		return errStoppedAlone
 	}
 	s.say(message.Stopped)
@@ -507,6 +512,8 @@ func (s *supervisor) launch(ctx context.Context) (*server.Running, error) {
 		}
 		clean := r.Stop()
 		switch {
+		case r.StandbyLost():
+			return nil, errStandbyLost
 		case ctx.Err() != nil:
 			// A stop can arrive before Postgres is able to stop cleanly. This is
 			// not an error, because nobody could connect and write yet.

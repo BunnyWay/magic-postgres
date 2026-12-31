@@ -95,7 +95,7 @@ func TestProve(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", tools+":"+os.Getenv("PATH"))
-	const missing = "-"
+	const missing, link = "-", "link"
 	for name, c := range map[string]struct {
 		change map[string]string
 		id     string
@@ -108,6 +108,7 @@ func TestProve(t *testing.T) {
 		"stopped as a primary":  {map[string]string{"data/cluster": "shut down"}, id, "ran without its primary"},
 		"stopped, with a label": {map[string]string{"data/cluster": "shut down", "data/backup_label": "x"}, id, "ran without its primary"},
 		"no signal":             {map[string]string{"data/standby.signal": missing}, id, "standby.signal is missing"},
+		"signal link":           {map[string]string{"data/standby.signal": link}, id, "not a regular file"},
 		"no state":              {map[string]string{"state.json": missing}, id, "state of the replica is not clear"},
 		"empty state":           {map[string]string{"state.json": ""}, id, "state of the replica is not clear"},
 		"copy did not end":      {map[string]string{"state.json": `{"format":1,"state":"copying","system_id":"0"}`}, id, "not complete"},
@@ -126,7 +127,11 @@ func TestProve(t *testing.T) {
 			if changed, ok := c.change[file]; ok {
 				content = changed
 			}
-			if content != missing {
+			if content == link {
+				if err := os.Symlink("PG_VERSION", filepath.Join(Folder(pgdata), file)); err != nil {
+					t.Fatal(err)
+				}
+			} else if content != missing {
 				if err := os.WriteFile(filepath.Join(Folder(pgdata), file), []byte(content), 0o600); err != nil {
 					t.Fatal(err)
 				}
