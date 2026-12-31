@@ -176,9 +176,13 @@ func (c console) status(s control.Status) {
 	if len(s.Extensions) > 0 {
 		line("Extensions", "%s", strings.Join(s.Extensions, ", "))
 	}
+	risk := "AT RISK. Read the lines below, and the log."
+	if s.History == control.HistoryWrong {
+		risk = "AT RISK. See MP327 in the log. Read the lines below too."
+	}
 	line("Protection", "%s", or(s.Protection(), map[control.Protection]string{
 		control.Protected:         "Protected. S3 has your changes, except those of the last BACKUP_INTERVAL.",
-		control.AtRisk:            "AT RISK. Read the lines below, and the log.",
+		control.AtRisk:            risk,
 		control.ProtectionOff:     "Backups are off. If you lose the volume, you lose all data. See MP302 in the log.",
 		control.ProtectionUnknown: "not known, because a part of the evidence is missing",
 	}))

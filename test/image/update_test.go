@@ -129,6 +129,7 @@ func (u *update) nextBackup() {
 	if log := u.Logs(); strings.Contains(log, "MP313") || strings.Contains(log, dropped) {
 		u.t.Error("changes are missing in S3")
 	}
+	quietHistory(u.t, u.Database)
 }
 
 // TestUpdateWithBackups changes the image in the normal setup, and goes back. In

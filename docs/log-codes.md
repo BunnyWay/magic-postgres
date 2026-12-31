@@ -117,6 +117,8 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 | `MP323` | WARNING | The storage zone does not exist. The image tries again for up to one minute, and then refuses with `MP304`. | A new zone: wait. If not, correct `S3_BUCKET`. |
 | `MP324` | WARNING | The backups are not encrypted, because there is no passphrase, or only the name of a secret. The log then says so. | To encrypt them, set a passphrase [together with a new backup ID](backups.md#encrypt-the-backups-of-an-existing-database). |
 | `MP325` | WARNING | An older image encrypted the backups with the name of a secret. They continue, but everybody can know this name. | Keep `BACKUP_PASSPHRASE` for these backups. For a real one, do [the same steps](backups.md#encrypt-the-backups-of-an-existing-database). |
+| `MP326` | INFO | The backup location had no timeline history of an earlier restore. The image copied it from the volume and checked the copy. | Nothing. Keep `BACKUP_NAME`. |
+| `MP327` | WARNING | The timeline history in the backup location is missing or wrong. The database runs, but no restore from this location is possible. The log names the cause: conflict, no source, or upload. | Keep the volume. Do [the step for the cause](backups.md#new-backup-location-after-a-restore). With `MP325`, do not change only `BACKUP_NAME`. |
 | `MP402` | REFUSED | A backup exists, but the automatic restore is off. | Attach the volume with the data. If it is lost, follow `MP416`. |
 | `MP404` | REFUSED | The settings ask for a restore, but backups are off. | Set `BACKUPS` to `auto` or `on`. |
 | `MP405` | REFUSED | An earlier restore on this volume did not end, and its backup is not in S3. | Correct the S3 settings, `BACKUP_NAME`, and `RESTORE_FROM`. |

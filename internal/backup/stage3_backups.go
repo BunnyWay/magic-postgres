@@ -35,6 +35,7 @@ type entry struct {
 	Error       bool
 	Database    struct{ ID int }
 	Archive     struct{ Start, Stop string }
+	LSN         struct{ Start, Stop string }
 	Timestamp   struct{ Start, Stop int64 }
 	// Delta is the size of the files that this backup has in S3.
 	Info struct {

@@ -101,6 +101,9 @@ func TestRestoreLostVolume(t *testing.T) {
 	// The new timeline has a full backup of its own.
 	waitFor(t, d, fullDone, 1, time.Minute)
 	StandardCheck(t, d, w)
+	if found := histories(s); len(found) != 1 {
+		t.Errorf("one restore made the history files %v", found)
+	}
 
 	// A normal restart is not a restore.
 	d.Stop()
@@ -108,6 +111,8 @@ func TestRestoreLostVolume(t *testing.T) {
 	if n := strings.Count(d.Logs(), restoring); n != 1 {
 		t.Errorf("%d restores", n)
 	}
+	// The new timeline is normal, and its place in S3 is complete.
+	quietHistory(t, d)
 	// The result of a restore can be lost too.
 	d.Query("insert into marks values ('second')")
 	lose(t, d)

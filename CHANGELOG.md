@@ -6,8 +6,22 @@ Each release has the differences that you can see, and what to do before an upda
 
 ### Before you update from 19.0-v3
 
+**If you changed `BACKUP_NAME` after a restore on `19.0-v2`, keep the volume and `BACKUP_NAME`.**
+Read the `[magic]` lines of the first start after the update:
+
+- With `MP326`, the image repaired the backup location. No step is necessary.
+- With `MP327`, do [the step for the cause](docs/backups.md#new-backup-location-after-a-restore).
+  **Keep the volume until a later start shows no `MP327`, and then `MP308`.**
+  With `MP325`, do not change only `BACKUP_NAME`: the new backups are then not encrypted.
+
+If you already set another new `BACKUP_NAME` on `19.0-v3`, no step is necessary.
+
 ### Changes
 
+- **Timeline history of the backups.** At each start, the image checks the active backup location for missing timeline history files.
+  It copies a missing file from the volume if this is safe and a restore then accepts the location. It then shows `MP326`. It never replaces a history file in S3.
+  If a repair is not safe, each start shows `MP327` with the cause and the step. The causes are a conflict, no source, or the upload.
+  `magic-postgres status` then shows `AT RISK`. Only local tests cover this change.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
   After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
   If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.

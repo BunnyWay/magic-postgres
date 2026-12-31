@@ -35,6 +35,7 @@ type (
 	Database         string
 	Backups          string
 	Encryption       string
+	History          string
 	StorageState     string
 	LastState        string
 	JobState         string
@@ -65,6 +66,12 @@ const (
 	EncryptionOn      Encryption = "on"
 	// EncryptionKnownName means that the passphrase is only the name of a secret.
 	EncryptionKnownName Encryption = "known_name"
+
+	HistoryUnknown  History = unknown
+	HistoryComplete History = "complete"
+	// HistoryWrong means that the start gave the warning MP327. A restore from the
+	// place of the backups is then not possible.
+	HistoryWrong History = "wrong"
 
 	// StorageUnverified means that no complete look at S3 ended yet.
 	StorageUnverified StorageState = "unverified"
@@ -158,6 +165,7 @@ type Status struct {
 	Extensions  []string    `json:"extensions,omitempty"`
 	Backups     Backups     `json:"backups"`
 	Encryption  Encryption  `json:"encryption"`
+	History     History     `json:"history"`
 	Place       Place       `json:"place"`
 	Storage     Storage     `json:"storage"`
 	Last        Last        `json:"last"`
@@ -309,6 +317,7 @@ func (s *Status) settle() error {
 	ok := known(&s.Database, DatabaseUnknown, DatabaseStarting, DatabaseRestoring, DatabaseRunning, DatabaseStopping) &&
 		known(&s.Backups, BackupsUnknown, BackupsOn, BackupsOff) &&
 		known(&s.Encryption, EncryptionUnknown, EncryptionOff, EncryptionOn, EncryptionKnownName) &&
+		known(&s.History, HistoryUnknown, HistoryComplete, HistoryWrong) &&
 		known(&s.Storage.State, StorageUnverified, StorageVerified, StorageStale, StorageUnreadable) &&
 		known(&s.Last.State, LastUnknown, LastNone, LastGood) &&
 		known(&s.Job.State, JobUnknown, JobIdle, JobWaiting, JobRunning, JobFailed) &&
@@ -338,7 +347,7 @@ func (s *Status) settle() error {
 	}
 
 	if s.Backups == BackupsOff {
-		s.Place, s.Encryption = Place{}, EncryptionUnknown
+		s.Place, s.Encryption, s.History = Place{}, EncryptionUnknown, HistoryUnknown
 		s.Storage, s.Last, s.Job = Storage{State: StorageUnverified}, Last{State: LastUnknown}, Job{State: JobUnknown}
 		s.Changes, s.Gaps, s.Request = Changes{State: ChangesUnknown}, Gaps{State: GapsUnknown}, Request{State: RequestUnknown}
 	}
@@ -422,7 +431,7 @@ func (s Status) Protection() Protection {
 	switch {
 	case s.Backups == BackupsOff:
 		return ProtectionOff
-	case s.Gaps.State == GapsOpen, s.Last.State == LastNone, s.Changes.State == ChangesLate, s.Job.State == JobFailed, s.Job.Failed:
+	case s.History == HistoryWrong, s.Gaps.State == GapsOpen, s.Last.State == LastNone, s.Changes.State == ChangesLate, s.Job.State == JobFailed, s.Job.Failed:
 		return AtRisk
 	case s.Storage.State == StorageVerified && s.Last.State == LastGood && s.Changes.State == ChangesCurrent &&
 		(s.Gaps.State == GapsNone || s.Gaps.State == GapsClosed) && s.Oldest.State == OldestKnown &&
