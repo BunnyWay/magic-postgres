@@ -78,6 +78,7 @@ var signals = map[string]signal{
 	message.RestoreUnsettled.Code: {"restore_failed", ""},
 	message.RestoreGap.Code:       {"restore_failed", ""},
 
+	message.ReplicaStopped.Code:    {"replica_stopped", control.DatabaseStopping},
 	message.StoppedAlone.Code:      {"database_stopped", ""},
 	message.StartFailed.Code:       {"start_failed", ""},
 	message.CreateFailed.Code:      {"start_failed", ""},

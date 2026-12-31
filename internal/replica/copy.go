@@ -185,7 +185,7 @@ func (p Primary) Copy(ctx context.Context, s *server.Server, pgdata, major strin
 
 // standby makes a copy that no Postgres opens for writes.
 func standby(s *server.Server, data string) error {
-	config, signal := filepath.Join(data, "postgresql.conf"), filepath.Join(data, signalFile)
+	config, signal := filepath.Join(data, "postgresql.conf"), filepath.Join(data, server.StandbySignal)
 	for path, text := range map[string]string{config: includeLine, signal: ""} {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 		if err != nil {

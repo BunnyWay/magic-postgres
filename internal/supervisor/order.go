@@ -39,6 +39,8 @@ func (s *supervisor) order(ctx context.Context) error {
 	databases, err := s.evidence(ctx, private)
 	var p *problem
 	switch {
+	case errors.Is(err, errStandbyLost):
+		return err
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.As(err, &p):
@@ -124,7 +126,11 @@ func (s *supervisor) during(ctx context.Context, private *server.Server, f func(
 		return because(message.StartFailed, err)
 	}
 	err = f(r)
-	if clean := r.Stop(); !clean && ctx.Err() == nil {
+	clean := r.Stop()
+	if r.StandbyLost() {
+		return errStandbyLost
+	}
+	if !clean && ctx.Err() == nil {
 		return errors.Join(errStoppedAlone, err)
 	}
 	return err

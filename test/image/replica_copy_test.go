@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BunnyWay/magic-postgres/test/check"
 	"github.com/BunnyWay/magic-postgres/test/docker"
 	"github.com/BunnyWay/magic-postgres/test/s3"
 	"github.com/BunnyWay/magic-postgres/test/writer"
@@ -226,6 +227,7 @@ func TestReplicaCopy(t *testing.T) {
 		r.RestartNoWait()
 		waitFor(t, r, replicaReady, i+2, time.Minute)
 		r.Wait()
+		checkStandby(t, r)
 	}
 	if got := strings.Count(r.Logs(), copyStarts); got != 1 {
 		t.Errorf("the replica made %d copies", got)
@@ -581,19 +583,103 @@ func TestReplicaAdministrator(t *testing.T) {
 		t.Error("the replica takes its own password")
 	}
 
-	// An administrator can end the standby mode. The next start refuses.
-	if got := again.Query("select pg_promote()::text"); got != "true" {
-		t.Fatalf("the promotion gives %q", got)
-	}
-	if err := writeWith(t, again, "off", "insert into kept values (8)"); err != nil {
-		t.Errorf("after a promotion, a write gives %v, but the texts say that it works", err)
-	}
+	// Another program opens the copy for writes and puts the signal back.
 	again.Stop()
-	again.RestartNoWait()
+	image, _ := build(t)
+	docker.Shell(t, image, volume, Root, `
+		mkdir -p /run/magic-postgres
+		touch /run/magic-postgres/replica.conf
+		cd 19/docker.replica/data
+		rm standby.signal
+		gosu postgres pg_ctl -D "$PWD" -w -o "-c listen_addresses=''" start
+		gosu postgres pg_ctl -D "$PWD" -w -m fast stop
+		gosu postgres touch standby.signal`)
+	again.Container.Restart()
 	if code := again.Container.Wait(time.Minute); code != 1 {
-		t.Errorf("after a promotion, the exit code is %d", code)
+		t.Errorf("after a writable start, the exit code is %d", code)
 	}
-	contains(t, again.Logs(), "REFUSED MP511", "standby.signal is missing")
+	contains(t, again.Logs(), "REFUSED MP511", "ran without its primary")
+}
+
+// checkStandby tries a write after the session turns off the read-only default.
+func checkStandby(t *testing.T, r *Database) {
+	t.Helper()
+	if err := writeWith(t, r, "off", "create table forbidden(n int)"); err == nil || !strings.Contains(err.Error(), "25006") {
+		t.Fatalf("the replica gives %v, want the read-only error 25006", err)
+	}
+}
+
+func TestReplicaPromotion(t *testing.T) {
+	s := S3(t)
+	t.Parallel()
+	n := newInternet(t)
+	hooks := docker.NewPublicNetwork(t)
+	hook := receive(t, hooks)
+	p := Start(t, Options{Volume: docker.Volume(t), Env: n.primaryEnv()})
+	n.Join(p.Container, serverHost)
+	if err := check.PrepareExtensions(t.Context(), p.Inside(), "pg_cron"); err != nil {
+		t.Fatal(err)
+	}
+	scheduleJob(p)
+	jobRuns(t, p)
+
+	volume := docker.Volume(t)
+	r := n.follow(p, Options{Volume: volume, Env: n.replicaEnv()})
+	attached(t, p)
+	p.Stop()
+	checkStandby(t, r)
+	r.Stop()
+	before := Snapshot(t, volume)
+	without := n.replicaEnv()
+	delete(without, "REPLICA_OF")
+	contains(t, Refused(t, Options{Volume: volume, Env: without}), "REFUSED MP511", "REPLICA_OF has no value")
+	approval := n.replicaEnv("RESTORE_APPROVAL", "app-1/shop/ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	contains(t, Refused(t, Options{Volume: volume, Env: approval}), "REFUSED MP509", "RESTORE_APPROVAL")
+	if Snapshot(t, volume) != before {
+		t.Fatal("a refusal changes the replica volume")
+	}
+
+	// Start without the primary. The replica has a job and access to the S3 stand-in.
+	r = Run(t, Options{Volume: volume, S3: s, Files: map[string][]byte{"/trust.pem": append(s.CA, hook.ca...)},
+		Env: n.replicaEnv("BACKUPS", "off", "WEBHOOK_URL", hook.url, "SSL_CERT_FILE", "/trust.pem")})
+	hooks.Join(r.Container, 2)
+	n.Join(r.Container, replicaHost+1)
+	r.of(p)
+	checkStandby(t, r)
+	p.Restart()
+	attached(t, p)
+	jobRuns(t, p)
+	caughtUp(t, p, r)
+	if r.Query("show cron.launch_active_jobs") != "off" || r.Query("show archive_mode") != "off" {
+		t.Fatal("the replica permits jobs or archiving")
+	}
+	// The connection can end before pg_promote returns. The log proves the request.
+	_, _ = ask(t.Context(), r.Inside(), "select pg_promote(false)")
+	if code := r.Container.Wait(10 * time.Second); code != 1 {
+		t.Fatalf("after promotion, the exit code is %d", code)
+	}
+	log := r.Logs()
+	contains(t, log, "received promote request", "received immediate shutdown request", "ERROR MP522",
+		`"event":"replica_stopped","code":"MP522"`, "new replica app")
+	hook.wait(t, "replica_stopped", 5*time.Second)
+	hook.lock.Lock()
+	if hook.bodies[0]["code"] != "MP522" {
+		t.Errorf("the event is %v", hook.bodies[0])
+	}
+	hook.lock.Unlock()
+	if strings.Contains(log, "cron job") || strings.Contains(log, fullDone) || len(s.Objects()) != 0 {
+		t.Error("the replica runs a job or makes a backup")
+	}
+	before = Snapshot(t, volume)
+	for range 2 {
+		log := Refused(t, Options{Volume: volume, Env: n.replicaEnv()})
+		contains(t, log, "REFUSED MP511", "standby.signal is missing")
+		if strings.Contains(log, replicaReady) || Snapshot(t, volume) != before {
+			t.Fatal("the image starts or changes the promoted replica")
+		}
+	}
+	jobRuns(t, p)
+	StandardCheck(t, p, nil)
 }
 
 // TestReplicaRefusals has each wrong combination of the settings, and the two
