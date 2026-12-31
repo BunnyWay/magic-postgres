@@ -375,7 +375,15 @@ For PostgreSQL options such as `work_mem`, see [PostgreSQL settings](postgres-se
 
 **During the update,** the platform starts the new instance before the old one stops. The new containers cannot start until the platform detaches the volume from the old instance. The platform tries again by itself. Messages such as `Failed to create container config` are normal in this time.
 
-**Rollback:** write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6, also with the old registry. It keeps all data, also the rows from the newer image. Two limits:
+**Rollback:** these steps are for a primary, and for a database without a replica.
+
+- **First check the volume.** Each step below starts a new container. **With `MP206` in the log of the last start, stop:** the database is only in the container, and a new container deletes it.
+  First read [the rules for a copy](#copy-a-database-without-a-volume-mp206). Continue only if `bunny apps volumes list` shows a volume at `/var/lib/postgresql`.
+- **After this check, [turn replication off](../CHANGELOG.md#before-you-go-back-to-190-v3) on a primary with `REPLICA_PASSWORD` or `REPLICA_PASSWORD_FILE`.** Do this before you change the image to `19.0-v3`.
+  Without this, WAL can fill the volume: your own value of `-1` for `max_slot_wal_keep_size` removes the WAL limit on `19.0-v3`. This applies to a value in the command of the container, or from a later `ALTER SYSTEM`. Do not set `max_slot_wal_keep_size` yourself.
+- **Never change the image of a replica app to `19.0-v3`.** It refuses the volume of a replica with `MP204`, and does not change it. Move the readers to the primary, and then [delete the replica app](read-only-replica.md#delete-a-replica-app).
+
+Then write the old name of the image into `bunny.jsonc`, and repeat steps 3 to 6, also with the old registry. It keeps all data, also the rows from the newer image. Two limits:
 
 - **After a restore, an older image can refuse the volume with `MP409`.** In a local test, an earlier build did this after a restore with `RESTORE_APPROVAL`. Nobody can then connect. The data stays on the volume, and the newer image still opens it.
 - Do not [update an extension](extensions.md#updates) before you are sure. An older image cannot undo it.

@@ -142,7 +142,7 @@ PostgreSQL records changes in its write-ahead log (WAL). A WAL segment is one fi
 
 ## Replication
 
-See [Add a read-only replica](read-only-replica.md) for the setup, the status and the limits.
+See [Add a read-only replica](read-only-replica.md) for the setup, the status, the recovery and the limits.
 
 | Code | Level | Meaning | What to do |
 |---|---|---|---|
@@ -151,32 +151,32 @@ See [Add a read-only replica](read-only-replica.md) for the setup, the status an
 | `MP503` | WARNING | The primary has no external access. The replication login stays closed. The WAL limit still applies. | Check [who can connect](firewall-allowed-ips.md#who-can-connect) or remove `REPLICA_PASSWORD`. |
 | `MP504` | WARNING | The image blocks the replication login for the certificate type in the warning. | Use an RSA or ECDSA certificate. |
 | `MP505` | WARNING | The name `magic_postgres_replica` is in use. The image permits no replication login. | Check the existing role and slot. The image leaves them unchanged. |
-| `MP506` | WARNING | The replication slot reaches its WAL limit. PostgreSQL discards WAL that the replica needs. The primary drops the slot. | Make a new copy on an empty volume. |
-| `MP507` | WARNING | The primary has too little free space. It stops the sender and drops the replication slot to release WAL. | Check the free space on the primary. Make a new copy on an empty volume. |
+| `MP506` | WARNING | The replication slot reaches its WAL limit. PostgreSQL discards WAL that the replica needs. The primary drops the slot. | Make [a new copy](read-only-replica.md#make-a-new-copy) on an empty volume. |
+| `MP507` | WARNING | The primary has too little free space. It stops the sender and drops the replication slot to release WAL. | Check the free space on the primary. Make [a new copy](read-only-replica.md#make-a-new-copy) on an empty volume. |
 | `MP508` | REFUSED | `REPLICA_OF` has a value, and backups are on. Only the primary makes backups. | Remove the S3 settings and `BACKUPS` from the replica. |
 | `MP509` | REFUSED | `REPLICA_OF` has a value together with a restore setting. The log names it. | For a replica, remove the restore setting. For a restore, remove `REPLICA_OF` and use a different volume. |
 | `MP510` | REFUSED | `REPLICA_OF` has a value, but `REPLICA_PASSWORD` has none. | Set the same `REPLICA_PASSWORD` as on the primary. |
-| `MP511` | REFUSED | The volume and `REPLICA_OF` do not match. The log gives the reason. The image also refuses a replica that ran as a primary. | Check `REPLICA_OF`. After promotion, create a new replica app with an empty volume. |
+| `MP511` | REFUSED | The volume and `REPLICA_OF` do not match. The log gives the reason. The image also refuses a replica that ran as a primary. | Check `REPLICA_OF` and [the cause](read-only-replica.md#the-copy-stops-or-does-not-start). After promotion, create [a new replica app](read-only-replica.md#make-a-new-copy) with an empty volume. |
 | `MP512` | WARNING | `POSTGRES_PASSWORD` or `POSTGRES_DB` has no effect on a replica. | Remove them. Use the passwords of the primary. |
 | `MP513` | WARNING | The copy waits. The volume has no database yet. The log names the cause. | See [Connection to the primary](#connection-to-the-primary). The image tries again without a restart. |
-| `MP514` | REFUSED | Another replica uses the slot on the primary. The volume of this replica does not change. | Keep the other replica, or stop it before you start the new copy. |
+| `MP514` | REFUSED | Another replica uses the slot on the primary. The volume of this replica does not change. | Keep the other replica, or stop it before you start [the new copy](read-only-replica.md#make-a-new-copy). |
 | `MP515` | INFO | The image copies the database of the primary to the volume. If an earlier copy did not end, the image first deletes its files, and no other files. | Wait for `MP520`. |
 | `MP516` | INFO | The copy continues. The size is an estimate. | Wait for `MP520`. |
 | `MP517` | INFO | The copy is complete. | Wait for `MP520`. |
-| `MP518` | ERROR | The copy failed. The primary did not lose data. | Correct the problem in the log, and start the container again. |
-| `MP519` | INFO | The container stopped during the copy. | Start it again. The copy starts from zero. |
+| `MP518` | ERROR | The copy failed. The primary did not lose data. | Correct the problem in the log, and start the container again. See [The copy stops or does not start](read-only-replica.md#the-copy-stops-or-does-not-start). |
+| `MP519` | INFO | The container stopped during the copy. | Start it again. [The copy](read-only-replica.md#the-copy-stops-or-does-not-start) starts from zero. |
 | `MP520` | INFO | The read-only replica is ready. It can be behind the primary. | Connect with a user, a password, and a database of the primary. Give clients a user without administrator rights: an administrator can end the standby mode with `pg_promote()`. |
 | `MP521` | ERROR | `POSTGRES_USER` is not an administrator of the primary who can log in. The complete copy stays on the volume. | Set the same `POSTGRES_USER` as on the primary. The next start does not copy again. |
-| `MP522` | ERROR | The image cannot confirm standby mode and stops PostgreSQL on the replica. A client can write a few rows after promotion. You lose these rows. The primary keeps its data. | Create a new replica app with an empty volume. Give readers a user without administrator rights. |
+| `MP522` | ERROR | The image cannot confirm standby mode and stops PostgreSQL on the replica. A client can write a few rows after promotion. You lose these rows. The primary keeps its data. | Create [a new replica app](read-only-replica.md#make-a-new-copy) with an empty volume. Give readers a user without administrator rights. |
 | `MP523` | WARNING | PostgreSQL reports that another replica uses the slot. This replica stays in standby mode with old data. | Use the connected replica for reads. Keep only one replica for each primary. |
 | `MP524` | WARNING | At startup, the replica cannot confirm the identity of the primary. It starts with its existing copy. | The data can be old. Check [the connection](#connection-to-the-primary). PostgreSQL tries again. |
 | `MP525` | REFUSED | The primary has a different database system identifier from the copy on the volume. | Correct `REPLICA_OF`. For a different primary, use a new app with an empty volume. |
 | `MP526` | WARNING | The read-only replica has no connection to the primary. It gives old data and tries again. | Check [the connection](#connection-to-the-primary). A restart is not necessary. |
-| `MP527` | WARNING | The replica can never continue from the primary. The primary has no WAL for it, or came back from a backup. The replica gives old data. | Start a new replica app with an empty volume. Move the clients to it, then delete the old app. The image deletes nothing. |
+| `MP527` | WARNING | The replica can never continue from the primary. The primary has no WAL for it, or came back from a backup. The replica gives old data. | Start [a new replica app](read-only-replica.md#make-a-new-copy) with an empty volume. Move the clients to it, then delete the old app. The image deletes nothing. |
 | `MP528` | WARNING | A PostgreSQL setting is smaller than on the primary, so the replica applies no more changes. The log names the setting. | Set at least the value of the primary in `POSTGRES_CONFIG` of the replica. |
 | `MP529` | ERROR | A PostgreSQL setting is smaller than on the primary, so the replica does not start. The log names the setting. | Set at least the value of the primary in `POSTGRES_CONFIG` of the replica. The next start does not copy again. |
-| `MP530` | ERROR | The volume is too small for the copy. The log has the size of the volume. The primary did not lose data. | Use a volume of the same size as on the primary, or a larger one. Then start the container again. |
-| `MP531` | REFUSED | With `REPLICA_OF`, the path to the replica has a symbolic link or a file. The log names it. The path starts at `/var/lib/postgresql` and includes `PGDATA`. The image changed nothing on the volume or behind the link. | Use an empty volume at `/var/lib/postgresql` without the link or file. Keep the files behind the link. |
+| `MP530` | ERROR | The volume is too small for the copy. The log has the size of the volume. The primary did not lose data. | Use a volume of the same size as on the primary, or a larger one. Then start the container again. On Magic Containers, make [a new copy](read-only-replica.md#make-a-new-copy). |
+| `MP531` | REFUSED | With `REPLICA_OF`, the path to the replica has a symbolic link or a file. The log names it. The path starts at `/var/lib/postgresql` and includes `PGDATA`. The image changed nothing on the volume or behind the link. | Use [an empty volume](read-only-replica.md#the-copy-stops-or-does-not-start) at `/var/lib/postgresql` without the link or file. Keep the files behind the link. |
 
 ### Connection to the primary
 
