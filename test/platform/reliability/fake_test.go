@@ -206,6 +206,13 @@ func (f *fake) created(dir string, app *standin.App) {
 		a.Endpoints = []object{{"id": "e1", "container": database, "name": "outside", "type": db.Endpoints[0]["type"], "host": "9.9.9.9:5432", "ssl": nil, "ports": ports}}
 	}
 	if !a.bare() {
+		if code := map[string]string{"late database": "MP202", "late start": "MP201"}[f.Fault]; code != "" {
+			for _, other := range f.inApp {
+				if other.refuses { // Its status stays progressing.
+					other.say("INFO " + code)
+				}
+			}
+		}
 		if f.Fault == "warning with a volume" {
 			a.say("WARNING MP206")
 		} else if f.Fault == "volume not clear" {

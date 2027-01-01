@@ -183,7 +183,7 @@ The live runs had all of them. A different answer fails the run, and then the cl
 3. **`/etc/hosts`** must be writable in the container.
 4. **Two containers** with `apps deploy --container db`.
 5. **Two volumes** for one container, for `wrong-folder`. The platform permits this. The list of the volumes shows the folder of each one.
-6. **A refused app** keeps the status `progressing`, with its volume, for `wrong-folder`. The run also accepts a different status and no instance, but it fails after `active`.
+6. **A refused app** keeps its volume, for `wrong-folder`. Its status changes between `progressing` and `active`, because the platform starts the container again and again. `active` can stay for more than a minute after the container ended. The run needs three looks in a row without `active`, and it also accepts no instance. It fails if the app stays `active`, or if the log shows a database.
 7. **A command of the container** can write to a new volume before the image starts. The cases of `wrong-folder` need this, because a deploy cannot attach a used volume.
 
 ## Facts for `soak`

@@ -2,6 +2,7 @@ package reliability
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -188,14 +189,16 @@ func TestFaults(t *testing.T) {
 		{WrongFolder, "warning before the refusal", "only at /data shows MP206"},
 		{WrongFolder, "different folder", "names a different folder than /data"},
 		{WrongFolder, "no folder", "does not name the folder /data"},
-		{WrongFolder, "ready after the refusal", "only at /data is ready"},
+		{WrongFolder, "ready after the refusal", "only at /data is active"},
+		{WrongFolder, "late database", "Both apps are still the planned ones: the app with a volume only at /data shows MP202"},
+		{WrongFolder, "late start", "Both apps are still the planned ones: the app with a volume only at /data shows MP201"},
 		{WrongFolder, "two volumes refused", "the app is not active"},
 		{WrongFolder, "warning with a volume", "with two volumes shows MP206"},
 		{WrongFolder, "no second volume", "other-data is not there as planned"},
 		{WrongFolder + " database", "no refusal", "does not show MP207"},
 		{WrongFolder + " database", "volume not filled", "does not show VolumeHasDatabase"},
 		{WrongFolder + " database", "start in spite of the folder", "only at /data shows MP201"},
-		{WrongFolder + " database", "ready after the refusal", "only at /data is ready"},
+		{WrongFolder + " database", "ready after the refusal", "only at /data is active"},
 		{WrongFolder + " files", "files refused", "shows MP207"},
 		{WrongFolder + " files", "no warning", "does not show MP206"},
 		{WrongFolder + " files", "volume not filled", "does not show VolumeHasFiles"},
@@ -253,7 +256,7 @@ func TestFaults(t *testing.T) {
 			d := driver(f)
 			switch x.fault { // Only the end of the limit proves these.
 			case "no restart", "attached", "no archive", "gap", "no webhook", "no warning", "no start", "no gap_closed", "no restore_failed",
-				"no refusal", "volume not filled", "not ready", "no folder", "two volumes refused", "no second volume", "first volume elsewhere",
+				"no refusal", "ready after the refusal", "volume not filled", "not ready", "no folder", "two volumes refused", "no second volume", "first volume elsewhere",
 				"one message missing", "no MP318", "no backups_kept", "no MP319", "no deletion_wrong", "file not lost":
 				d.Time.Ready = short
 			case "no arrival":
@@ -270,12 +273,22 @@ func TestFaults(t *testing.T) {
 
 // TestRefusedApp has correct refusals in the forms that the test of the recovery guard also has.
 func TestRefusedApp(t *testing.T) {
-	for _, form := range []string{"no instance", "deploy error"} {
+	for _, form := range []string{"no instance", "deploy error", "active between two starts"} {
 		t.Run(form, func(t *testing.T) {
 			f := newFake()
 			f.plant(form)
-			if form == "deploy error" {
+			switch form {
+			case "deploy error":
 				f.Lose = "apps deploy" // The first app exists, but the CLI has no good answer.
+			case "active between two starts":
+				shows := 0
+				f.Hook = func(call string) {
+					if strings.HasPrefix(call, "apps show --id SIM1 ") {
+						shows++
+						i := slices.IndexFunc(f.Apps, func(a *standin.App) bool { return a.ID == "SIM1" })
+						f.Apps[i].Status = cmp.Or(map[int]string{2: "active", 4: "active"}[shows], "progressing")
+					}
+				}
 			}
 			d := driver(f)
 			if s, err := d.Run(t.Context(), root(t), config(WrongFolder)); err != nil || s.Result != "pass" {

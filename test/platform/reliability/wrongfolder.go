@@ -60,11 +60,12 @@ func (d *Driver) deployOther(ctx context.Context) part {
 	}}
 }
 
-// refused proves the planned app, and that it is not ready.
+// refused proves the planned app, and that it is not active. The platform can show active for more than
+// a minute after the container ended. So active is no good look, but only an app that stays active fails.
 func (d *Driver) refused(ctx context.Context) error {
 	status, err := d.planned(ctx)
 	if err == nil && status == "active" {
-		err = stop("the app with a volume only at " + otherFolder + " is ready")
+		err = platform.Plain("the app with a volume only at " + otherFolder + " is active")
 	}
 	return err
 }
@@ -135,12 +136,14 @@ func (d *Driver) wrongFolder(ctx context.Context) error {
 				both.no(wrongFolder), both.no(volumeMissing), both.no(volumeUnclear), both.has(starts))
 		}},
 		part{"Both apps are still the planned ones", func() (map[string]string, error) {
-			return nil, d.Until(ctx, d.Time.Ready, "one ready app, and one that refuses", func() (bool, error) {
+			// The status alone cannot show a late start, so the log of the refused app decides again.
+			only := d.onlyOther()
+			return d.messages(ctx, "one ready app, and one that refuses", func(map[string]string) error {
 				if err := d.live(ctx); err != nil {
-					return false, err
+					return err
 				}
-				return true, d.refused(ctx)
-			})
+				return d.refused(ctx)
+			}, only.no(creates), only.no(starts))
 		}},
 	)
 }

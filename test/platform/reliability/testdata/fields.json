@@ -102,7 +102,7 @@
  },
  "wrong-folder": {
   "": "automatic_takeover class cleanup ended_at fencing ledger.app.began ledger.app.id ledger.app.kind ledger.app.name ledger.app.other_volume ledger.app.pod ledger.app.state ledger.app.volume ledger.bare.began ledger.bare.id ledger.bare.kind ledger.bare.name ledger.bare.other_volume ledger.bare.state ledger.began ledger.class ledger.closed ledger.config.allowance_usd ledger.config.image ledger.config.minutes ledger.config.profile ledger.config.region ledger.config.registry ledger.config.track ledger.run ledger.started not_proven passed_steps product_refusal result track",
-  "passed_steps.Both apps are still the planned ones": "ended_at name seconds",
+  "passed_steps.Both apps are still the planned ones": "ended_at facts.only_other_MP201 facts.only_other_MP202 name seconds",
   "passed_steps.Deploy one private app with a volume for the database, and a second one at /data": "ended_at facts.app facts.other_volume facts.volume name seconds",
   "passed_steps.Deploy one private app with a volume only at /data": "ended_at facts.app facts.volume name seconds",
   "passed_steps.The app with two volumes starts without a message about a volume": "ended_at facts.two_volumes_MP201 facts.two_volumes_MP206 facts.two_volumes_MP207 facts.two_volumes_MP223 name seconds",
