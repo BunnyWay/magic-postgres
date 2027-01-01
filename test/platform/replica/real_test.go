@@ -94,7 +94,7 @@ func TestRealImage(t *testing.T) {
 				// The platform returns only the lines with the word.
 				word, _, _ := strings.Cut(path[strings.Index(path, "search=")+len("search="):], "&")
 				all := strings.Split(logs[a.ID]+pods[a.ID].Logs(), "\n")
-				return standin.Text(standin.Object{"items": slices.DeleteFunc(all, func(s string) bool { return !strings.Contains(s, word) })})
+				return standin.Text(entries(slices.DeleteFunc(all, func(s string) bool { return !strings.Contains(s, word) })))
 			}
 			d := driver{cli: c, class: "local", timing: base.Normal, elapsed: time.Since, log: func(s string) { t.Log(s) }}
 			d.client = func(ctx context.Context, dsn, secret, query, cert string) base.Reply {

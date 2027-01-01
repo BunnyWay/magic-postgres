@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -212,7 +213,7 @@ func account(t *testing.T) (driver, *standin.Account) {
 				items = append(items, "[magic] WARNING MP527:")
 			}
 		}
-		return standin.Text(standin.Object{"items": items})
+		return standin.Text(entries(items))
 	}
 	d := driver{cli: c, class: "simulation", log: func(s string) {
 		if strings.Contains(s, standin.Key) || strings.Contains(s, standin.Hunter) {
@@ -247,6 +248,17 @@ func account(t *testing.T) (driver, *standin.Account) {
 	}
 	d.timing.Ready, d.timing.Poll, d.timing.Gone, d.timing.Late = time.Second, 0, 5*time.Second, 0
 	return d, c
+}
+
+// entries has the form of the platform log. One batch has one timestamp, and its lines have no order.
+func entries(lines []string) standin.Object {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	items := []standin.Object{}
+	for i, line := range lines {
+		items = append(items, standin.Object{"timestamp": at, "message": standin.Object{"log": line + "\r\n", "time": at.Add(time.Duration(i))}})
+	}
+	rand.New(rand.NewPCG(1, 1)).Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
+	return standin.Object{"items": items}
 }
 
 // status has the lines of "magic-postgres status" that the tool reads.

@@ -16,7 +16,6 @@ import (
 
 	"github.com/BunnyWay/magic-postgres/test/platform"
 	"github.com/BunnyWay/magic-postgres/test/platform/base"
-	"github.com/BunnyWay/magic-postgres/test/platform/checks/applog"
 )
 
 type step int
@@ -182,27 +181,43 @@ func (a *app) endpoint(ctx context.Context) error {
 	return nil
 }
 
-// Save the self-signed certificate from MP605. The log can list the newest entry first.
+// history returns the lines of the image in the order in which it wrote them. The platform lists the
+// lines of one batch in any order and with one timestamp. Only the time in the message has the order.
+func history(answer []byte) ([]string, error) {
+	type entry struct {
+		Message struct {
+			Log  string    `json:"log"`
+			Time time.Time `json:"time"`
+		} `json:"message"`
+	}
+	var page struct {
+		Items *[]entry `json:"items"`
+	}
+	if json.Unmarshal(answer, &page) != nil || page.Items == nil ||
+		slices.ContainsFunc(*page.Items, func(e entry) bool { return e.Message.Time.IsZero() }) {
+		return nil, platform.Plain("the log does not have the known form")
+	}
+	slices.SortStableFunc(*page.Items, func(a, b entry) int { return a.Message.Time.Compare(b.Message.Time) })
+	var lines []string
+	for _, e := range *page.Items {
+		if _, line, ok := strings.Cut(e.Message.Log, "[magic] "); ok {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return lines, nil
+}
+
+// Save the self-signed certificate from MP605.
 func (a *app) certificate(ctx context.Context) (string, error) {
 	out, err := a.ReadLog(ctx, a.Book.App, search("magic"))
 	if err != nil {
 		return "", err
 	}
-	var lines []string
-	err = applog.Texts(out, func(text string) {
-		for line := range strings.Lines(text) {
-			if _, part, ok := strings.Cut(line, "[magic] "); ok {
-				lines = append(lines, strings.TrimSpace(part))
-			}
-		}
-	})
+	lines, err := history(out)
 	if err != nil {
 		return "", err
 	}
 	const begin, end = "- -----BEGIN CERTIFICATE-----", "- -----END CERTIFICATE-----"
-	if slices.Index(lines, end) < slices.Index(lines, begin) {
-		slices.Reverse(lines)
-	}
 	first, last := slices.Index(lines, begin), slices.Index(lines, end)
 	header := slices.IndexFunc(lines, func(s string) bool { return strings.HasPrefix(s, "INFO MP605:") })
 	if header < 0 || first <= header || last <= first || slices.Contains(lines[first+1:], begin) {
