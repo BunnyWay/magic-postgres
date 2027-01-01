@@ -1,6 +1,6 @@
 # Release gates and test evidence
 
-This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The [candidate below](#evidence-of-the-candidate) is `19.0-v4.rc1`. The newest release is [`19.0-v3`](#release-190-v3). The [history](#history-of-older-images) includes all releases.
+This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The newest release is `19.0-v4`, from the [candidate below](#evidence-of-the-candidate). The [history](#history-of-older-images) includes all earlier releases.
 
 ## What must pass
 
@@ -26,9 +26,9 @@ Scheduled checks must never publish an image or leave resources running indefini
 
 ## Evidence of the candidate
 
-**State: `19.0-v4.rc1` has evidence for each gate. It is not released.**
+**State: `19.0-v4.rc1` is released, as `19.0-v4` and `19`.**
 The full suite, build and all 49 required runs pass for the source and image below.
-The owner decides on the release of this digest.
+The owner approved the release of this digest. See [Publication of `19.0-v4`](#publication-of-190-v4) for the checks after it.
 
 | Value | Candidate |
 |---|---|
@@ -36,12 +36,16 @@ The owner decides on the release of this digest.
 | Commit | `a68cec09c6892d8fa0e841ce5183df1b10d02e89` |
 | Digest | `sha256:a9cfa566092a2287ac534aafba3b676af77923ab1aab8f85545f7b8cb4e6bbfc` |
 | GitHub run | [53061138021](https://github.com/BunnyWay/magic-postgres/actions/runs/53061138021) |
+| Release tags | `bunnyway/magic-postgres:19.0-v4` and `bunnyway/magic-postgres:19`, both with the digest above |
+| Release run | [53120494617](https://github.com/BunnyWay/magic-postgres/actions/runs/53120494617) |
+| Git tag | `19.0-v4`, points to the commit above |
+| GitHub Release | [19.0-v4](https://github.com/BunnyWay/magic-postgres/releases/tag/19.0-v4) |
 | Base image | `postgres@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
 | PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
 | Extensions | pg_cron 1.6.8, pgvector 1.0.0, PostGIS 3.7.1 |
 | Image for rollback | [`19.0-v3`](#release-190-v3), `sha256:d5c5aae567d353c637acbfd189c28ea270c84119451b439495ca0bb18b39866f` |
 | Skipped tests | None |
-| Long tests without results | `restore-size/10gb`, `restore-size/80gb` and `soak/24h` have no result yet. `production-renewal` has no result for this image. |
+| Long tests without results | `restore-size/80gb` and `soak/24h` have no result yet. `production-renewal` has no result for this image. |
 | Known limits | All 246 packages match the local suite. The only renewal result for this image uses a test authority. Backup ages are simulated. Only local tests cover the repair of timeline history (`MP326`, `MP327`), the restore of a linked `pg_wal` (`MP421`), and the webhook events of a replica. Only local tests cover a rollback to `19.0-v3` after replication was on. No test updates a primary and its replica to a later image. The replica guide at the image commit says that replicas have no result on Magic Containers. The three platform runs finished after this text. |
 
 ### Required results
@@ -100,6 +104,18 @@ Most tests of updates, TLS and certificates first run `update/persistence` in th
 The workflow files at the image commit equal those on `main`.
 The program, the image inputs, the README, the guides and the templates did not change between the image commit and the live runs.
 
+### Publication of `19.0-v4`
+
+The workflow ran one time and built nothing. No step was done by hand.
+The reads of the image tags, the Git tag, the release and the page used no login.
+
+| Check | Result | Scope and limit |
+|---|---|---|
+| Release run | pass, attempt 1 | Check, Tag, Verify, Page and GitHub Release passed. The workflow files at the image commit equal those on `main` at the start of the run. |
+| Docker Hub tags | pass | `19.0-v4` and `19` have the digest above. `19.0-v3`, `19.0-v2` and `19.0-v1` keep their digests. No tag `latest` exists. |
+| Git tag and GitHub Release | pass | The tag points directly to the image commit. One release without attached files. Its text equals the notes from Check. |
+| Docker Hub page | pass | Both texts equal the output of `page-text.sh` for the image commit. The page has 10,687 characters, below the limit of 25,000. |
+
 ### Failed attempts and scope
 
 Each failure below comes from a test tool. No attempt lost a confirmed order.
@@ -126,7 +142,7 @@ These runs do not affect the verdict or the live record.
 
 | Entry | App / zone | Result | Scope and cleanup |
 |---|---|---|---|
-| `restore-size/10gb` | None | not started | The 2 GB run before it failed, as above. Its cleanup is complete. A new 2 GB run comes first. |
+| `restore-size/10gb` | ES / DE | pass | Attempt 1. Backup of 10.13 GB took 1,128 s during writes. The image restored it in 1,525 s after approval. It was ready 1,632 s after the command to delete the source. The next full backup took 373 s. The data check passed, and all 59 confirmed orders survived. Highest measured use was 10.75 GB on the old volume and 10.35 GB on the new one, of 29.35 GB each. One run with the newest data and a clean stop of the source. It does not measure the loss of writes. The 2 GB run before it passed on attempt 2 in PL, after the [tool failure above](#failed-attempts-and-scope). Separate reads verified the cleanup of all apps, volumes and zones. |
 | `restore-size/80gb` | None | not started | Selected, because the restore checks and the upload of the timeline history changed since `19.0-v1.rc1`. The 2 GB run before it failed, as above. Its cleanup is complete. A new 2 GB run comes first. |
 | `soak/24h` | IT / DE | running | No result or cleanup proof yet. |
 | `production-renewal` | — | running | It runs on `19.0-v3`. The pass for [`19.0-v1`](#release-190-v1) applies only to that image. |

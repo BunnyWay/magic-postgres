@@ -4,6 +4,8 @@ Each release has the differences that you can see, and what to do before an upda
 
 ## 19.0-v4
 
+See [its README](https://github.com/BunnyWay/magic-postgres/blob/a68cec09c6892d8fa0e841ce5183df1b10d02e89/README.md).
+
 ### Before you update from 19.0-v3
 
 **If you changed `BACKUP_NAME` after a restore on `19.0-v2`, keep the volume and `BACKUP_NAME`.**
