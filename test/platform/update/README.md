@@ -12,7 +12,7 @@ One private app with a 1 GB volume gets a new image. Most cases then deploy the 
 | `outage` | Like `backups`. An update during an outage of S3. Then a crash of Postgres during a long outage. No rollback. |
 | `crash` | Like `backups`. A crash before the update, one before the rollback, and one between them |
 
-Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. The update from `19.0-v2` to `19.0-v3.rc1` passed the same four cases and `legacy` in ES. In these runs, `first-update` and `first-rollback` had no restore. A new image needs its own runs.
+Earlier builds passed `outage` and `crash` on Magic Containers. The update from `19.0-v1` to `19.0-v2` passed `plain`, `backups`, `first-update`, and `first-rollback` in ES, with the storage zones in DE. The update from `19.0-v2` to `19.0-v3.rc1` passed the same four cases and `legacy` in ES. In these runs, `first-update` and `first-rollback` had no restore. To `19.0-v4.rc1`, all five cases passed in ES, with both restores. `legacy` started from `19.0-v2`, and the others from `19.0-v3`. A new image needs its own runs.
 
 ## What it proves
 
@@ -90,10 +90,11 @@ The second container of the app keeps its own list of the rows that Postgres con
 
 ## Run
 
-The [command for all live tests](../README.md#live-tests-of-a-release) does all cases, with everything that they need:
+The [commands for all live tests](../README.md#live-tests-of-a-release) do all cases, with everything that they need. They also set `legacy`, because this case starts from `19.0-v2`:
 
 ```sh
-/tmp/live run "${options[@]}" -only update,long-outage,crash-restart
+/tmp/live run "${options[@]}" -only update/plain,update/backups,update/first-update,update/first-rollback,long-outage,crash-restart
+/tmp/live run "${legacy[@]}"
 ```
 
 To start the tool yourself, **first do a `persistence` run of [reliability](../reliability/README.md) with each of the two images.** Then start this in the root of the repository:

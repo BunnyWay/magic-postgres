@@ -341,45 +341,57 @@ func (c Config) Record(runs []*Run, key, result string, values []Measured, evide
 	return c.add(runs, a)
 }
 
-// Evidence combines the release runs from all roots. Each run needs one source.
-// A root orders its own retries. There is no such order between roots.
+// legacyImage is the release 19.0-v2. The case legacy updates a database from exactly this image.
+const legacyImage = "bunnyway/magic-postgres:19.0-v2@sha256:16f40cdcd0e8e118b7c31c499a3996f2560fad2ad0a8a0713b080f763a8c00d3"
+
+// Evidence combines the release runs from all roots. A root orders its own retries. There is no such
+// order between roots, so a run with results in several roots must pass in each of them. This includes
+// the results with the other initial image: they can refuse the record, but never give a pass to it.
 func (c Config) Evidence(runs []*Run, roots []string) (string, error) {
 	results := map[string]*Attempt{}
+	last := c.Previous
 	for _, root := range roots {
-		c.Root = root
+		c.Root, c.Previous = root, last
 		if err := c.Check(); err != nil {
 			return "", err
 		}
-		report, err := c.Table(runs)
-		if err != nil {
-			return "", err
-		}
-		if len(report.Left) > 0 {
-			return "", errors.New("a live attempt has no proof of cleanup")
-		}
-		for _, row := range report.Rows {
-			a := row.Last
-			if a == nil {
-				continue
+		for _, initial := range []string{last, legacyImage} {
+			c.Previous = initial
+			report, err := c.Table(runs)
+			if err != nil {
+				return "", err
 			}
-			if results[a.Key] != nil {
-				return "", fmt.Errorf("%s has results in two roots", a.Key)
+			if len(report.Left) > 0 {
+				return "", errors.New("a live attempt has no proof of cleanup")
 			}
-			if a.Commit != c.Commit {
-				return "", fmt.Errorf("%s has a different commit", a.Key)
+			for _, row := range report.Rows {
+				a := row.Last
+				if a == nil {
+					continue
+				}
+				if a.Commit != c.Commit {
+					return "", fmt.Errorf("%s has a different commit", a.Key)
+				}
+				if a.Result != passed || len(row.Failed) > 0 {
+					return "", fmt.Errorf("%s did not pass in all required regions", a.Key)
+				}
+				// Table checks the contents of the file. Require the exact file of this run.
+				files, err := a.find(row.Run.File)
+				if err != nil || len(files) != 1 || files[0] != a.Evidence {
+					return "", fmt.Errorf("%s needs one evidence file from its tool", a.Key)
+				}
+				if a.Gone != "evidence" && a.Gone != "cleanup" {
+					return "", fmt.Errorf("%s has an unknown proof of cleanup", a.Key)
+				}
+				// All updates start from the last release, except update/legacy.
+				want := last
+				if a.Key == "update/legacy" {
+					want = legacyImage
+				}
+				if results[a.Key] == nil && initial == want {
+					results[a.Key] = a
+				}
 			}
-			if a.Result != passed || len(row.Failed) > 0 {
-				return "", fmt.Errorf("%s did not pass in all required regions", a.Key)
-			}
-			// Table checks the contents of the file. Require the exact file of this run.
-			files, err := a.find(row.Run.File)
-			if err != nil || len(files) != 1 || files[0] != a.Evidence {
-				return "", fmt.Errorf("%s needs one evidence file from its tool", a.Key)
-			}
-			if a.Gone != "evidence" && a.Gone != "cleanup" {
-				return "", fmt.Errorf("%s has an unknown proof of cleanup", a.Key)
-			}
-			results[a.Key] = a
 		}
 	}
 	var b strings.Builder
