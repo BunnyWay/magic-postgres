@@ -27,7 +27,7 @@ External connections still require TLS. The rules for `ALLOWED_IPS` stay the sam
   Set `sslrootcert` to your authority's root certificate if the system does not trust it.
 - Without a supplied certificate, PostgreSQL uses its self-signed certificate.
   It lacks the public address and domain, so `sslmode=verify-full` fails.
-  After startup, save the certificate from `MP605` as `server.crt` on each client.
+  After startup, [save this certificate](#save-the-self-signed-certificate) as `server.crt` on each client.
   Use `sslmode=verify-ca sslrootcert=server.crt` to trust that certificate without a hostname check.
 
 Set `TLS_AUTO_CERTIFICATE=off` on the database container. At the next start, `MP615` confirms the change.
@@ -50,8 +50,20 @@ With psql 16 or later, use `sslmode=verify-full sslrootcert=system` to verify th
 See the [standalone connection example](magic-containers.md#open-the-database-standalone).
 
 Before issuance, PostgreSQL serves a self-signed certificate. `sslmode=require` encrypts the connection without requiring server identity verification.
-To trust that certificate explicitly, follow the `sslmode=verify-ca` instructions in `MP605`.
+To trust that certificate explicitly, [save it](#save-the-self-signed-certificate) and use `sslmode=verify-ca sslrootcert=server.crt`.
 Switch clients to the system roots when Let's Encrypt replaces it. [Client address restrictions](firewall-allowed-ips.md) apply throughout.
+
+### Save the self-signed certificate
+
+Wait for `MP201` in the log, or for `MP520` on a read-only replica. Then run this command in the folder of your app:
+
+```sh
+bunny apps console --container db -- openssl x509 -in /run/magic-postgres/tls/server.pem > server.crt
+```
+
+**Do not copy the certificate from the log.** The dashboard can show its lines in a wrong order, and the client then refuses the file.
+The command prints only the certificate. The file in the container also has the private key, so do not copy that file.
+If `server.crt` is empty, wait until the app runs, and then repeat the command.
 
 ## Renewal and failed requests
 

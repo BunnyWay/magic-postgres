@@ -123,6 +123,16 @@ func account(t *testing.T) (driver, *standin.Account) {
 			out = refusal
 		case strings.Contains(script, "magic-postgres status"):
 			out = r.status(c, a, a == primary, up())
+		case strings.Contains(script, "openssl x509 -in /run/magic-postgres/tls/server.pem"):
+			if a == primary {
+				t.Error("the reader needs the certificate of the replica")
+			}
+			if !c.Broken("no certificate") {
+				out = "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----"
+			}
+			if c.Broken("two blocks") {
+				out += "\n" + out
+			}
 		case strings.Contains(script, "magic-postgres backup now"):
 			backups++
 		case strings.Contains(script, "pg_stat_replication"):
@@ -206,9 +216,6 @@ func account(t *testing.T) (driver, *standin.Account) {
 			}
 		} else if primary.Containers["db"].Env["ALLOWED_IPS"] != blocked {
 			items = append(items, "[magic] INFO MP515:", "[magic] INFO MP517:", "[magic] INFO MP520:")
-			if !c.Broken("no certificate") {
-				items = append(items, "[magic] INFO MP605:", "[magic] - -----BEGIN CERTIFICATE-----", "[magic] - YWJj", "[magic] - -----END CERTIFICATE-----")
-			}
 			if r.lost[a.ID] && up() && !c.Broken("no message") {
 				items = append(items, "[magic] WARNING MP527:")
 			}
@@ -306,6 +313,7 @@ func TestChangedGuide(t *testing.T) {
 	}
 	for _, x := range []struct{ old, change string }{
 		{"sslmode=verify-ca sslrootcert=$HOME/server.crt", "sslmode=require"},
+		{"openssl x509 -in", "cat"},
 		{`"REPLICA_OF": "PRIMARY_ADDRESS"`, `"REPLICA_OF": "other"`},
 		{"env set ALLOWED_IPS", "env remove ALLOWED_IPS"},
 	} {
@@ -328,7 +336,8 @@ func TestChangedGuide(t *testing.T) {
 
 func TestFailures(t *testing.T) {
 	for _, x := range []struct{ name, fault, want string }{
-		{"setup", "no certificate", "one certificate after MP605"},
+		{"setup", "no certificate", "only one certificate"},
+		{"setup", "two blocks", "only one certificate"},
 		{"setup", "late", "300 seconds"},
 		{"address", "accepted", "second computer can log in"},
 		{"address", "app stays", "NOT REMOVED"},

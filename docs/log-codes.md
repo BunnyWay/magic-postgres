@@ -202,7 +202,7 @@ With `MP513`, `MP524` or `MP526`, read the reason in the log.
 | `MP602` | ERROR | The image cannot set the password, because the user cannot log in. | Set `POSTGRES_USER` to a user that exists. |
 | `MP603` | WARNING | The user in the settings cannot log in. The others can. | Set `POSTGRES_USER` to a user that exists. |
 | `MP604` | WARNING | The configured database does not exist or does not accept connections. | Set `POSTGRES_DB` to an existing database that accepts connections, or create it, then restart. |
-| `MP605` | INFO | Clients outside the app can connect. The log says if this is everybody, or only your list. | Follow the steps in the log. |
+| `MP605` | INFO | Clients outside the app can connect. The log says if this is everybody, or only your list. | Follow the steps in the log. For a self-signed certificate, [save it with the console](lets-encrypt-certificates.md#save-the-self-signed-certificate), and not from the log. |
 | `MP606` | WARNING | No usable certificate. New connections from outside are not possible. | Correct the problem in the log. Start the container again. |
 | `MP607` | WARNING | The new certificate is wrong. The old one stays in use. | Correct the files before the old one expires. |
 | `MP608` | INFO | Postgres uses a new certificate. | Replace copies of the old one. |
