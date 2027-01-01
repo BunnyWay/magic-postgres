@@ -4,12 +4,11 @@ One command does all live tests of a release on one image. It starts the tools o
 
 ## Live tests of a release
 
-**All 46 required runs passed.** The command ran 45 tests in four parts with `-only` and one root folder.
-The `restore-size/2gb` run used a second folder. No single start ran the whole list.
-The runs tested `19.0-v3.rc1` on Magic Containers with two exceptions.
+**All 49 required runs passed.** Each run started with `-only` and its own root folder. No single start ran the whole list.
+The runs tested `19.0-v4.rc1` on Magic Containers with two exceptions.
 
 - `retention/plain` and `retention/passphrase` ran the image in local containers, with a real zone of Bunny Storage.
-- `update/persistence-previous` tested `19.0-v2`, the initial image of the updates.
+- `update/persistence-previous` tested `19.0-v3`, the initial image of the updates. Only `update/legacy` started from `19.0-v2`.
 
 Three runs used an app in ES and a second computer in IT.
 In `tls/outside` and `tls/port-6432`, the list blocked the second computer on ports 5432 and 6432 respectively.
@@ -30,10 +29,21 @@ options=(-image bunnyway/magic-postgres:TAG@sha256:DIGEST                     # 
   -public-registry REGISTRY_ID)                                                # the same ID
 # options+=(-regions PL,ES)                                                    # only a part of the setting, see "Regions"
 
-/tmp/live plan "${options[@]}"     # shows order, time, cost, and region. Starts nothing.
-/tmp/live run "${options[@]}"
-/tmp/live table "${options[@]}"    # shows the results. Starts nothing.
+# update/legacy starts from 19.0-v2, and all other updates start from the last release. So it has its own folder.
+rest=$(jq -rs '[.[] | .name as $test | .runs[] | select(.minutes <= 120) | $test + "/" + .name | select(. != "update/legacy")] | join(",")' test/platform/live/tests/*.json)
+legacy=("${options[@]}" -only update/legacy -root "$HOME/.local/state/magic-postgres-live/RELEASE-legacy"
+  -previous "$(sed -n 's/^const legacyImage = "\(.*\)"$/\1/p' test/platform/live/table.go)")    # 19.0-v2 with its digest
+
+/tmp/live plan "${options[@]}" -only "$rest"     # shows order, time, cost, and region. Starts nothing.
+/tmp/live plan "${legacy[@]}"
+/tmp/live run "${options[@]}" -only "$rest"
+/tmp/live run "${legacy[@]}"
+/tmp/live table "${options[@]}"                  # shows the results. Starts nothing.
+/tmp/live table "${legacy[@]}"
+/tmp/live evidence "${options[@]}" -root "$HOME/.local/state/magic-postgres-live/RELEASE-legacy"    # all results together
 ```
+
+**The verdict of each folder is `open`,** because each one has only a part of the list. `evidence` needs a pass of every run.
 
 **`run` costs money, and opens public ports for a short time.** It gets certificates from Let's Encrypt, and accepts the terms. The repository needs a clean state, `bash`, `jq`, `curl`, Docker, and a CLI with a login.
 
@@ -163,7 +173,12 @@ The code 1 also means that the command refused to start. The table is in `ROOT/t
 Repeat `-root FOLDER` to combine results from several root folders.
 `live evidence` reads the complete release list and refuses `-only`. It starts nothing.
 It writes tab-separated values only when every required run passes and all attempts have cleanup proof.
-Each run must have results in only one folder. The tool cannot order retries across folders.
+A run can have results in several folders, for example `update/persistence`. Then it must pass in each of them.
+The tool cannot order retries across folders, so keep all attempts of one run in one folder.
+
+For `evidence`, give the last release with `-previous`. The tool accepts `update/legacy` only from the published `19.0-v2` digest.
+The folder of `update/legacy` also has a run of `update/persistence-previous` with `19.0-v2`.
+Its pass does not count for the last release. Its failure refuses the record.
 
 The column `gone` names the source of the cleanup proof.
 `evidence` means the tool confirms cleanup in its result. `cleanup` means its separate cleanup command succeeds.

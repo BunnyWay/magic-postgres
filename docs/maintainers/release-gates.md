@@ -1,6 +1,6 @@
 # Release gates and test evidence
 
-This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The newest release is `19.0-v3`, from the [candidate below](#evidence-of-the-candidate). The [history](#history-of-older-images) includes releases `19.0-v1` and `19.0-v2`.
+This checklist governs the releases of Magic Postgres. Nothing here authorizes a release or changes Bunny’s public docs. **Docker Hub is the public registry for candidates and releases, and a candidate is not a release.** A candidate is public for the tests, before its approval. See [Publish images](publishing.md). The [candidate below](#evidence-of-the-candidate) is `19.0-v4.rc1`. The newest release is [`19.0-v3`](#release-190-v3). The [history](#history-of-older-images) includes all releases.
 
 ## What must pass
 
@@ -26,11 +26,124 @@ Scheduled checks must never publish an image or leave resources running indefini
 
 ## Evidence of the candidate
 
+**State: `19.0-v4.rc1` has evidence for each gate. It is not released.**
+The full suite, build and all 49 required runs pass for the source and image below.
+The owner decides on the release of this digest.
+
+| Value | Candidate |
+|---|---|
+| Image | `bunnyway/magic-postgres:19.0-v4.rc1` |
+| Commit | `a68cec09c6892d8fa0e841ce5183df1b10d02e89` |
+| Digest | `sha256:a9cfa566092a2287ac534aafba3b676af77923ab1aab8f85545f7b8cb4e6bbfc` |
+| GitHub run | [53061138021](https://github.com/BunnyWay/magic-postgres/actions/runs/53061138021) |
+| Base image | `postgres@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
+| PostgreSQL, Debian, pgBackRest | 19.0 (19.0-2.pgdg13+1), 13.8, 2.60.2 |
+| Extensions | pg_cron 1.6.8, pgvector 1.0.0, PostGIS 3.7.1 |
+| Image for rollback | [`19.0-v3`](#release-190-v3), `sha256:d5c5aae567d353c637acbfd189c28ea270c84119451b439495ca0bb18b39866f` |
+| Skipped tests | None |
+| Long tests without results | `restore-size/10gb`, `restore-size/80gb` and `soak/24h` have no result yet. `production-renewal` has no result for this image. |
+| Known limits | All 246 packages match the local suite. The only renewal result for this image uses a test authority. Backup ages are simulated. Only local tests cover the repair of timeline history (`MP326`, `MP327`), the restore of a linked `pg_wal` (`MP421`), and the webhook events of a replica. Only local tests cover a rollback to `19.0-v3` after replication was on. No test updates a primary and its replica to a later image. The replica guide at the image commit says that replicas have no result on Magic Containers. The three platform runs finished after this text. |
+
+### Required results
+
+The [live record](live-19.0-v4.tsv) combines the folders of the required runs. Each run started in its own folder.
+Each entry names a [live run](../../test/platform/live/tests). Its attempt folder contains the results and cleanup proof.
+All attempts have cleanup proof, including the [failed attempts](#failed-attempts-and-scope).
+Regions give the app first and the storage zone second. The second computer for external access ran in IT.
+Most tests of updates, TLS and certificates first run `update/persistence` in their own folder. It passed in each folder.
+
+| Gate | Required proof | Entry | App / zone | Result | Limit |
+|---|---|---|---|---|---|
+| 1 | Full suite, vet and workflow checks | Full suite on the source commit | Local | pass | Exit code 0, 60 packages passed. The suite used a local build. |
+| 2 | Build, push, anonymous pull and revision check | Candidate run above, Authorize, Publish and Verify | Docker Hub | pass | One build. All 246 packages match. Scans before and after the push exclude the official base layers. |
+| 2 | Pull without registry credentials | `quick-start/readme`, sidecar | ES / DE | pass | Candidate tag and digest only. |
+| 3 | Standalone, sidecar, external TLS write and backups | `quick-start/readme` | ES / DE | pass | First query after 16.7 s and 18.8 s respectively. First backup after 79.4 s and 24.6 s. Automated commands, no manual timing. |
+| 3 | Refuse a secret name as password | `quick-start/secret-name` | ES / none | pass | `MP105` on an empty volume only. |
+| 3 | Restart, stop and start | `update/persistence`, `update/persistence-previous` | ES / none | pass | Same volume. The second run tests only `19.0-v3`. |
+| 3 | Password and TLS within the app | `basic/sidecar`, `basic/sidecar-public-port` | IT / none, ES / none | pass | TLS off without an endpoint, mandatory with public port 5432. Separate apps with default access. |
+| 3 | Writes and WAL archiving | `basic/s3-outage` | IT / DE | pass | Only the container lost S3 access. All waiting WAL segments arrived later. |
+| 3 | Empty volume and existing backup | `basic/guard`, `basic/native-guard` | PL / DE | pass | `MP420` without approval. Only the controlled start checked `MP304`, the wait with `MP305` and initialization in an empty location. |
+| 3 | Ambiguous backup location | `basic/unclear-place` | ES / DE | pass | `MP307`, eight entries unchanged. Incomplete backup only. |
+| 3 | Missing volume | `basic/no-volume` | ES / none | pass | `MP206` without a volume. No data loss test. |
+| 3 | Wrong mount point | `basic/wrong-folder`, `basic/wrong-folder-database`, `basic/wrong-folder-files` | PL and IT, IT, PL / none | pass | `MP207` for empty and database volumes. `MP206` for other files. No dashboard correction. |
+| 3 | Update and rollback on the same volume | `update/plain`, `update/backups` | ES / none, ES / DE | pass | PostgreSQL 19.0, no load. With backups, downtime was 34.5 s and 33.1 s. The private client used no TLS at all three stages. |
+| 3 | Interrupted first full backup | `update/first-update`, `update/first-rollback` | ES / DE | pass | pgBackRest resumed both under their original labels. The candidate restored the first backup and `19.0-v3` the second one, with 1,000 and 1,500 rows. No restore of the next incremental backup. |
+| 3 | Encryption with a secret name from `19.0-v2` | `update/legacy` | ES / DE | pass | `MP325`, encryption continued. Recovery restored 1,000 rows on a new volume. The initial image is `19.0-v2`. No rollback. |
+| 3 | Update and rollback after a crash | `crash-restart/update-and-rollback` | ES / DE | pass | All confirmed rows survived. The test killed PostgreSQL only. |
+| 3 | Update and crash without S3 | `long-outage/update-and-crash` | ES / DE | pass | All confirmed rows survived. No rollback. |
+| 3 | Official volume, import, export and `MP316` | `moves/all` | PL / none | pass | Small database, clean stop, no backups. |
+| 3 | Start without settings, refusals and 53 extensions | `events/all` | PL / DE | pass | One query per extension after installation, crash and restore. Updates checked five extensions. |
+| 4 | Archive delay, stop and replay | `load/load-and-replay` | ES / DE | pass | 12.9 s archive delay, 2.8 s stop, 1,910 of 1,910 orders. About 153 MB. |
+| 4 | Scheduled backup during writes and recovery after volume loss | `restore-size/2gb` | PL / DE | pass | 2.01 GB, backup 66 s, two orders during the backup. First query 455 s after the loss. All 35 confirmed orders survived a clean stop. Two more runs for the long tests [failed](#failed-attempts-and-scope). |
+| 5 | Encrypted recovery, approval retry and reuse refusal | `restore/lost` | ES / DE | pass | First query 89 s after approval. Another app received `MP417` for the used approval. |
+| 5 | Isolated copy and point-in-time recovery | `restore/copy` | ES / DE | pass | 47 s and 48 s after approval. Source stopped, files unchanged. Jobs stayed off in the copy. |
+| 5 | Interrupted restore, missing passphrase secret | `restore/interrupted` | PL / DE | pass | `MP324`, unencrypted backup. Same approval and volume resumed recovery. `MP409` on the old volume during and after recovery. No fencing. |
+| 5 | Crash loss within 60 s | `crash/slow`, `crash/slow-later`, `crash/fast` | IT, PL, ES / DE | pass | 0.1 s, 1.4 s and 10.6 s respectively. Three samples with S3 available. A script restored the data. |
+| 5 | Replica setup and a backup during replication | `replica/setup` | PL / DE | pass | First query on the replica after 50 s, 42 MB. Attempt 2. Two apps in one region. |
+| 5 | Address rule of a replica | `replica/address` | IT and PL / DE | pass | One replica in the region of the primary and one in another region. PostgreSQL refused each one before its address was in `ALLOWED_IPS`. Attempt 2. |
+| 5 | Interruptions, restarts, WAL limit and a new copy of a replica | `replica/faults` | IT / DE | pass | No confirmed order was missing. The primary kept 144 MB of WAL at most, below its limit of 188 MB. The step with the restart of the replica took 546 s. Attempt 2. No promotion and no failover. |
+| 5 | Restricted list and supplied certificate | `tls/outside` | ES / none | pass | IPv4 on port 5432. Listed TLS login, unlisted client refused. Rotation and wrong key tested with files only. |
+| 5 | Public port 6432 to container port 5432 | `tls/port-6432` | ES / none | pass | Default refused external clients. Only the listed TLS client connected with the restricted list. After the change of the list, the database stopped cleanly and was off for about four minutes. The cause is not known. |
+| 5 | Default access and production certificate | `certificate/production` | ES / none | pass | Let's Encrypt issued an address certificate after 122 s. Two IPv4 clients connected. Plaintext and wrong password failed. |
+| 5 | Address and domain | `certificate/staging`, `certificate/domain` | ES / none | pass | Let's Encrypt staging, 155 s and 45 s. No production domain test. |
+| 5 | Missing port 80 | `certificate/no-port-80` | ES / none | pass | `MP614`, no request during the test. |
+| 5 | Automatic certificates off | `certificate/web` | ES / none | pass | NGINX kept port 80 through restarts. PostgreSQL required TLS with supplied and self-signed certificates. |
+| 5 | Renewal, outage and recovery | `certificate/renewal` | ES / none | pass | Test authority, five-minute certificates. An alert arrived. Renewal succeeded 764 s after the authority returned. Only [`19.0-v1`](#release-190-v1) has a renewal result with Let's Encrypt. |
+| 5 | Webhook delivery and secret checks | `events/all`, `retention/after-interruption`, `events/deletion-wrong` | PL, IT, IT / DE | pass | 23 event types arrived. No platform test checks the events of a replica. The tests did not compare every fact. |
+| 5 | Default retention | `retention/default-days` | PL / DE | pass | Status showed 14 days. No test waited 14 real days. |
+| 5 | Normal deletion and deletion after recovery | `retention/image`, `retention/after-restore` | IT / DE, ES / DE | pass | `MP317`. Removed 24 and 28 files, kept 88 and 89 unchanged. Local containers prepared the history and checked three recovery targets. |
+| 5 | Refusal after interrupted deletion | `retention/after-interruption` | IT / DE | pass | Local interruption. The platform run reported `MP318` and sent `backups_kept`. All 113 files stayed unchanged. |
+| 5 | Missing required WAL segment | `events/deletion-wrong` | IT / DE | pass | A test command removed it. `MP319` and `deletion_wrong` followed. The other 95 required files stayed unchanged. |
+| 5 | Interrupted deletion with and without encryption | `retention/passphrase`, `retention/plain` | Local / DE | pass | Local containers with Bunny Storage. Three recovery targets passed after each interruption and retry. |
+| 6 | Update, rollback and approved recovery | [Upgrade steps](../../CHANGELOG.md#before-you-update-from-190-v3), [rollback steps](../../CHANGELOG.md#before-you-go-back-to-190-v3), [restore](../restore.md), [limits](../test-results.md#operating-limits) | ES / DE | pass | Rollback to `19.0-v3` on the same volume, without a replica. No automatic takeover. Promotion needs the owner's decision. |
+
+The workflow files at the image commit equal those on `main`.
+The program, the image inputs, the README, the guides and the templates did not change between the image commit and the live runs.
+
+### Failed attempts and scope
+
+Each failure below comes from a test tool. No attempt lost a confirmed order.
+
+- `basic/wrong-folder`, attempt 1 in IT. The image refused correctly with `MP207`, but the platform showed the stopped app as active.
+  The repaired tool also reads the log at the end. Attempts 3 and 4 passed with it in PL and IT.
+- `replica/setup`, `replica/address` and `replica/faults`, attempt 1. The platform lists log lines in a mixed order, so the tool could not read the certificate.
+  The repaired tool sorts the lines by their own time. Each second attempt passed in the same regions.
+- `restore-size/2gb`, two more runs in PL, each before a long test and outside the live record.
+  The first order came after the end of the backup, so the check for writes during the backup failed.
+  Both restores were complete, with 27 of 27 and 28 of 28 confirmed orders. The required run passed on its first attempt.
+- The repaired tools are on `main`, after the image commit. They change only files in `test/platform`.
+- `go test -short -race ./test/platform/reliability`, a local run on the image commit outside the full suite.
+  `TestSoakSlowSamples` ran for more than 10 minutes on a busy host. Alone, it failed in 2 of 16 runs.
+  The test uses a sample step of one microsecond, and the loop for late samples adds one step at a time.
+  The normal step is 10 minutes. The image does not contain this code. The package passed in the full suite without `-race`.
+  This failure is open.
+- The complete package `test/image` with the candidate image, a second local run outside the full suite. It reached its limit of 45 minutes after 142 tests passed.
+  The 26 unfinished tests passed in a separate run. The complete run stays a failure. The same package passed in the full suite.
+
+### Separate long tests for this digest
+
+These runs do not affect the verdict or the live record.
+
+| Entry | App / zone | Result | Scope and cleanup |
+|---|---|---|---|
+| `restore-size/10gb` | None | not started | The 2 GB run before it failed, as above. Its cleanup is complete. A new 2 GB run comes first. |
+| `restore-size/80gb` | None | not started | Selected, because the restore checks and the upload of the timeline history changed since `19.0-v1.rc1`. The 2 GB run before it failed, as above. Its cleanup is complete. A new 2 GB run comes first. |
+| `soak/24h` | IT / DE | running | No result or cleanup proof yet. |
+| `production-renewal` | — | running | It runs on `19.0-v3`. The pass for [`19.0-v1`](#release-190-v1) applies only to that image. |
+
+## History of older images
+
+Record each run as: case ID, source revision and digest, platform/region, time, result (`pass`, `fail`, `running`, `blocked`, or `not run`), scope, relevant measurements, evidence handle, and verified cleanup. A pass is for that artifact and scope. Keep compact sanitized evidence, not credentials or raw logs. A failed run and its follow-up are separate records.
+
+**No entry below is evidence for the candidate.**
+
+### Release `19.0-v3`
+
 **State: `19.0-v3.rc1` is released, as `19.0-v3` and `19`.**
 The full suite, build and all 46 required runs pass for the source and image below.
 The owner approved the release of this digest. See [Publication](#publication) for the checks after it.
 
-| Value | Candidate |
+| Value | Release |
 |---|---|
 | Image | `bunnyway/magic-postgres:19.0-v3.rc1` |
 | Commit | `67ba0a7b76c91f44af98f30e6071f6010b98498e` |
@@ -48,7 +161,7 @@ The owner approved the release of this digest. See [Publication](#publication) f
 | Long tests without results | `soak/24h` is running. `production-renewal` runs on `19.0-v3` and has no result yet. |
 | Known limits | All 246 packages match the local suite. The only renewal result for this image uses a test authority. Backup ages are simulated. No test restores a resumed full backup. Local tests show restore failures when `pg_wal` links outside the database directory. A new `BACKUP_NAME` after a restore on `19.0-v2` leaves a backup location without the required timeline history file. |
 
-### Required results
+#### Required results of `19.0-v3`
 
 The [live record](live-19.0-v3.tsv) uses `19.0-v3.rc1-short` and `19.0-v3.rc1-2gb`.
 Each entry names a [live run](../../test/platform/live/tests). Its attempt folder contains the results and cleanup proof.
@@ -98,7 +211,7 @@ Regions give the app first and the storage zone second. The second computer for 
 | 5 | Interrupted deletion with and without encryption | `retention/passphrase`, `retention/plain`, attempt 2 | Local / DE | pass | Local containers with Bunny Storage. Three recovery targets passed after each interruption and retry. |
 | 6 | Update, rollback and approved recovery | [Upgrade steps](../../CHANGELOG.md#before-you-update-from-190-v2), [restore](../restore.md), [limits](../test-results.md#operating-limits) | ES / DE | pass | Rollback to `19.0-v2` on the same volume. No automatic takeover. Promotion needs the owner's decision. |
 
-### Publication
+#### Publication
 
 All reads used no login. The workflow built nothing.
 
@@ -114,7 +227,7 @@ The workflow files on `main` differ from those at the image commit.
 [GitHub does not permit](https://docs.github.com/en/rest/releases/releases#create-a-release) this token to create a release for such a commit.
 A maintainer created both by hand, with the notes from the run. Attempt 3 then confirmed them.
 
-### Failed attempts and scope
+#### Failed attempts and scope of `19.0-v3`
 
 - `restore-size/2gb`, attempt 1 in PL. The test waited for the platform to show an active app.
   The backup finished before any concurrent order. Attempt 2 started writes earlier and verified six orders during backup.
@@ -134,7 +247,7 @@ A maintainer created both by hand, with the notes from the run. Attempt 3 then c
   | `quick-start/secret-name` | ES / none | pass | `MP105` on an empty volume only. |
   | `retention/default-days` | PL / DE | pass | Status showed 14 days. No test waited 14 real days. |
 
-### Separate long tests for this digest
+#### Separate long tests of `19.0-v3`
 
 These runs do not affect the verdict or the live record.
 
@@ -144,12 +257,6 @@ These runs do not affect the verdict or the live record.
 | `restore-size/80gb` | None | not run | No material change since `19.0-v1.rc1` in the base image, PostgreSQL, pgBackRest, recovery, WAL limits, disk I/O or layout. The test uses a real passphrase and one backup location for a new database. Neither backup change affects it. No resources created. |
 | `soak/24h` | ES / DE | running | No result or cleanup proof yet. |
 | `production-renewal` | — | running | No result yet for `19.0-v3`. The pass for [`19.0-v1`](#release-190-v1) applies only to that image. |
-
-## History of older images
-
-Record each run as: case ID, source revision and digest, platform/region, time, result (`pass`, `fail`, `running`, `blocked`, or `not run`), scope, relevant measurements, evidence handle, and verified cleanup. A pass is for that artifact and scope. Keep compact sanitized evidence, not credentials or raw logs. A failed run and its follow-up are separate records.
-
-**No entry below is evidence for the candidate.**
 
 ### Release `19.0-v2`
 

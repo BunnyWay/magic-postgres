@@ -95,7 +95,7 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   If another replica uses its slot, the old replica warns (`MP523`) and stays in standby mode.
   At startup, a replica refuses a different database (`MP525`), even with the same password.
   If the primary does not answer, the replica starts with its existing copy (`MP524`). Its data can be old.
-  Failover is not a part of this release. Only local Docker tests cover replicas.
+  Failover is not a part of this release. [Tests on Magic Containers](docs/test-results.md#tested-on-magic-containers) cover the copy, the address rule, short disconnections, restarts and the WAL limit.
 - **Status and recovery of a replica.** On a replica, `magic-postgres status` shows `Primary`, `Replica lag` and `Last replayed change`.
   `Replica lag` counts bytes to the last position that the primary reported. It is `not known` while the primary does not answer.
   `Last replayed change` is no lag: on an idle primary it gets old, and the replica stays `current`.
@@ -104,7 +104,7 @@ Local Docker tests cover the update from `19.0-v3`, steps 1 to 3 and each refusa
   If the primary has no WAL for the replica, or came back from a backup, the replica shows `MP527`.
   It then stays readable with old data, and never applies changes again. For [a new copy](docs/read-only-replica.md#make-a-new-copy), start a new replica app with an empty volume.
   If the primary has a larger value of a setting such as `max_connections`, the replica names the setting (`MP528` or `MP529`).
-  `MP524` and `MP526` to `MP529` are also webhook events. Only local Docker tests cover these changes.
+  `MP524` and `MP526` to `MP529` are also webhook events. Only local Docker tests cover these events.
 - **Restore with a linked `pg_wal`.** The image restores a backup of a database whose `pg_wal` is a link. The official image can create this link.
   After the restore, `pg_wal` is a normal directory in the database directory, and the log shows `MP421`.
   If the write-ahead log had its own volume, it is then on the database volume. Local tests confirm this.

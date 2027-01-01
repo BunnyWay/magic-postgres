@@ -907,7 +907,20 @@ func TestReleaseEvidence(t *testing.T) {
 		}
 	}
 	refuse("missing run", roots[:1])
-	refuse("duplicate run", append(roots, r.Root))
+	// With one root for each run, a run that others need has results in several roots.
+	again := t.TempDir()
+	r.Root = again
+	r.want(must(r.Start(t.Context(), runs[:1])), passed, nil)
+	twice := append(slices.Clone(roots), again)
+	if got := must(r.Evidence(runs, twice)); got != want {
+		t.Fatalf("with a second pass, got %q, want %q", got, want)
+	}
+	b := r.last(runs[0].Key)
+	b.Result = failed
+	must(0, b.save())
+	refuse("a failure in a later root", twice)
+	refuse("a failure in an earlier root", []string{again, roots[0], roots[1]})
+	r.Root = roots[1]
 	a := r.last(runs[1].Key)
 	a.Gone = ""
 	must(0, a.save())
@@ -920,6 +933,75 @@ func TestReleaseEvidence(t *testing.T) {
 	text := string(must(os.ReadFile(a.Evidence)))
 	put(a.Evidence, strings.ReplaceAll(text, digest(a.Image), digest(r.Previous)))
 	refuse("other digest in tool evidence", roots)
+}
+
+// The case legacy has a fixed initial image. The last release does not count for it, and 19.0-v2 does.
+func TestLegacyEvidence(t *testing.T) {
+	r := newRig(t)
+	runs := slices.DeleteFunc(must(List()), func(run *Run) bool {
+		return run.Key != "update/legacy" && run.Key != "update/persistence" && run.Key != "update/persistence-previous"
+	})
+	r.want(must(r.Start(t.Context(), runs)), passed, nil)
+	if got, err := r.Evidence(runs, []string{r.Root}); err == nil || got != "" {
+		t.Errorf("legacy from the last release: got %q, %v", got, err)
+	}
+	from := func(key string) { // The stand-in of Docker Hub does not have this image.
+		a := r.last(key)
+		put(a.Evidence, strings.ReplaceAll(string(must(os.ReadFile(a.Evidence))), a.Previous, legacyImage))
+		a.Previous = legacyImage
+		must(0, a.save())
+	}
+	from("update/legacy")
+	if got := must(r.Evidence(runs, []string{r.Root})); strings.Count(got, "\tpass\t") != len(runs) {
+		t.Errorf("legacy from 19.0-v2: got %q", got)
+	}
+
+	// The folder of legacy also has a persistence run of 19.0-v2. Its pass does not count for the
+	// last release, and its failure refuses the record.
+	first, second := r.Root, t.TempDir()
+	r.Root = second
+	r.want(must(r.Start(t.Context(), runs)), passed, nil)
+	from("update/legacy")
+	from("update/persistence-previous")
+	if got, err := r.Evidence(runs, []string{second}); err == nil || got != "" {
+		t.Errorf("only the persistence of 19.0-v2: got %q, %v", got, err)
+	}
+	both := [][]string{{first, second}, {second, first}}
+	for _, roots := range both {
+		if got := must(r.Evidence(runs, roots)); strings.Count(got, "\tpass\t") != len(runs) {
+			t.Errorf("two folders: got %q", got)
+		}
+	}
+	a := r.last("update/persistence-previous")
+	a.Result = failed
+	must(0, a.save())
+	for _, roots := range both {
+		if got, err := r.Evidence(runs, roots); err == nil || got != "" {
+			t.Errorf("a failed persistence of 19.0-v2: got %q, %v", got, err)
+		}
+	}
+}
+
+// TestLegacyGuide checks the commands of the guides. The default one must not start legacy from the
+// last release: that image makes backups without encryption.
+func TestLegacyGuide(t *testing.T) {
+	guide := string(must(os.ReadFile("../README.md")))
+	// The guide reads the image from this line. Its text cannot have a digest.
+	if line := "\nconst legacyImage = \"" + legacyImage + "\"\n"; !strings.Contains(string(must(os.ReadFile("table.go"))), line) {
+		t.Error("the guide cannot read the image of legacy from table.go")
+	}
+	for _, want := range []string{`-previous "$(sed -n 's/^const legacyImage = "\(.*\)"$/\1/p' test/platform/live/table.go)"`, `select(. != "update/legacy")`, `run "${options[@]}" -only "$rest"`, `run "${legacy[@]}"`} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("the guide of the live tests does not have %s", want)
+		}
+	}
+	for _, path := range []string{"../README.md", "../update/README.md"} {
+		for line := range strings.Lines(string(must(os.ReadFile(path)))) {
+			if _, only, ok := strings.Cut(line, `/tmp/live run "${options[@]}"`); ok && (!strings.Contains(only, "-only") || strings.Contains(only, "-only update,")) {
+				t.Errorf("%s starts legacy from the last release: %s", path, line)
+			}
+		}
+	}
 }
 
 // TestReplicaEvidence checks the limits and the region of each app in the list.
