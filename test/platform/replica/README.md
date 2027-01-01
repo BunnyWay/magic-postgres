@@ -1,7 +1,7 @@
 # Test a read-only replica on Magic Containers
 
 Use this tool to check replication between two apps with separate volumes.
-No live result exists yet.
+See the [live results](../../../docs/test-results.md#tested-on-magic-containers).
 
 ## Local checks
 
@@ -34,7 +34,7 @@ Select one run with `-only replica/setup`, `-only replica/address` or `-only rep
   The tool creates a reader without administrator rights in the test database, `postgres`.
   The reader command uses `sslmode=verify-ca` and `sslrootcert=$HOME/server.crt` from the guide.
   The tool replaces `$HOME/server.crt` with `/tmp/server.crt` in the client container.
-  It mounts the certificate from `MP605` there for read-only access.
+  It reads the certificate with the console command of the guide, and mounts it there for read-only access.
   For a database below 100 MB, the first query must succeed within 300 seconds of deployment.
   The primary must complete a new backup with `MP308` on the same streaming connection.
 - **Address.** The tool tests one replica at a time, first in the primary region, then in the next region.

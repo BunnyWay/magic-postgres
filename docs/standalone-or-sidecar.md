@@ -4,7 +4,7 @@ Choose the deployment model by where the database clients run.
 
 For both options, run one instance per app with its own persistent volume.
 Scaling the app gives each new instance an empty volume. These databases are independent. Scaling does not create read replicas.
-For read-only queries on a copy, [deploy a second app as a replica](read-only-replica.md). Only local Docker tests cover replicas.
+For read-only queries on a copy, [deploy a second app as a replica](read-only-replica.md). See the [test results](test-results.md#tested-on-magic-containers).
 This release has no failover. If PostgreSQL restarts, your app must reconnect.
 
 | Deployment | Client connection | App lifecycle |

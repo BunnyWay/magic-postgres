@@ -28,6 +28,7 @@ const (
 	allow
 	status
 	backup
+	certificate
 	reader
 	restart
 	cut
@@ -37,17 +38,18 @@ const (
 // Each star takes one value. The runner adds the profile, app ID, pod and output format.
 // Inside adds marks around the console command. The reader gets its password on standard input.
 var commands = [...]string{
-	deploy:    "bunny apps deploy --container db",
-	endpoints: "bunny apps endpoints list",
-	password:  "bunny apps env push ~/my-db-replica/changed.env --container db",
-	address:   `bunny apps console --container db -- bash -c 'psql -Xw "host=PRIMARY_ADDRESS user=magic_postgres_replica replication=true sslmode=require connect_timeout=10" -c IDENTIFY_SYSTEM 2>&1 || test $? = 2'`,
-	allow:     "bunny apps env set ALLOWED_IPS * --container db",
-	status:    "bunny apps console --container db -- magic-postgres status",
-	backup:    "bunny apps console --container db -- magic-postgres backup now",
-	reader:    `psql "host=REPLICA_ADDRESS user=reader dbname=DATABASE sslmode=verify-ca sslrootcert=$HOME/server.crt"`,
-	restart:   "bunny apps restart",
-	cut:       "bunny apps endpoints remove * --force",
-	join:      "bunny apps endpoints add --container db --type anycast --public-port 5432 --container-port 5432 --no-ssl",
+	deploy:      "bunny apps deploy --container db",
+	endpoints:   "bunny apps endpoints list",
+	password:    "bunny apps env push ~/my-db-replica/changed.env --container db",
+	address:     `bunny apps console --container db -- bash -c 'psql -Xw "host=PRIMARY_ADDRESS user=magic_postgres_replica replication=true sslmode=require connect_timeout=10" -c IDENTIFY_SYSTEM 2>&1 || test $? = 2'`,
+	allow:       "bunny apps env set ALLOWED_IPS * --container db",
+	status:      "bunny apps console --container db -- magic-postgres status",
+	backup:      "bunny apps console --container db -- magic-postgres backup now",
+	certificate: "bunny apps console --container db -- openssl x509 -in /run/magic-postgres/tls/server.pem > ~/server.crt",
+	reader:      `psql "host=REPLICA_ADDRESS user=reader dbname=DATABASE sslmode=verify-ca sslrootcert=$HOME/server.crt"`,
+	restart:     "bunny apps restart",
+	cut:         "bunny apps endpoints remove * --force",
+	join:        "bunny apps endpoints add --container db --type anycast --public-port 5432 --container-port 5432 --no-ssl",
 }
 
 const marks base.Marks = "replica"
@@ -70,7 +72,10 @@ func (a *app) args(s step) []string {
 
 func (a *app) operator(ctx context.Context, s step) (string, error) {
 	_, script, _ := strings.Cut(commands[s], " -- ")
-	if s == address {
+	switch s {
+	case certificate:
+		script, _, _ = strings.Cut(script, " > ") // The tool saves the output itself.
+	case address:
 		script = strings.TrimSuffix(strings.TrimPrefix(script, "bash -c '"), "'")
 		script = strings.Replace(script, "PRIMARY_ADDRESS", a.primary, 1)
 	}
@@ -120,7 +125,7 @@ func (a *app) permit(dir string, args []string) error {
 			if slices.Equal(args, a.args(restart)) || zone != nil && (slices.Equal(args, a.args(join)) || a.mapping != "" && slices.Equal(args, a.args(cut))) {
 				return nil
 			}
-			for _, code := range []string{"MP308", "MP314", "MP506", "MP507", "MP513", "MP515", "MP517", "MP520", "MP527", "magic"} {
+			for _, code := range []string{"MP308", "MP314", "MP506", "MP507", "MP513", "MP515", "MP517", "MP520", "MP527"} {
 				if slices.Equal(args, a.LogArgs(app, search(code))) {
 					return nil
 				}
@@ -181,55 +186,16 @@ func (a *app) endpoint(ctx context.Context) error {
 	return nil
 }
 
-// history returns the lines of the image in the order in which it wrote them. The platform lists the
-// lines of one batch in any order and with one timestamp. Only the time in the message has the order.
-func history(answer []byte) ([]string, error) {
-	type entry struct {
-		Message struct {
-			Log  string    `json:"log"`
-			Time time.Time `json:"time"`
-		} `json:"message"`
-	}
-	var page struct {
-		Items *[]entry `json:"items"`
-	}
-	if json.Unmarshal(answer, &page) != nil || page.Items == nil ||
-		slices.ContainsFunc(*page.Items, func(e entry) bool { return e.Message.Time.IsZero() }) {
-		return nil, platform.Plain("the log does not have the known form")
-	}
-	slices.SortStableFunc(*page.Items, func(a, b entry) int { return a.Message.Time.Compare(b.Message.Time) })
-	var lines []string
-	for _, e := range *page.Items {
-		if _, line, ok := strings.Cut(e.Message.Log, "[magic] "); ok {
-			lines = append(lines, strings.TrimSpace(line))
-		}
-	}
-	return lines, nil
-}
-
-// Save the self-signed certificate from MP605.
+// certificate saves the self-signed certificate of the app with the command of the guide.
 func (a *app) certificate(ctx context.Context) (string, error) {
-	out, err := a.ReadLog(ctx, a.Book.App, search("magic"))
+	out, err := a.operator(ctx, certificate)
 	if err != nil {
 		return "", err
 	}
-	lines, err := history(out)
-	if err != nil {
-		return "", err
-	}
-	const begin, end = "- -----BEGIN CERTIFICATE-----", "- -----END CERTIFICATE-----"
-	first, last := slices.Index(lines, begin), slices.Index(lines, end)
-	header := slices.IndexFunc(lines, func(s string) bool { return strings.HasPrefix(s, "INFO MP605:") })
-	if header < 0 || first <= header || last <= first || slices.Contains(lines[first+1:], begin) {
-		return "", base.Stop("the replica log needs one certificate after MP605")
-	}
-	var cert strings.Builder
-	for _, line := range lines[first : last+1] {
-		cert.WriteString(strings.TrimPrefix(line, "- ") + "\n")
-	}
-	block, rest := pem.Decode([]byte(cert.String()))
-	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 {
-		return "", base.Stop("the certificate of MP605 is incomplete")
+	// More text can be the private key from the same file.
+	block, rest := pem.Decode([]byte(out))
+	if block == nil || block.Type != "CERTIFICATE" || strings.TrimSpace(string(rest)) != "" {
+		return "", base.Stop("the console needs to print only one certificate")
 	}
 	path := filepath.Join(a.Dir, base.AppDir, "server.crt")
 	return path, os.WriteFile(path, pem.EncodeToMemory(block), 0o600)

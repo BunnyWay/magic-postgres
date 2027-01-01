@@ -42,7 +42,7 @@ func checkGuide(repo string) (string, error) {
 		{"2. Set the password on the primary", []string{primaryDir + commands[password]}},
 		{deployment, []string{strings.TrimSpace(replicaDir) + "\n" + guidecmd.SecretCheck, replicaDir + commands[deploy]}},
 		{"4. Wait for the copy", []string{commands[status]}},
-		{connect, []string{replicaDir + commands[endpoints], commands[reader]}},
+		{connect, []string{replicaDir + commands[certificate], replicaDir + commands[endpoints], commands[reader]}},
 		{permit, []string{commands[address], primaryDir + strings.Replace(commands[allow], "*", "'203.0.113.7,203.0.113.20'", 1)}},
 	} {
 		body, err := guidecmd.Find(text, guidecmd.ReplicaFile, part.section)
@@ -60,7 +60,7 @@ func checkGuide(repo string) (string, error) {
 			}
 		case connect:
 			// The endpoint command is inline in step 3.
-			body = strings.Replace(body, "`"+part.shapes[0]+"`", "\n```sh\n"+part.shapes[0]+"\n```\n", 1)
+			body = strings.Replace(body, "`"+part.shapes[1]+"`", "\n```sh\n"+part.shapes[1]+"\n```\n", 1)
 		case permit:
 			// The unlabelled block shows the refusal from PostgreSQL.
 			body = refusalExample.ReplaceAllString(body, "")

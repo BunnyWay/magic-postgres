@@ -36,7 +36,7 @@ See [test results and deployment limits](docs/test-results.md).
 We plan to add these features in this order.
 
 - **Read replicas.** Run read-only queries on a copy that receives changes from the primary.
-  The image has a replica mode, but only local Docker tests cover it. See [how to add a read-only replica](docs/read-only-replica.md).
+  The image has a replica mode with [tests on Magic Containers](docs/test-results.md#tested-on-magic-containers). See [how to add a read-only replica](docs/read-only-replica.md).
 - **Manual failover.** Promote a replica after you confirm that the old primary has stopped and cannot resume writes.
 - **Automatic failover.** The system promotes a replica only after it blocks writes on the old primary.
 

@@ -4,7 +4,8 @@ Run read-only queries on a second app that receives the changes of your database
 The primary is the app with your database. It stays the only database that accepts writes.
 The replica has its own volume. PostgreSQL sends the changes over TLS, and the primary does not wait for the replica.
 
-**Only local Docker tests cover replicas of this image. It has no result on Magic Containers.** See the [test results](test-results.md#updates-and-availability).
+[Tests on Magic Containers](test-results.md#tested-on-magic-containers) cover the setup, the address rule, short disconnections, restarts and a new copy.
+Only local tests cover the other cases. See the [test results](test-results.md#updates-and-availability).
 
 ## Before you start
 
@@ -231,8 +232,15 @@ The replica receives the role and its password. The `grant` command permits read
 
 Connect through the endpoint of the replica. Check its certificate from the first login on:
 
-1. Find `MP605` in the [log](log-codes.md#read-the-log) of this replica app. The certificate is below it.
-2. Save it as `~/server.crt` on the client, from `-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----`. Remove `[magic] - ` from the start of each line.
+1. After `MP520`, save the certificate of this replica app. Run this command on the computer with the Bunny CLI:
+
+   ```sh
+   cd ~/my-db-replica && bunny apps console --container db -- openssl x509 -in /run/magic-postgres/tls/server.pem > ~/server.crt
+   ```
+
+   **Do not copy the certificate from the log.** The dashboard can show its lines in a wrong order.
+   If the file is empty, wait until the app runs, and then repeat the command.
+2. Copy `~/server.crt` to the home folder of each client. The file has no private key.
 3. Find the address of the same app. Run `cd ~/my-db-replica && bunny apps endpoints list`.
 4. Connect to the same `DATABASE` as in step 5:
 
@@ -432,8 +440,13 @@ This procedure uses `~/my-db-replica` for the folder of the old app, and `~/my-d
 7. Does the role of the readers exist? After a complete setup, it does: keep it and its password. The new app receives both from the primary.
    If the first setup failed before [setup step 5](#5-create-a-role-for-the-readers), do that step now on the primary.
 8. Do [setup step 6](#6-connect-the-readers) for the new app. It has a new address and a new certificate:
-   - Take the certificate from `MP605` in the log of the **new** app. Save it as `~/my-db-replica-2.crt` on the client.
+   - Save the certificate of the **new** app as `~/my-db-replica-2.crt`, and copy this file to each client.
      Do not replace `~/server.crt`, because the old readers can still use it.
+
+     ```sh
+     cd ~/my-db-replica-2 && bunny apps console --container db -- openssl x509 -in /run/magic-postgres/tls/server.pem > ~/my-db-replica-2.crt
+     ```
+
    - Find the new address:
 
      ```sh
