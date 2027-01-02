@@ -13,7 +13,7 @@ It is currently an unofficial bunny.net project, without official bunny.net supp
 - **Optimized for Magic Containers.** New databases use small write-ahead log segments and checkpoint settings based on volume size.
 - **Automatic IP certificates.** Get a Let's Encrypt certificate for your public Anycast IPv4 address without a domain name.
 - **Database firewall.** Restrict external PostgreSQL connections to specific IPv4 addresses or networks with `ALLOWED_IPS`.
-- **Read replicas.** [Add one replica per primary](docs/read-only-replica.md) to run read-only queries in a separate app.
+- **Read replicas.** Add one replica per primary to run read-only queries in a separate app.
 - **Automatic S3 backups.** Archive database changes to Bunny Storage. The default recovery window is 14 days.
 - **Point-in-time recovery.** Approve a restore to an empty volume. Recover the latest archived changes or select a recovery time.
 - **Restore to your own server.** Recover an S3 backup on a Linux server outside Magic Containers.
